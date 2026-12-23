@@ -85,7 +85,8 @@ defmodule Skein.FixLabelTest do
 
   describe "every place that builds a diagnostic" do
     # Finds `%Error{fix_code: ...}` and `%{error | fix_code: ...}` that suggest a
-    # fix and do not say what it changes.
+    # fix and do not say what it changes. The label has to be written right there: a
+    # variable could be nil, and no reader of the code would notice.
     defp unlabelled_sites(code, file) do
       {_, sites} =
         code
@@ -98,9 +99,15 @@ defmodule Skein.FixLabelTest do
         end)
 
       suggestions = Enum.filter(sites, fn {_line, fields} -> fields[:fix_code] != nil end)
-      missing = for {line, fields} <- suggestions, fields[:fix_changes] == nil, do: {file, line}
+
+      missing =
+        for {line, fields} <- suggestions, not label?(fields[:fix_changes]), do: {file, line}
+
       {length(suggestions), missing}
     end
+
+    defp label?({:if, _, [_condition, [do: label]]}), do: label?(label)
+    defp label?(label), do: label in [:code, :rules]
 
     defp fields({:%, meta, [{:__aliases__, _, names}, {:%{}, _, fields}]}),
       do: if(List.last(names) == :Error, do: {meta[:line], update_or_literal(fields)})
@@ -131,7 +138,14 @@ defmodule Skein.FixLabelTest do
       assert {1, [{"x.ex", 1}]} =
                unlabelled_sites(~s|%Error{fix_code: "x", fix_changes: nil}|, "x.ex")
 
+      assert {1, [{"x.ex", 1}]} =
+               unlabelled_sites(~s|%Error{fix_code: code, fix_changes: label}|, "x.ex")
+
       assert {1, []} = unlabelled_sites(~s|%Error{fix_code: "x", fix_changes: :code}|, "x.ex")
+
+      assert {1, []} =
+               unlabelled_sites(~s|%Error{fix_code: c, fix_changes: if(c, do: :rules)}|, "x.ex")
+
       assert {0, []} = unlabelled_sites(~s|%Error{fix_code: nil}|, "x.ex")
     end
   end

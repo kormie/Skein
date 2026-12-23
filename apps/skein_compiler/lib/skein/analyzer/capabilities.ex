@@ -499,8 +499,6 @@ defmodule Skein.Analyzer.Capabilities do
                 store_table_error(
                   "Record type '#{type_name}' for store table \"#{table}\" must have exactly one @primary field, found #{primary_count}",
                   "Annotate the primary-key field: id: Uuid @primary",
-                  nil,
-                  nil,
                   meta,
                   env
                 )
@@ -508,53 +506,53 @@ defmodule Skein.Analyzer.Capabilities do
             end
 
           _ ->
-            [
+            error =
               store_table_error(
                 "Record type '#{type_name}' for store table \"#{table}\" is not a declared type",
                 "Declare the record type this table stores",
-                "type #{type_name} { id: Uuid @primary }",
-                :code,
                 meta,
                 env
               )
-            ]
+
+            fix_code = "type #{type_name} { id: Uuid @primary }"
+            [%{error | fix_code: fix_code, fix_changes: :code}]
         end
 
       [%AST.StringLit{segments: [literal: table]} | _] ->
-        [
+        declaration = "capability store.table(\"#{table}\", RecordType)"
+
+        error =
           store_table_error(
             "capability store.table(\"#{table}\") must also name the table's record type (store tables are typed)",
-            "Add the record type: capability store.table(\"#{table}\", RecordType)",
-            "capability store.table(\"#{table}\", RecordType)",
-            :rules,
+            "Add the record type: #{declaration}",
             meta,
             env
           )
-        ]
+
+        [%{error | fix_code: declaration, fix_changes: :rules}]
 
       _ ->
-        [
+        declaration = "capability store.table(\"table_name\", RecordType)"
+
+        error =
           store_table_error(
             "capability store.table requires a table name string and a record type",
-            "Declare as: capability store.table(\"table_name\", RecordType)",
-            "capability store.table(\"table_name\", RecordType)",
-            :rules,
+            "Declare as: #{declaration}",
             meta,
             env
           )
-        ]
+
+        [%{error | fix_code: declaration, fix_changes: :rules}]
     end
   end
 
-  defp store_table_error(message, fix_hint, fix_code, fix_changes, meta, env) do
+  defp store_table_error(message, fix_hint, meta, env) do
     %Error{
       code: "E0043",
       severity: :error,
       message: message,
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: fix_hint,
-      fix_code: fix_code,
-      fix_changes: fix_changes
+      fix_hint: fix_hint
     }
   end
 
