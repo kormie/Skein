@@ -102,7 +102,6 @@ All dependencies are sourced from [hex.pm](https://hex.pm):
 |-----------|---------|---------|
 | `jason` | ~> 1.4 | JSON encoding for structured errors and schema gen |
 | `stream_data` | ~> 1.1 | Property-based testing generators (test/dev only) |
-| `propcheck` | ~> 1.4 | Stateful property testing via PropEr (test/dev only) |
 
 ### Runtime (`skein_runtime`)
 
@@ -112,7 +111,7 @@ All dependencies are sourced from [hex.pm](https://hex.pm):
 | `plug` | ~> 1.16 | HTTP middleware |
 | `ecto_sql` | ~> 3.12 | SQL queries for the saved event log |
 | `ecto_sqlite3` | ~> 0.17 | SQLite, where the event log is saved |
-| `telemetry` | ~> 1.3 | Instrumentation |
+| `propcheck` | ~> 1.4 | Stateful property testing via PropEr (test/dev only) |
 
 ### CLI (`skein_cli`)
 

@@ -102,9 +102,6 @@ The LSP server is built with [GenLSP](https://github.com/elixir-tools/gen_lsp), 
 | Package | Version | Purpose |
 |---------|---------|---------|
 | `gen_lsp` | v0.11.3 | LSP behaviour and protocol types |
-| `typed_struct` | v0.3.0 | Struct definitions (GenLSP dep) |
-| `nimble_options` | v1.1.1 | Option validation (GenLSP dep) |
-| `schematic` | v0.2.1 | Schema validation (GenLSP dep) |
 | `skein_compiler` | in_umbrella | Skein lexer, parser, analyzer |
 
 ### Running the Server
