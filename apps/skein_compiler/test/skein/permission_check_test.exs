@@ -318,6 +318,7 @@ defmodule Skein.PermissionCheckTest do
             ~s|http.get("${x}/path")|,
             ~s|http.get("https://${x}/path")|,
             ~s|http.get("https://b.example${x}")|,
+            ~s|http.get("HTTPS://b.example${x}")|,
             ~s|topic.publish("orders.${x}", 1)|,
             ~s|queue.publish(x, 1)|,
             ~s|llm.embed(x, "text")|
@@ -505,7 +506,7 @@ defmodule Skein.PermissionCheckTest do
             rest <- member_of(["", "/x", "@a.example/"]),
             max_runs: 400
           ) do
-      source = String.trim_trailing(literal(start), "\"") <> "${x}" <> rest <> "\""
+      source = String.slice(literal(start), 0..-2//1) <> "${x}" <> rest <> "\""
       allowed? = runtime_check(:http, params)
 
       if not compiler_allows?(:http, params, source) do
