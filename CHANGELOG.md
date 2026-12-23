@@ -9,6 +9,25 @@
   handler that crashed after a `?` answered 200 with the body `"badarg"`, and an
   agent that crashed there sat idle instead of going down. All three now fail
   the way they do without `?`. If you wrote tests with `?`, run them again.
+- **Security: a redirect can no longer take a program to a host it did not
+  declare.** `http.get` follows at most five redirects, and each hop is checked
+  against `capability http.out(...)` and the `skein test` policy as if the program
+  had made that call itself. A hop to an undeclared host, from https to http, or
+  past the fifth is `Err(HttpError.Denied(reason))`. The trace has one line for
+  each hop.
+- **Changed: redirects of writes.** A 303 answer to any method is followed with a
+  GET. Every other redirect of a POST, PUT, PATCH or DELETE comes back as
+  `Err(HttpError.Status(code, body))`. A 300 answer is never followed.
+- **Fixed: `http.patch` sends PATCH.** It sent PUT.
+- **Fixed: text in requests and responses is UTF-8.** Accented letters were
+  damaged in both directions, and a body with Japanese text was never sent.
+- **Fixed: URLs.** After the host, characters that a URL cannot carry are
+  percent-encoded, so `/search?q=${query}` works with spaces and accents. `%`,
+  `#`, `&` and `+` keep their meaning, so inside a value write `%25`, `%23`, `%26`
+  and `%2B`. A URL that cannot be requested is
+  `Err(HttpError.InvalidRequest(reason))` with advice.
+- Replaying a trace returns the recorded response headers, and it no longer stops
+  matching after a call that was denied. Denied calls in older traces still stop it.
 - **Fixed: `idempotent(...)` keys are deleted after they expire.** A key that
   was never checked again used to stay in memory for as long as the service ran.
 - **Fixed: the editors show only words that Skein has.** The VS Code extension,
