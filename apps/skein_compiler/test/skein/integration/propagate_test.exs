@@ -263,4 +263,83 @@ defmodule Skein.Integration.PropagateTest do
       assert {:error, _} = mod.__handler_0__(%{body: "not json"})
     end
   end
+
+  describe "a crash after a successful ?" do
+    # The body's `?` wrapper must hand every other exception on unchanged. It
+    # used to return the atom `badarg` instead, so a crashing handler answered
+    # 200 and a crashing agent sat idle.
+    test "leaves a fn with its original class, reason and stacktrace" do
+      mod =
+        compile!("""
+        module PropCrashFn {
+          fn run(a: String, b: String) -> Result[Int, String] {
+            let n = Int.parse(a)?
+            let m = Int.parse(b)!
+            Ok(n + m)
+          }
+        }
+        """)
+
+      assert {:ok, 3} = mod.run("1", "2")
+      assert {:error, _} = mod.run("x", "2")
+
+      {reason, stack} =
+        try do
+          {:returned, mod.run("1", "x")}
+        rescue
+          error -> {error, __STACKTRACE__}
+        end
+
+      assert %ErlangError{} = reason
+      assert Enum.any?(stack, fn {m, f, _, _} -> m == mod and f == :run end)
+    end
+
+    test "leaves a handler, so the server can answer 500" do
+      mod =
+        compile!("""
+        module PropCrashHandler {
+          capability http.in
+
+          type Item {
+            name: String
+            count: String
+          }
+
+          handler http POST "/items" (req) -> {
+            let item = req.json[Item]?
+            let n = Int.parse(item.count)!
+            respond.json(201, item)
+          }
+        }
+        """)
+
+      assert catch_error(mod.__handler_0__(%{body: ~s({"name":"a","count":"nope"})}))
+      refute mod.__handler_0__(%{body: ~s({"name":"a","count":"1"})}) == :badarg
+    end
+
+    test "still lets the idempotency skip through" do
+      mod =
+        compile!("""
+        module PropIdempotent {
+          capability queue.consume("jobs")
+
+          type Job {
+            id: String
+          }
+
+          handler queue "jobs" (msg) -> {
+            idempotent(msg.id)
+            let job = msg.json[Job]()?
+            Ok(job.id)
+          }
+        }
+        """)
+
+      id = "prop-idempotent-#{System.unique_integer([:positive])}"
+      message = %{id: id, body: ~s({"id":"j1"})}
+
+      assert {:ok, "j1"} = mod.__handler_0__(message)
+      assert catch_throw(mod.__handler_0__(message)) == {:idempotent_skip}
+    end
+  end
 end
