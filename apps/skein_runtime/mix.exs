@@ -33,7 +33,7 @@ defmodule SkeinRuntime.MixProject do
       {:websock, "~> 0.5"},
       {:telemetry, "~> 1.3"},
       {:mime, "~> 2.0"},
-      # Ecto + SQLite for storage backend
+      # SQLite, for saving the event log
       {:ecto, "~> 3.12"},
       {:ecto_sql, "~> 3.12"},
       {:ecto_sqlite3, "~> 0.17"},

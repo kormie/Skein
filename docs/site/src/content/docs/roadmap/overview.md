@@ -34,7 +34,7 @@ Wave C made the runtime expose exactly the contract the analyzer and spec claim,
 - **C1** — authoritative effect-ABI registry (`Skein.EffectABI`, [#296](https://github.com/kormie/Skein/issues/296)): one source of truth for effect signatures, store methods, provider contracts, and error enums; analyzer/spec/runtime drift is a CI failure
 - **C2** — one structured-error ABI ([#297](https://github.com/kormie/Skein/issues/297)): LLM/tool/provider/store/HTTP errors are matchable nominal enum variants (`Err(LlmError.RateLimit(ms))`), not raw Elixir structs; the variant registry is frozen
 - **C3** — one recursive schema engine ([#298](https://github.com/kormie/Skein/issues/298)): `req.json[T]`, `llm.json[T]`, and tool input *and* output all validate through the same recursive validator (`Skein.Runtime.JsonSchema`)
-- **C5** — typed store tables ([#255](https://github.com/kormie/Skein/issues/255)): `capability store.table("games", Game)` names a record type; store methods type as `Result[T, StoreError]` and writes are schema-checked at runtime — landed on the ETS store compiled programs actually use, not the unwired Ecto path
+- **C5** — typed store tables ([#255](https://github.com/kormie/Skein/issues/255)): `capability store.table("games", Game)` names a record type; store methods type as `Result[T, StoreError]` and writes are schema-checked at runtime, held in memory
 - **C6** — EventStore persistence ([#299](https://github.com/kormie/Skein/issues/299)): the SQLite backend is wired onto the ordinary append path — opt-in via `Persistence.enable/1`, enabled by default by `skein run` (`.skein/events.db`, `--no-persist` opts out), with persisted history reloaded on restart; the persisted shapes freeze at Wave F
 - **#325** — `supervisor` declarations boot real OTP supervisors under `skein run` ([#325](https://github.com/kormie/Skein/issues/325))
 - **Wave D / [#262](https://github.com/kormie/Skein/issues/262)** — the continuous dogfood conformance gate: compile + load + **run** reduced, pinned programs from the checked-in dungeon and fablepool ports on every change
@@ -74,7 +74,7 @@ Everything below is implemented and tested.
 | Sub-phase | Name | Summary |
 |-----------|------|---------|
 | 8a | Test Infrastructure | Scenario tests (`given`/`expect`), golden trace tests, replay engine (trace loading + memory rebuild) |
-| 8b | Storage Backend | Ecto schema generation, migrations, SQLite via `ecto_sqlite3` (library code only — typed tables landed on the ETS store instead, C5 #255; EventStore persistence uses its own SQLite backend, #299) |
+| 8b | Storage Backend | Typed, in-memory store tables. A generated database layer was built, never connected, and later removed; the event log is saved to SQLite |
 | 8c | HTTP Server | Bandit + Plug integration, `req.json[T]` body validation |
 | 8d | Canonical Examples | 14 working programs with integration tests |
 | 8e | Queue & Schedule | `handler queue` and `handler schedule` constructs |

@@ -97,6 +97,41 @@ defmodule Skein.Integration.TypedStoreTest do
     assert {:ok, ["shogi"]} = mod.all_names()
   end
 
+  test "optional fields come back as Some and None" do
+    mod =
+      compile!("""
+      module TypedProfiles {
+        capability store.table("typed_profiles", Profile)
+
+        type Profile {
+          id: String @primary
+          nickname: Option[String]
+        }
+
+        fn save_with(id: String, nick: String) -> Result[Profile, StoreError] {
+          store.typed_profiles.put(Profile { id: id, nickname: nick })
+        }
+
+        fn save_without(id: String) -> Result[Profile, StoreError] {
+          store.typed_profiles.put(Profile { id: id })
+        }
+
+        fn nickname(id: String) -> String {
+          match store.typed_profiles.get(id) {
+            Ok(p) -> Option.unwrap(p.nickname, "none")
+            Err(_) -> "not stored"
+          }
+        }
+      }
+      """)
+
+    assert {:ok, %{nickname: {:some, "Bob"}}} = mod.save_with("p-1", "Bob")
+    assert {:ok, %{nickname: :none}} = mod.save_without("p-2")
+
+    assert mod.nickname("p-1") == "Bob"
+    assert mod.nickname("p-2") == "none"
+  end
+
   test "runtime schema check rejects a wrong-shaped write (defense in depth)" do
     # Direct Elixir caller with the schema the compiler would thread.
     schema = %{

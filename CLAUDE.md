@@ -59,9 +59,6 @@ skein/
 │   │   │   │       ├── llm/             # Anthropic/OpenAI-compatible/Bedrock backends, response parsing
 │   │   │   │       ├── json_schema.ex   # THE recursive schema validator/decoder (C3) — req.json[T]/llm.json[T]/tool I/O
 │   │   │   │       ├── store.ex         # Storage abstraction (single :skein_store ETS table; schema-checked typed writes, C5)
-│   │   │   │       ├── store_ecto.ex    # Ecto-backed storage implementation (library code, unwired)
-│   │   │   │       ├── ecto_schema.ex   # Dynamic Ecto schema creation
-│   │   │   │       ├── migration_gen.ex # Database migration generation
 │   │   │   │       ├── repo.ex          # Ecto repository (SQLite3)
 │   │   │   │       ├── http.ex          # Outbound HTTP (:httpc wrapper)
 │   │   │   │       ├── router.ex        # HTTP routing (Plug)

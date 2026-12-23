@@ -110,8 +110,8 @@ All dependencies are sourced from [hex.pm](https://hex.pm):
 |-----------|---------|---------|
 | `bandit` | ~> 1.6 | HTTP server |
 | `plug` | ~> 1.16 | HTTP middleware |
-| `ecto` / `ecto_sql` | ~> 3.12 | Data layer |
-| `ecto_sqlite3` | ~> 0.17 | SQLite adapter for local dev |
+| `ecto_sql` | ~> 3.12 | SQL queries for the saved event log |
+| `ecto_sqlite3` | ~> 0.17 | SQLite, where the event log is saved |
 | `telemetry` | ~> 1.3 | Instrumentation |
 
 ### CLI (`skein_cli`)

@@ -12,7 +12,6 @@
 │  Side outputs:                                                   │
 │    ├── JSON Schema files (from types)                            │
 │    ├── Tool manifests (from tool declarations)                   │
-│    ├── Migration files (from store.table types)                  │
 │    └── Structured errors (JSON)                                  │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -504,7 +503,7 @@ Codegen emits calls like `Skein.Runtime.Store.get("games", id, capabilities)` �
 2. Wrapped in a trace span (timing, metadata, outcome)
 3. Returned as `{:ok, result}` or a structured error — a `get` miss is `{:error, :not_found}` (`Err(StoreError.NotFound)`)
 
-An Ecto/SQLite typed-table path (`Skein.Runtime.StoreEcto`, `EctoSchema`, `MigrationGen`, `Repo`) exists in the runtime as library code with no production callers — C5 deliberately landed the typed contract on the ETS store that compiled programs actually use, not on the Ecto path.
+The store is in memory only: its contents are lost when the node stops. The event log is the only thing the runtime saves to disk (section 2.3).
 
 ### 2.7 Memory (`Skein.Runtime.Memory`)
 
