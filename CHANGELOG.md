@@ -113,6 +113,15 @@
   deleted when it ends a line.
 - The writability benchmark reports a second number: 11 of its 12 recorded tasks
   compile with no automatic change to the rules. With them it is 12 of 12.
+- **One `http.*` call sends one request.** Skein never repeats a request for you, whatever the server answers and whenever the connection drops. Before, a 503 answer with a short `Retry-After` header made Skein send the request again, also for a POST, until the time ran out, and your program got `Timeout`. Now you get `Err(HttpError.Status(503, body))` at once. A request was also sent twice when the server closed a kept connection; that no longer happens.
+- **Connections are not kept between calls.** Each request has a connection of its own, and calls never wait for each other. Many short https calls to one server are slower than before, because each one has its own TLS handshake.
+- **An upload stops when the call returns.** If the server answers before the whole body is sent, or the time runs out, the rest is not sent. For https, sending can go on for up to 10 seconds more.
+- **Repeated response headers are no longer lost.** Their values are joined with `", "`. The values of `set-cookie` are joined with a line break: `String.split(cookies, "\n")` gives them one by one. Of a repeated `location`, only the first is kept.
+- **`http.*` works on a computer without certificate authorities.** Plain http calls crashed there. They now work, and an https call is `Err(HttpError.Denied(reason))`, where the reason tells you to install `ca-certificates`.
+- **A recorded `Timeout` or `ConnectionFailed` replays as that error.** Before, it replayed as `Status` without a code.
+- **An answer that is not HTTP is `ConnectionFailed` at once.** Before, the call waited 30 seconds and gave `Timeout`.
+- **Answers that break the rules of HTTP are refused more often.** These are now `ConnectionFailed`: a repeated `Content-Length`, `Transfer-Encoding: identity` together with a `Content-Length`, an empty or malformed `Connection` header, and a header name with a space or a non-ASCII letter in it.
+- A password in a URL may now contain `:`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
