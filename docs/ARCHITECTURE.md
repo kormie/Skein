@@ -193,7 +193,7 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - Find every effect call in every declaration (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, and the rest of the registry)
 - For each one, verify that the module or agent declares a capability of the kind it needs (E0012)
 - When the call spells out its target (a host, model, topic, queue, or tool name), verify that a declaration covers it (E0013, E0014). The rule is the runtime's own, and a property test compares the two. Other targets are left to the runtime
-- A declaration of a kind that does not exist is rejected before the first pass (E0044). Every pass then reads it as the closest real kind, so one misspelled kind is one error
+- A declaration of a kind that does not exist (E0044), or limited to a target that no call can name (E0048), is rejected before the first pass. Every pass then reads it as what was most likely meant, so one mistake is one error
 
 **Pass 4: Transition checking (agents only)**
 - Extract phase enum with transition declarations

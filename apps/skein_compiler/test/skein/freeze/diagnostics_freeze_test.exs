@@ -38,14 +38,14 @@ defmodule Skein.Freeze.DiagnosticsFreezeTest do
              "addition updates the vector in the same PR"
   end
 
-  test "the code space is the frozen one, append-only from E0045/W0005" do
+  test "the code space is the frozen one, append-only" do
     codes = Map.keys(vector()["codes"])
 
     errors = codes |> Enum.filter(&String.starts_with?(&1, "E")) |> Enum.sort()
     warnings = codes |> Enum.filter(&String.starts_with?(&1, "W")) |> Enum.sort()
 
     expected_errors =
-      Enum.map([1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..44), fn n ->
+      Enum.map([1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..44) ++ [48], fn n ->
         "E" <> String.pad_leading(Integer.to_string(n), 4, "0")
       end)
 

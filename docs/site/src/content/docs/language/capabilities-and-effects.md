@@ -456,7 +456,9 @@ http.get("https://${host}/health")               -- checked when it runs
 http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
 ```
 
-The compiler and the runtime use the same rule. The host must equal a declared host exactly: upper and lower case differ, and there are no patterns such as `*.example.com`. For `model`, the model name counts and the provider does not.
+The compiler and the runtime use the same rule. The host must equal a declared host as a whole: there are no patterns such as `*.example.com`. Upper and lower case are the same in a host, but not in the name of a model, topic, queue or tool. For `model`, the model name counts and the provider does not.
+
+Declare the host alone. `http.out("https://api.example.com")`, `http.out("api.example.com:443")` and `http.out("*.example.com")` could never match a call, so each is an error where it is declared, E0048. When the host is clear from what you wrote, the error offers it as the fix. The declaration covers every path and port of the host.
 
 It does not matter where in an expression the call is. `let` bindings, `match` arms, the arguments of other calls, record fields, and pipes (`url |> http.get()`) are all looked into. The contents of annotations are not, because they never run.
 

@@ -59,6 +59,7 @@ defmodule Skein.Analyzer do
 
   ### Capability (E004x)
   - E0044: Unknown capability kind
+  - E0048: Capability limited to a target that no call can name (a host written as a URL, a pattern, a text that is not fixed)
 
   ### Warnings (W000x)
   - W0001: Unused binding
@@ -392,9 +393,10 @@ defmodule Skein.Analyzer do
   def analyze(ast, opts \\ [])
 
   def analyze(%AST.Module{} = ast, opts) do
-    # Before anything else: every capability is of a kind Skein has (E0044).
-    # The passes below see a misspelled kind as the one that was meant.
-    {ast, kind_errors} = Capabilities.resolve_kinds(ast)
+    # Before anything else: every capability is of a kind Skein has (E0044), and
+    # names a target that a call can have (E0048). The passes below see a wrong one
+    # as the one that was meant.
+    {ast, declaration_errors} = Capabilities.resolve_declarations(ast)
 
     start_type_notes()
     env = build_initial_env(ast) |> put_source_text(opts)
@@ -402,7 +404,7 @@ defmodule Skein.Analyzer do
     # Pass 0a: Resolve named arguments into positional order (desugaring).
     # Later passes and codegen only ever see positional arguments.
     {ast, errors} = resolve_named_args(ast, env)
-    errors = kind_errors ++ errors
+    errors = declaration_errors ++ errors
 
     # Pass 0b: Annotate record literals with their Option-field plan (#294),
     # so codegen can wrap present Option fields in Some and inject None for
@@ -493,8 +495,9 @@ defmodule Skein.Analyzer do
   end
 
   def analyze(%AST.Agent{} = ast, opts) do
-    # Before anything else, as for a module: unknown capability kinds (E0044)
-    {ast, kind_errors} = Capabilities.resolve_kinds(ast)
+    # Before anything else, as for a module: capabilities that say nothing
+    # Skein can use (E0044, E0048)
+    {ast, declaration_errors} = Capabilities.resolve_declarations(ast)
 
     start_type_notes()
     env = build_agent_env(ast) |> put_source_text(opts)
@@ -505,7 +508,7 @@ defmodule Skein.Analyzer do
     # Pass 0b: Annotate record literals with their Option-field plan (#294).
     ast = annotate_record_literals(ast, env)
 
-    errors = kind_errors ++ errors ++ run_agent_passes(ast, env)
+    errors = declaration_errors ++ errors ++ run_agent_passes(ast, env)
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end

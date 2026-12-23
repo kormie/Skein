@@ -29,6 +29,8 @@ defmodule Skein.Runtime.TestPolicy do
   state, not a block.
   """
 
+  alias Skein.Runtime.Capability
+
   @key {__MODULE__, :policy}
 
   # The deterministic instant base; each call steps one second further.
@@ -187,9 +189,13 @@ defmodule Skein.Runtime.TestPolicy do
     case Map.get(allow, effect_key) do
       :all -> true
       nil -> false
-      %MapSet{} = set -> scope != :all and MapSet.member?(set, scope)
+      %MapSet{} = set -> scope != :all and Enum.any?(set, &same_scope?(effect_key, &1, scope))
     end
   end
+
+  # The same rule as for the capability of the effect
+  defp same_scope?("http.out", allowed, scope), do: Capability.same_host?(allowed, scope)
+  defp same_scope?(_effect, allowed, scope), do: allowed == scope
 
   defp bump(counter) do
     case Process.get(@key) do

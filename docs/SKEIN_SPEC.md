@@ -251,10 +251,12 @@ http.get(url)                                    -- checked when it runs, also i
 ```
 
 The compiler and the runtime use the same rule. For a URL, only the host counts,
-and it must equal a declared host exactly: upper and lower case differ, and there
-are no patterns. For `model(provider, name)`, the name counts. The runtime checks
-every call again. If it refuses the target, the call is not made and returns the
-`Denied(reason)` error of its effect (§6), such as `Err(HttpError.Denied(reason))`.
+and it must equal a declared host as a whole: there are no patterns. The letters A
+to Z are the same in upper and lower case in a host, but not in the name of a
+model, topic, queue or tool. For `model(provider, name)`, the name counts. The
+runtime checks every call again. If it refuses the target, the call is not made and
+returns the `Denied(reason)` error of its effect (§6), such as
+`Err(HttpError.Denied(reason))`.
 
 The parameter of `http.in`, `queue.consume`, `topic.consume`, and
 `schedule.trigger`, and the provider in `model(provider, name)`, are notes for the
@@ -279,10 +281,18 @@ name and the record type it stores (`capability store.table("games", Game)`,
 without exactly one `@primary` field, is `E0043`.
 
 **HTTP hosts.** `http.out("api.stripe.com")` allows every request to that host,
-on any port, over http or https. The name must match exactly: a subdomain is
+on any port, over http or https. A subdomain is
 another host. `capability http.out` with no parameter allows any host. When a
 server redirects a call, the host of every hop is checked in the same way, so an
 allowed host cannot send the program to a host it did not declare (§6.1).
+
+A declaration that no call could ever match is a compile error (`E0048`). For
+`http.out` that is everything but a plain host name or IP address: a URL
+(`"https://api.stripe.com"`), a host with a port or a path, a pattern
+(`"*.stripe.com"`), an empty text. An IPv6 address is written without its brackets,
+and an international name in its `xn--` form. For `http.out`, `model`,
+`topic.publish` and `queue.publish` it is also a parameter that is not a string, or
+one with `${...}` in it.
 
 ### 3.3 Functions
 
@@ -1281,6 +1291,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()` |
