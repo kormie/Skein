@@ -2,8 +2,9 @@
 
 > **This is the original design, first written on 7 February 2026, before there was a compiler.**
 > It explains why Skein looks the way it does. It is not a description of the language today:
-> for that, read [the specification](../SKEIN_SPEC.md). Later edits only kept the examples in step
-> with the syntax and added the part of P4 about clocks and random IDs (June 2026).
+> for that, read [the specification](../SKEIN_SPEC.md). Later edits updated the syntax, the model
+> names and one web address in the examples, and added the part of P4 about clocks and random IDs
+> (June 2026).
 
 ## What became of it
 
@@ -13,27 +14,29 @@ Checked against the code on 23 December 2026.
 |---|---|---|
 | One way to write each thing: `match` is the only conditional, no lambdas, no `return`, no exceptions | Kept | |
 | The whole specification fits in a model's context (P2) | Kept | It is about 60 KB of text |
-| Named types produce JSON Schema, constraints included | Kept | |
-| Effects need a declared capability, and the clock and random IDs count as effects | Kept | |
-| Agents are state machines, and the compiler checks every transition | Kept | |
-| Tools separate the contract from the implementation | Kept | |
+| Named types produce JSON Schema, constraints included | Kept | One gap: a record inside a tool's `input` or `output` is described, and checked, only as an object |
+| Effects need a declared capability, and the clock and random IDs count as effects | Kept | The runtime checks every call. The compiler misses some: calls inside a tool's `implement` block, and calls whose result is used at once, such as `http.get(url)!.status` |
+| Agents are state machines, and the compiler checks every transition | Kept | It checks each `transition(...)` in a phase handler. Two gaps are known. `on start` may enter any phase. A handler that ends in a variant of your own enum called `Transition` moves the agent unchecked |
+| Tools separate the contract from the implementation | Kept | `tool.schema` gives the contract as JSON Schema. Only Skein code calls tools: no model is told about them |
 | `Result` with `!`, `?` or `match`, and no other error path but a crash | Kept | |
-| Compiler errors are JSON with a hint and a suggested fix | Kept | |
-| The compiler rejects a call to an undeclared host or model | Changed | The compiler checks the kind of capability. The host and the model name are checked when the call runs, which gives an `Err` |
+| Compiler errors are JSON with a hint and a suggested fix | Kept | Some errors have a hint but no fix |
+| The compiler rejects a call to an undeclared host or model | Changed | The host and the model name are checked when the call runs, which gives an `Err` |
 | Capabilities limit methods, paths, operations and cost, per handler | Changed | They are declared per module or agent, and none of those limits exist |
-| Records are structural | Changed | Records are nominal: `User { ... }` is the only way to make a `User` |
+| Agents have typed `state` | Changed | `state` can be declared, but nothing fills it, and reading a field crashes the agent. Agents keep their data in `memory` |
+| Records are structural | Changed | Records are nominal: a plain map, or another record with the same fields, is not a `User` |
 | `${...}` takes any expression | Changed | It takes a name or a field path, and only simple values |
-| Tests stub tools with `stubs:` and `run_sync` | Changed | A `scenario` gives each capability its own `implement` block |
+| Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. A test cannot start an agent |
+| `llm.stream` gives a typed result | Changed | It gives plain text. The callback for each chunk was kept |
 | Replay in three modes: recorded, live and mixed | Changed | Recorded only, through `golden` tests |
 | Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is skipped, and the skip is recorded in the event log |
-| A crashed agent resumes from its last checkpoint | Changed | There are no checkpoints. Its supervisor starts it again from `on start` |
+| A crashed agent resumes from its last checkpoint | Changed | There are no checkpoints. Its supervisor starts it again from `on start`, as a new instance that cannot read what the old one stored |
 | Traces form a tree and carry cost, tenant and user | Changed | Traces are a flat list of events with timing, outcome and token counts |
 | Stored types produce a database schema and migrations | Dropped | `store` is in memory. Only the event log is saved to disk |
 | `resume` inside the language | Dropped | Elixir code can resume a suspended agent with `Skein.Runtime.Agent.resume/2` |
 | Starting agents from a handler, and `AgentPool` with a size limit | Dropped | An agent starts under a supervisor or from Elixir code |
 | Tool policies: approval, rate limits, allowed phases | Dropped | A `policy` block is a compile error |
 | Calling Erlang and Elixir with `extern`, and raw `behaviour` blocks | Dropped | |
-| Hot code upgrades, clustering, and `skein deploy` | Dropped | |
+| Hot code upgrades, clustering, `skein deploy`, and tests or diagrams made from the phase graph | Dropped | |
 | Tuples, reading another agent's memory, `llm.rerank`, and the `Task`, `Stream`, `Config` and `Secret` modules | Dropped | `process.spawn` runs background work |
 
 ---

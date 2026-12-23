@@ -260,7 +260,7 @@ General workflow for extending the compiler:
 - `docs/SKEIN_SPEC.md` -- Complete language specification
 - `docs/ARCHITECTURE.md` -- Compiler and runtime architecture
 - `docs/ROADMAP.md` -- Development roadmap
-- `docs/design/first-principles.md` -- The original design, and what became of each idea
+- `docs/design/first-principles.md` -- The original design, and what became of its main ideas
 - `docs/history/` -- Old audits and a replaced design, kept for the record
 - Erlang `:cerl` module docs -- `https://www.erlang.org/doc/apps/compiler/cerl`
 - Core Erlang spec -- `https://www.it.uu.se/research/group/hipe/cerl/`

@@ -46,8 +46,8 @@ that every claim was checked against the code or by running a program.
   specification are now compiled by the test suite.
 - **Compile-time checks are not enough on their own.** The same audit found effects that
   the compiler guarded and the runtime let through.
-- **On the BEAM, the usual mistakes are the usual mistakes.** The June audit found atoms
-  made from outside input, tables created in a race, processes that started themselves
+- **The BEAM does not stop you from making the usual BEAM mistakes.** The June audit found
+  atoms made from outside input, tables created in a race, processes that started themselves
   without a supervisor, and a log that grew for ever.
 - **Ask what the compiler accepts, not what it rejects.** In July the audit wrote small
   programs that should fail and looked for ones that compiled. It found four kinds,
