@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI runs only programs that are in this repository. It no longer needs a
+  token for two private repositories, and it now runs on stacked pull requests.
+
 ## v1.0.0-rc.5 (2026-07-02)
 
 **The true release candidate.** The Wave F stability freeze: every surface
