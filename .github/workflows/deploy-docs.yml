@@ -16,8 +16,9 @@ jobs:
       - uses: actions/checkout@v6
       - uses: erlef/setup-beam@v1
         with:
-          otp-version: '28.1'
+          otp-version: '28.5.0.6'
           elixir-version: '1.19.5'
+          version-type: strict
       - run: mix deps.get
       - run: mix docs
         env:

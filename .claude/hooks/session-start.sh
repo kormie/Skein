@@ -3,7 +3,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Skein Development Environment Setup (Claude Code SessionStart Hook)
 #
-# Ensures Elixir 1.19.5 + OTP 28.1 are installed via mise and that project
+# Ensures Elixir 1.19.5 + OTP 28.5.0.6 are installed via mise and that project
 # dependencies are fetched. Persists environment so all subsequent Bash tool
 # calls use the correct runtime versions.
 #
@@ -19,7 +19,7 @@ fi
 # ── Parse hook input (JSON on stdin) ─────────────────────────────────────────
 INPUT=$(cat)
 
-REQUIRED_OTP="28.1"
+REQUIRED_OTP="28.5.0.6"
 REQUIRED_ELIXIR="1.19.5"
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 

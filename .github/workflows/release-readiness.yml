@@ -46,7 +46,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OTP_VERSION: "28.1"
+  OTP_VERSION: "28.5.0.6"
   ELIXIR_VERSION: "1.19.5-otp-28"
 
 jobs:
@@ -63,6 +63,7 @@ jobs:
         with:
           otp-version: ${{ env.OTP_VERSION }}
           elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
 
       # Same key as ci.yml so readiness runs reuse CI's warm cache.
       - name: Cache deps and build
@@ -214,6 +215,7 @@ jobs:
         with:
           otp-version: ${{ env.OTP_VERSION }}
           elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
 
       - name: Cache deps and build
         uses: actions/cache@v5
