@@ -85,9 +85,9 @@ http.patch(url, body)
 http.delete(url)
 ```
 
-`http.get` follows redirects, at most five in one call. The other methods follow only a 303 answer, with a GET. Every hop is checked as if your program had made that call itself, so an allowed host cannot send your program to a host you did not declare. Any other redirect of a POST, PUT, PATCH or DELETE comes back as `Err(HttpError.Status(code, body))`, because only your program knows if it is safe to write again.
+`http.get` follows redirects, at most five in one call. The other methods follow only a 303 answer, with a GET. Every hop is checked as if your program had made that call itself, so an allowed host cannot send your program to a host you did not declare. Any other redirect of a POST, PUT, PATCH or DELETE comes back as `Err(HttpError.Status(code, body))`, because only your program knows if it is safe to write again. That error does not hold the new address. The recorded event does, in `response_headers`, but `skein trace` does not print it.
 
-Text is UTF-8 in both directions. You can put any text after the host in a URL, such as `/search?q=${query}`: characters that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`).
+Text is UTF-8 in both directions. In a URL such as `/search?q=${query}`, characters after the host that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`). A `%` that does not start an escape, as in `50% off`, is `Err(HttpError.InvalidRequest(reason))`.
 
 ### Store Effects
 
@@ -444,9 +444,10 @@ Every effect call is automatically traced. The runtime records:
 |-------|-------------|
 | `kind` | Event type (`:http`, `:memory`, `:llm`, `:store`, `:tool`, `:annotation`, `:user_event`, `:state_change`, `:process`, `:timer`) |
 | `method` | Operation (`:get`, `:post`, `:put`, `:chat`, `:json`, `:embed`, `:call`, etc.) |
-| `url` | Target URL (HTTP), as it was sent. A redirected call has one entry for each request |
-| `redirected_from` | The URL whose answer led to this request (HTTP redirects only) |
+| `url` | Target URL (HTTP), after percent-encoding. A redirected call has one entry for each hop |
+| `redirected_from` | The URL whose answer led to this hop (HTTP redirects only) |
 | `redirected_to` | The URL that this answer led to (HTTP redirects only) |
+| `not_sent` | `true` when the call was refused before anything was sent (HTTP) |
 | `namespace` | Memory namespace (Memory) |
 | `model` | LLM model name (LLM) |
 | `name` | Tool name (Tool) |

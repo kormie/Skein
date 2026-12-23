@@ -85,6 +85,7 @@ defmodule Skein.Runtime.HttpTest do
   use ExUnitProperties
 
   alias Skein.Runtime.Capability
+  alias Skein.Runtime.CapabilityStack
   alias Skein.Runtime.Http
   alias Skein.Runtime.HttpTest.WireServer
   alias Skein.Runtime.LiveEffectError
@@ -412,12 +413,17 @@ defmodule Skein.Runtime.HttpTest do
             {"http://localhost\\@evil.example/", "host"},
             {"http://[::1].evil.example/", "host"},
             {"https://bücher.example/", "xn--"},
+            {"http://josé:pw@localhost/", "user name"},
+            {"http://localhost:99999/", "port"},
+            {"http://localhost:0/", "port"},
             {"http://local%68ost/", "host"},
             {"http://localhost/100%", "%25"},
+            {"http://localhost/50% off", "%25"},
             {"http://localhost/?q=5%zz", "%25"}
           ] do
         assert {:error, {:invalid_request, reason}} = Http.get(url, @any_host)
-        assert reason =~ url
+        # The URL as the program wrote it, not as we encoded it.
+        assert reason =~ "'#{url}'"
         assert reason =~ expected
         assert [%{kind: :http, outcome: :error}] = Trace.recent_spans(1)
       end
@@ -426,6 +432,15 @@ defmodule Skein.Runtime.HttpTest do
 
   describe "a URL that is percent-encoded on the wire" do
     @written "https://api.example.com/search?q=café au lait&ids[]=1"
+
+    test "reaches a scenario stub as the program wrote it" do
+      provider = fn request -> {:ok, %{status: 200, body: request.url, headers: %{}}} end
+
+      CapabilityStack.with_envelope(
+        %{tool: "T", providers: %{"http.out" => provider}, nested: %{}},
+        fn -> assert {:ok, %{body: @written}} = Http.get(@written, @any_host) end
+      )
+    end
 
     test "matches a recorded URL that is not encoded" do
       event = %{"kind" => "http", "method" => "GET", "status" => 200, "response_body" => "ok"}
@@ -532,6 +547,24 @@ defmodule Skein.Runtime.HttpTest do
 
       assert reason =~ "'127.0.0.1' not declared"
       assert reason =~ "'localhost' answered POST with this 303 redirect"
+      assert [] = wire(target)
+    end
+
+    test "a refusal further on still says that the write was answered" do
+      target = target_server()
+      second = redirect_server(302, "http://127.0.0.1:#{target}/final")
+      first = redirect_server(303, "http://localhost:#{second}/status")
+      loop = WireServer.start(fn _ -> {303, [{"location", "/again"}], ""} end)
+
+      for port <- [first, loop] do
+        assert {:error, {:denied, reason}} =
+                 Http.post("http://localhost:#{port}/pay", %{a: 1}, @localhost_only)
+
+        assert reason =~ "'localhost' answered GET with this"
+        assert reason =~ "The POST before it was answered with a 303 redirect"
+        assert [%{method: "POST"} | _] = wire(port)
+      end
+
       assert [] = wire(target)
     end
 
@@ -689,6 +722,24 @@ defmodule Skein.Runtime.HttpTest do
 
         assert {:ok, %{body: "/fine"}} = Http.get("http://localhost/fine", @localhost_only)
       end)
+    end
+
+    test "the time limit covers the whole call, not each hop" do
+      Application.put_env(:skein_runtime, :http_timeout_ms, 400)
+      on_exit(fn -> Application.delete_env(:skein_runtime, :http_timeout_ms) end)
+
+      # Each hop is well within the limit; five of them are not.
+      port =
+        WireServer.start(fn
+          %{target: "/0"} ->
+            {200, [], "arrived"}
+
+          %{target: "/" <> n} ->
+            Process.sleep(150)
+            {302, [{"location", "/#{String.to_integer(n) - 1}"}], ""}
+        end)
+
+      assert {:error, :timeout} = Http.get("http://localhost:#{port}/5", @localhost_only)
     end
   end
 

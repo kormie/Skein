@@ -781,7 +781,8 @@ enum HttpError {
 ```
 
 `HttpRequest` is the provider contract type a scenario `implement` block receives when
-controlling `http.out` (§3.10). `Json` is an arbitrary JSON value (object/array/string/number/
+controlling `http.out` (§3.10). Its `url` is the URL as the program wrote it, before
+percent-encoding. `Json` is an arbitrary JSON value (object/array/string/number/
 bool/null); it derives to the permissive JSON Schema `{}`. `Json` is directional: any value may
 be used where `Json` is expected, but a `Json` value cannot flow into a concretely-typed
 position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is not a type-system
@@ -794,10 +795,11 @@ treated as a call that the program made itself: it has the same capability check
 and a sixth hop are `Err(HttpError.Denied(reason))`. Every other 3xx answer is
 `Err(HttpError.Status(code, body))`, like any answer that is not 2xx.
 
-**Text.** Bodies are sent and received as UTF-8. After the host, a URL may contain any text:
-characters that a URL cannot carry are percent-encoded (`/café` is sent as `/caf%C3%A9`), and
-existing `%XX` escapes are kept. A URL that still cannot be requested is
-`Err(HttpError.InvalidRequest(reason))`.
+**Text.** Bodies are sent and received as UTF-8. After the host, a URL may contain any text except
+a `%` that does not start an escape. Characters that a URL cannot carry are percent-encoded
+(`/café` is sent as `/caf%C3%A9`), and `%XX` escapes are not encoded a second time. `%`, `#`, `&`
+and `+` keep their meaning in a URL, so inside a value write them as `%25`, `%23`, `%26` and `%2B`.
+A URL that cannot be requested is `Err(HttpError.InvalidRequest(reason))`.
 
 ### 6.2 Store
 

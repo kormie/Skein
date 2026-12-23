@@ -22,8 +22,8 @@ defmodule Skein.Runtime.Http do
   ## Text
 
   Skein strings are UTF-8, and bodies are sent and received as UTF-8. In a URL,
-  what comes after the host may hold any text: characters that a URL cannot carry
-  are percent-encoded before the call.
+  characters after the host that a URL cannot carry are percent-encoded before the
+  call. A `%` that does not start an escape is refused, because it may be a mistake.
 
   ## Result shape (spec §6.1)
 
@@ -57,7 +57,8 @@ defmodule Skein.Runtime.Http do
 
   @max_redirects 5
 
-  # For the whole call, redirects included.
+  # For the whole call, redirects included. The application setting
+  # `:http_timeout_ms` overrides it.
   @timeout_ms 30_000
   @connect_timeout_ms 10_000
 
@@ -169,10 +170,13 @@ defmodule Skein.Runtime.Http do
       %{
         method: method,
         url: encode_url(url),
+        # As the program, or later the redirect, wrote it.
+        written_url: url,
+        first_method: method,
         body: body,
         redirect: nil,
         redirects: 0,
-        deadline: now_ms() + @timeout_ms
+        deadline: now_ms() + Application.get_env(:skein_runtime, :http_timeout_ms, @timeout_ms)
       },
       capabilities
     )
@@ -183,7 +187,7 @@ defmodule Skein.Runtime.Http do
   defp send_request(request, capabilities) do
     result =
       Trace.with_recorded_span(span(request), fn ->
-        with :ok <- check_url(request.url),
+        with :ok <- check_url(request),
              :ok <- check_redirect(request),
              :ok <- check_capability(request.url, capabilities) do
           dispatch(request)
@@ -212,34 +216,57 @@ defmodule Skein.Runtime.Http do
   # tell that its write was received, although the call as a whole is refused.
   defp redirected_by(%{redirect: nil}), do: ""
 
-  defp redirected_by(%{redirect: %{from: from, method: method, status: status}}) do
-    ". '#{host(from)}' answered #{method_string(method)} with this #{status} redirect"
+  defp redirected_by(%{redirect: %{from: from, method: method, status: status}} = request) do
+    answer = ". '#{host(from)}' answered #{method_string(method)} with this #{status} redirect"
+
+    # Only a 303 turns another method into a GET.
+    if method == request.first_method,
+      do: answer,
+      else:
+        answer <>
+          ". The #{method_string(request.first_method)} before it was answered with a 303 redirect"
   end
 
   # `URI.new/1` is the strict parser that `:httpc` uses too. The capability check
   # has a more lenient one, so a URL that the two read differently is refused:
   # the host we check must be the host that is called.
-  defp check_url(url) do
-    called_host =
+  defp check_url(%{url: url, written_url: written_url}) do
+    {called_host, port} =
       case URI.new(url) do
-        {:ok, uri} -> uri.host || ""
-        {:error, _part} -> :malformed
+        {:ok, uri} -> {uri.host || "", uri.port}
+        {:error, _part} -> {:malformed, nil}
       end
 
     advice =
       cond do
-        not (url =~ ~r{\Ahttps?://}i) -> "It must start with http:// or https://"
-        # Only the host can still hold these: the rest is percent-encoded by now.
-        url =~ ~r/[^\x00-\x7F]/ -> "Write an international host name as ASCII (xn--...)"
-        called_host == "" -> "It names no host"
-        called_host != host(url) -> "Check the host and port"
-        called_host =~ "%" -> "Write the host name without % escapes"
-        url =~ ~r/%(?![0-9A-Fa-f]{2})/ -> "Write a percent sign as %25"
-        true -> nil
+        not (url =~ ~r{\Ahttps?://}i) ->
+          "It must start with http:// or https://"
+
+        # Only the part before the path can still hold these: the rest is encoded by now.
+        url =~ ~r/[^\x00-\x7F]/ ->
+          "Before the path it must be ASCII: write an international host name as xn--..., " <>
+            "and percent-encode a user name"
+
+        called_host == "" ->
+          "It names no host"
+
+        called_host != host(url) or port not in 1..65_535 ->
+          "Check the host and port"
+
+        called_host =~ "%" ->
+          "Write the host name without % escapes"
+
+        url =~ ~r/%(?![0-9A-Fa-f]{2})/ ->
+          "Write a percent sign as %25"
+
+        true ->
+          nil
       end
 
     if advice,
-      do: {:error, {:invalid_request, "'#{url}' is not a URL that can be requested. #{advice}"}},
+      do:
+        {:error,
+         {:invalid_request, "'#{written_url}' is not a URL that can be requested. #{advice}"}},
       else: :ok
   end
 
@@ -281,8 +308,9 @@ defmodule Skein.Runtime.Http do
   # Resolution order (#282): a scenario `implement` provider on the active
   # capability stack wins; then an active replay context serves recorded
   # responses; otherwise the live network. The recorded event must match the
-  # live call's method and URL — divergence is a clear error.
-  defp dispatch(%{method: method, url: url, body: body} = request) do
+  # live call's method and URL — divergence is a clear error. A provider sees the
+  # URL as the program wrote it, so a scenario can compare it with that text.
+  defp dispatch(%{method: method, written_url: url, body: body} = request) do
     case CapabilityStack.resolve("http.out") do
       {:implement, provider} ->
         provider_request = %{method: method_string(method), url: url, headers: %{}, body: body}
@@ -380,6 +408,7 @@ defmodule Skein.Runtime.Http do
       | method: :get,
         body: nil,
         url: resolve(encode_url(location), request.url),
+        written_url: location,
         redirect: %{from: request.url, method: method, status: status},
         redirects: request.redirects + 1
     }
