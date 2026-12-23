@@ -57,7 +57,7 @@ capability <namespace>.<kind>(<params>)
 | `uuid` | `uuid.new()` — capability-gated randomness | None |
 | `instant` | `instant.now()` — capability-gated clock reads | None |
 
-This is the whole list. Any other kind is a compile error, E0044, with the closest real kind as the fix. A parameter marked "not checked" is a note for the reader: nothing compares it with the program.
+This is the whole list. Any other kind is a compile error, E0044. If a real kind is close to what you wrote, the error offers it as the fix. A parameter marked "not checked" is a note for the reader: nothing compares it with the program.
 
 ### Wildcard Capabilities
 
@@ -77,7 +77,39 @@ Use wildcard capabilities sparingly -- explicit host lists are preferred for sec
 
 ### Capabilities and Tools
 
-Calling a tool needs `capability tool.use(ToolName)` and nothing else. The effects inside the tool are covered by the capabilities of the module that declares it, and the compiler does not report them to the caller. So a module's declarations tell you which tools it may call, and the tool's own module tells you what those tools may do. A `scenario` is the one place that spells out a tool's effects, in its [envelope](/Skein/language/testing/).
+Calling a tool needs `capability tool.use(ToolName)` and nothing else. The effects inside the tool are covered by the capabilities of the module that declares it, and the compiler does not report them to the caller. So a module's declarations tell you which tools it may call, and the tool's own module tells you what those tools may do.
+
+A `scenario` is the one place that spells out a tool's effects. It declares each tool it calls and, inside that declaration, the effects the tool has and what stands in for them. This is the tool's **envelope**:
+
+```skein
+module Warehouse {
+  capability http.out("api.warehouse.example")
+  capability tool.use(Stock.Reachable)
+
+  tool Stock.Reachable {
+    description: "Is the stock service up?"
+    input { region: String }
+    output { up: Bool }
+    implement {
+      let answer = http.get("https://api.warehouse.example/health/${region}")
+      Ok({ up: Result.is_ok(answer) })
+    }
+  }
+
+  scenario "the stock service answers" {
+    capability tool.use(Stock.Reachable) {
+      capability http.out("api.warehouse.example") {
+        implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+          Ok(HttpResponse { status: 200, body: {}, headers: {} })
+        }
+      }
+    }
+    expect { assert tool.call(Stock.Reachable, { region: "eu" })!.up }
+  }
+}
+```
+
+If the envelope leaves out an `http.out`, `model`, `uuid`, `instant`, or `tool.use` that the tool needs, the module does not compile (E0028).
 
 ## Effect Calls
 
@@ -403,7 +435,7 @@ http.get("https://${host}/health")               -- checked when it runs
 http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
 ```
 
-Both checks use the same rule. The host must equal a declared host exactly: upper and lower case differ, and there are no patterns such as `*.example.com`. For `model`, the model name counts and the provider does not.
+The compiler and the runtime use the same rule. The host must equal a declared host exactly: upper and lower case differ, and there are no patterns such as `*.example.com`. For `model`, the model name counts and the provider does not.
 
 It does not matter where in an expression the call is. `let` bindings, `match` arms, the arguments of other calls, record fields, and pipes (`url |> http.get()`) are all looked into. The contents of annotations are not, because they never run.
 

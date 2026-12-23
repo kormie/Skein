@@ -79,12 +79,11 @@ declares that host: `capability http.out("api.research.example")`. The agent
 needs only `capability tool.use(...)` to call the tools. What the tools do is
 the module's business.
 
-The host is a placeholder that does not exist. Run the example as it is and
-every request fails to connect, each tool returns its declared error
-(`SearchError` / `AnalysisError` / `SwotError`), and the agent suspends and asks
-for a human. To use an API of your own, change the URLs and the host in the
-`http.out` capability together. If you change only the URLs, the compiler
-rejects the calls with E0013.
+The host is a placeholder that does not exist. Run the example as it is and the
+first request fails to connect, the tool returns its declared error
+(`SearchError`), and the agent suspends and asks for a human. The URLs and the
+`http.out` capability must name the same host. If you change only one of them,
+the compiler rejects the calls with E0013.
 
 `examples_test.exs` runs both shapes from start to finished report, with
 stand-ins for the research API and the LLM. It also runs the case where the API

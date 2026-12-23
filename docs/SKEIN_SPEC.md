@@ -250,10 +250,10 @@ http.get("https://${host}/health")               -- checked when it runs
 http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
 ```
 
-The two checks use the same rule. For a URL, only the host counts, and it must
-equal a declared host exactly: upper and lower case differ, and there are no
-patterns. For `model(provider, name)`, the name counts. The runtime checks every
-call again. If it refuses the target, the call is not made and returns the
+The compiler and the runtime use the same rule. For a URL, only the host counts,
+and it must equal a declared host exactly: upper and lower case differ, and there
+are no patterns. For `model(provider, name)`, the name counts. The runtime checks
+every call again. If it refuses the target, the call is not made and returns the
 `Denied(reason)` error of its effect (§6), such as `Err(HttpError.Denied(reason))`.
 
 The parameter of `http.in`, `queue.consume`, `topic.consume`, and
@@ -1120,7 +1120,7 @@ edits generically — no per-error-code logic.
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method (§4.3 rule 14) |
 | E0011 | Name | error | Duplicate definition |
 | E0012 | Capability | error | Missing capability declaration |
-| E0013 | Capability | error | Target not allowed: the host, model, topic, or queue written in an effect call is not one that the declared capabilities of its kind name (§3.2) |
+| E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead) |

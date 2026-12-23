@@ -124,7 +124,7 @@ All error codes are aligned with the language specification. Agents can rely on 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0012 | error | Missing capability for effect call |
-| E0013 | error | Target not allowed: the host, model, topic, or queue written in an effect call is not one that the declared capabilities of its kind name |
+| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers |
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
