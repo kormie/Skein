@@ -1219,13 +1219,15 @@ module BillingWorker {
 
 The agent is nested inside the module. It shares the module's types
 (`RefundDecision`) and the module-level capabilities (`model`,
-`store.table`) apply to it in addition to its own (`memory.kv`). The agent
+`store.table`) apply to it in addition to its own (`memory.kv`). `http.out`
+covers the request that the `Stripe.CreateRefund` tool makes. The agent
 compiles to its own BEAM module, `Skein.Agent.RefundService.RefundAgent`.
 
 ```
 module RefundService {
   capability model("anthropic", "claude-opus-4-8")
   capability tool.use(Stripe.CreateRefund)
+  capability http.out("api.stripe.com")
   capability store.table("tickets", Ticket)
 
   type Ticket {

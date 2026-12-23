@@ -14,13 +14,9 @@ defmodule Skein.Analyzer.Purity do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Effects
   alias Skein.AST
   alias Skein.Error
-
-  # namespace => required capability (nil = always available, e.g. trace) —
-  # derived from the authoritative effect-ABI registry (C1/#296), the same
-  # expression the main analyzer uses.
-  @effect_namespaces Skein.EffectABI.effect_namespaces()
 
   # ------------------------------------------------------------------
   # Pass 2g: Purity of `test` bodies and scenario `implement` providers (#273)
@@ -84,106 +80,15 @@ defmodule Skein.Analyzer.Purity do
   # therefore allowed. Returns `[{label, meta, via}]` where `via` is the local
   # call chain ([] for a direct effect) and `meta` is the outermost call site —
   # the location inside the pure context itself.
-  defp collect_effect_sites(
-         %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: "tool"}, field: method},
-           args: args,
-           meta: meta
-         },
-         fns,
-         visited
-       )
-       when method in ["call", "schema"] do
-    [{"tool.#{method}", meta, []} | Enum.flat_map(args, &collect_effect_sites(&1, fns, visited))]
-  end
-
-  defp collect_effect_sites(
-         %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method},
-           args: args,
-           meta: meta
-         },
-         fns,
-         visited
-       ) do
-    own =
-      if Analyzer.effect_namespace?(namespace) and Analyzer.effect_method?(namespace, method) and
-           Map.get(@effect_namespaces, namespace) != nil do
-        [{"#{namespace}.#{method}", meta, []}]
-      else
-        []
-      end
-
-    own ++ Enum.flat_map(args, &collect_effect_sites(&1, fns, visited))
-  end
-
-  # A local fn call: the callee's effect sites poison this context too. The
-  # reported location stays the call site in the pure context; the callee (and
-  # any deeper hops) accumulate in the via chain.
-  defp collect_effect_sites(
-         %AST.Call{target: %AST.Identifier{name: fname}, args: args, meta: meta},
-         fns,
-         visited
-       ) do
-    Enum.flat_map(args, &collect_effect_sites(&1, fns, visited)) ++
-      callee_effect_sites(fname, meta, fns, visited)
-  end
-
-  defp collect_effect_sites(%AST.Call{args: args}, fns, visited),
-    do: Enum.flat_map(args, &collect_effect_sites(&1, fns, visited))
-
-  # `assert expr` wraps an expression; an effect inside it poisons the pure
-  # context (it was previously a synthetic Call whose args were walked).
-  defp collect_effect_sites(%AST.Assert{expr: expr}, fns, visited),
-    do: collect_effect_sites(expr, fns, visited)
-
-  # A reference to a local fn can be invoked by whatever receives it (stdlib
-  # callbacks, process.spawn under test), so it carries the fn's effects.
-  defp collect_effect_sites(%AST.FnRef{name: fname, meta: meta}, fns, visited),
-    do: callee_effect_sites(fname, meta, fns, visited)
-
-  defp collect_effect_sites(%AST.Block{expressions: exprs}, fns, visited),
-    do: Enum.flat_map(exprs, &collect_effect_sites(&1, fns, visited))
-
-  defp collect_effect_sites(%AST.Let{value: value}, fns, visited),
-    do: collect_effect_sites(value, fns, visited)
-
-  defp collect_effect_sites(%AST.Match{subject: subject, arms: arms}, fns, visited) do
-    collect_effect_sites(subject, fns, visited) ++
-      Enum.flat_map(arms, fn %AST.MatchArm{body: body} ->
-        collect_effect_sites(body, fns, visited)
-      end)
-  end
-
-  defp collect_effect_sites(%AST.Pipe{left: left, right: right}, fns, visited),
-    do: collect_effect_sites(left, fns, visited) ++ collect_effect_sites(right, fns, visited)
-
-  defp collect_effect_sites(%AST.BinaryOp{left: left, right: right}, fns, visited),
-    do: collect_effect_sites(left, fns, visited) ++ collect_effect_sites(right, fns, visited)
-
-  defp collect_effect_sites(%AST.UnaryOp{operand: operand}, fns, visited),
-    do: collect_effect_sites(operand, fns, visited)
-
-  defp collect_effect_sites(%AST.FieldAccess{subject: subject}, fns, visited),
-    do: collect_effect_sites(subject, fns, visited)
-
-  defp collect_effect_sites(%AST.StringLit{segments: segments}, fns, visited) do
-    Enum.flat_map(segments, fn
-      {:interpolation, expr} -> collect_effect_sites(expr, fns, visited)
-      {:literal, _} -> []
+  defp collect_effect_sites(node, fns, visited) do
+    node
+    |> Effects.reached()
+    |> Enum.flat_map(fn
+      {:effect, %{capability: nil}} -> []
+      {:effect, %{name: name, meta: meta}} -> [{name, meta, []}]
+      {:local_fn, name, meta} -> callee_effect_sites(name, meta, fns, visited)
     end)
   end
-
-  defp collect_effect_sites(%AST.MapLit{entries: entries}, fns, visited),
-    do: Enum.flat_map(entries, fn {_k, v} -> collect_effect_sites(v, fns, visited) end)
-
-  defp collect_effect_sites(%AST.RecordLit{fields: fields}, fns, visited),
-    do: Enum.flat_map(fields, fn {_k, v} -> collect_effect_sites(v, fns, visited) end)
-
-  defp collect_effect_sites(%AST.ListLit{elements: elements}, fns, visited),
-    do: Enum.flat_map(elements, &collect_effect_sites(&1, fns, visited))
-
-  defp collect_effect_sites(_, _fns, _visited), do: []
 
   defp callee_effect_sites(fname, meta, fns, visited) do
     case Map.get(fns, fname) do

@@ -69,6 +69,7 @@ defmodule Skein.Analyzer do
 
   alias Skein.Analyzer.AgentChecks
   alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.Effects
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.Warnings
 
@@ -390,13 +391,8 @@ defmodule Skein.Analyzer do
 
     nested_agents = Enum.filter(ast.declarations, &match?(%AST.Agent{}, &1))
 
-    # Fn-shaped views of nested agent bodies, so module-level usage passes
-    # (unused capabilities) see effects exercised inside nested agents.
-    nested_agent_views = Enum.flat_map(nested_agents, &agent_decl_views/1)
-
-    # Fn-shaped views of test/scenario/golden bodies: effect calls inside
-    # test blocks need capabilities (E0012) and count as capability usage
-    # (no W0002 false positives on the skein new scaffold) — issue #104.
+    # Fn-shaped views of test/scenario/golden bodies, for the passes below
+    # that only look at fn and handler bodies.
     test_views = test_decl_views(ast.declarations)
 
     # Pass 0: Check for duplicate definitions
@@ -438,21 +434,14 @@ defmodule Skein.Analyzer do
     # walk covers bodies the type-inference passes skip (test blocks).
     errors = errors ++ check_interpolation_shapes(ast.declarations ++ test_views, env)
 
-    # Pass 3: Capability checking — verify effect calls have covering
-    # capabilities (test/scenario/golden bodies included)
-    errors = errors ++ Capabilities.check_capabilities(ast.declarations ++ test_views, env)
+    # Pass 3: Capability checking — every effect call has a covering capability
+    errors = errors ++ Capabilities.check_capabilities(ast.declarations, env)
 
     # Pass 4: Unused binding warnings
     errors = errors ++ Warnings.check_unused_bindings_in_declarations(ast.declarations, env)
 
-    # Pass 5: Unused capability warnings (nested agent and test-block
-    # usage counts)
-    errors =
-      errors ++
-        Warnings.check_unused_capabilities(
-          ast.declarations ++ nested_agent_views ++ test_views,
-          env
-        )
+    # Pass 5: Unused capability warnings (use in nested agents and tests counts)
+    errors = errors ++ Warnings.check_unused_capabilities(ast.declarations, env)
 
     # Pass 6: Unreachable code after stop() warnings
     errors = errors ++ check_unreachable_after_stop(ast.declarations)
@@ -551,7 +540,7 @@ defmodule Skein.Analyzer do
   end
 
   # Fn-shaped views of test/scenario/golden bodies, for reuse with the
-  # declaration-driven capability passes.
+  # declaration-driven passes (interpolation shapes, agent-only calls, ...).
   defp test_decl_views(declarations) do
     Enum.flat_map(declarations, fn
       %AST.Test{body: body, meta: meta} ->
@@ -4380,9 +4369,8 @@ defmodule Skein.Analyzer do
 
   defp check_scenario_envelope(%AST.Scenario{} = scenario, ctx, env) do
     caps = scenario.capabilities || []
-    called = scenario.expect_body |> collect_called_tools() |> Enum.uniq()
 
-    Enum.flat_map(called, fn tool_name ->
+    Enum.flat_map(called_tools(scenario), fn tool_name ->
       case Enum.find(caps, &tool_use_for?(&1, tool_name)) do
         nil ->
           [missing_tool_envelope_error(tool_name, scenario.meta, env)]
@@ -4429,149 +4417,38 @@ defmodule Skein.Analyzer do
   # The transitive set of envelope-relevant effect requirements an expression
   # reaches, following local helper-fn calls (laundering) but treating
   # `tool.call(Other)` as a boundary (it becomes a {:tool_use, Other} req).
-  defp effect_requirements(
-         %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: "tool"}, field: "call"},
-           args: [first | _] = args
-         },
-         ctx,
-         visited
-       ) do
-    own =
-      case extract_tool_name_from_expr(first) do
-        nil -> MapSet.new()
-        name -> MapSet.new([{:tool_use, name}])
-      end
+  defp effect_requirements(node, ctx, visited) do
+    node
+    |> Effects.reached()
+    |> Enum.flat_map(fn
+      {:effect, %{name: "tool.call"} = effect} ->
+        effect |> called_tool() |> Enum.map(&{:tool_use, &1})
 
-    union_reqs([own | Enum.map(args, &effect_requirements(&1, ctx, visited))])
+      {:effect, %{namespace: namespace}} ->
+        @envelope_effect_caps |> Map.take([namespace]) |> Map.values()
+
+      {:local_fn, name, _meta} ->
+        if is_map_key(ctx.fn_bodies, name) and not MapSet.member?(visited, name) do
+          effect_requirements(ctx.fn_bodies[name], ctx, MapSet.put(visited, name))
+        else
+          []
+        end
+    end)
+    |> MapSet.new()
   end
 
-  defp effect_requirements(
-         %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: _method},
-           args: args
-         },
-         ctx,
-         visited
-       )
-       when is_map_key(@envelope_effect_caps, namespace) do
-    own = MapSet.new([Map.fetch!(@envelope_effect_caps, namespace)])
-    union_reqs([own | Enum.map(args, &effect_requirements(&1, ctx, visited))])
+  # The tools a scenario calls itself, in `given` and `expect`.
+  defp called_tools(%AST.Scenario{} = scenario) do
+    for %{name: "tool.call"} = effect <- Effects.effects(%{scenario | capabilities: []}),
+        tool_name <- called_tool(effect),
+        uniq: true,
+        do: tool_name
   end
 
-  defp effect_requirements(
-         %AST.Call{target: %AST.Identifier{name: fn_name}, args: args},
-         ctx,
-         visited
-       ) do
-    callee_reqs =
-      if Map.has_key?(ctx.fn_bodies, fn_name) and not MapSet.member?(visited, fn_name) do
-        effect_requirements(Map.fetch!(ctx.fn_bodies, fn_name), ctx, MapSet.put(visited, fn_name))
-      else
-        MapSet.new()
-      end
-
-    union_reqs([callee_reqs | Enum.map(args, &effect_requirements(&1, ctx, visited))])
+  # The tool a `tool.call` names: one, or none when the name is a variable.
+  defp called_tool(%{args: args}) do
+    for name <- args |> Enum.take(1) |> Enum.map(&extract_tool_name_from_expr/1), name, do: name
   end
-
-  defp effect_requirements(%AST.Call{args: args}, ctx, visited),
-    do: union_reqs(Enum.map(args, &effect_requirements(&1, ctx, visited)))
-
-  # `assert expr` wraps an expression; its effects count (it was previously
-  # a synthetic Call whose args were walked).
-  defp effect_requirements(%AST.Assert{expr: expr}, ctx, visited),
-    do: effect_requirements(expr, ctx, visited)
-
-  defp effect_requirements(%AST.Block{expressions: exprs}, ctx, visited),
-    do: union_reqs(Enum.map(exprs, &effect_requirements(&1, ctx, visited)))
-
-  defp effect_requirements(%AST.Let{value: value}, ctx, visited),
-    do: effect_requirements(value, ctx, visited)
-
-  defp effect_requirements(%AST.Match{subject: subject, arms: arms}, ctx, visited) do
-    union_reqs([
-      effect_requirements(subject, ctx, visited)
-      | Enum.map(arms, fn %AST.MatchArm{body: body} -> effect_requirements(body, ctx, visited) end)
-    ])
-  end
-
-  defp effect_requirements(%AST.Pipe{left: left, right: right}, ctx, visited),
-    do:
-      union_reqs([
-        effect_requirements(left, ctx, visited),
-        effect_requirements(right, ctx, visited)
-      ])
-
-  defp effect_requirements(%AST.BinaryOp{left: left, right: right}, ctx, visited),
-    do:
-      union_reqs([
-        effect_requirements(left, ctx, visited),
-        effect_requirements(right, ctx, visited)
-      ])
-
-  defp effect_requirements(%AST.UnaryOp{operand: operand}, ctx, visited),
-    do: effect_requirements(operand, ctx, visited)
-
-  defp effect_requirements(%AST.MapLit{entries: entries}, ctx, visited),
-    do: union_reqs(Enum.map(entries, fn {_k, v} -> effect_requirements(v, ctx, visited) end))
-
-  defp effect_requirements(%AST.RecordLit{fields: fields}, ctx, visited),
-    do: union_reqs(Enum.map(fields, fn {_k, v} -> effect_requirements(v, ctx, visited) end))
-
-  defp effect_requirements(%AST.ListLit{elements: elements}, ctx, visited),
-    do: union_reqs(Enum.map(elements, &effect_requirements(&1, ctx, visited)))
-
-  defp effect_requirements(_expr, _ctx, _visited), do: MapSet.new()
-
-  defp union_reqs(sets), do: Enum.reduce(sets, MapSet.new(), &MapSet.union/2)
-
-  # Tool names invoked via tool.call in an expression (boundary effects).
-  defp collect_called_tools(%AST.Call{
-         target: %AST.FieldAccess{subject: %AST.Identifier{name: "tool"}, field: "call"},
-         args: [first | _] = args
-       }) do
-    own =
-      case extract_tool_name_from_expr(first) do
-        nil -> []
-        name -> [name]
-      end
-
-    own ++ Enum.flat_map(args, &collect_called_tools/1)
-  end
-
-  defp collect_called_tools(%AST.Call{args: args}),
-    do: Enum.flat_map(args, &collect_called_tools/1)
-
-  defp collect_called_tools(%AST.Assert{expr: expr}), do: collect_called_tools(expr)
-
-  defp collect_called_tools(%AST.Block{expressions: exprs}),
-    do: Enum.flat_map(exprs, &collect_called_tools/1)
-
-  defp collect_called_tools(%AST.Let{value: value}), do: collect_called_tools(value)
-
-  defp collect_called_tools(%AST.Match{subject: subject, arms: arms}) do
-    collect_called_tools(subject) ++
-      Enum.flat_map(arms, fn %AST.MatchArm{body: body} -> collect_called_tools(body) end)
-  end
-
-  defp collect_called_tools(%AST.Pipe{left: left, right: right}),
-    do: collect_called_tools(left) ++ collect_called_tools(right)
-
-  defp collect_called_tools(%AST.BinaryOp{left: left, right: right}),
-    do: collect_called_tools(left) ++ collect_called_tools(right)
-
-  defp collect_called_tools(%AST.UnaryOp{operand: operand}), do: collect_called_tools(operand)
-
-  defp collect_called_tools(%AST.MapLit{entries: entries}),
-    do: Enum.flat_map(entries, fn {_k, v} -> collect_called_tools(v) end)
-
-  defp collect_called_tools(%AST.RecordLit{fields: fields}),
-    do: Enum.flat_map(fields, fn {_k, v} -> collect_called_tools(v) end)
-
-  defp collect_called_tools(%AST.ListLit{elements: elements}),
-    do: Enum.flat_map(elements, &collect_called_tools/1)
-
-  defp collect_called_tools(_), do: []
 
   defp tool_use_for?(%AST.Capability{kind: "tool.use", params: params}, tool_name) do
     case params do
@@ -4626,11 +4503,9 @@ defmodule Skein.Analyzer do
   defp req_to_capability_decl("model"), do: "capability model(provider, model)"
   defp req_to_capability_decl(kind), do: "capability #{kind}"
 
-  @doc false
-  def effect_namespace?(namespace), do: Map.has_key?(@effect_namespaces, namespace)
+  defp effect_namespace?(namespace), do: Map.has_key?(@effect_namespaces, namespace)
 
-  @doc false
-  def effect_method?(namespace, method) do
+  defp effect_method?(namespace, method) do
     case Map.get(@effect_methods, namespace) do
       nil -> false
       methods -> method in methods

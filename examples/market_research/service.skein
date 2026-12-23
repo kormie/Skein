@@ -4,6 +4,7 @@
 
 module MarketResearchService {
   capability http.in
+  capability http.out("api.research.example")
 
   type ResearchRequest {
     topic: String

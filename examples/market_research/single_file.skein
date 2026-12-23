@@ -5,6 +5,7 @@
 
 module MarketResearch {
   capability http.in
+  capability http.out("api.research.example")
   capability tool.use(Research.SearchMarket)
   capability tool.use(Research.AnalyzeCompetitor)
   capability tool.use(Research.GenerateSwot)
@@ -241,7 +242,8 @@ module MarketResearch {
 
       match analysis_result {
         Ok(analysis) -> {
-          memory.put("analysis", analysis)
+          let findings = "Strengths: ${analysis.strengths}. Weaknesses: ${analysis.weaknesses}. Positioning: ${analysis.positioning}. Strategy: ${analysis.strategy}."
+          memory.put("analysis", findings)
           emit AnalysisComplete { topic: topic }
           transition(Phase.Reporting)
         }
