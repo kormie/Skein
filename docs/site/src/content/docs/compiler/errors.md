@@ -77,7 +77,9 @@ The compiler sees that the code and a rule disagree. It cannot know which of the
 two is wrong. If a tool always changes the rule, every error goes away, and so does
 the protection that the rule gave.
 
-- `skein compile` adds a `note:` line to an error whose fix changes the rules.
+- `skein compile` adds a `note:` line to an error whose fix changes the rules. A
+  syntax error (E0001) has no note, because a declaration that is not finished is
+  not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
   others it returns `{:refused, :rules}`, and the caller passes `allow: :rules`
   once a person has agreed. An edit with no label is always refused.
@@ -91,6 +93,10 @@ capability it proposes the exact target when the source gives it. When the targe
 computed, `fix_code` is a template that names what to fill in, and it has no
 `edit_kind`. For a forbidden phase transition, `fix_hint` names the phases that are
 allowed, and only `fix_code` has the wider arrow.
+
+A character that Skein does not use, such as `#`, has no `fix_code`. It may be all
+that keeps a rule out of the program: without the `#`, `# capability http.out` is a
+real capability. Only a `;` at the end of a line has a fix that deletes it.
 
 ## JSON Serialization
 

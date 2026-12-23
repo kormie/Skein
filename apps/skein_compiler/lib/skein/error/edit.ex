@@ -27,7 +27,9 @@ defmodule Skein.Error.Edit do
       changes. No option lifts this: unknown does not mean harmless.
     * `:not_applicable` when the error carries no machine-applicable edit (no
       `edit_kind`, no usable span, or a missing `fix_code` for a kind that
-      inserts or replaces text)
+      inserts or replaces text), or when `source` has a carriage return without
+      a newline. The compiler counts that as the end of a line and this module
+      does not, so the edit would land on the wrong line.
   """
   @spec apply_fix(String.t(), Error.t(), allow: :rules) ::
           {:ok, String.t()} | {:refused, :rules | :unlabelled} | :not_applicable
@@ -46,9 +48,11 @@ defmodule Skein.Error.Edit do
   defp apply_edit(source, %Error{edit_kind: kind, span: span} = error) when is_map(span) do
     lines = String.split(source, "\n")
 
-    case edit(lines, kind, span, error.fix_code) do
-      {:ok, new_lines} -> {:ok, Enum.join(new_lines, "\n")}
-      :error -> :not_applicable
+    with false <- source =~ ~r/\r(?!\n)/,
+         {:ok, new_lines} <- edit(lines, kind, span, error.fix_code) do
+      {:ok, Enum.join(new_lines, "\n")}
+    else
+      _ -> :not_applicable
     end
   end
 

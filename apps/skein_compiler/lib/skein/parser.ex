@@ -1019,9 +1019,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_envelope_body(tokens, file, _nested, _implement) do
-    tokens
-    |> unexpected_token_error(file, "a nested 'capability' or an 'implement' block")
-    |> fix_changes_rules()
+    unexpected_token_error(tokens, file, "a nested 'capability' or an 'implement' block")
   end
 
   # implement(params) -> ReturnType { body }
@@ -3023,6 +3021,9 @@ defmodule Skein.Parser do
 
   defp example_fix_code("a supervisor body element (child, strategy:, max_restarts:)"),
     do: "strategy: one_for_one"
+
+  defp example_fix_code("a nested 'capability' or an 'implement' block"),
+    do: "implement(...) -> Type { ... }"
 
   defp example_fix_code(expected), do: expected
 

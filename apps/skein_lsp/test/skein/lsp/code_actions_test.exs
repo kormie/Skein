@@ -145,8 +145,7 @@ defmodule Skein.Lsp.CodeActionsTest do
             {~s|module M {\n  capability http.out("a.example")\n  fn f() -> Int { let _r = http.get("https://b.example/x") 1 }\n}|,
              ~s|add capability http.out("b.example")|},
             {"module M {\n  capability uuid\n  fn f() -> Int { 1 }\n}", "remove this declaration"},
-            {"module M {\n  capability uuidd\n  fn f() -> Uuid { uuid.new() }\n}", "write uuid"},
-            {"module M {\n  # capability uuid\n  fn f() -> Int { 1 }\n}", "remove this"}
+            {"module M {\n  capability uuidd\n  fn f() -> Uuid { uuid.new() }\n}", "write uuid"}
           ] do
         assert [action] = actions_for(source), source
         assert action.title == "Change what the program may do: " <> title
@@ -159,6 +158,11 @@ defmodule Skein.Lsp.CodeActionsTest do
         source = "module M {\n  fn f(url: String) -> Int { let _r = #{call} 1 }\n}"
         assert actions_for(source) == [], call
       end
+    end
+
+    test "a character that may hide a rule is not offered for removal" do
+      source = ~s|module M {\n  capability http.out(\n    "a.example"\n    # , "evil.example"\n  )\n}|
+      assert actions_for(source) == []
     end
 
     test "a fix that does not say what it changes is not offered" do

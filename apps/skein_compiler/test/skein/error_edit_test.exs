@@ -127,6 +127,19 @@ defmodule Skein.Error.EditTest do
   end
 
   describe "not applicable" do
+    test "a text in which the compiler and this module count the lines differently" do
+      # A lone carriage return ends a line for the compiler. Counted in newlines, the
+      # semicolon would be on the line of the comment, and that would lose its dashes.
+      source = "module M { -- one\r\n  -- two\r  -- three\n  ;\n  -- capability uuid\n}"
+      assert {:error, [%Error{edit_kind: :replace} = err]} = Skein.Lexer.tokenize(source)
+      assert err.location.line == 4
+      assert Edit.apply_fix(source, err) == :not_applicable
+
+      windows = String.replace(source, "\r  -- three", "")
+      assert {:error, [err]} = Skein.Lexer.tokenize(windows)
+      assert Edit.apply_fix(windows, err) == {:ok, String.replace(windows, ";", "")}
+    end
+
     test "no edit_kind" do
       err = error(nil, Error.span(1, 1, 1), "x")
       assert Edit.apply_fix("source", err) == :not_applicable

@@ -50,26 +50,9 @@ defmodule Skein.Lexer do
   def tokenize(source) do
     case do_tokenize(source, 1, 1, []) do
       {:ok, tokens} -> {:ok, Enum.reverse(tokens)}
-      {:error, errors} -> {:error, Enum.map(errors, &relabel_fix(&1, source))}
+      {:error, _} = error -> error
     end
   end
-
-  # A fix that touches a capability or the phase graph changes the rules (see
-  # `Skein.Error`), and there is no tree yet to look it up in, so the text has to
-  # tell. An unknown character can also be all that keeps a rule out of the
-  # program: whoever writes `# capability http.out` meant a comment, and without
-  # the `#` the capability is real.
-  defp relabel_fix(%Skein.Error{fix_changes: :code, location: %{line: line}} = error, source) do
-    {above, [text | _]} = source |> String.split(["\r\n", "\n", "\r"]) |> Enum.split(line - 1)
-
-    in_rules? =
-      text =~ ~r/\bcapability\b|\benum\s+Phase\b/ or
-        Enum.join(above, "\n") =~ ~r/\benum\s+Phase\b[^}]*\z/
-
-    if in_rules?, do: %{error | fix_changes: :rules}, else: error
-  end
-
-  defp relabel_fix(%Skein.Error{} = error, _source), do: error
 
   # Main tokenization loop
   defp do_tokenize(<<>>, line, col, acc) do
@@ -266,25 +249,25 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, new_col, [{:upper_ident, {line, col}, name} | acc])
   end
 
-  # Semicolon — common habit from other languages; give a targeted hint
-  defp do_tokenize(<<";", _rest::binary>>, line, col, _acc) do
-    {:error,
-     [
-       %Skein.Error{
-         code: "E0001",
-         severity: :error,
-         message: "Unexpected character: ;",
-         location: %{file: "unknown", line: line, col: col},
-         fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
-         fix_code: "",
-         span: Skein.Error.span(line, col, 1),
-         edit_kind: :replace,
-         fix_changes: :code
-       }
-     ]}
+  # A character that Skein does not use may be all that keeps the text behind it
+  # out of the program: whoever writes `# capability http.out` meant a comment, and
+  # without the `#` the capability is real. Only a person knows, so there is no
+  # `fix_code`, except for a semicolon that has nothing behind it.
+  defp do_tokenize(<<";", rest::binary>>, line, col, _acc) do
+    error = %Skein.Error{
+      code: "E0001",
+      severity: :error,
+      message: "Unexpected character: ;",
+      location: %{file: "unknown", line: line, col: col},
+      fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
+      span: Skein.Error.span(line, col, 1)
+    }
+
+    if rest =~ ~r/\A[ \t]*(--|[\r\n]|\z)/,
+      do: {:error, [%{error | fix_code: "", edit_kind: :replace, fix_changes: :code}]},
+      else: {:error, [error]}
   end
 
-  # Unknown character
   defp do_tokenize(<<c::utf8, _rest::binary>>, line, col, _acc) do
     {:error,
      [
@@ -293,11 +276,10 @@ defmodule Skein.Lexer do
          severity: :error,
          message: "Unexpected character: #{<<c::utf8>>}",
          location: %{file: "unknown", line: line, col: col},
-         fix_hint: "Remove or replace this character",
-         fix_code: "",
-         span: Skein.Error.span(line, col, String.length(<<c::utf8>>)),
-         edit_kind: :replace,
-         fix_changes: :code
+         fix_hint:
+           "Skein does not use this character; a comment starts with '--', and text goes in " <>
+             "double quotes",
+         span: Skein.Error.span(line, col, String.length(<<c::utf8>>))
        }
      ]}
   end

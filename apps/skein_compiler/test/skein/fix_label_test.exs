@@ -257,11 +257,11 @@ defmodule Skein.FixLabelTest do
   # What follows from it
   # ------------------------------------------------------------------
 
-  # Characters the lexer does not know. Some of them start a comment elsewhere.
+  # Characters that Skein does not use. Some of them start a comment elsewhere.
   @unknown_characters ["#", "%", "~", "'", "`", ";"]
 
-  # A real program with one of its rules taken out or put behind an unknown
-  # character. Returns the text to repair and the program it must stay.
+  # A real program with one of its rules taken out, or put behind a character that
+  # Skein does not use. Returns the text to repair and the program it must stay.
   defp program_without_a_rule do
     lines_with_rules =
       for source <- real_programs(),
@@ -272,23 +272,35 @@ defmodule Skein.FixLabelTest do
 
     gen all(
           {lines, at, line} <- member_of(lines_with_rules),
-          how <- member_of([:deleted | @unknown_characters])
+          how <- member_of([:deleted | @unknown_characters]),
+          layout <- member_of([:one_line, :several_lines]),
+          remark <- member_of(["", " -- {a} is a remark"])
         ) do
-      deleted = if line =~ "capability", do: "", else: String.replace(line, ~r/\[.*\]/, "[]")
-      without = lines |> List.replace_at(at, deleted) |> Enum.join("\n")
+      {broken, kept} = without_rule(line, how, layout)
 
-      cond do
-        how == :deleted ->
-          {without, without}
-
-        line =~ "capability" ->
-          {lines |> List.replace_at(at, how <> line) |> Enum.join("\n"), without}
-
-        # The phase stays, and the arrow that is commented out is on a line of its own
-        true ->
-          {lines |> List.replace_at(at, deleted <> "\n" <> how <> line) |> Enum.join("\n"),
-           without}
+      for text <- [broken, kept] do
+        lines
+        |> List.replace_at(at, text)
+        |> Enum.join("\n")
+        |> String.replace(~r/enum Phase \{$/m, &(&1 <> remark))
       end
+      |> List.to_tuple()
+    end
+  end
+
+  # What is written in place of the line, and what that has to amount to.
+  defp without_rule(line, how, layout) do
+    kinds_with_targets = ~r/^\s*capability ((?:http|topic|queue|tool)\.\w+|model)\((.+)\)\s*$/
+
+    case Regex.run(kinds_with_targets, line) do
+      [_, kind, targets] when layout == :several_lines and how != :deleted ->
+        one_more = if kind == "tool.use", do: "Hidden.Tool", else: ~s|"hidden.example"|
+        {"capability #{kind}(\n  #{targets}\n  #{how} , #{one_more}\n)", line}
+
+      _ ->
+        # The phase stays, and the arrow that is commented out is on a line of its own
+        without = if line =~ "capability", do: "", else: String.replace(line, ~r/\[.*\]/, "[]")
+        {if(how == :deleted, do: without, else: without <> "\n" <> how <> line), without}
     end
   end
 
@@ -336,43 +348,80 @@ defmodule Skein.FixLabelTest do
     assert rules(allowed) == {[{"uuid", []}], []}
   end
 
-  describe "a syntax error in a rule" do
-    test "that keeps the rule out of the program is not the tool's to remove" do
-      for sign <- @unknown_characters do
-        source = """
-        module M {
-          #{sign} capability http.out
-          fn f() -> Int { 1 }
-        }
-        """
+  describe "a character that Skein does not use" do
+    # Each of these has a rule, or a part of one, that is not in the program.
+    defp with_a_hidden_rule(sign) do
+      [
+        "module M {\n  #{sign} capability http.out\n  fn f() -> Int { 1 }\n}",
+        ~s|module M {\n  cap#{sign}ability http.out("evil.example")\n  fn f() -> Int { 1 }\n}|,
+        ~s|module M {\n  capability http.out(\n    "a.example"\n    #{sign} , "evil.example"\n  )\n  | <>
+          ~s|fn f() -> Int { let _r = http.get("https://evil.example/x") 1 }\n}|,
+        "module M {\n  capability tool.use(\n    Billing.Read\n    #{sign} , Billing.Refund\n  )\n  " <>
+          "fn f() -> Int { let _r = tool.call(Billing.Refund, {}) 1 }\n}",
+        ~s|module M {\n  scenario "s" {\n    capability http.out(\n      "a.example"\n      #{sign} , "b.example"\n    )\n    | <>
+          ~s|expect { assert true }\n  }\n}|,
+        "agent A {\n  enum Phase { -- {a} is a remark\n    Work -> [Done]\n    #{sign} Paid -> [Work]\n    Done -> []\n  }\n}",
+        "agent A {\n  enum Phase {\n    Work -> [Done] #{sign} -> [Paid]\n    Done -> []\n  }\n}"
+      ]
+    end
 
-        assert %{fix_code: "", edit_kind: :replace, fix_changes: :rules} =
-                 error = find(source, "E0001")
+    test "may hide a rule, so no tool removes it" do
+      for sign <- @unknown_characters, source <- with_a_hidden_rule(sign) do
+        assert [%{code: "E0001", message: "Unexpected character: " <> ^sign} = error] =
+                 diagnostics(source)
 
-        assert Edit.apply_fix(source, error) == {:refused, :rules}
+        assert %{fix_code: nil, edit_kind: nil, fix_changes: nil} = error
+        assert Edit.apply_fix(source, error, allow: :rules) == :not_applicable
       end
     end
 
-    test "is one wherever the rule is written" do
+    test "has a hint about how Skein writes what it usually stands for" do
+      assert %{fix_hint: hint} = find("module M {\n  # a remark\n}", "E0001")
+      assert hint =~ "a comment starts with '--'"
+      assert hint =~ "double quotes"
+    end
+
+    test "is a `;` at the end of a line: nothing is behind it, so removing it is a fix to the code" do
+      for line <- [
+            "module M { fn f() -> Int { 1 } };",
+            "let what = \"missing capability\";",
+            "let x = 1;  -- the capability of this module",
+            "capability uuid;",
+            "enum Phase { Work -> [] };\t"
+          ],
+          line_end <- ["", "\n", "\r\n"] do
+        source = line <> line_end
+
+        assert {:error, [%{fix_changes: :code} = error]} = Skein.Lexer.tokenize(source)
+        assert Edit.apply_fix(source, error) == {:ok, String.replace(source, ";", "")}
+      end
+    end
+  end
+
+  describe "a syntax error" do
+    test "in a capability or a phase graph is a fix to the rules" do
       for source <- [
-            "module M {\n  capability http.out('a.example')\n}",
-            ~S|module M { capability http.out("${host") }|,
-            "agent A {\n  enum Phase {\n    Work -> [Done] # -> [Paid]\n    Done -> []\n  }\n}",
-            "agent A {\n  enum Phase {\n    Work -> [Done]\n    # Done -> [Work]\n  }\n}",
-            "agent A {\n  enum Phase\n    Work -> []\n  }\n}"
+            # In the parameters, and in the kind
+            ~s|module M { capability http.out("a.example" }|,
+            ~s|module M { capability "a.example" }|,
+            ~s|module M { scenario "s" { capability http.out("a.example" } }|,
+            "agent A {\n  capability 1\n}",
+            "agent A {\n  enum Phase\n    Work -> []\n  }\n}",
+            "agent A {\n  enum Phase { work -> [] }\n}"
           ] do
-        assert [%{fix_changes: :rules} = error] = diagnostics(source), source
-        assert error.edit_kind, source
+        assert [%{code: "E0001", fix_changes: :rules}] = diagnostics(source), source
       end
     end
 
-    test "is not one after the phase graph, or in any other enum" do
+    test "anywhere else is a fix to the code" do
       for source <- [
-            "agent A {\n  enum Phase {\n    Work -> []\n  }\n  on start() -> { stop(); }\n}",
-            "module M {\n  enum Colour {\n    Red;\n  }\n}",
-            "module M {\n  fn f() -> Int { 1; }\n}"
+            "agent A {\n  enum Phase {\n    Work -> []\n  }\n  on start() { stop() }\n}",
+            "module M {\n  enum Colour\n    Red\n  }\n}",
+            "module M {\n  fn f() -> Int 1 }\n}",
+            # What an envelope still lacks is its provider, and a provider is code
+            ~s|module M { scenario "s" { capability http.out("a.example") { let x = 1 } } }|
           ] do
-        assert [%{fix_changes: :code}] = diagnostics(source), source
+        assert [%{code: "E0001", fix_changes: :code}] = diagnostics(source), source
       end
     end
   end

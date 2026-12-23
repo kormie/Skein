@@ -86,6 +86,7 @@ defmodule Skein.ErrorSpanTest do
   @corpus [
     {"lexer unexpected character", "module M { fn f() -> Int { 1 } }\n~"},
     {"lexer semicolon", "module M { fn f() -> Int { 1; } }"},
+    {"lexer semicolon at the end of a line", "module M { fn f() -> Int { 1 } };"},
     {"lexer unterminated string", ~S|module M { fn f() -> String { "oops|},
     {"lexer unterminated interpolation", ~S|module M { fn f() -> String { "${name |},
     {"lexer expression interpolation", ~S|module M { fn f() -> String { "${a + b}" } }|},
@@ -321,8 +322,7 @@ defmodule Skein.ErrorSpanTest do
 
   # {label, source, code that must be machine-applicable}
   @machine_applicable [
-    {"E0001 unexpected character", "module M { fn f() -> Int { 1 } }\n~", "E0001"},
-    {"E0001 semicolon", "module M { fn f() -> Int { 1; } }", "E0001"},
+    {"E0001 semicolon", "module M { fn f() -> Int {\n  1;\n} }", "E0001"},
     {"E0002 unterminated string", ~S|module M { fn f() -> String { "oops } }|, "E0002"},
     {"E0002 unterminated interpolation", ~S|module M { fn f(name: String) -> String { "${name |,
      "E0002"},
