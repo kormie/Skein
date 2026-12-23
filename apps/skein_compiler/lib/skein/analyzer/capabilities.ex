@@ -127,7 +127,8 @@ defmodule Skein.Analyzer.Capabilities do
       fix_hint: fix_hint,
       fix_code: suggestion,
       span: span,
-      edit_kind: if(span, do: :replace)
+      edit_kind: if(span, do: :replace),
+      fix_changes: if(suggestion, do: :rules)
     }
   end
 
@@ -202,7 +203,8 @@ defmodule Skein.Analyzer.Capabilities do
           fix_hint: add_declaration_hint(declaration, to_fill_in),
           fix_code: declaration,
           span: span,
-          edit_kind: if(span, do: :insert_line)
+          edit_kind: if(span, do: :insert_line),
+          fix_changes: :rules
         }
       ]
     end
@@ -260,7 +262,8 @@ defmodule Skein.Analyzer.Capabilities do
           fix_hint: declared_or_declare(Effects.target_word(capability), declaration),
           fix_code: declaration,
           span: span,
-          edit_kind: if(span, do: :insert_line)
+          edit_kind: if(span, do: :insert_line),
+          fix_changes: :rules
         }
       ]
     end
@@ -343,7 +346,8 @@ defmodule Skein.Analyzer.Capabilities do
               "Store operations on '#{table_name}' require this capability.",
           location: Analyzer.location_from_meta(meta, env.file),
           fix_hint: add_declaration_hint(declaration, "the type of its records"),
-          fix_code: declaration
+          fix_code: declaration,
+          fix_changes: :rules
         }
       ]
     end
@@ -393,7 +397,8 @@ defmodule Skein.Analyzer.Capabilities do
               "Add a capability declaration to the module: capability tool.use(#{tool_name})",
             fix_code: "capability tool.use(#{tool_name})",
             span: span,
-            edit_kind: if(span, do: :insert_line)
+            edit_kind: if(span, do: :insert_line),
+            fix_changes: :rules
           }
         ]
 
@@ -414,7 +419,8 @@ defmodule Skein.Analyzer.Capabilities do
             fix_hint: declared_or_declare("tool", "capability tool.use(#{tool_name})"),
             fix_code: "capability tool.use(#{tool_name})",
             span: span,
-            edit_kind: if(span, do: :insert_line)
+            edit_kind: if(span, do: :insert_line),
+            fix_changes: :rules
           }
         ]
     end
@@ -494,6 +500,7 @@ defmodule Skein.Analyzer.Capabilities do
                   "Record type '#{type_name}' for store table \"#{table}\" must have exactly one @primary field, found #{primary_count}",
                   "Annotate the primary-key field: id: Uuid @primary",
                   nil,
+                  nil,
                   meta,
                   env
                 )
@@ -506,6 +513,7 @@ defmodule Skein.Analyzer.Capabilities do
                 "Record type '#{type_name}' for store table \"#{table}\" is not a declared type",
                 "Declare the record type this table stores",
                 "type #{type_name} { id: Uuid @primary }",
+                :code,
                 meta,
                 env
               )
@@ -518,6 +526,7 @@ defmodule Skein.Analyzer.Capabilities do
             "capability store.table(\"#{table}\") must also name the table's record type (store tables are typed)",
             "Add the record type: capability store.table(\"#{table}\", RecordType)",
             "capability store.table(\"#{table}\", RecordType)",
+            :rules,
             meta,
             env
           )
@@ -529,6 +538,7 @@ defmodule Skein.Analyzer.Capabilities do
             "capability store.table requires a table name string and a record type",
             "Declare as: capability store.table(\"table_name\", RecordType)",
             "capability store.table(\"table_name\", RecordType)",
+            :rules,
             meta,
             env
           )
@@ -536,14 +546,15 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  defp store_table_error(message, fix_hint, fix_code, meta, env) do
+  defp store_table_error(message, fix_hint, fix_code, fix_changes, meta, env) do
     %Error{
       code: "E0043",
       severity: :error,
       message: message,
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: fix_hint,
-      fix_code: fix_code
+      fix_code: fix_code,
+      fix_changes: fix_changes
     }
   end
 

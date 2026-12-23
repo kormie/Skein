@@ -48,6 +48,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert error.fix_hint == "Go to an allowed phase instead: Denied, Approved"
       assert error.fix_code == "Review -> [Denied, Approved, Paid]"
+      assert error.fix_changes == :rules
     end
 
     test "says when a phase is final, and its wider arrow is well formed" do
@@ -55,6 +56,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert error.fix_hint == "This phase is final: remove the transition"
       assert error.fix_code == "Review -> [Paid]"
+      assert error.fix_changes == :rules
     end
   end
 
@@ -85,7 +87,7 @@ defmodule Skein.SuggestedFixTest do
         assert error.fix_code == declaration
         assert error.fix_hint =~ declaration
         assert error.edit_kind == :insert_line
-        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
         assert diagnostics(fixed) == [], fixed
       end
     end
@@ -111,8 +113,9 @@ defmodule Skein.SuggestedFixTest do
         assert error.fix_code == template
         assert error.fix_hint =~ word, error.fix_hint
         assert error.fix_hint =~ template
+        assert error.fix_changes == :rules
         assert error.edit_kind == nil and error.span == nil
-        assert Edit.apply_fix(source, error) == :not_applicable
+        assert Edit.apply_fix(source, error, allow: :rules) == :not_applicable
       end
     end
 
@@ -122,7 +125,7 @@ defmodule Skein.SuggestedFixTest do
         error = find(source, "E0012")
 
         assert error.fix_code == "capability #{kind}"
-        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
         assert diagnostics(fixed) == []
       end
     end
@@ -148,6 +151,6 @@ defmodule Skein.SuggestedFixTest do
       )
 
     assert error.fix_hint == "Change the field type to Int or Float, or remove @max"
-    assert error.fix_code == "Int"
+    assert %{fix_code: "Int", fix_changes: :code} = error
   end
 end

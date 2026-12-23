@@ -173,7 +173,7 @@ defmodule Skein.Parser do
         parse_agent_body(rest, file, %{acc | phases: enum_decl})
 
       {:error, _} = error ->
-        error
+        fix_changes_rules(error)
     end
   end
 
@@ -335,7 +335,8 @@ defmodule Skein.Parser do
            "Unexpected token #{inspect(token_type)}, expected a declaration (fn, type, enum, capability, handler, tool, test, scenario, golden, supervisor, agent)",
          location: %{file: file, line: line, col: col},
          fix_hint: "Add a valid declaration keyword",
-         fix_code: "fn name() -> Type { ... }"
+         fix_code: "fn name() -> Type { ... }",
+         fix_changes: :code
        }
      ]}
   end
@@ -350,7 +351,8 @@ defmodule Skein.Parser do
            "Unexpected token #{inspect(token_type)}, expected a declaration (fn, type, enum, capability, handler, tool, test, scenario, golden, supervisor)",
          location: %{file: file, line: line, col: col},
          fix_hint: "Add a valid declaration keyword",
-         fix_code: "fn name() -> Type { ... }"
+         fix_code: "fn name() -> Type { ... }",
+         fix_changes: :code
        }
      ]}
   end
@@ -384,7 +386,7 @@ defmodule Skein.Parser do
                 {:ok, cap, rest3}
 
               {:error, _} = error ->
-                error
+                fix_changes_rules(error)
             end
 
           _ ->
@@ -399,7 +401,7 @@ defmodule Skein.Parser do
         end
 
       {:error, _} = error ->
-        error
+        fix_changes_rules(error)
     end
   end
 
@@ -476,7 +478,8 @@ defmodule Skein.Parser do
                  "Unknown handler source '#{source}', expected 'http', 'queue', 'schedule', or 'topic'",
                location: %{file: file, line: line, col: col},
                fix_hint: "Use 'http', 'queue', 'schedule', or 'topic'",
-               fix_code: "handler http GET \"/path\" (req) -> { ... }"
+               fix_code: "handler http GET \"/path\" (req) -> { ... }",
+               fix_changes: :code
              }
            ]}
       end
@@ -642,7 +645,8 @@ defmodule Skein.Parser do
                message: "Tool '#{name}' is missing required 'input' block",
                location: %{file: file, line: line, col: col},
                fix_hint: "Add an input block: input { field: Type }",
-               fix_code: "input { field: Type }"
+               fix_code: "input { field: Type }",
+               fix_changes: :code
              }
            ]}
 
@@ -655,7 +659,8 @@ defmodule Skein.Parser do
                message: "Tool '#{name}' is missing required 'output' block",
                location: %{file: file, line: line, col: col},
                fix_hint: "Add an output block: output { field: Type }",
-               fix_code: "output { field: Type }"
+               fix_code: "output { field: Type }",
+               fix_changes: :code
              }
            ]}
 
@@ -668,7 +673,8 @@ defmodule Skein.Parser do
                message: "Tool '#{name}' is missing required 'implement' block",
                location: %{file: file, line: line, col: col},
                fix_hint: "Add an implement block: implement { ... }",
-               fix_code: "implement { ... }"
+               fix_code: "implement { ... }",
+               fix_changes: :code
              }
            ]}
 
@@ -951,7 +957,8 @@ defmodule Skein.Parser do
            "Scenario bodies hold capability envelopes, 'given' seeds, and one " <>
              "'expect' block — assertions go inside expect { assert ... }",
          fix_code: "expect { ... }",
-         span: token_span(tokens)
+         span: token_span(tokens),
+         fix_changes: :code
        }
      ]}
   end
@@ -999,7 +1006,8 @@ defmodule Skein.Parser do
          location: %{file: file, line: line, col: col},
          context: nil,
          fix_hint: "Remove the duplicate 'implement' block",
-         fix_code: "implement(...) -> Type { ... }"
+         fix_code: "implement(...) -> Type { ... }",
+         fix_changes: :code
        }
      ]}
   end
@@ -1011,7 +1019,9 @@ defmodule Skein.Parser do
   end
 
   defp parse_envelope_body(tokens, file, _nested, _implement) do
-    unexpected_token_error(tokens, file, "a nested 'capability' or an 'implement' block")
+    tokens
+    |> unexpected_token_error(file, "a nested 'capability' or an 'implement' block")
+    |> fix_changes_rules()
   end
 
   # implement(params) -> ReturnType { body }
@@ -1046,7 +1056,8 @@ defmodule Skein.Parser do
          fix_hint:
            "Replace the 'via' binding with a nested capability envelope and an 'implement' block",
          fix_code:
-           "capability http.out(\"host\") {\n  implement(req: HttpRequest) -> Result[HttpResponse, HttpError] { ... }\n}"
+           "capability http.out(\"host\") {\n  implement(req: HttpRequest) -> Result[HttpResponse, HttpError] { ... }\n}",
+         fix_changes: :rules
        }
      ]}
   end
@@ -1714,7 +1725,8 @@ defmodule Skein.Parser do
          message: "Unexpected end of file, expected '}'",
          location: %{file: file, line: line, col: col},
          fix_hint: "Add a closing '}'",
-         fix_code: "}"
+         fix_code: "}",
+         fix_changes: :code
        }
      ]}
   end
@@ -2871,7 +2883,8 @@ defmodule Skein.Parser do
          fix_hint: "Add '#{expected_text}' here",
          fix_code: expected_text,
          span: token_span(tokens),
-         edit_kind: :insert_before
+         edit_kind: :insert_before,
+         fix_changes: :code
        }
      ]}
   end
@@ -2892,7 +2905,8 @@ defmodule Skein.Parser do
          location: %{file: file, line: line, col: col},
          fix_hint: "Add an identifier here",
          fix_code: "name",
-         span: token_span(tokens)
+         span: token_span(tokens),
+         fix_changes: :code
        }
      ]}
   end
@@ -2913,9 +2927,16 @@ defmodule Skein.Parser do
          location: %{file: file, line: line, col: col},
          fix_hint: "Add a capitalized name here",
          fix_code: "TypeName",
-         span: token_span(tokens)
+         span: token_span(tokens),
+         fix_changes: :code
        }
      ]}
+  end
+
+  # Syntax errors are labelled as fixes to the code. Inside a capability or the
+  # phase graph even a missing bracket is a fix to the rules (see `Skein.Error`).
+  defp fix_changes_rules({:error, errors}) do
+    {:error, Enum.map(errors, &if(&1.fix_code, do: %{&1 | fix_changes: :rules}, else: &1))}
   end
 
   defp token_location([{_, {line, col}} | _]), do: {line, col}
@@ -3027,7 +3048,8 @@ defmodule Skein.Parser do
          fix_hint: "Expected #{expected}",
          fix_code: fix_code,
          span: token_span(tokens),
-         edit_kind: edit_kind
+         edit_kind: edit_kind,
+         fix_changes: :code
        }
      ]}
   end
@@ -3047,7 +3069,8 @@ defmodule Skein.Parser do
          fix_hint: "Add '#{token}' after '#{keyword}'",
          fix_code: token,
          span: Error.span(line, col, String.length(keyword)),
-         edit_kind: :insert_after
+         edit_kind: :insert_after,
+         fix_changes: :code
        }
      ]}
   end

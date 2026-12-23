@@ -50,9 +50,26 @@ defmodule Skein.Lexer do
   def tokenize(source) do
     case do_tokenize(source, 1, 1, []) do
       {:ok, tokens} -> {:ok, Enum.reverse(tokens)}
-      {:error, _} = error -> error
+      {:error, errors} -> {:error, Enum.map(errors, &relabel_fix(&1, source))}
     end
   end
+
+  # A fix that touches a capability or the phase graph changes the rules (see
+  # `Skein.Error`), and there is no tree yet to look it up in, so the text has to
+  # tell. An unknown character can also be all that keeps a rule out of the
+  # program: whoever writes `# capability http.out` meant a comment, and without
+  # the `#` the capability is real.
+  defp relabel_fix(%Skein.Error{fix_changes: :code, location: %{line: line}} = error, source) do
+    {above, [text | _]} = source |> String.split(["\r\n", "\n", "\r"]) |> Enum.split(line - 1)
+
+    in_rules? =
+      text =~ ~r/\bcapability\b|\benum\s+Phase\b/ or
+        Enum.join(above, "\n") =~ ~r/\benum\s+Phase\b[^}]*\z/
+
+    if in_rules?, do: %{error | fix_changes: :rules}, else: error
+  end
+
+  defp relabel_fix(%Skein.Error{} = error, _source), do: error
 
   # Main tokenization loop
   defp do_tokenize(<<>>, line, col, acc) do
@@ -261,7 +278,8 @@ defmodule Skein.Lexer do
          fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
          fix_code: "",
          span: Skein.Error.span(line, col, 1),
-         edit_kind: :replace
+         edit_kind: :replace,
+         fix_changes: :code
        }
      ]}
   end
@@ -278,7 +296,8 @@ defmodule Skein.Lexer do
          fix_hint: "Remove or replace this character",
          fix_code: "",
          span: Skein.Error.span(line, col, String.length(<<c::utf8>>)),
-         edit_kind: :replace
+         edit_kind: :replace,
+         fix_changes: :code
        }
      ]}
   end
@@ -295,7 +314,8 @@ defmodule Skein.Lexer do
        fix_hint: "Add a closing double quote",
        fix_code: "\"",
        span: Skein.Error.point(line, col),
-       edit_kind: :insert_after
+       edit_kind: :insert_after,
+       fix_changes: :code
      }}
   end
 
@@ -396,7 +416,8 @@ defmodule Skein.Lexer do
              fix_hint: "Add a closing '}' after the interpolation expression",
              fix_code: "}",
              span: Skein.Error.point(end_line, end_col),
-             edit_kind: :insert_after
+             edit_kind: :insert_after,
+             fix_changes: :code
            }}
         end
 
@@ -474,7 +495,8 @@ defmodule Skein.Lexer do
              fix_hint: "Remove the underscores from the float literal",
              fix_code: String.replace(text, "_", ""),
              span: Skein.Error.span(line, col, String.length(text)),
-             edit_kind: :replace
+             edit_kind: :replace,
+             fix_changes: :code
            }}
         else
           value = String.to_float(text)

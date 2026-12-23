@@ -10,7 +10,7 @@ defmodule Skein.CLI.Bench do
      for a complete Skein module,
   2. compile it with `Skein.Compiler.check_string/2`,
   3. mechanically apply every machine-applicable fix
-     (`span` + `edit_kind` + `fix_code`, via `Skein.Error.Edit.apply_fix/2`),
+     (`span` + `edit_kind` + `fix_code`, via `Skein.Error.Edit.apply_fix/3`),
   4. feed the remaining structured diagnostics (JSON, exactly what agents
      consume) back to the generator, and iterate to green or a cap.
 
@@ -301,7 +301,8 @@ defmodule Skein.CLI.Bench do
   defp mechanical_pass(source, errors, task, applied, rounds) do
     applicable =
       Enum.find_value(errors, fn error ->
-        case Edit.apply_fix(source, error) do
+        # The program is new, so its rules are the generator's to write.
+        case Edit.apply_fix(source, error, allow: :rules) do
           {:ok, new_source} when new_source != source -> {error.code, new_source}
           _ -> nil
         end

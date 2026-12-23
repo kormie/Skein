@@ -8,8 +8,8 @@ defmodule Skein.Freeze.DiagnosticsFreezeTest do
   deleted, and a severity change is breaking. This suite pins the spec §7
   table (code → category/severity) against
   `conformance/freeze/diagnostics.json`, the structured-error field set,
-  the `edit_kind` inventory, and the three-place registry discipline
-  (spec §7 ↔ docs-site errors page).
+  the `edit_kind` and `fix_changes` inventories, and the three-place
+  registry discipline (spec §7 ↔ docs-site errors page).
 
   Meaning *text* may be reworded in minors — the vector deliberately pins
   only code, category, and severity.
@@ -69,6 +69,11 @@ defmodule Skein.Freeze.DiagnosticsFreezeTest do
   test "the edit_kind inventory is frozen (append-only)" do
     kinds = Skein.Error.edit_kinds() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
     assert kinds == vector()["edit_kinds"]
+  end
+
+  test "what a fix may change is frozen (append-only)" do
+    labels = Skein.Error.fix_changes() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
+    assert labels == vector()["fix_changes"]
   end
 
   test "every frozen code is documented on the docs-site errors page" do

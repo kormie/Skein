@@ -122,7 +122,8 @@ defmodule Skein.Analyzer.Purity do
       fix_hint:
         "Move this effectful check into a 'scenario', where effects are declared " <>
           "and controlled — assertions go inside its expect block",
-      fix_code: "scenario \"...\" { expect { ... } }"
+      fix_code: "scenario \"...\" { expect { ... } }",
+      fix_changes: :code
     }
   end
 
@@ -216,7 +217,8 @@ defmodule Skein.Analyzer.Purity do
           location: Analyzer.location_from_meta(implement.meta, env.file),
           context: "the runtime invokes the provider with exactly this contract",
           fix_hint: "Match the provider contract for '#{kind}' exactly",
-          fix_code: contract.signature
+          fix_code: contract.signature,
+          fix_changes: :code
         }
       ]
     end

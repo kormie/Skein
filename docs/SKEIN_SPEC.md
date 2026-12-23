@@ -1093,7 +1093,8 @@ All errors are JSON-serializable with this structure:
   "fix_hint": "Explanation of how to fix",
   "fix_code": "Exact code to add or change",
   "span": { "start": { "line": 2, "col": 3 }, "end": { "line": 2, "col": 3 } },
-  "edit_kind": "insert_line"
+  "edit_kind": "insert_line",
+  "fix_changes": "rules"
 }
 ```
 
@@ -1107,8 +1108,27 @@ exclusive end column;
 empty `fix_code` deletes it), `insert_before` / `insert_after` (insert
 `fix_code` at the span's start/end), `insert_line` (insert `fix_code` as
 a new line at the span's start line, indented to its start column), or
-`delete_line` (remove the spanned lines). Consumers can apply these
-edits generically — no per-error-code logic.
+`delete_line` (remove the spanned lines).
+
+`fix_changes` says what the fix would change. It is set whenever there is a
+`fix_code`:
+
+- `"rules"`: the fix edits a declaration that limits what the program may do. That
+  is a capability (of a module, an agent, or a scenario) or the phase graph of an
+  agent.
+- `"code"`: the fix edits anything else.
+
+A tool applies `code` fixes freely. It never applies a `rules` fix without a
+person's approval, and it says which kind it offers. The compiler sees that the
+code and the rule disagree. It cannot know which of the two is wrong, and a tool
+that always changes the rule makes every error go away and the rule with it.
+
+The compiler never proposes a wider permission than the code needs. A missing
+capability (E0012) is proposed for the exact target when the source gives it, for
+example `capability http.out("api.stripe.com")`. When the target is computed, `fix_code`
+is a template that names what to fill in, `capability http.out("host")`, and has
+no `edit_kind`. A forbidden transition (E0030) has a `fix_hint` about the code,
+with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 ### Error Codes
 

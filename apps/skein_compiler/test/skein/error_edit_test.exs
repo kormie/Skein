@@ -16,7 +16,8 @@ defmodule Skein.Error.EditTest do
       location: %{file: "test.skein", line: 1, col: 1},
       fix_code: fix_code,
       span: span,
-      edit_kind: kind
+      edit_kind: kind,
+      fix_changes: :code
     }
   end
 
@@ -94,6 +95,34 @@ defmodule Skein.Error.EditTest do
         )
 
       assert {:ok, "a\nb"} = Edit.apply_fix(source, err)
+    end
+  end
+
+  describe "what a fix changes" do
+    @source "module M {\n}"
+
+    defp labelled(label),
+      do: %{error(:insert_line, Error.point(2, 3), "capability uuid") | fix_changes: label}
+
+    test "a fix to the rules is refused unless the caller allows it" do
+      assert Edit.apply_fix(@source, labelled(:rules)) == {:refused, :rules}
+      assert Edit.apply_fix(@source, labelled(:rules), []) == {:refused, :rules}
+      assert Edit.apply_fix(@source, labelled(:rules), allow: :code) == {:refused, :rules}
+
+      assert Edit.apply_fix(@source, labelled(:rules), allow: :rules) ==
+               {:ok, "module M {\n  capability uuid\n}"}
+    end
+
+    test "a fix that does not say what it changes is refused, whatever the caller allows" do
+      assert Edit.apply_fix(@source, labelled(nil)) == {:refused, :unlabelled}
+      assert Edit.apply_fix(@source, labelled(nil), allow: :rules) == {:refused, :unlabelled}
+    end
+
+    test "a template is not applicable, whatever it would change" do
+      for label <- [:code, :rules, nil] do
+        template = %{labelled(label) | edit_kind: nil}
+        assert Edit.apply_fix(@source, template, allow: :rules) == :not_applicable
+      end
     end
   end
 

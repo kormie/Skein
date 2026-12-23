@@ -58,6 +58,9 @@ defmodule Skein.ErrorSpanTest do
                "got placeholder #{inspect(error.fix_code)}"
     end
 
+    assert error.fix_code == nil or error.fix_changes in Error.fix_changes(),
+           "#{label}: a fix must say what it changes"
+
     if error.edit_kind do
       assert error.edit_kind in Error.edit_kinds(),
              "#{label}: unknown edit_kind #{inspect(error.edit_kind)}"
@@ -431,7 +434,7 @@ defmodule Skein.ErrorSpanTest do
 
         assert error, "#{label}: no applicable #{code} found"
 
-        assert {:ok, fixed_source} = Skein.Error.Edit.apply_fix(source, error),
+        assert {:ok, fixed_source} = Skein.Error.Edit.apply_fix(source, error, allow: :rules),
                "#{label}: fix not applicable"
 
         remaining =

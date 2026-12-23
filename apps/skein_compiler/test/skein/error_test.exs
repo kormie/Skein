@@ -128,6 +128,21 @@ defmodule Skein.ErrorTest do
       assert decoded["edit_kind"] == "replace"
     end
 
+    test "says what the fix changes" do
+      error = %Error{
+        code: "E0012",
+        severity: :error,
+        message: "Capability 'uuid' required but not declared",
+        location: %{file: "main.skein", line: 5, col: 9},
+        fix_code: "capability uuid"
+      }
+
+      for {label, written} <- [code: "code", rules: "rules", nil: nil] do
+        decoded = %{error | fix_changes: label} |> Error.to_json() |> Jason.decode!()
+        assert Map.fetch!(decoded, "fix_changes") == written
+      end
+    end
+
     test "produces valid JSON string" do
       error = %Error{
         code: "E0001",
