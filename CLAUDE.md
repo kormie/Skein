@@ -1,441 +1,149 @@
-# CLAUDE.md — Skein Language Project
+# CLAUDE.md
 
-## What Is This Project
+Instructions for coding agents that work on Skein. They hold for people too.
 
-Skein is a new programming language that compiles to BEAM bytecode and runs on the Erlang VM (OTP). It is designed for building cloud services where AI agents are first-class constructs. The language is co-optimized for humans to read and LLM agents to write.
+## What this is
 
-The compiler and toolchain are implemented in Elixir. The runtime is a set of OTP behaviours and libraries that Skein programs link against.
+Skein is a small programming language that compiles to the BEAM, the virtual machine of Erlang.
+It is for services in which AI agents do part of the work: agents are state machines, and a
+program declares every kind of outside effect it may have. The compiler, the runtime and the
+tools are written in Elixir.
 
-## Project Structure
+It is an experiment. Nothing is frozen or promised, and breaking changes are allowed. Read
+`docs/STABILITY.md` for the status and `docs/ROADMAP.md` for the gaps, the open questions and
+what was cut. Do not put anything back that was cut, unless you are asked to.
 
-```
-skein/
-├── CLAUDE.md                    # This file
-├── mix.exs                      # Root umbrella project
-├── .github/
-│   ├── workflows/               # CI (format/compile/tests), binary builds, release tagging + readiness, docs deploy
-│   └── ISSUE_TEMPLATE/          # Issue forms (bug/feature/chore) — auto-label status/triage
-├── docs/
-│   ├── SKEIN_SPEC.md            # Complete language specification
-│   ├── ARCHITECTURE.md          # Compiler and runtime architecture
-│   ├── ROADMAP.md               # Canonical prioritized work list
-│   ├── STABILITY.md             # Versioning and stability policy (what's frozen post-1.0)
-│   ├── design/                  # The original design, and the scenario capability design
-│   ├── history/                 # Old audits and a replaced design; nothing here is current
-│   └── site/                    # Astro + Starlight documentation site
-├── apps/
-│   ├── skein_compiler/          # Lexer, parser, analyzer, code generator
-│   │   ├── lib/
-│   │   │   ├── skein/
-│   │   │   │   ├── lexer.ex         # Tokenizer (hand-written binary matching)
-│   │   │   │   ├── parser.ex        # AST construction
-│   │   │   │   ├── ast.ex           # AST node type definitions
-│   │   │   │   ├── effect_abi.ex    # THE effect-ABI registry (C1): effect/store methods, provider contracts, error enums, spec §6 lines
-│   │   │   │   ├── analyzer.ex      # Type, capability, and transition checking (core inference + pass driver)
-│   │   │   │   ├── analyzer/
-│   │   │   │   │   ├── purity.ex        # E0029 purity + E0038/E0020 provider contracts
-│   │   │   │   │   ├── capabilities.ex  # Pass 3 capability checking (E0012/E0014/E0015/E0017/E0043)
-│   │   │   │   │   ├── agent_checks.ex  # Transition/phase/handler passes (E0030–E0034/E0036/E0039)
-│   │   │   │   │   └── warnings.ex      # W0001/W0002/W0004
-│   │   │   │   ├── codegen/
-│   │   │   │   │   ├── core_erlang.ex   # AST -> Core Erlang
-│   │   │   │   │   └── schema_gen.ex    # Type -> JSON Schema
-│   │   │   │   └── error.ex         # Structured error types (JSON-emittable)
-│   │   │   └── skein_compiler.ex
-│   │   └── test/
-│   ├── skein_runtime/           # OTP behaviours and runtime support
-│   │   ├── lib/
-│   │   │   ├── skein/
-│   │   │   │   └── runtime/
-│   │   │   │       ├── agent.ex         # Agent behaviour (gen_statem-based)
-│   │   │   │       ├── assertion_error.ex # Structured test-assertion failures
-│   │   │   │       ├── ets_tables.ex    # Supervised owner of ALL named runtime ETS tables
-│   │   │   │       ├── handler.ex       # Handler dispatch
-│   │   │   │       ├── tool.ex          # Tool registry and execution
-│   │   │   │       ├── capability.ex    # Runtime capability enforcement
-│   │   │   │       ├── memory.ex        # Scoped KV memory (single :skein_memory ETS table)
-│   │   │   │       ├── trace.ex         # Trace facade over EventStore
-│   │   │   │       ├── event_store.ex   # Unified append-only event log (size-bounded)
-│   │   │   │       ├── event_store/     # persistence.ex (opt-in SQLite write-through, C6) + sqlite_backend.ex
-│   │   │   │       ├── llm.ex           # LLM client, JSON decoding, streaming
-│   │   │   │       ├── llm/             # Anthropic/OpenAI-compatible/Bedrock backends, response parsing
-│   │   │   │       ├── json_schema.ex   # THE recursive schema validator/decoder (C3) — req.json[T]/llm.json[T]/tool I/O
-│   │   │   │       ├── store.ex         # Storage abstraction (single :skein_store ETS table; schema-checked typed writes, C5)
-│   │   │   │       ├── repo.ex          # Ecto repository for the saved event log (SQLite3)
-│   │   │   │       ├── http.ex          # Outbound HTTP (:httpc wrapper)
-│   │   │   │       ├── router.ex        # HTTP routing (Plug)
-│   │   │   │       ├── server.ex        # Server infrastructure (Bandit); boots SupervisorHost supervisors
-│   │   │   │       ├── request.ex       # HTTP request handling
-│   │   │   │       ├── queue.ex         # Queue dispatch (supervised GenServer)
-│   │   │   │       ├── topic.ex         # Pub/sub fan-out (supervised GenServer)
-│   │   │   │       ├── schedule.ex      # Scheduling (supervised GenServer)
-│   │   │   │       ├── timer.ex         # Timers (supervised GenServer)
-│   │   │   │       ├── process.ex       # process.spawn (DynamicSupervisor)
-│   │   │   │       ├── supervisor_host.ex # __supervisors__/0 -> real OTP supervisors (#325)
-│   │   │   │       ├── capability_stack.ex # Dynamic capability stack (scenario envelopes, C4)
-│   │   │   │       ├── nondeterminism.ex   # Controlled nondeterminism resolution (implement -> replay -> test-default -> live)
-│   │   │   │       ├── spawn_context.ex    # Capability-context propagation into spawned tasks
-│   │   │   │       ├── live_effect_error.ex # Uncatchable blocked-live raise (frozen decision)
-│   │   │   │       ├── uuid.ex          # uuid.new() capability-gated effect
-│   │   │   │       ├── instant.ex       # instant.now() capability-gated effect
-│   │   │   │       ├── idempotent.ex    # idempotent(key) TTL tracking
-│   │   │   │       ├── replay.ex        # Event replay
-│   │   │   │       └── stdlib/          # Stdlib runtime modules (String, List, ...)
-│   │   │   └── skein_runtime/
-│   │   │       └── application.ex   # Supervises Queue/Topic/Schedule/Timer/Process
-│   │   └── test/
-│   ├── skein_cli/               # CLI tooling (skein new, build, test, run, trace, ...)
-│   │   ├── lib/
-│   │   │   ├── skein_cli.ex
-│   │   │   └── skein/
-│   │   │       └── cli/
-│   │   │           ├── main.ex
-│   │   │           ├── agents_md.ex     # AGENTS.md scaffolding/regen (skein new / skein agents)
-│   │   │           ├── config.ex        # skein.toml parsing + [env.<name>.llm] profiles
-│   │   │           ├── json.ex          # --json output rendering
-│   │   │           ├── render.ex        # Human-readable diagnostic/trace rendering
-│   │   │           ├── mcp.ex           # MCP stdio server (skein mcp)
-│   │   │           ├── bench.ex         # Agent-writability benchmark (#320, mix skein.bench)
-│   │   │           └── bench/           # Task suite, recordings, run history + trend chart
-│   │   └── test/
-│   └── skein_lsp/               # Language Server Protocol implementation
-│       ├── lib/
-│       └── test/
-├── examples/                    # Canonical Skein programs (all covered by examples_test.exs)
-│   ├── demo.exs                 # Live LLM demo script (mix run)
-│   ├── hello.skein
-│   ├── hello_http.skein
-│   ├── hello_llm.skein
-│   ├── refund_agent.skein
-│   ├── incident_triage.skein
-│   ├── queue_worker.skein
-│   ├── supervisor_pool.skein
-│   ├── pubsub_notifications.skein
-│   ├── background_tasks.skein
-│   ├── audit_log.skein
-│   ├── semantic_search.skein
-│   ├── skein_assistant.skein
-│   ├── stdlib_demo.skein
-│   └── market_research/         # Multi-file example (agent + service)
-├── conformance/                 # Executable release gates: dogfood corpus + pins,
-│                                #   frozen-surface vectors (freeze/), writability recordings
-└── scripts/check-release.sh     # The release checks, to run before a version bump is merged
-```
+## Where things are
 
-## Technology Choices
+| Path | What is there |
+|---|---|
+| `apps/skein_compiler/` | The compiler. In `lib/skein/`: `lexer.ex`, `parser.ex`, `ast.ex`, `analyzer.ex` with `analyzer/`, and `codegen/` |
+| `apps/skein_runtime/` | What compiled programs call: agents, handlers, HTTP, models, store, memory, the event log |
+| `apps/skein_cli/` | The `skein` command, the MCP server and the benchmark |
+| `apps/skein_lsp/` | The language server |
+| `editors/vscode/` | The VS Code extension. The docs site uses its grammar too |
+| `examples/` | Example programs, all compiled and run by tests |
+| `conformance/freeze/` | Snapshots of the public surface, see below |
+| `conformance/dogfood/` | Two larger Skein programs that CI runs |
+| `conformance/writability/` | Recorded runs of the benchmark that asks a model to write Skein |
+| `docs/SKEIN_SPEC.md` | The language. It decides when documents disagree |
+| `docs/ARCHITECTURE.md` | How the compiler and the runtime are built |
+| `docs/design/` | The original design, and later design notes |
+| `docs/history/` | Old audits, designs and plans. Never use them as a description of today |
+| `docs/site/` | The documentation site (Astro and Starlight) |
 
-| Component | Choice | Rationale |
-|-----------|--------|-----------|
-| Compiler language | Elixir | Team familiarity, excellent BEAM tooling, Mix ecosystem |
-| Lexer | Hand-written binary matching | Dependency-free, precise error positions |
-| Parser | Hand-written recursive descent | More control over error messages than parser generators; better for structured error recovery |
-| IR target | Core Erlang | Standard BEAM compilation target; used by Elixir, LFE, Gleam |
-| Agent runtime | gen_statem (OTP built-in) | OTP's state machine behaviour; direct fit for Skein agents |
-| HTTP server | Bandit + Plug | Modern, pure-Elixir HTTP; Plug for routing |
-| Storage | ETS for `store` and `memory`; Ecto + SQLite3 for the saved event log | No setup; the event log is the only thing kept on disk |
-| Testing | ExUnit | Standard Elixir; extended with Skein-specific assertions |
-| LSP | GenLSP | Language Server Protocol implementation |
-| CLI | Optimus | Elixir CLI argument parser |
+Some modules are the only place for what they know. Change them, not a copy:
 
-## Key Dependencies
+- `Skein.EffectABI`: every effect, its capability, types and errors. The analyzer, the code
+  generator and the tests of the specification read it.
+- `Skein.AST.children/1`: the only list of what is inside each syntax node. A new node needs a
+  clause there.
+- `Skein.Analyzer.Effects`: finds the effects in a piece of a program, for every check that asks.
+- `Skein.Runtime.JsonSchema`: checks and decodes all JSON that enters a program.
+- `Skein.Runtime.Capability`: the permission rules at run time. The compiler must give the same
+  answer.
 
-```elixir
-# skein_compiler/mix.exs
-{:jason, "~> 1.4"},           # JSON for structured errors and schema gen
-{:stream_data, "~> 1.1", only: [:test, :dev]},   # Property-based testing
-
-# skein_runtime/mix.exs
-{:jason, "~> 1.4"},
-{:bandit, "~> 1.6"},
-{:plug, "~> 1.16"},
-{:ecto, "~> 3.12"},
-{:ecto_sql, "~> 3.12"},
-{:ecto_sqlite3, "~> 0.17"},   # saves the event log
-{:stream_data, "~> 1.1", only: [:test, :dev]},
-{:propcheck, "~> 1.4", only: [:test, :dev]},
-```
-
-## Coding Conventions
-
-### Elixir Style
-- Follow standard Elixir formatting (`mix format`)
-- Use typespecs (`@spec`) on all public functions
-- Use `@moduledoc` and `@doc` on all public modules and functions
-- Pattern match in function heads over case/cond where possible
-- Prefer pipe operator for data transformations
-- No abbreviations in variable/function names (except widely understood: `ctx`, `opts`, `acc`)
-
-### AST Representation
-- AST nodes are plain Elixir structs defined in `Skein.AST`
-- Every AST node carries a `meta` field with source location: `%{line: int, col: int, file: string}`
-- Node types match Skein constructs 1:1 (no "desugaring" in the parser; that happens in the analyzer)
-
-```elixir
-# Example AST nodes
-defmodule Skein.AST do
-  defmodule Module do
-    defstruct [:name, :capabilities, :body, :meta]
-  end
-
-  defmodule Fn do
-    defstruct [:name, :params, :return_type, :body, :meta]
-  end
-
-  defmodule Agent do
-    defstruct [:name, :capabilities, :state_fields, :phases, :handlers, :meta]
-  end
-
-  defmodule Match do
-    defstruct [:subject, :arms, :meta]
-  end
-
-  # ... etc
-end
-```
-
-### Error Handling
-- Compiler errors are structs that can serialize to JSON
-- Every error has: `code`, `severity`, `message`, `location`, `fix_hint`, `fix_code`
-- Never raise exceptions for user-facing errors; collect and return them
-- Use `{:ok, result}` / `{:error, errors}` tuples throughout the compiler pipeline
-
-```elixir
-defmodule Skein.Error do
-  defstruct [:code, :severity, :message, :location, :context, :fix_hint, :fix_code]
-
-  @type t :: %__MODULE__{
-    code: String.t(),
-    severity: :error | :warning,
-    message: String.t(),
-    location: %{file: String.t(), line: pos_integer(), col: pos_integer()},
-    context: String.t() | nil,
-    fix_hint: String.t() | nil,
-    fix_code: String.t() | nil
-  }
-end
-```
-
-### Testing Conventions
-
-**TDD is mandatory.** Write tests before or alongside implementation — never after. Every public function must have tests covering its happy path and error cases before the implementation is considered done.
-
-- Tests live under each app's `test/` directory (`apps/skein_compiler/test/skein/`, etc.)
-- Spec alignment is enforced by `spec_examples_test.exs` — ALL section 8 examples must compile with zero diagnostics (the spec freeze removed the "Planned" annotation escape hatch; never reintroduce it)
-- Runtime tests use ExUnit with Skein-specific helpers
-- Integration tests compile `.skein` source to BEAM and call the resulting functions (`compile_string/1` for inline source, `compile_file/1` for `examples/`)
-
-**Property Testing** is required for components with wide input spaces:
-
-| Library | Use Case | When to Use |
-|---------|----------|-------------|
-| `StreamData` | Standard property-based testing | Lexer (random valid/invalid source strings), parser (generated token streams), type checker (generated type combinations), codegen (generated ASTs) |
-| `PropCheck` (PropEr) | Stateful/state-machine testing | Agent lifecycle (phase transitions), runtime behaviours (gen_statem sequences), store operations (sequential command sequences) |
-
-- Use `StreamData` generators for all data-in/data-out functions (pure transforms)
-- Use `PropCheck`'s `forall` and state machine testing for stateful components
-- Property tests go alongside unit tests in the same test file
-- Name property tests descriptively: `property "lexer round-trips all valid tokens"`
-
-```elixir
-# Example: property test for lexer
-use ExUnitProperties
-
-property "tokenizing any valid identifier produces an :ident token" do
-  check all name <- identifier_generator() do
-    assert {:ok, [{:ident, {1, 1}, ^name}, {:eof, _}]} = Skein.Lexer.tokenize(name)
-  end
-end
-```
-
-```elixir
-# Example: unit test
-defmodule Skein.LexerTest do
-  use ExUnit.Case
-
-  test "tokenizes a simple binding" do
-    assert {:ok, tokens} = Skein.Lexer.tokenize("let x = 42")
-    assert tokens == [
-      {:let, {1, 1}},
-      {:ident, {1, 5}, "x"},
-      {:eq, {1, 7}},
-      {:int, {1, 9}, 42}
-    ]
-  end
-end
-```
-
-### Git Conventions
-- Branch naming: `<topic>/<short-description>` (e.g., `compiler/named-args`)
-- Commit messages: `[component] description` (e.g., `[parser] accept named arguments in calls`)
-- One roadmap item / issue per PR; reference it with `Closes #NN`
-- All numbered phases shipped — work is now driven by `docs/ROADMAP.md` items and their linked GitHub issues
-
-## Compilation Pipeline
-
-```
-Source (.skein)
-    │
-    ▼
-┌─────────┐
-│  Lexer   │  Source text -> Token stream
-└────┬─────┘
-     │
-     ▼
-┌─────────┐
-│  Parser  │  Token stream -> AST
-└────┬─────┘
-     │
-     ▼
-┌──────────┐
-│ Analyzer │  AST -> Annotated AST (types, capabilities, transitions validated)
-└────┬─────┘
-     │
-     ▼
-┌──────────┐
-│ CodeGen  │  Annotated AST -> Core Erlang source
-└────┬─────┘
-     │
-     ▼
-┌───────────────┐
-│ compile_module│  Core Erlang -> BEAM bytecode (.beam files)
-│ (OTP built-in)│
-└───────────────┘
-```
-
-## How Core Erlang Works
-
-Core Erlang is a simplified, explicit intermediate representation for the BEAM. It's what Elixir, LFE, and other BEAM languages compile to. The OTP function `:compile.forms/2` or `:compile.file/2` compiles Core Erlang to `.beam` bytecode.
-
-Key Core Erlang concepts:
-- All variables are single-assignment
-- All functions are explicitly named with arity
-- Pattern matching is lowered to `case` expressions
-- No syntactic sugar — everything is explicit
-- Module attributes, exports, and function definitions
-
-```erlang
-%% Example Core Erlang output for a simple Skein function
-module 'my_module' ['hello'/1]
-  attributes []
-
-'hello'/1 = fun (Name) ->
-  let <Greeting> = call 'erlang':'+'(<<"Hello, ">>, Name)
-  in Greeting
-```
-
-Use the `:cerl` module in Erlang to programmatically construct Core Erlang AST nodes. This is more reliable than generating Core Erlang text.
-
-```elixir
-# Building Core Erlang AST programmatically
-:cerl.c_module(
-  :cerl.c_atom(:my_module),
-  [cerl.c_fname(:hello, 1)],
-  [],
-  [function_def]
-)
-```
-
-## Important Design Constraints to Remember
-
-1. **One way to do things.** If you're adding a language feature and there's already a way to do it, don't add the new one. Always check the spec first.
-
-2. **The spec must fit in 128K tokens.** If a feature would bloat the spec significantly, it needs extraordinary justification.
-
-3. **Types generate schemas.** Every named type must be derivable to JSON Schema. If a type construct can't derive a schema, reconsider the construct.
-
-4. **Effects require capabilities, and all nondeterminism is controlled.** Any function that performs I/O must be checked against declared capabilities. No exceptions (the FFI escape hatch is explicitly marked as unsafe). This includes *every* source of nondeterminism: reading the clock and generating UUIDs/randomness are capability-gated effects (`instant.now()`, `uuid.new()`), never ambient stdlib — and every nondeterministic source is controllable (live in prod, overridable under test, recorded/replayed for determinism). A well-formed Skein program has no uncontrolled nondeterminism. (First principle P4.)
-
-5. **Errors are structured.** Every compiler error must produce JSON-serializable output with `fix_hint` and `fix_code`. This is not optional — it's a core feature for agent-writability.
-
-6. **Agent transitions are compile-time checked.** The `Phase` enum with `->` transition declarations must be validated by the analyzer. Invalid transitions are compiler errors.
-
-## Phase 1 Acceptance Criteria (Reference)
-
-> **Note:** All phases (1-8f) are complete. This section is retained as a reference for the foundational compilation pipeline.
-
-Phase 1 is "Hello BEAM" — prove the compilation pipeline works end-to-end.
-
-A Phase 1 demo should:
-1. Take a `.skein` file containing a module with one function
-2. Lex it into tokens
-3. Parse it into an AST
-4. Generate Core Erlang
-5. Compile to a `.beam` file
-6. Load and call the function from an Elixir test
-
-```
--- hello.skein
-module Hello {
-  fn greet(name: String) -> String {
-    "Hello, ${name}!"
-  }
-}
-```
-
-```elixir
-# test
-{:module, mod} = Skein.Compiler.compile_file("hello.skein")
-assert mod.greet("world") == "Hello, world!"
-```
-
-When this works, Phase 1 is done. Move to Phase 2.
-
-## Quick Reference: Running Things
+## Commands
 
 ```bash
-# Setup
 mix deps.get
-
-# Compile the compiler itself
-mix compile
-
-# Run compiler tests
-mix test
-
-# Format code
+mix test                                            # everything
+mix test apps/skein_compiler/test/skein/lexer_test.exs
 mix format
+mix compile --warnings-as-errors
 
-# CLI via Mix aliases: skein.compile / skein.new / skein.build / skein.test / skein.run / skein.trace
-# These route through Skein.CLI.Main.dispatch — same output and exit codes
-# as the standalone binary (errors/warnings printed, non-zero on failure).
-mix skein.compile path/to/file.skein
+mix skein.compile examples/hello.skein              # check one file
 mix skein.test path/to/project
+mix skein.run examples/hello_http.skein
+mix skein.test -- --json path/to/project            # flags go after --
+mix skein.bench                                     # replays the recordings, calls no model
 
-# Agent-writability benchmark (#320) — dev tooling, not part of the frozen
-# `skein` CLI surface. Replay mode by default (deterministic, no LLM calls);
-# `-- --live` re-records against the Anthropic backend (needs ANTHROPIC_API_KEY).
-mix skein.bench
-
-# Or the standalone binary (additionally: skein lsp, skein mcp, skein agents, skein version)
-skein build my_project --output _build/beam
+cd docs/site && bun install && bunx astro build     # the site
 ```
 
-## Documentation Site
+`skein.new`, `skein.build` and `skein.trace` exist too. All of them run the code of the `skein`
+command. In a test or in `iex`, `Skein.Compiler.compile_string/1` gives `{:module, module}` or
+`{:error, errors}`, and `check_string/1` gives errors and warnings without loading anything.
 
-Published documentation lives at https://kormie.github.io/Skein/ and is built with Astro + Starlight from source in `docs/site/`.
+## Design constraints
 
-- **Agent entry point:** https://kormie.github.io/Skein/llms.txt
-- **Full docs for agents:** https://kormie.github.io/Skein/llms-full.txt
-- **Compact docs for agents:** https://kormie.github.io/Skein/llms-small.txt
-- **Build:** `cd docs/site && bun install && bunx astro build`
-- **Dev server:** `cd docs/site && bunx astro dev`
+A change to the language must keep these.
 
-## Things That Will Trip You Up
+1. **One way to do things.** Look in the specification first. If there is a way already, do not
+   add another.
+2. **The specification stays small.** A model must be able to read all of it next to the task it
+   works on. The limit is 128K tokens, and it is far below that.
+3. **Types make schemas.** Every named type must become a JSON Schema. If a type cannot, think
+   again about the type.
+4. **An effect needs a capability.** A call that reaches outside the program must be declared
+   (`capability http.out("api.example.com")`). That includes the clock and random ids. The
+   compiler checks it and the runtime checks it again. A test must be able to replace or replay
+   whatever is not deterministic.
+5. **Errors are structured.** Every compiler error is a `Skein.Error` that becomes JSON.
+   `fix_hint` says in plain words what to do. `fix_code` is Skein code that repairs the program, or
+   a template if it has no `edit_kind`. `fix_changes` says if the fix edits the code or the rules
+   of the program (a capability or a phase graph). Never suggest a wider permission than the
+   program needs.
+6. **Agent transitions are checked when compiling.** A `transition(...)` that the phase graph does
+   not allow is an error.
 
-Read the list of that name in `CONTRIBUTING.md` before you start.
+If the compiler does not know something, that is an error, not a pass. Do not add a clause that
+silently accepts what it does not recognise.
 
-## Issue Tracking & Milestones
+## How to work
 
-- GitHub issues are the unit of work; `docs/ROADMAP.md` is the prioritized index, and every active roadmap item links its tracking issue. Keep the two in sync when scope changes.
-- Labels: `type/{bug,feature,chore}`, `area/{compiler,runtime,cli,docs,ci,security}`, `priority/{p0,p1,p2}`, plus `status/triage` (auto-applied by the issue forms; remove after setting priority + milestone).
-- Milestones (after the 2026-06-15 roadmap reset): **v0.1 Alpha**, **v0.2 Beta**, **v1.0.0-rc Release**, **v0.4.0 — Truth & Soundness**, **v0.5.0 — Runtime Contract & Dogfood** (all closed — shipped; v0.4.0 released 2026-07-02 via #328 with Wave A truth reset + Wave B analyzer/codegen soundness B1–B6, source-verified by `docs/history/2026-07-post-wave-b-sanity-check.md`; v0.5.0 released 2026-07-02 via #330 with Wave C effect-ABI/structured-error/schema/store/EventStore honesty C1–C6 + Wave D continuous dogfood gate — the runtime contract drift is closed). The next active dev gate is **v1.0.0-rc.5 — True release candidate** (Wave F freeze, #332/#320/#334; renamed from v1.0.0-rc.2 because tags rc.2–rc.4 exist from the pre-reset June train; the conditional v0.6.0 canonical-substrate milestone was retired 2026-07-02 when #300 resolved as Alternative B — substrate items live in v1.1), then **v1.0.0 Release** (GA, not imminent). Post-1.0: **v1.1: Hardening & Language**, **v1.2: Interop & Agent Workflows**, **Future: Platform**. v1.0 GA is a sound/honest/deterministic/dogfood-proven core with scenario-scoped capability environments (NOT the superseded `via` design). See `docs/ROADMAP.md`.
-- The contributor-facing version of this workflow lives in `CONTRIBUTING.md`.
+- **Test first.** Write the test, see it fail, then fix. Every fix has a test that fails without
+  it. Use a property test (StreamData) where there are many possible inputs, and PropCheck for a
+  process with state.
+- Never skip or weaken a test to get green. If a test expects the wrong thing, correct it and
+  say so.
+- Make the smallest change that is right. If you find another bug, report it.
+- Write plain English in docs, comments and messages. A comment says why. Leave out issue
+  numbers, dates and how the code came to be: that is what git is for.
+- Never write that something works, is checked or is safe unless you ran it.
 
-## What Not To Do
+Elixir style: `mix format`; `@spec` and `@doc` on public functions, `@moduledoc` on modules;
+pattern matching in function heads; `{:ok, value}` or `{:error, errors}` instead of raising for a
+mistake of the user; whole words in names, except `ctx`, `opts` and `acc`.
 
-- Don't build a package manager yet. The standard library is the only dependency for now.
-- Don't build the web IDE yet. CLI-first.
-- Don't optimize the compiler. Correctness first, performance later.
-- Don't implement `extern`/FFI yet. Get the core language working first.
-- Don't implement the managed deployment platform. Local dev only for now.
-- Don't implement hot code upgrades. Standard restart-based deployment is fine initially.
+To change the language, go through the stages in order: specification, lexer, parser and AST,
+analyzer, code generator, runtime. The language server and the VS Code grammar may need the change
+too. So may `docs/site/src/content/docs/reference/agent-primer.md`, which `skein new` copies into
+every new project.
+
+**Read "Things that will trip you up" in `CONTRIBUTING.md` before you start.**
+
+## Documents that tests check
+
+- The programs in section 8 of the specification are copied in `spec_examples_test.exs`. Every
+  whole module in a `skein` code block, there and on the site, must compile without a warning,
+  unless a comment in it names the error it shows.
+- The tables in sections 2.3, 6 and 7 of the specification are compared with the code. A new error
+  code goes into section 7, `compiler/errors.md` on the site and
+  `conformance/freeze/diagnostics.json`.
+- `docs/ROADMAP.md` and `docs/STABILITY.md` are on the site too, with the same words. Change both.
+- Links between files, pages and headings must lead somewhere.
+
+## Snapshots
+
+`conformance/freeze/` records what others can see: keywords, error codes, effect signatures, JSON
+Schemas, the help text. A test fails when one changes, so that a change is on purpose and shows in
+the diff. If you meant it, run this, and commit the new snapshot with the change:
+
+```bash
+FREEZE_REGEN=1 mix test apps/skein_compiler/test/skein/freeze/ apps/skein_cli/test/cli/cli_surface_freeze_test.exs
+```
+
+That run fails on purpose after it wrote the files. `keywords.json`, `diagnostics.json` and
+`cli_surface.json` are edited by hand. If you did not mean the change, the code is wrong, not the
+snapshot.
+
+## Git and releases
+
+- Branch from `main`: `<topic>/<short-description>`. Never push to `main`.
+- Commit messages: `[component] description`, such as `[parser] accept named arguments in calls`.
+- Add a line to `CHANGELOG.md` under "Unreleased" for anything that a user can notice. Leave old
+  sections alone.
+- **Never change `version:` in a `mix.exs`.** On `main`, a new number publishes a release. The owner
+  decides when. The steps are in `.claude/skills/bump-version/SKILL.md`.
+- Issues have the labels `type/*`, `area/*` and `priority/*`. New ones start with `status/triage`.
