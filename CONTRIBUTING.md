@@ -83,9 +83,6 @@ automatically; a maintainer then sets priority and milestone and removes the tri
 - **v0.1 Alpha Release**, **v0.2 Beta Release**, and **v1.0.0-rc Release** — closed; they gated
   taking the repo public, the post-alpha hardening wave, and tagging v1.0.0-rc.1.
 
-Milestones are defined in [`.github/milestones.json`](.github/milestones.json) and synced by a
-workflow — edit that file rather than creating milestones by hand.
-
 [`docs/ROADMAP.md`](docs/ROADMAP.md) is the canonical prioritized work list; every active
 roadmap item links its tracking issue. If you change an item's scope, update both.
 
