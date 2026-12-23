@@ -687,20 +687,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_agent_body(block, scope)
   end
 
-  # Field access on "state" — access state map
-  defp generate_agent_expr(
-         %AST.FieldAccess{subject: %AST.Identifier{name: "state"}, field: field},
-         scope
-       ) do
-    state_var_name = Map.get(scope, :__state_var__, :StateMap)
-
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:map_get),
-      [:cerl.c_atom(String.to_atom(field)), :cerl.c_var(state_var_name)]
-    )
-  end
-
   # Fall through to normal expression generation for other expressions
   defp generate_agent_expr(expr, scope) do
     generate_expr(expr, scope)
@@ -715,6 +701,11 @@ defmodule Skein.CodeGen.CoreErlang do
     result = generate_agent_expr(expr, scope)
     merge_events_into_result(result, acc_event_vars)
   end
+
+  # What follows stop() or suspend() never runs (W0003)
+  defp generate_agent_sequence([%kind{} = last | _never_runs], scope, acc)
+       when kind in [AST.Stop, AST.Suspend],
+       do: generate_agent_sequence([last], scope, acc)
 
   defp generate_agent_sequence([%AST.Let{name: name, value: value} | rest], scope, acc) do
     vname = var_name(name)
@@ -1460,21 +1451,18 @@ defmodule Skein.CodeGen.CoreErlang do
       |> Map.put(:__fn_arities__, fn_arities)
       |> Map.put(:__type_decls__, type_decls)
 
-    # Build scope with all given variable names so the expect body can reference them
-    scope_with_given =
-      Enum.reduce(given_vars, base_scope, fn {name, _}, sc ->
-        Map.put(sc, name, var_name(name))
+    # Each given binding is in scope for the ones after it and for expect
+    {lets, scope_with_given} =
+      Enum.map_reduce(given_vars, base_scope, fn {name, value}, scope ->
+        variable = var_name(name)
+        {{variable, generate_expr(value, scope)}, Map.put(scope, name, variable)}
       end)
 
-    # Generate the expect body expression with given vars in scope
     body_expr = generate_expr(expect_body, scope_with_given)
 
-    # Wrap with let bindings for given vars (innermost first, so reverse)
     lets_and_body =
-      Enum.reduce(Enum.reverse(given_vars), body_expr, fn {name, value_ast}, acc ->
-        vname = var_name(name)
-        value_expr = generate_expr(value_ast, base_scope)
-        :cerl.c_let([:cerl.c_var(vname)], value_expr, acc)
+      List.foldr(lets, body_expr, fn {variable, value}, body ->
+        :cerl.c_let([:cerl.c_var(variable)], value, body)
       end)
 
     # A `?` Err anywhere in the expect body OR a given binding fails the
@@ -2467,10 +2455,8 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_call(target_expr, args_exprs)
   end
 
-  # Agent state access in nested expression positions (let values, call
-  # args, match subjects). The top-level case is handled by
-  # generate_agent_expr; this clause covers everything routed through plain
-  # generate_expr. A user binding named "state" takes precedence.
+  # Agent state, field by field and whole. A user binding named "state" takes
+  # precedence.
   defp generate_expr(
          %AST.FieldAccess{subject: %AST.Identifier{name: "state"}, field: field},
          %{__state_var__: state_var} = scope
@@ -2481,6 +2467,11 @@ defmodule Skein.CodeGen.CoreErlang do
       :cerl.c_atom(:map_get),
       [:cerl.c_atom(String.to_atom(field)), :cerl.c_var(state_var)]
     )
+  end
+
+  defp generate_expr(%AST.Identifier{name: "state"}, %{__state_var__: state_var} = scope)
+       when not is_map_key(scope, "state") do
+    :cerl.c_var(state_var)
   end
 
   # Zero-field enum variant reference: Status.Active -> :active. Stdlib

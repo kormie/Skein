@@ -1095,6 +1095,12 @@ stop() -> ()
 suspend(reason: String) -> ()
 ```
 
+Each of these decides what the agent does next, so it is the last step of a
+handler: the last expression of its body, or of an arm when that last expression
+is a `match`. Anywhere else it is a compile error (`E0033`, `E0034`, `E0036`), but
+code after `stop()` or `suspend()` is only a warning (`W0003`): it never runs.
+`emit` may also stand on a line of its own before the last step.
+
 There is no in-agent `resume` call. `suspend` hands control back to the
 host, and a suspended agent is resumed *from outside* by the host-side
 runtime API — `Skein.Runtime.Agent.resume(pid, next_phase)` — which
@@ -1263,13 +1269,13 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0030 | Agent | error | Invalid phase transition |
 | E0031 | Agent | warning | Unreachable phase |
 | E0032 | Agent | error | Phase handler missing |
-| E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
-| E0034 | Agent | error | `suspend()` outside agent handlers |
+| E0033 | Agent | error | `transition()` outside an agent, in an agent that declares no `Phase` enum, or not as the last step of an agent handler |
+| E0034 | Agent | error | `suspend()` outside agent handlers, or where a value is expected |
 | E0035 | Agent | error | `idempotent()` outside handler bodies |
-| E0036 | Agent | error | `stop()` outside agent handlers |
+| E0036 | Agent | error | `stop()` outside agent handlers, or where a value is expected |
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
-| E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`) |
+| E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`), or where a value is expected |
 | E0040 | Supervisor | error | Invalid supervisor strategy |
 | E0041 | Supervisor | error | Invalid `max_restarts` value |
 | E0042 | Supervisor | warning | Supervisor has no children |
