@@ -402,7 +402,7 @@ All runtime events — effect spans, trace annotations, user-defined events, and
 
 ```elixir
 defmodule Skein.Runtime.EventStore do
-  # Append any event (auto-assigns id, timestamp, _key);
+  # Append any event (auto-assigns id, timestamp, wall_time, _key);
   # write-through-persists when Persistence is enabled
   @spec append(map()) :: :ok
   def append(event)
@@ -430,7 +430,7 @@ Event kinds:
 - `:user_event` — `event.log(name, data)` user-defined events
 - `:state_change` — memory mutation audit trail (put/delete with key/value data)
 
-Every event carries: `id` (unique hex), `timestamp` (monotonic µs), `kind`, and kind-specific fields.
+Every event carries: `id` (unique hex), `timestamp` (monotonic µs, comparable only within one run), `wall_time` (µs since the Unix epoch), `kind`, and kind-specific fields. Order across runs is the order in which events were written: events reloaded from an earlier run sort before every event of the current one. `SqliteBackend.read_recent/2` reads the newest events of a database file over a read-only connection of its own, which is how `skein trace` looks at a running or stopped service.
 
 Two modules provide domain-specific APIs on top of this store:
 - **`Skein.Runtime.Trace`** — timing/instrumentation facade (`with_span/2`, `annotate/2`, `recent_spans/1`). All effect wrappers (HTTP, LLM, etc.) call `Trace.with_span` which delegates to `EventStore.append`.

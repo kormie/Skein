@@ -12,6 +12,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   event shape.
   """
 
+  alias Exqlite.Sqlite3
   alias Skein.Runtime.Repo
   alias Skein.Runtime.EventStore
 
@@ -99,15 +100,66 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
 
   @doc """
   Loads all events from SQLite, oldest first.
+
+  The order is the order of insertion. Timestamps are monotonic per run, so they
+  cannot order events of different runs.
   """
   @spec load_all() :: [map()]
   def load_all do
     %{rows: rows} =
       Ecto.Adapters.SQL.query!(Repo, """
-      SELECT data FROM #{@table_name} ORDER BY timestamp ASC
+      SELECT data FROM #{@table_name} ORDER BY rowid ASC
       """)
 
     Enum.map(rows, fn [data] -> decode_event(data) end)
+  end
+
+  @doc """
+  Reads the newest events of the database file at `db_path`, newest first.
+
+  Uses a read-only connection of its own, not `Skein.Runtime.Repo`, so another
+  process can look at a database while a service writes to it, or after the
+  service has stopped. It never creates the file or changes an event in it.
+
+  Options:
+  - `:limit` (required) is the most events to return
+  - `:kind` keeps only events of this kind, given as a string. The limit counts
+    the events that are left.
+  """
+  @spec read_recent(String.t(), keyword()) :: {:ok, [map()]} | {:error, String.t()}
+  def read_recent(db_path, opts) when is_binary(db_path) do
+    with {:ok, conn} <- open_read_only(db_path) do
+      try do
+        read_recent_rows(conn, Keyword.get(opts, :kind), Keyword.fetch!(opts, :limit))
+      after
+        Sqlite3.close(conn)
+      end
+    end
+  end
+
+  defp open_read_only(db_path) do
+    case Sqlite3.open(db_path, mode: :readonly) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason} -> {:error, to_string(reason)}
+    end
+  end
+
+  defp read_recent_rows(conn, kind, limit) do
+    sql = """
+    SELECT data FROM #{@table_name}
+    WHERE ?1 IS NULL OR kind = ?1
+    ORDER BY rowid DESC LIMIT ?2
+    """
+
+    # A service that is just starting or stopping can hold the file for a moment.
+    with :ok <- Sqlite3.execute(conn, "PRAGMA busy_timeout = 2000"),
+         {:ok, statement} <- Sqlite3.prepare(conn, sql),
+         :ok <- Sqlite3.bind(statement, [kind, limit]),
+         {:ok, rows} <- Sqlite3.fetch_all(conn, statement) do
+      {:ok, Enum.map(rows, fn [data] -> decode_event(data) end)}
+    else
+      {:error, reason} -> {:error, to_string(reason)}
+    end
   end
 
   @doc """
@@ -129,6 +181,10 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   already present (so repeated loads — e.g. an idempotent
   `Persistence.enable/1` — never duplicate the log).
   Call on startup to restore state.
+
+  Loaded events are placed before every event of this run, in the order in which
+  they were written. Their own timestamps cannot do that: each run's monotonic
+  clock starts near the same value.
   """
   @spec load_into_ets() :: :ok
   def load_into_ets do
@@ -139,8 +195,11 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
       |> :ets.tab2list()
       |> MapSet.new(fn {_key, event} -> Map.get(event, :id) end)
 
+    before_this_run =
+      :erlang.convert_time_unit(:erlang.system_info(:start_time), :native, :microsecond) - 1
+
     for event <- load_all(), not MapSet.member?(existing_ids, event.id) do
-      key = {event.timestamp, System.unique_integer([:monotonic, :positive])}
+      key = {before_this_run, System.unique_integer([:monotonic, :positive])}
       enriched = Map.put(event, :_key, key)
       :ets.insert(:skein_events, {key, enriched})
     end

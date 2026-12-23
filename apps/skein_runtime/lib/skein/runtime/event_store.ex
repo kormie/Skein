@@ -18,6 +18,8 @@ defmodule Skein.Runtime.EventStore do
 
   Backed by a single ETS ordered set (`:skein_events`). Events are keyed by
   `{monotonic_timestamp, unique_integer}` for stable chronological ordering.
+  Events reloaded from an earlier run get keys that sort before every event of
+  this run, because their monotonic timestamps mean nothing here.
 
   The log is size-bounded: once it exceeds the configured maximum, the oldest
   events are evicted on append. Configure the bound with:
@@ -40,7 +42,8 @@ defmodule Skein.Runtime.EventStore do
 
   Every event gets automatic metadata:
   - `id` — unique hex identifier
-  - `timestamp` — monotonic microsecond timestamp
+  - `timestamp` — monotonic microsecond timestamp, comparable within one run
+  - `wall_time` — the time of day, in microseconds since the Unix epoch
   - `_key` — internal ETS ordering key
 
   ## Design
@@ -96,8 +99,7 @@ defmodule Skein.Runtime.EventStore do
             kind: :user_event,
             event: event_name,
             stream: stream,
-            data: data,
-            wall_time: System.system_time(:microsecond)
+            data: data
           })
 
         {:ok, event_name}
@@ -111,7 +113,7 @@ defmodule Skein.Runtime.EventStore do
   Appends an event to the log.
 
   The event map must contain at least a `:kind` field. Automatic metadata
-  (`id`, `timestamp`, `_key`) is added before storage.
+  (`id`, `timestamp`, `wall_time`, `_key`) is added before storage.
 
   Returns `:ok`.
   """
@@ -126,6 +128,7 @@ defmodule Skein.Runtime.EventStore do
       event
       |> Map.put(:id, generate_id())
       |> Map.put(:timestamp, timestamp)
+      |> Map.put_new(:wall_time, System.system_time(:microsecond))
       |> Map.put(:_key, key)
 
     :ets.insert(@table, {key, enriched})
@@ -146,13 +149,7 @@ defmodule Skein.Runtime.EventStore do
   """
   @spec recent(pos_integer()) :: [map()]
   def recent(count) when is_integer(count) and count > 0 do
-    init()
-
-    @table
-    |> :ets.tab2list()
-    |> Enum.map(fn {_key, event} -> event end)
-    |> Enum.sort_by(& &1.timestamp, :desc)
-    |> Enum.take(count)
+    all() |> Enum.take(count)
   end
 
   @doc """
@@ -160,12 +157,7 @@ defmodule Skein.Runtime.EventStore do
   """
   @spec all() :: [map()]
   def all do
-    init()
-
-    @table
-    |> :ets.tab2list()
-    |> Enum.map(fn {_key, event} -> event end)
-    |> Enum.sort_by(& &1.timestamp, :desc)
+    oldest_first() |> Enum.reverse()
   end
 
   @doc """
@@ -219,12 +211,7 @@ defmodule Skein.Runtime.EventStore do
   """
   @spec snapshot() :: [map()]
   def snapshot do
-    init()
-
-    @table
-    |> :ets.tab2list()
-    |> Enum.map(fn {_key, event} -> Map.delete(event, :_key) end)
-    |> Enum.sort_by(& &1.timestamp, :asc)
+    oldest_first() |> Enum.map(&Map.delete(&1, :_key))
   end
 
   @doc """
@@ -240,6 +227,15 @@ defmodule Skein.Runtime.EventStore do
   # ------------------------------------------------------------------
   # Internal
   # ------------------------------------------------------------------
+
+  # The table is an ordered set, so its own order is the order of the keys.
+  defp oldest_first do
+    init()
+
+    @table
+    |> :ets.tab2list()
+    |> Enum.map(fn {_key, event} -> event end)
+  end
 
   defp generate_id do
     :crypto.strong_rand_bytes(16)

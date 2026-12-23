@@ -352,7 +352,7 @@ Durable persistence is **opt-in** ([#299](https://github.com/kormie/Skein/issues
 ```elixir
 # Append any event
 Skein.Runtime.EventStore.append(%{kind: :http, method: :get, url: "/api"})
-#=> :ok (auto-assigns id, timestamp, _key)
+#=> :ok (auto-assigns id, timestamp, wall_time, _key)
 
 # Log a user event (compiled event.log() calls target this).
 # The first argument is the stream label, threaded in by the compiler
@@ -390,7 +390,7 @@ Skein.Runtime.EventStore.clear()
 | `:user_event` | `event.log(name, data)`, agent `emit` | User-defined structured events; agent emits carry `agent`/`instance_id`/`phase` tags |
 | `:state_change` | `memory.put` / `memory.delete` | Memory mutation audit trail with key/value data |
 
-Every event carries: `id` (unique hex), `timestamp` (monotonic microseconds), `kind`, and kind-specific fields.
+Every event carries: `id` (unique hex), `timestamp` (monotonic microseconds, comparable only within one run), `wall_time` (microseconds since the Unix epoch), `kind`, and kind-specific fields. Events reloaded from an earlier run sort before every event of the current one.
 
 ### `Skein.Runtime.Trace`
 
