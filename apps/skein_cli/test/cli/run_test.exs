@@ -150,6 +150,17 @@ defmodule Skein.CLI.RunTest do
     end
   end
 
+  test "a port that is in use is one plain sentence, and nothing starts", context do
+    write_service(context.src_dir, "Api")
+    {:ok, socket} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(socket)
+
+    assert {:error, message} = CLI.run([context.tmp_dir, "--port", "#{port}"])
+    assert message =~ "Port #{port} is already in use."
+    assert message =~ "--port <port>"
+    refute File.exists?(Path.join(context.tmp_dir, ".skein"))
+  end
+
   describe "files that do not compile" do
     defp write_broken(src_dir) do
       path = Path.join(src_dir, "broken.skein")

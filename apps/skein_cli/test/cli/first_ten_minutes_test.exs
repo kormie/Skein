@@ -230,5 +230,6 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     # This one would otherwise wait for input for ever.
     assert {"Usage: skein lsp\n" <> _, 0} = skein(tmp, tmp, ["lsp", "--help"])
     assert {"Skein " <> _, 0} = skein(tmp, tmp, ["--help"])
+    assert {"skein " <> _, 0} = skein(tmp, tmp, ["--version"])
   end
 end

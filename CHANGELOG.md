@@ -65,6 +65,35 @@
   already did when running.
 - The `market_research` example runs from start to finished report. The refund
   example in the spec declares the host it calls.
+- **Fixed: `skein trace` shows what `skein run` recorded.** It always printed
+  `Traces (0):`. It now reads the project's stored events, while the service runs
+  and after it has stopped. Each line has the time of day (UTC) and what was
+  called. It takes a project directory, `--kind` filters before `--last` counts,
+  and `--json` has two new fields, `time` and `target`. If there is nothing to
+  show, it says why. Without a `.skein/events.db` it exits with status 1.
+- **Fixed: `skein run` prints compile errors** and exits with status 1. It used to
+  start without the files that did not compile.
+- **New: a new project serves a request.** After `skein run`,
+  `curl http://localhost:4000/hello/World` answers.
+- **New: `skein run <file.skein>` and `skein test <file.skein>`** work on one file,
+  with no project around it.
+- **New: `skein run` says what it does with your data.** At startup it tells you
+  when model calls return canned text because no model is configured, and that
+  events, with prompts and responses, are stored as plain text in
+  `.skein/events.db`. `--no-persist` turns that off. New projects keep `.skein/`
+  out of git.
+- **New: `skein <command> --help`** for every command, and `skein --version`.
+- `skein build` and `skein compile` say what they checked, or what they wrote and
+  where. They said "compiled" when they had written nothing.
+- Path parameters are percent-decoded: `/hello/Ada%20Lovelace` gives the handler
+  `Ada Lovelace`.
+- Events that hold an enum value with fields, or an optional field with a value,
+  are stored. They were dropped and their data was printed to the log. Events of
+  several runs are in the right order.
+- `skein run` no longer prints SQL for every event. A port that is in use, or a
+  directory that is not writable, is one plain sentence.
+- Options work when they come first, as in `mix skein.trace --last 3`.
+- `examples/demo.exs` compiles again.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

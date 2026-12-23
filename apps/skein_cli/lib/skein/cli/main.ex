@@ -187,7 +187,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  defp dispatch_command(["version" | _]) do
+  defp dispatch_command([version | _]) when version in ["version", "--version", "-v"] do
     IO.puts("skein #{version()}")
     System.halt(0)
   end

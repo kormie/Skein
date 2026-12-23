@@ -799,9 +799,27 @@ defmodule Skein.CLI do
   @spec run([String.t()]) :: {:ok, pid()} | {:error, term()}
   def run(args) do
     with {:ok, config} <- run_config(args),
+         :ok <- check_port(config.port),
          :ok <- maybe_enable_persistence(config) do
       Enum.each(config.notices, &IO.puts/1)
       Skein.Runtime.Server.start_link(modules: config.modules, port: config.port)
+    end
+  end
+
+  # Asked before anything starts, so that the answer is one sentence and not the
+  # crash report of a half-started service.
+  defp check_port(port) do
+    case :gen_tcp.listen(port, ip: {127, 0, 0, 1}, reuseaddr: true) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+
+      {:error, :eaddrinuse} ->
+        {:error,
+         "Port #{port} is already in use. Stop the program that uses it, " <>
+           "or choose another port with --port <port>."}
+
+      {:error, reason} ->
+        {:error, "Cannot listen on port #{port}: #{:inet.format_error(reason)}."}
     end
   end
 

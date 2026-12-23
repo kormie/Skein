@@ -92,7 +92,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - Opt-in SQLite persistence for the event log — `skein run` writes events to `.skein/events.db` by default (`--no-persist` opts out) and reloads history on restart
 - Bandit + Plug HTTP server with `req.json[T]` body validation
 - Trace recording with timing, outcome, and token usage metadata
-- Trace enrichment with model-specific usage data (input/output tokens, cost)
+- Token counts (input and output) on every model call in the trace
 - Replay engine for deterministic trace playback in tests
 
 **CLI tooling:**
@@ -104,7 +104,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - `skein run [dir|file.skein]` -- compile and start a server for the handlers of a project or of one file
 - `skein trace [dir]` -- show the newest events that `skein run` stored, with `--last` and `--kind` filters
 - `skein agents [dir]` -- create or refresh `AGENTS.md` in an existing project
-- `skein mcp` -- MCP server over stdio, so coding agents can compile, test, and trace Skein projects
+- `skein mcp` -- MCP server over stdio, so coding agents can check a program and look things up in the spec and the docs
 - `skein lsp` -- language server over stdio, for editor integrations
 - `skein completions zsh` -- print the zsh shell completion script
 - `skein version` / `skein help` -- version and usage info; `skein <command> --help` explains one command
