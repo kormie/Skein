@@ -75,6 +75,7 @@ defmodule Skein.Runtime.Llm.AwsWebIdentityProvider do
              headers: [{"accept", "application/json"}],
              connect_options: [timeout: @connect_timeout],
              receive_timeout: @receive_timeout,
+             redirect: false,
              retry: false
            ) do
         {:ok, %Req.Response{status: 200, body: body}} ->

@@ -260,6 +260,7 @@ defmodule Skein.Runtime.Llm.AwsSsoProvider do
              headers: [{"x-amz-sso_bearer_token", token}],
              connect_options: [timeout: @connect_timeout],
              receive_timeout: @receive_timeout,
+             redirect: false,
              retry: false
            ) do
         {:ok, %Req.Response{status: 200, body: body}} ->

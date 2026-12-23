@@ -260,7 +260,8 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
       case Req.post(url,
              json: body,
              aws_sigv4: sigv4_options(credentials, region),
-             receive_timeout: @receive_timeout
+             receive_timeout: @receive_timeout,
+             redirect: false
            ) do
         {:ok, %Req.Response{status: 200, body: response_body}} ->
           {:ok, response_body}
@@ -291,6 +292,7 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
              json: body,
              aws_sigv4: sigv4_options(credentials, region),
              receive_timeout: @receive_timeout,
+             redirect: false,
              into: :self
            ) do
         {:ok, %Req.Response{status: 200, body: %Req.Response.Async{} = async}} ->
@@ -647,6 +649,8 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
   @spec map_http_error(integer(), String.t() | nil, any()) :: Error.t()
   def map_http_error(_status, "ThrottlingException", _body), do: Error.rate_limit(60_000)
   def map_http_error(429, _type, _body), do: Error.rate_limit(60_000)
+
+  def map_http_error(status, _type, _body) when status in 300..399, do: Error.redirected(status)
 
   def map_http_error(status, type, body) do
     Error.provider_error(type || "#{status}", extract_error_message(body))

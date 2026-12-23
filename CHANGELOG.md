@@ -122,6 +122,7 @@
 - **An answer that is not HTTP is `ConnectionFailed` at once.** Before, the call waited 30 seconds and gave `Timeout`.
 - **Answers that break the rules of HTTP are refused more often.** These are now `ConnectionFailed`: a repeated `Content-Length`, `Transfer-Encoding: identity` together with a `Content-Length`, an empty or malformed `Connection` header, and a header name with a space or a non-ASCII letter in it.
 - A password in a URL may now contain `:`.
+- **A model call never follows a redirect.** Before, the prompt went to the address that the redirect named. With the Anthropic backend the API key went with it, and AWS sign-in sent its token there. Now the call is `Err(LlmError.ProviderError("307", message))`. If your model server answers with a redirect, set the final address as `base_url`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
