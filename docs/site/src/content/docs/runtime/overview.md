@@ -96,7 +96,7 @@ The runtime uses `:httpc` rather than a third-party HTTP library to minimize dep
 
 ### `Skein.Runtime.Capability`
 
-Provides runtime capability enforcement -- the second layer of defense beyond compile-time checking.
+Provides runtime capability enforcement. The compiler has already rejected undeclared targets that are written in the source, by the same rules. The runtime checks every call, so it also catches the targets that are computed while the program runs.
 
 **API:**
 

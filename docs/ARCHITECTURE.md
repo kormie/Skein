@@ -113,7 +113,7 @@ Every AST node is an Elixir struct with a `meta` field for source location. The 
 defmodule Skein.AST do
   # Top-level declarations
   defmodule Module,     do: defstruct [:name, :capabilities, :declarations, :meta]
-  defmodule Capability, do: defstruct [:kind, :params, :meta]
+  defmodule Capability, do: defstruct [:kind, :params, :kind_span, :meta]
   defmodule Fn,         do: defstruct [:name, :params, :return_type, :body, :meta]
   defmodule TypeDecl,   do: defstruct [:name, :fields, :constraints, :meta]
   defmodule EnumDecl,   do: defstruct [:name, :variants, :transitions, :meta]
@@ -189,15 +189,23 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - Validate constraint annotations against field types (`@min` only on numeric, etc.)
 
 **Pass 3: Capability checking**
-- Walk function bodies looking for effect calls (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, `emit`)
-- For each effect call, verify a covering capability is declared on the enclosing module/handler
-- Verify capability parameters (e.g., HTTP host matches declared host pattern)
+- Find every effect call in every declaration (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, and the rest of the registry)
+- For each one, verify that the module or agent declares a capability of the kind it needs (E0012)
+- When the call spells out its target (a host, model, topic, queue, or tool name), verify that a declaration covers it (E0013, E0014). The rule is the runtime's own, and a property test compares the two. Other targets are left to the runtime
+- Reject declarations of a kind that does not exist (E0044)
 
 **Pass 4: Transition checking (agents only)**
 - Extract phase enum with transition declarations
 - For each `transition(Phase.X)` call in an `on phase(Phase.Y)` handler, verify `X` is in `Y`'s transition list
 - Verify all non-terminal phases have at least one `transition()` call
 - Warn on unreachable phases
+
+**Finding effects.** Four checks need to know where a program calls effects: capability
+checking, the unused-capability warning (W0002), the purity of `test` bodies and providers
+(E0029), and scenario envelopes (E0028). All four ask `Skein.Analyzer.Effects`, which walks
+the tree with `Skein.AST.children/1`. That function has one clause per AST struct and no
+fallback, so a new struct without a clause raises instead of hiding the effects inside it.
+A test lists every struct in `Skein.AST` and checks each one.
 
 **Nested agents.** Agents declared inside a module are analyzed with the
 full agent pass suite using an env enriched with the module's types, enums,

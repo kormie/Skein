@@ -61,7 +61,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 
 **Capabilities and effects:**
 
-- Compile-time capability checking (missing capability = structured error with `fix_code`)
+- Compile-time capability checking (a missing capability, or a call that names an undeclared host, model, topic, queue, or tool = structured error with `fix_code`)
 - HTTP effect calls: `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`
 - Store effect calls: `store.<table>.get`, `store.<table>.put`, `store.<table>.delete`, `store.<table>.query`
 - Memory effect calls: `memory.put`, `memory.get`, `memory.delete`, `memory.list`

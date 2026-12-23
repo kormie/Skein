@@ -126,6 +126,8 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent |
+| `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call. This gives the program a new permission, so check first that the target is right |
+| `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `W0002` | Unused capability | Deletes the unused declaration line |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 

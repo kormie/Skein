@@ -96,7 +96,8 @@ Core forms:
 ## Capabilities and Effects
 
 Every effect call requires a matching `capability` declaration in the same
-module or agent. There are no exceptions.
+module or agent. There are no exceptions. The declaration must also cover the
+host, model, topic, queue, or tool that the call names (E0013, E0014).
 
 | Capability | Grants |
 |------------|--------|
