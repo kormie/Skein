@@ -966,11 +966,10 @@ defmodule Skein.CodeGen.CoreErlang do
             ),
             :cerl.c_clause(
               [:cerl.c_var(gen_var())],
-              :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:raise), [
-                class_var,
-                reason_var,
-                stack_var
-              ])
+              # `raw_raise`, not `erlang:raise/3`: the third `try` variable is
+              # the VM's raw stack trace, which `erlang:raise/3` rejects by
+              # RETURNING `badarg`. That made a failed assertion a pass.
+              :cerl.c_primop(:cerl.c_atom(:raw_raise), [class_var, reason_var, stack_var])
             )
           ]
         )

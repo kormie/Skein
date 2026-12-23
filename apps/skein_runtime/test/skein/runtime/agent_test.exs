@@ -65,6 +65,40 @@ defmodule Skein.Runtime.AgentTest do
       assert RuntimeAgent.get_phase(pid) == :waiting
       :gen_statem.stop(pid)
     end
+
+    test "an agent that crashes after a successful ? goes down, so a supervisor sees it" do
+      mod =
+        compile!("""
+        agent CrashAfterPropagate {
+          enum Phase {
+            Work -> [Done]
+            Done -> []
+          }
+
+          on start(count: String) -> {
+            transition(Phase.Work)
+          }
+
+          on phase(Phase.Work) -> {
+            let one = Int.parse("1")?
+            let boom = Int.parse("nope")!
+            transition(Phase.Done)
+          }
+
+          on phase(Phase.Done) -> {
+            stop()
+          }
+        }
+        """)
+
+      Process.flag(:trap_exit, true)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        {:ok, pid} = mod.start_link(%{count: "1"})
+        assert_receive {:EXIT, ^pid, reason}, 1_000
+        refute reason in [:normal, :shutdown]
+      end)
+    end
   end
 
   describe "agent with multiple phases" do

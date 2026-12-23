@@ -4,6 +4,11 @@
 
 - CI runs only programs that are in this repository. It no longer needs a
   token for two private repositories, and it now runs on stacked pull requests.
+- **Fixed: a false assertion could pass.** In a test, scenario or golden that
+  used `?`, any later failed `assert` was swallowed and the test passed. A
+  handler that crashed after a `?` answered 200 with the body `"badarg"`, and an
+  agent that crashed there sat idle instead of going down. All three now fail
+  the way they do without `?`. If you wrote tests with `?`, run them again.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
