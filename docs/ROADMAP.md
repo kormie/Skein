@@ -1,6 +1,6 @@
 # Skein Roadmap
 
-**As of:** 2026-07-02 (post-Wave-B sanity check — see `docs/audits/2026-07-post-wave-b-sanity-check.md`)
+**As of:** 2026-07-02 (post-Wave-B sanity check — see [the check](history/2026-07-post-wave-b-sanity-check.md))
 **Based on:** the prior `/release-readiness` passes (2026-06-11/12), a source-verified dogfooding audit (2026-06-14/15) of the `skein-testing` and [FablePool](https://github.com/kormie/FablePool-skein) ports, the first-principles roadmap reset (2026-06-15) that replaced the `via` effect-override design with **scenario-scoped capability environments**, **and a source-verified soundness/contract audit (2026-06-19)** that re-sequenced the path to 1.0 around a contract-first dependency graph and corrected stale "done" claims (analyzer/codegen soundness is **not** complete; the runtime effect/schema/store/EventStore contracts are **drifted** from the spec). The audit's verified facts are cited inline below as `file:line`. **Re-baselined again 2026-07-02** by the post-Wave-B sanity check: Wave B (B1–B6, #290–#295) is **complete and source-verified** — the audit's adversarial probes could not break the analyzer-accept ⇒ BEAM-load bridge — with four residual soundness/agent-writability holes filed (#309–#311, #313) and one plan-truth correction (#279's "NOT landed" scope actually landed in B6; re-scoped to llm.embed provider + `given` reconciliation).
 
 This is the forward-looking work list for Skein. Items are ordered by impact — the top items close the biggest gaps between the language's stated goals and its current reality.
@@ -16,7 +16,7 @@ This is the forward-looking work list for Skein. Items are ordered by impact —
 | **v1.0.0-rc.5 — True release candidate** | Wave F — freeze + RC (#332 #320 #334); cut only when all blockers are green; no feature work | **active** |
 | **v1.0.0 Release** | GA after rc.5 soaks | gated |
 
-Milestones live in `.github/milestones.json` (synced by `.github/workflows/milestones.yml`). Dogfood conformance (Wave D) is a **continuous gate** that begins in Wave A and stays green through every later wave — not a final cleanup pass. Note: the RC milestone was renamed from `v1.0.0-rc.2` on 2026-07-02 — tags `v1.0.0-rc.2`–`rc.4` already exist from the pre-reset June train, so the next RC tag is `v1.0.0-rc.5`.
+Dogfood conformance (Wave D) is a **continuous gate** that begins in Wave A and stays green through every later wave — not a final cleanup pass. Note: the RC milestone was renamed from `v1.0.0-rc.2` on 2026-07-02 — tags `v1.0.0-rc.2`–`rc.4` already exist from the pre-reset June train, so the next RC tag is `v1.0.0-rc.5`.
 
 ### The v1.0 thesis
 
@@ -44,7 +44,7 @@ scenario "refund sends id header" {
 }
 ```
 
-Production callers still declare only `capability tool.use(T)` (the tools-only cross-module seam is preserved). No `via`, no `via Module`. Full design: [`docs/design/scenario-capability-environments.md`](design/scenario-capability-environments.md); the prior `via` design is retained, marked superseded, at [`docs/design/capability-bound-implementations.md`](design/capability-bound-implementations.md).
+Production callers still declare only `capability tool.use(T)` (the tools-only cross-module seam is preserved). No `via`, no `via Module`. Full design: [`docs/design/scenario-capability-environments.md`](design/scenario-capability-environments.md); the prior `via` design is retained, marked superseded, at [`docs/history/capability-bound-implementations.md`](history/capability-bound-implementations.md).
 
 **Every item requires:**
 - TDD — tests first, implementation second
@@ -179,7 +179,7 @@ The complete 2026-06-11 readiness-pass milestone — spec↔compiler contract, c
 
 **Issue:** [#78](https://github.com/kormie/Skein/issues/78) (tracking)
 
-Everything below is post-1.0 (`.github/milestones.json`):
+Everything below is post-1.0:
 
 ### Milestone: v1.1 — Hardening & Language
 

@@ -20,6 +20,8 @@ skein/
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
 │   ├── ROADMAP.md               # Canonical prioritized work list
 │   ├── STABILITY.md             # Versioning and stability policy (what's frozen post-1.0)
+│   ├── design/                  # The original design, and the scenario capability design
+│   ├── history/                 # Old audits and a replaced design; nothing here is current
 │   └── site/                    # Astro + Starlight documentation site
 ├── apps/
 │   ├── skein_compiler/          # Lexer, parser, analyzer, code generator
@@ -59,7 +61,7 @@ skein/
 │   │   │   │       ├── llm/             # Anthropic/OpenAI-compatible/Bedrock backends, response parsing
 │   │   │   │       ├── json_schema.ex   # THE recursive schema validator/decoder (C3) — req.json[T]/llm.json[T]/tool I/O
 │   │   │   │       ├── store.ex         # Storage abstraction (single :skein_store ETS table; schema-checked typed writes, C5)
-│   │   │   │       ├── repo.ex          # Ecto repository (SQLite3)
+│   │   │   │       ├── repo.ex          # Ecto repository for the saved event log (SQLite3)
 │   │   │   │       ├── http.ex          # Outbound HTTP (:httpc wrapper)
 │   │   │   │       ├── router.ex        # HTTP routing (Plug)
 │   │   │   │       ├── server.ex        # Server infrastructure (Bandit); boots SupervisorHost supervisors
@@ -130,7 +132,7 @@ skein/
 | IR target | Core Erlang | Standard BEAM compilation target; used by Elixir, LFE, Gleam |
 | Agent runtime | gen_statem (OTP built-in) | OTP's state machine behaviour; direct fit for Skein agents |
 | HTTP server | Bandit + Plug | Modern, pure-Elixir HTTP; Plug for routing |
-| Storage | Ecto + SQLite3 | Elixir data layer; SQLite via ecto_sqlite3 |
+| Storage | ETS for `store` and `memory`; Ecto + SQLite3 for the saved event log | No setup; the event log is the only thing kept on disk |
 | Testing | ExUnit | Standard Elixir; extended with Skein-specific assertions |
 | LSP | GenLSP | Language Server Protocol implementation |
 | CLI | Optimus | Elixir CLI argument parser |
@@ -141,8 +143,6 @@ skein/
 # skein_compiler/mix.exs
 {:jason, "~> 1.4"},           # JSON for structured errors and schema gen
 {:stream_data, "~> 1.1", only: [:test, :dev]},   # Property-based testing
-{:propcheck, "~> 1.4", only: [:test, :dev]},      # Stateful property testing
-{:libgraph, "~> 0.13", only: [:test, :dev]},      # Graph algorithms for testing
 
 # skein_runtime/mix.exs
 {:jason, "~> 1.4"},
@@ -150,9 +150,7 @@ skein/
 {:plug, "~> 1.16"},
 {:ecto, "~> 3.12"},
 {:ecto_sql, "~> 3.12"},
-{:ecto_sqlite3, "~> 0.17"},   # SQLite3 storage backend
-{:exqlite, "~> 0.24"},
-{:decimal, "~> 2.3"},
+{:ecto_sqlite3, "~> 0.17"},   # saves the event log
 {:stream_data, "~> 1.1", only: [:test, :dev]},
 {:propcheck, "~> 1.4", only: [:test, :dev]},
 ```
