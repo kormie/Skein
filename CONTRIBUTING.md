@@ -46,8 +46,6 @@ Compiler and runtime:
   a handler body has to catch it.
 - A string in a Core Erlang pattern must be built with `:cerl.c_binary`. A plain literal
   crashes the Erlang compiler.
-- `after` is a reserved word in Elixir. Call the timer as
-  `apply(Skein.Runtime.Timer, :after, [...])`.
 - A new diagnostic code also goes into section 7 of the spec, `compiler/errors.md` on the docs
   site and `conformance/freeze/diagnostics.json`. Tests compare the three.
 - `skein new` and `skein mcp` carry copies of `reference/agent-primer.md` and
