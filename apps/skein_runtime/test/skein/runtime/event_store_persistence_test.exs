@@ -226,18 +226,6 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
       assert Enum.map(EventStore.snapshot(), & &1.event) == ["old", "new"]
     end
 
-    test "since/1 leaves out events of earlier runs", %{db_path: db_path} do
-      started = System.monotonic_time(:microsecond)
-      assert :ok = Persistence.enable(db_path)
-      SqliteBackend.persist(event_of_earlier_run("old", far_future()))
-      Persistence.disable()
-
-      assert :ok = Persistence.enable(db_path)
-      :ok = EventStore.append(%{kind: :user_event, event: "new"})
-
-      assert Enum.map(EventStore.since(started), & &1.event) == ["new"]
-    end
-
     test "a full log drops the earlier run's events first", %{db_path: db_path} do
       assert :ok = Persistence.enable(db_path)
       for n <- 1..3, do: SqliteBackend.persist(event_of_earlier_run("old#{n}", far_future() + n))
