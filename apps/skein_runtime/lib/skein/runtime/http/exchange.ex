@@ -17,6 +17,47 @@ defmodule Skein.Runtime.Http.Exchange do
   no retry, no redirect, no decompression.
   """
 
+  defmodule Socket do
+    @moduledoc false
+    # How a connection ends: together with its process, and never before the answer is
+    # handed over.
+    #
+    # It is opened with `linger: {true, 0}`, so what is not sent by then is dropped.
+    # Without that, an upload goes on after the program got `Timeout`.
+    #
+    # Mint reads the answer through this module. When the answer is complete, Mint
+    # closes the connection first and hands the answer over after that. With TLS,
+    # closing waits until the request is sent, and a server that refuses a large upload
+    # may never read the rest. So here `close/1` does nothing.
+    require Record
+
+    defguardp is_tls(socket) when Record.is_record(socket, :sslsocket)
+
+    @spec close(Mint.Types.socket()) :: :ok
+    def close(_socket), do: :ok
+
+    @spec recv(Mint.Types.socket(), non_neg_integer(), timeout()) ::
+            {:ok, binary()} | {:error, Mint.TransportError.t()}
+    def recv(socket, count, timeout) when is_tls(socket),
+      do: Mint.Core.Transport.SSL.recv(socket, count, timeout)
+
+    def recv(socket, count, timeout),
+      do: Mint.Core.Transport.TCP.recv(socket, count, timeout)
+
+    defdelegate wrap_error(reason), to: Mint.Core.Transport.TCP
+
+    # With `linger` the server also loses what it has received and not read yet. If the
+    # whole request is sent, that would be wrong: a server may answer first and read
+    # the body later. If a part is not sent, the server has answered without it.
+    @spec end_normally_if_sent(Mint.Types.socket()) :: term()
+    def end_normally_if_sent(socket) do
+      inet = if is_tls(socket), do: :ssl, else: :inet
+
+      with {:ok, [send_pend: 0]} <- inet.getstat(socket, [:send_pend]),
+           do: inet.setopts(socket, linger: {false, 0})
+    end
+  end
+
   # TCP and TLS each get this long.
   @connect_timeout_ms 10_000
   @tls_versions [:"tlsv1.3", :"tlsv1.2"]
@@ -46,8 +87,10 @@ defmodule Skein.Runtime.Http.Exchange do
 
   # The connection belongs to a process of its own. When the time is up, that
   # process is stopped, whatever it waits for: a name lookup, a TLS handshake, or a
-  # server that does not read. The connection closes when the process ends, so the
-  # caller does not wait for that either.
+  # server that does not read. The connection ends after the process, so the caller
+  # does not wait for that either. What is not sent by then is dropped: with http at
+  # once, with https at most 10 seconds later, because Erlang first tries to end the
+  # TLS session.
   defp within(time_left, exchange) do
     task = Task.async(exchange)
     answer = Task.yield(task, time_left) || Task.shutdown(task, :brutal_kill)
@@ -75,7 +118,10 @@ defmodule Skein.Runtime.Http.Exchange do
 
     with {:ok, conn} <- connect(uri),
          {:ok, conn, _ref} <- Mint.HTTP.request(conn, method, target(uri), headers, body) do
-      read(conn, conn, %{})
+      conn = %{conn | transport: Socket}
+      answer = read(conn, conn, %{})
+      Socket.end_normally_if_sent(Mint.HTTP.get_socket(conn))
+      answer
     else
       {:error, :no_certificate_authorities} -> {:error, :no_certificate_authorities}
       _failure -> {:error, :connection_failed}
@@ -91,7 +137,7 @@ defmodule Skein.Runtime.Http.Exchange do
       Mint.HTTP.connect(scheme, uri.host, uri.port,
         protocols: [:http1],
         mode: :passive,
-        transport_opts: [timeout: @connect_timeout_ms, nodelay: true] ++ tls
+        transport_opts: [timeout: @connect_timeout_ms, nodelay: true, linger: {true, 0}] ++ tls
       )
     end
   end
@@ -124,20 +170,20 @@ defmodule Skein.Runtime.Http.Exchange do
   defp collect({:ok, conn, parts}, sent, answer) do
     answer = Enum.reduce(parts, answer, &add/2)
 
-    case {List.last(parts), answer} do
+    cond do
+      not match?({:done, _ref}, List.last(parts)) ->
+        read(conn, sent, answer)
+
       # An interim answer, such as 103 Early Hints: the real one comes after it on
       # the same connection. Mint takes it for the end of the exchange, so go on
       # with the connection as it was, and with the bytes that Mint already holds.
-      {{:done, _ref}, %{status: status}} when status in 100..199 and status != 101 ->
+      answer.status in 100..199 and answer.status != 101 ->
         %{sent | buffer: conn.buffer}
         |> Mint.HTTP.stream({:tcp, Mint.HTTP.get_socket(sent), ""})
         |> collect(sent, %{})
 
-      {{:done, _ref}, answer} ->
+      true ->
         {:ok, %{answer | body: IO.iodata_to_binary(answer.body)}}
-
-      _more_to_come ->
-        read(conn, sent, answer)
     end
   end
 

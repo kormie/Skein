@@ -7,11 +7,15 @@ defmodule Skein.Runtime.ScriptedServer do
   `script.(number, text)`: a list of binaries to send, `{:forever, binary}`,
   `{:wait, milliseconds}` and `:close`. When the list is done, the connection waits
   for the next request.
+
+  With `read: :head` a request counts as complete when its head is in, so that the
+  answer can come before the body is sent. All other options are for TLS.
   """
 
   @spec start((pos_integer(), binary() -> list()), keyword()) :: :inet.port_number()
-  def start(script, tls \\ []) do
+  def start(script, options \\ []) do
     test = self()
+    {what, tls} = Keyword.pop(options, :read, :all)
     transport = if tls == [], do: :gen_tcp, else: :ssl
     options = [:binary, active: false, reuseaddr: true, backlog: 1024] ++ tls
     {:ok, listen} = transport.listen(0, options)
@@ -20,11 +24,17 @@ defmodule Skein.Runtime.ScriptedServer do
 
     ExUnit.Callbacks.start_supervised!(
       {Task,
-       fn -> accept(transport, listen, &serve(&1, &2, "", {test, port, count, script})) end},
+       fn -> accept(transport, listen, &serve(&1, &2, "", {test, port, count, script, what})) end},
       id: port
     )
 
     port
+  end
+
+  @doc "How many connections to this port the clients on this machine still hold open."
+  @spec clients(:inet.port_number()) :: non_neg_integer()
+  def clients(port) do
+    Enum.count(Port.list(), &match?({:ok, {_address, ^port}}, :inet.peername(&1)))
   end
 
   defp sockname(:gen_tcp, listen), do: :inet.sockname(listen)
@@ -51,8 +61,8 @@ defmodule Skein.Runtime.ScriptedServer do
   defp handshake(:gen_tcp, socket), do: {:ok, socket}
   defp handshake(:ssl, socket), do: :ssl.handshake(socket, 5_000)
 
-  defp serve(transport, socket, seen, {test, port, count, script} = server) do
-    case read(transport, socket, seen) do
+  defp serve(transport, socket, seen, {test, port, count, script, what} = server) do
+    case read(transport, socket, seen, what) do
       {:ok, request, rest} ->
         send(test, {:request, port, request})
         :counters.add(count, 1, 1)
@@ -82,15 +92,16 @@ defmodule Skein.Runtime.ScriptedServer do
     play(steps, transport, socket)
   end
 
-  defp read(transport, socket, seen) do
+  defp read(transport, socket, seen, what) do
     with [head, body] <- String.split(seen, "\r\n\r\n", parts: 2),
-         length = content_length(head),
+         length = if(what == :head, do: 0, else: content_length(head)),
          true <- byte_size(body) >= length do
       <<body::binary-size(^length), rest::binary>> = body
       {:ok, head <> "\r\n\r\n" <> body, rest}
     else
       _incomplete ->
-        with {:ok, more} <- transport.recv(socket, 0), do: read(transport, socket, seen <> more)
+        with {:ok, more} <- transport.recv(socket, 0),
+             do: read(transport, socket, seen <> more, what)
     end
   end
 

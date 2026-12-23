@@ -100,6 +100,8 @@ The client is [Mint](https://hex.pm/packages/mint), because it sends what it is 
 
 Each request has its own connection, which is not kept for the next one. A server may close a kept connection just when the next request goes out, and then a client must either repeat that request or report a failure. With a new connection for each request, neither happens, and calls never wait for each other. The price is a new TCP and TLS handshake for each request.
 
+A call returns as soon as the answer is complete. If the server refuses a large upload before all of it is sent, the rest is not sent. The same is true after a `Timeout`: an upload does not go on behind your program's back. (For https, what is already encrypted can still go out for up to 10 seconds.)
+
 ### `Skein.Runtime.Capability`
 
 Provides runtime capability enforcement. The compiler has already rejected undeclared targets that are written in the source, by the same rules. The runtime checks every call, so it also catches the targets that are computed while the program runs.

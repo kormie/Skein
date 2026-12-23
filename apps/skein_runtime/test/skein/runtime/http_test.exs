@@ -817,6 +817,21 @@ defmodule Skein.Runtime.HttpTest do
       end
     end
 
+    test "an answer that comes before the request is sent does not wait for that",
+         %{tls: tls, roots: roots} do
+      trust(roots)
+      large = String.duplicate("x", 20_000_000)
+      busy = "HTTP/1.1 503 Busy\r\nconnection: close\r\ncontent-length: 4\r\n\r\nbusy"
+      steps = [busy, {:wait, :infinity}]
+      port = ScriptedServer.start(fn _, _ -> steps end, [read: :head] ++ tls)
+
+      {microseconds, result} =
+        :timer.tc(fn -> Http.post("https://localhost:#{port}/", large, @any_host) end)
+
+      assert {:error, {:status, 503, "busy"}} = result
+      assert microseconds < 3_000_000
+    end
+
     test "the time limit holds when the server does not read the request",
          %{tls: tls, roots: roots} do
       trust(roots)

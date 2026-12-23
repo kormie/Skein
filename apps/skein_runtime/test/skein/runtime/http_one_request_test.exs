@@ -76,6 +76,33 @@ defmodule Skein.Runtime.HttpOneRequestTest do
       end
     end
 
+    test "a connection that drops while the request goes out" do
+      # Depending on the moment, the client finds out while it connects, sends or reads.
+      {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, backlog: 1024])
+      {:ok, port} = :inet.port(listen)
+      connections = :counters.new(1, [])
+
+      drop = fn drop ->
+        {:ok, socket} = :gen_tcp.accept(listen)
+        :counters.add(connections, 1, 1)
+        :inet.setopts(socket, linger: {true, 0})
+        :gen_tcp.close(socket)
+        drop.(drop)
+      end
+
+      start_supervised!({Task, fn -> drop.(drop) end})
+      large = String.duplicate("x", 5_000_000)
+
+      for number <- 1..200 do
+        body = if rem(number, 2) == 0, do: large, else: "x"
+
+        assert {:error, :connection_failed} =
+                 Http.post("http://localhost:#{port}/", body, @any_host)
+      end
+
+      assert :counters.get(connections, 1) == 200
+    end
+
     test "each hop of a redirect" do
       port =
         ScriptedServer.start(fn
@@ -87,6 +114,58 @@ defmodule Skein.Runtime.HttpOneRequestTest do
                Http.post("http://localhost:#{port}/pay", @payment, @any_host)
 
       assert ["POST /pay " <> _, "GET /receipt " <> _] = requests(port)
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # An answer that comes before the request is sent
+  # ------------------------------------------------------------------
+
+  describe "a server that answers before it reads the body" do
+    test "is not sent the rest, and its answer does not wait for that" do
+      large = String.duplicate("x", 20_000_000)
+
+      for close <- ["connection: close\r\n", ""] do
+        steps = [answer(503, close, "busy"), {:wait, :infinity}]
+        port = ScriptedServer.start(fn _, _ -> steps end, read: :head)
+
+        {microseconds, result} =
+          :timer.tc(fn -> Http.post("http://localhost:#{port}/", large, @any_host) end)
+
+        assert {:error, {:status, 503, "busy"}} == result
+        assert microseconds < 900_000
+        wait_until(fn -> ScriptedServer.clients(port) == 0 end)
+      end
+    end
+
+    test "can still read a body that was sent" do
+      # `show_econnreset`: a connection that is cut off is not `:closed`.
+      options = [:binary, active: false, show_econnreset: true]
+      {:ok, listen} = :gen_tcp.listen(0, options)
+      {:ok, port} = :inet.port(listen)
+
+      server =
+        Task.async(fn ->
+          {:ok, socket} = :gen_tcp.accept(listen)
+          {:ok, "POST"} = :gen_tcp.recv(socket, 4)
+          :ok = :gen_tcp.send(socket, answer(202, "connection: close\r\n", "later"))
+          # By now the client has read the answer and is gone.
+          assert_receive :answered, 5_000
+          Process.sleep(50)
+          read_to_end(socket, "")
+        end)
+
+      assert {:ok, %{status: 202}} = Http.post("http://localhost:#{port}/", @payment, @any_host)
+      send(server.pid, :answered)
+      assert {rest, :closed} = Task.await(server)
+      assert String.ends_with?(rest, ~s({"amount":100}))
+    end
+
+    defp read_to_end(socket, seen) do
+      case :gen_tcp.recv(socket, 0) do
+        {:ok, more} -> read_to_end(socket, seen <> more)
+        {:error, reason} -> {seen, reason}
+      end
     end
   end
 
@@ -151,6 +230,9 @@ defmodule Skein.Runtime.HttpOneRequestTest do
 
       assert {:error, :timeout} =
                in_time(fn -> Http.post("http://localhost:#{port}/", body, @any_host) end)
+
+      # The rest of the body is not sent after the program got its result.
+      wait_until(fn -> ScriptedServer.clients(port) == 0 end)
     end
 
     @tag :capture_log
@@ -251,7 +333,9 @@ defmodule Skein.Runtime.HttpOneRequestTest do
       for steps <- [
             ["HTTP/1.1 100 Continue\r\n\r\n" <> answer(201, "x-a: 1\r\n", "made")],
             [interim, {:wait, 20}, interim <> "HTTP/1.1 201", {:wait, 20}] ++
-              [" Created\r\nx-a: 1\r\ncontent-length: 4\r\n\r\nmade"]
+              [" Created\r\nx-a: 1\r\ncontent-length: 4\r\n\r\nmade"],
+            ["HTTP/1.1 100 Continue\r\nconnection: close\r\n\r\n", {:wait, 20}] ++
+              [answer(201, "x-a: 1\r\n", "made")]
           ] do
         port = ScriptedServer.start(fn _, _ -> steps end)
 
@@ -317,6 +401,7 @@ defmodule Skein.Runtime.HttpOneRequestTest do
         assert [request] = requests(port)
         assert request =~ "GET #{target} HTTP/1.1\r\n"
         assert request =~ "host: localhost:#{port}\r\n"
+        assert request =~ "connection: close\r\n"
       end
     end
 
