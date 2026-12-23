@@ -44,7 +44,7 @@ defmodule Skein.EditorGrammarTest do
 
   defp grammar, do: @grammar |> File.read!() |> Jason.decode!()
 
-  defp reserved_words, do: Enum.map(Skein.Lexer.keywords(), &to_string/1)
+  defp reserved_words, do: Skein.Lexer.keywords()
 
   defp contextual_words do
     @keywords |> File.read!() |> Jason.decode!() |> Map.fetch!("contextual")

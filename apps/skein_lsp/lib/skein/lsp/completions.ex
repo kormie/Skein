@@ -74,9 +74,7 @@ defmodule Skein.Lsp.Completions do
       {"emit", "Emit an event", "keyword"},
       {"transition", "Phase transition", "keyword"},
       {"stop", "Stop the agent", "keyword"},
-      {"import", "Import declaration", "keyword"},
-      {"from", "Import source", "keyword"},
-      {"pub", "Public modifier", "keyword"},
+      {"from", "Names the trace file of a golden test", "keyword"},
       {"state", "Agent state block", "keyword"},
       {"on", "Agent event handler", "keyword"},
       {"true", "Boolean true", "constant"},
@@ -85,8 +83,7 @@ defmodule Skein.Lsp.Completions do
       {"expect", "Scenario expect block", "keyword"},
       {"assert", "Assertion", "keyword"},
       {"suspend", "Suspend the agent", "keyword"},
-      {"idempotent", "Idempotent guard", "keyword"},
-      {"return", "Return value", "keyword"}
+      {"idempotent", "Idempotent guard", "keyword"}
     ]
 
     Enum.map(keywords, fn {label, detail, kind} ->
@@ -248,7 +245,7 @@ defmodule Skein.Lsp.Completions do
     namespaces = [
       {"llm", "LLM operations (chat, json, stream, embed)"},
       {"memory", "Key-value memory (get, put, delete, list)"},
-      {"store", "Persistent storage (get, put, delete, query)"},
+      {"store", "In-memory record storage (get, put, delete, query)"},
       {"http", "HTTP client operations"},
       {"topic", "Pub/sub topic operations"},
       {"queue", "Message queue operations"},

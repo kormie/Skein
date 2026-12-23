@@ -38,6 +38,15 @@ defmodule Skein.Lsp.SemanticTokensTest do
       assert length(data) >= 10
     end
 
+    test "every reserved word is a keyword token" do
+      [_, _, _, keyword, _] = SemanticTokens.encode("module")
+
+      for word <- Skein.Lexer.keywords() do
+        assert {word, SemanticTokens.encode(word)} ==
+                 {word, [0, 0, String.length(word), keyword, 0]}
+      end
+    end
+
     test "returns data in groups of 5" do
       source = """
       module Test {
