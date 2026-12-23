@@ -75,6 +75,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Effects
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.Warnings
+  alias Skein.CodeGen.Variant
 
   # Internal type representation
   @type skein_type ::
@@ -405,6 +406,7 @@ defmodule Skein.Analyzer do
 
     # Pass 0: Check for duplicate definitions
     errors = errors ++ check_duplicate_definitions(ast.declarations, env)
+    errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
 
     # Pass 1: Validate type and enum declarations
     errors = errors ++ validate_declarations(ast.declarations, env)
@@ -4854,6 +4856,42 @@ defmodule Skein.Analyzer do
       end
     end)
   end
+
+  # Variants are atoms in the compiled program. If two of them were the same
+  # atom, a match could not tell them apart, and neither could the code that
+  # writes a variant as JSON.
+  defp check_duplicate_variants(%AST.EnumDecl{name: enum, variants: variants}, env) do
+    variants
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {%AST.Variant{name: name, meta: meta}, index} ->
+      atom = Variant.atom(name)
+
+      case variants |> Enum.take(index) |> Enum.find(&(Variant.atom(&1.name) == atom)) do
+        nil ->
+          []
+
+        earlier ->
+          [
+            %Error{
+              code: "E0011",
+              severity: :error,
+              message:
+                if earlier.name == name do
+                  "Duplicate definition: variant '#{name}' is already defined in enum '#{enum}'"
+                else
+                  "Duplicate definition: variants '#{earlier.name}' and '#{name}' of enum " <>
+                    "'#{enum}' are both '#{atom}' in the compiled program"
+                end,
+              location: location_from_meta(meta, env.file),
+              fix_hint: "Rename one of the two variants, or remove it",
+              fix_code: nil
+            }
+          ]
+      end
+    end)
+  end
+
+  defp check_duplicate_variants(_declaration, _env), do: []
 
   # ------------------------------------------------------------------
   # W0003: Unreachable code after stop()

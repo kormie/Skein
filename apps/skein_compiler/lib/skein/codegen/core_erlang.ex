@@ -20,6 +20,7 @@ defmodule Skein.CodeGen.CoreErlang do
   alias Skein.AST
   alias Skein.Error
   alias Skein.CodeGen.SchemaGen
+  alias Skein.CodeGen.Variant
 
   # Marker thrown by `expr?` on Err and caught at the enclosing user-body
   # boundary (#290). Namespaced so no user value can collide with it.
@@ -800,11 +801,6 @@ defmodule Skein.CodeGen.CoreErlang do
     |> String.to_atom()
   end
 
-  # Convert enum variant name to a runtime atom.
-  # "Event.Charge" -> :charge, "ChargeSucceeded" -> :charge_succeeded
-  # Strips the enum prefix (before the dot) if present and converts to snake_case atom.
-  # "Err" maps to :error so Result values line up with the runtime's
-  # {:ok, _} | {:error, _} convention ("Ok" -> :ok falls out naturally).
   # erlang comparison function names for Skein comparison operators
   defp comparison_erlang_op(:==), do: :==
   defp comparison_erlang_op(:!=), do: :"/="
@@ -878,40 +874,6 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp render_source(_other), do: "expression"
-
-  defp variant_pattern_atom(name) when is_binary(name) do
-    # Take the part after the last dot (the variant name itself)
-    base =
-      case String.split(name, ".") do
-        [_enum, variant] -> variant
-        [variant] -> variant
-        parts -> List.last(parts)
-      end
-
-    case base do
-      "Err" ->
-        :error
-
-      other ->
-        other
-        |> to_snake_case()
-        |> String.to_atom()
-    end
-  end
-
-  defp to_snake_case(name) do
-    name
-    |> String.graphemes()
-    |> Enum.with_index()
-    |> Enum.map(fn {char, idx} ->
-      if idx > 0 and char == String.upcase(char) and char != String.downcase(char) do
-        "_" <> String.downcase(char)
-      else
-        String.downcase(char)
-      end
-    end)
-    |> Enum.join()
-  end
 
   # ------------------------------------------------------------------
   # Function generation
@@ -2345,8 +2307,8 @@ defmodule Skein.CodeGen.CoreErlang do
        when binary_part(name, 0, 1) >= "A" and binary_part(name, 0, 1) <= "Z" do
     case Enum.map(args, &generate_expr(&1, scope)) do
       # Zero-field variants are bare atoms, matching the pattern side
-      [] -> :cerl.c_atom(variant_pattern_atom(name))
-      args_exprs -> :cerl.c_tuple([:cerl.c_atom(variant_pattern_atom(name)) | args_exprs])
+      [] -> :cerl.c_atom(Variant.atom(name))
+      args_exprs -> :cerl.c_tuple([:cerl.c_atom(Variant.atom(name)) | args_exprs])
     end
   end
 
@@ -2365,7 +2327,7 @@ defmodule Skein.CodeGen.CoreErlang do
        )
        when binary_part(error_name, 0, 1) >= "A" and binary_part(error_name, 0, 1) <= "Z" do
     :cerl.c_tuple([
-      :cerl.c_atom(variant_pattern_atom(error_name)),
+      :cerl.c_atom(Variant.atom(error_name)),
       generate_expr(arg, scope)
     ])
   end
@@ -2388,8 +2350,8 @@ defmodule Skein.CodeGen.CoreErlang do
               binary_part(variant_name, 0, 1) >= "A" and binary_part(variant_name, 0, 1) <= "Z" do
     case Enum.map(args, &generate_expr(&1, scope)) do
       # Zero-field variants are bare atoms, matching the pattern side
-      [] -> :cerl.c_atom(variant_pattern_atom(variant_name))
-      args_exprs -> :cerl.c_tuple([:cerl.c_atom(variant_pattern_atom(variant_name)) | args_exprs])
+      [] -> :cerl.c_atom(Variant.atom(variant_name))
+      args_exprs -> :cerl.c_tuple([:cerl.c_atom(Variant.atom(variant_name)) | args_exprs])
     end
   end
 
@@ -2441,7 +2403,7 @@ defmodule Skein.CodeGen.CoreErlang do
        )
        when binary_part(enum_name, 0, 1) >= "A" and binary_part(enum_name, 0, 1) <= "Z" and
               binary_part(variant_name, 0, 1) >= "A" and binary_part(variant_name, 0, 1) <= "Z" do
-    :cerl.c_atom(variant_pattern_atom(variant_name))
+    :cerl.c_atom(Variant.atom(variant_name))
   end
 
   # Field access
@@ -2587,7 +2549,7 @@ defmodule Skein.CodeGen.CoreErlang do
     case Map.get(scope, name) do
       # Bindings are lowercase by grammar, so an unbound uppercase
       # identifier is a zero-field variant reference (analyzer-validated)
-      nil -> :cerl.c_atom(variant_pattern_atom(name))
+      nil -> :cerl.c_atom(Variant.atom(name))
       var -> :cerl.c_var(var)
     end
   end
@@ -2734,7 +2696,7 @@ defmodule Skein.CodeGen.CoreErlang do
     if first_char == String.upcase(first_char) and first_char != "_" do
       # Uppercase identifier in pattern position: enum variant atom match
       # "Active" -> :active, "ChargeSucceeded" -> :charge_succeeded
-      atom = variant_pattern_atom(name)
+      atom = Variant.atom(name)
       {:cerl.c_atom(atom), scope}
     else
       # Lowercase identifier: variable binding
@@ -2750,7 +2712,7 @@ defmodule Skein.CodeGen.CoreErlang do
   # Enum variant pattern: Variant(arg1, arg2, ...) or Enum.Variant(arg1, arg2, ...)
   # Compiles to a tuple pattern: {:variant_name, Arg1, Arg2, ...}
   defp generate_pattern(%AST.Call{target: %AST.Identifier{name: name}, args: args}, scope) do
-    variant_atom = variant_pattern_atom(name)
+    variant_atom = Variant.atom(name)
 
     {arg_patterns, final_scope} =
       Enum.reduce(args, {[], scope}, fn arg, {pats, sc} ->

@@ -3427,6 +3427,49 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0011" and &1.message =~ "User"))
     end
 
+    test "a variant declared twice in one enum produces E0011" do
+      errors =
+        analyze_errors("""
+        module M {
+          enum Status {
+            Active
+            Closed
+            Active
+          }
+        }
+        """)
+
+      assert [%{code: "E0011", location: %{line: 5}} = error] = errors
+
+      assert error.message ==
+               "Duplicate definition: variant 'Active' is already defined in enum 'Status'"
+
+      assert error.fix_hint == "Rename one of the two variants, or remove it"
+    end
+
+    test "two variants that would be the same atom produce E0011" do
+      # As one atom, a match could not tell them apart, and neither could
+      # respond.json.
+      for {first, second, atom} <- [
+            {"InReview", "In_review", "in_review"},
+            {"Err", "Error", "error"},
+            {"OK", "O_k", "o_k"}
+          ] do
+        errors = analyze_errors("module M { enum Status { #{first} Open #{second} } }")
+
+        assert [%{code: "E0011", message: message}] = errors
+
+        assert message ==
+                 "Duplicate definition: variants '#{first}' and '#{second}' of enum 'Status' " <>
+                   "are both '#{atom}' in the compiled program"
+      end
+    end
+
+    test "one variant name in two enums does not produce E0011" do
+      assert {:ok, _} =
+               analyze("module M { enum Order { Open Shut } enum Shop { Open Closed } }")
+    end
+
     test "different names do not produce E0011" do
       assert {:ok, _} =
                analyze("""
