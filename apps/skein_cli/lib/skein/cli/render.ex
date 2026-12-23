@@ -13,10 +13,10 @@ defmodule Skein.CLI.Render do
   @doc """
   Renders a trace result (`%{spans: [span], count: n}`) to plain text.
 
-  Each span is a map carrying any of `:kind`, `:method`, `:url`, `:status`,
-  `:outcome`, and `:duration_us` (string or atom keys both accepted). Missing
-  fields are simply omitted, so every EventStore kind renders without crashing.
-  The output ends with a trailing newline.
+  Each span is a map carrying any of `:time`, `:kind`, `:method`, `:target` (or
+  `:url`), `:status`, `:outcome`, and `:duration_us` (string or atom keys both
+  accepted). Missing fields are simply omitted, so every EventStore kind renders
+  without crashing. The output ends with a trailing newline.
   """
   @spec trace(%{spans: [map()], count: non_neg_integer()}) :: String.t()
   def trace(%{spans: spans, count: count}) do
@@ -28,9 +28,10 @@ defmodule Skein.CLI.Render do
   defp trace_line(span) do
     parts =
       [
+        to_text(field(span, :time)),
         bracket(field(span, :kind)),
         to_text(field(span, :method)),
-        to_text(field(span, :url)),
+        to_text(field(span, :target) || field(span, :url)),
         status_arrow(field(span, :status)),
         to_text(field(span, :outcome)),
         duration(field(span, :duration_us))

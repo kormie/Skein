@@ -5,9 +5,7 @@ defmodule Skein.CLI.RenderTest do
   """
   use ExUnit.Case, async: true
 
-  alias Skein.CLI
   alias Skein.CLI.Render
-  alias Skein.Runtime.Trace
 
   describe "trace/1 (pure, byte-stable)" do
     test "renders http + llm spans to the exact golden string" do
@@ -53,27 +51,6 @@ defmodule Skein.CLI.RenderTest do
 
     test "a span with no recognized fields still renders a line" do
       assert Render.trace(%{count: 1, spans: [%{}]}) == "Traces (1):\n  [?]\n"
-    end
-  end
-
-  describe "TTY/TUI seam: plain output is identical across modes" do
-    setup do
-      Trace.init()
-      Trace.clear()
-
-      Trace.record_span(%{kind: :http, method: :get, url: "/a", outcome: :ok, duration_us: 1000})
-      :ok
-    end
-
-    test "trace, --no-tui, and --interactive produce byte-identical rendered output" do
-      assert {:ok, plain} = CLI.trace([])
-      assert {:ok, no_tui} = CLI.trace(["--no-tui"])
-      assert {:ok, interactive} = CLI.trace(["--interactive"])
-
-      rendered = Render.trace(plain)
-      assert rendered == Render.trace(no_tui)
-      assert rendered == Render.trace(interactive)
-      assert rendered =~ "[http] get /a ok (1.0ms)"
     end
   end
 end

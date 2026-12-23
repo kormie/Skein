@@ -13,11 +13,12 @@ defmodule Skein.CLI do
   - `test` — Compile and run tests in a single .skein file
   - `test_all` — Discover and run all tests across a project
   - `run` — Start a Skein service with HTTP handlers
-  - `trace` — View recent trace spans
+  - `trace` — View the events that `run` recorded
   """
 
   alias Skein.CLI.AgentsMd
   alias Skein.Compiler
+  alias Skein.Runtime.EventStore.{Persistence, SqliteBackend}
 
   # ------------------------------------------------------------------
   # compile — single file compilation
@@ -786,10 +787,10 @@ defmodule Skein.CLI do
   defp maybe_enable_persistence(%{persist: false}), do: :ok
 
   defp maybe_enable_persistence(%{project_dir: project_dir}) do
-    db_path = Path.join([project_dir, ".skein", "events.db"])
+    db_path = events_db_path(project_dir)
     File.mkdir_p!(Path.dirname(db_path))
 
-    case Skein.Runtime.EventStore.Persistence.enable(db_path) do
+    case Persistence.enable(db_path) do
       :ok ->
         :ok
 
@@ -797,6 +798,8 @@ defmodule Skein.CLI do
         {:error, "Failed to enable event persistence at #{db_path}: #{inspect(reason)}"}
     end
   end
+
+  defp events_db_path(project_dir), do: Path.join([project_dir, ".skein", "events.db"])
 
   @doc """
   Parses run arguments and compiles the project, returning the config
@@ -919,78 +922,92 @@ defmodule Skein.CLI do
   end
 
   # ------------------------------------------------------------------
-  # trace — view recent trace spans
+  # trace — view the events that a service recorded
   # ------------------------------------------------------------------
 
   @doc """
-  Returns recent trace spans from the runtime trace store.
+  Returns the newest events that a service recorded, newest first.
+
+  `skein run` writes events to `<project>/.skein/events.db`. This reads that file,
+  read-only, so it works while the service runs and after it has stopped. The
+  project is the current directory unless a directory is given.
 
   Options:
-  - `--last <n>` — Number of traces to return (default: 10)
-  - `--kind <kind>` — Filter by span kind (e.g., "http", "llm", "tool")
+  - `--last <n>` — Number of events to return (default: 10)
+  - `--kind <kind>` — Only events of this kind (e.g., "http", "llm", "tool");
+    `--last` counts the events that are left
 
-  Returns `{:ok, %{spans: [...], count: n}}` or `{:error, reason}` for
-  malformed flag values.
+  Each span is the recorded event plus `:target`, what was called (a URL, a route,
+  a model, a table), and `:time`, the time of day in UTC, where the event has them.
+
+  Returns `{:ok, %{spans: [...], count: n}}`, or `{:error, reason}` for malformed
+  flags and for a project that has no database.
   """
   @spec trace([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def trace(args) do
-    alias Skein.Runtime.Trace
-
-    Trace.init()
-
-    with {:ok, opts} <- parse_trace_args(args) do
-      limit = Keyword.get(opts, :last, 10)
-      kind_filter = Keyword.get(opts, :kind, nil)
-
-      spans = Trace.recent_spans(max(limit, 1))
-
-      spans =
-        if kind_filter do
-          # Compare as strings rather than converting the filter to an atom:
-          # String.to_existing_atom/1 raises for unknown kinds, and
-          # String.to_atom/1 would mint atoms from user input.
-          Enum.filter(spans, &(Atom.to_string(&1.kind) == kind_filter))
-        else
-          spans
-        end
-
-      spans = Enum.take(spans, limit)
-
+    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()),
+         {:ok, events} <- read_events(events_db_path(Path.expand(project_dir)), opts) do
+      spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
       {:ok, %{spans: spans, count: length(spans)}}
     end
   end
 
-  defp parse_trace_args(args), do: parse_trace_flags(args, [])
+  defp read_events(db_path, opts) do
+    if File.regular?(db_path) do
+      limit = Keyword.get(opts, :last, 10)
 
-  defp parse_trace_flags(["--last", n | rest], acc) do
-    case Integer.parse(n) do
-      {count, ""} when count > 0 ->
-        parse_trace_flags(rest, [{:last, count} | acc])
-
-      _ ->
-        {:error, "Invalid value for --last: '#{n}' (expected a positive integer)"}
+      case SqliteBackend.read_recent(db_path, limit: limit, kind: opts[:kind]) do
+        {:ok, events} -> {:ok, events}
+        {:error, reason} -> {:error, "Cannot read #{db_path}: #{reason}"}
+      end
+    else
+      {:error,
+       "No recorded events: there is no #{db_path}. Start the service with 'skein run' " <>
+         "(without --no-persist), use it, then run 'skein trace' again."}
     end
   end
 
-  defp parse_trace_flags(["--kind", kind | rest], acc) do
-    parse_trace_flags(rest, [{:kind, kind} | acc])
+  # What was called, under the name each kind of event has for it.
+  @target_keys ~w(url path model table name namespace queue topic cron task event key)
+
+  defp put_target(event) do
+    # Events read back from the database have atom keys only for the fields the
+    # runtime knows; the others stay strings.
+    fields = Map.new(event, fn {key, value} -> {to_string(key), value} end)
+
+    case Enum.find_value(@target_keys, &fields[&1]) do
+      nil -> event
+      target -> Map.put(event, :target, target)
+    end
   end
 
-  # TTY/TUI seam (#284): these are accepted everywhere but never change piped
-  # output — there is no TUI yet, so all paths render the plain byte-stable form.
-  # `--no-tui` / SKEIN_NO_TUI force plain explicitly; `--interactive` opts in to
-  # a TTY front-end if one exists. MCP/LSP/non-TTY never route through a TUI.
-  defp parse_trace_flags(["--interactive" | rest], acc),
-    do: parse_trace_flags(rest, [{:interactive, true} | acc])
+  defp put_time(%{wall_time: wall_time} = event) when is_integer(wall_time) do
+    case DateTime.from_unix(wall_time, :microsecond) do
+      {:ok, time} ->
+        Map.put(event, :time, time |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601())
 
-  defp parse_trace_flags(["--no-tui" | rest], acc),
-    do: parse_trace_flags(rest, [{:no_tui, true} | acc])
+      {:error, _reason} ->
+        event
+    end
+  end
 
-  defp parse_trace_flags(["-" <> _ = flag | _], _acc),
-    do: {:error, "Unknown option: #{flag} (run 'skein help' for usage)"}
+  defp put_time(event), do: event
 
-  defp parse_trace_flags([arg | _], _acc), do: {:error, "Unexpected argument: #{arg}"}
-  defp parse_trace_flags([], acc), do: {:ok, acc}
+  # `--interactive` and `--no-tui` are accepted and change nothing: there is no
+  # interactive front end yet.
+  defp trace_flag_spec do
+    %{
+      "--last" => fn count ->
+        case Integer.parse(count) do
+          {count, ""} when count > 0 -> {:ok, {:last, count}}
+          _ -> {:error, "Invalid value for --last: '#{count}' (expected a positive integer)"}
+        end
+      end,
+      "--kind" => fn kind -> {:ok, {:kind, kind}} end,
+      "--interactive" => {:flag, {:interactive, true}},
+      "--no-tui" => {:flag, {:no_tui, true}}
+    }
+  end
 
   # ------------------------------------------------------------------
   # Shared helpers
