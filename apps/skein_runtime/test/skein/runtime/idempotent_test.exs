@@ -106,6 +106,16 @@ defmodule Skein.Runtime.IdempotentTest do
       assert removed == 0
       assert Idempotent.processed?("fresh-1")
     end
+
+    test "removes nothing when keys never expire" do
+      Application.put_env(:skein_runtime, :idempotent_ttl_ms, :infinity)
+      Idempotent.check!("for-ever")
+
+      assert Idempotent.sweep_expired() == 0
+      assert Idempotent.processed?("for-ever")
+    after
+      Application.delete_env(:skein_runtime, :idempotent_ttl_ms)
+    end
   end
 
   describe "periodic sweep" do

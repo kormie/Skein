@@ -9,11 +9,11 @@ defmodule Skein.Runtime.Idempotent do
 
   ## TTL
 
-  Keys expire after a configurable TTL (default: 1 hour). `check!/1` treats
-  an expired key as new. This module is also a small process, supervised by
-  the runtime application, that deletes expired keys once a minute. Without
-  it the table would keep every key it ever saw, because most keys are never
-  checked again.
+  Keys expire after `config :skein_runtime, :idempotent_ttl_ms`, a number of
+  milliseconds (default: 1 hour) or `:infinity`. `check!/1` treats an expired
+  key as new. This module is also a small process, supervised by the runtime
+  application, that deletes expired keys once a minute. Without it the table
+  would keep every key it ever saw, because most keys are never checked again.
 
   ## Storage
 
@@ -114,8 +114,14 @@ defmodule Skein.Runtime.Idempotent do
   """
   @spec sweep_expired() :: non_neg_integer()
   def sweep_expired do
+    sweep_older_than(ttl_ms())
+  end
+
+  defp sweep_older_than(:infinity), do: 0
+
+  defp sweep_older_than(ttl) do
     ensure_table()
-    cutoff = System.monotonic_time(:millisecond) - ttl_ms()
+    cutoff = System.monotonic_time(:millisecond) - ttl
 
     # Test and delete in one step: a handler may record an expired key again
     # while the sweep runs, and that fresh entry must survive.
