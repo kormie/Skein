@@ -96,8 +96,10 @@ defmodule Skein.Runtime.HttpOneRequestTest do
       for number <- 1..200 do
         body = if rem(number, 2) == 0, do: large, else: "x"
 
+        # An address, not a name: `localhost` can stand for two addresses. Erlang then
+        # connects to the second one if the first drops before anything is sent.
         assert {:error, :connection_failed} =
-                 Http.post("http://localhost:#{port}/", body, @any_host)
+                 Http.post("http://127.0.0.1:#{port}/", body, @any_host)
       end
 
       assert :counters.get(connections, 1) == 200
