@@ -158,8 +158,8 @@ defmodule Skein.DottedCallTest do
       for {written, message, fix_code} <- [
             {~s|respond.jsn(200, "x")|, "Unknown function 'respond.jsn'", "respond.json"},
             {~s|SoldOut.of("x")|, "Unknown function 'SoldOut.of'", "SoldOut.from"},
-            {~s|store.get("u1")|, "Unknown function 'store.get'", "store.<table>.get"},
-            {~s|store.users("u1")|, "Unknown function 'store.users'", "store.<table>.get"}
+            {~s|store.get("u1")|, "Unknown function 'store.get'", "store.table_name.get"},
+            {~s|store.users("u1")|, "Unknown function 'store.users'", "store.table_name.get"}
           ] do
         error = only_error(written)
         assert error.code == "E0010"

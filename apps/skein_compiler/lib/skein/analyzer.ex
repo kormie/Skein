@@ -2179,7 +2179,7 @@ defmodule Skein.Analyzer do
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
             fix_hint: "Change the return type or fix the function body",
-            fix_code: "-> #{format_type(actual_return)}",
+            fix_code: "-> #{type_template(actual_return)}",
             fix_changes: :code
           }
         ]
@@ -2919,7 +2919,7 @@ defmodule Skein.Analyzer do
                   "but '?' requires the enclosing function to return a Result type",
               location: location_from_meta(meta, env.file),
               fix_hint: "Change the function return type to Result or use '!' to unwrap instead",
-              fix_code: "-> Result[#{format_type(other_ret)}, String]",
+              fix_code: "-> Result[#{type_template(other_ret)}, String]",
               fix_changes: :code
             }
           ]
@@ -4843,8 +4843,7 @@ defmodule Skein.Analyzer do
       location: location_from_meta(meta, env.file),
       context: nil,
       fix_hint: "Declare a tool envelope and control the effects '#{tool_name}' exercises",
-      fix_code:
-        "capability tool.use(#{tool_name}) {\n  // implement the effects this tool uses\n}",
+      fix_code: "capability tool.use(#{tool_name}) {\n  -- the effects that this tool uses\n}",
       fix_changes: :rules
     }
   end
@@ -4865,7 +4864,7 @@ defmodule Skein.Analyzer do
 
   defp req_to_capability_decl({:tool_use, name}), do: "capability tool.use(#{name})"
   defp req_to_capability_decl("http.out"), do: "capability http.out(\"host\")"
-  defp req_to_capability_decl("model"), do: "capability model(provider, model)"
+  defp req_to_capability_decl("model"), do: "capability model(\"provider\", \"model\")"
   defp req_to_capability_decl(kind), do: "capability #{kind}"
 
   defp effect_namespace?(namespace), do: Map.has_key?(@effect_namespaces, namespace)
@@ -5067,6 +5066,16 @@ defmodule Skein.Analyzer do
   def format_type(:dynamic), do: "<dynamic>"
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)
+
+  # A type as a fix can write it. What is not known, or not one type, has no name.
+  defp type_template(type), do: type |> nameable() |> format_type()
+
+  defp nameable(type) when type in [:unknown, :dynamic], do: {:user_type, "Type"}
+  defp nameable({:fields, _}), do: {:user_type, "Type"}
+  defp nameable({:widened, _, _}), do: {:user_type, "Type"}
+  defp nameable({head, inner}), do: {head, nameable(inner)}
+  defp nameable({head, first, second}), do: {head, nameable(first), nameable(second)}
+  defp nameable(type), do: type
 
   @doc false
   def location_from_meta(%{line: line, col: col, file: file}, _default_file) do
@@ -5416,7 +5425,7 @@ defmodule Skein.Analyzer do
     |> Enum.into(@effect_methods)
     |> Map.merge(%{
       "respond" => @respond_functions,
-      "store" => Enum.map(@store_methods, &"<table>.#{&1}")
+      "store" => Enum.map(@store_methods, &"table_name.#{&1}")
     })
     |> Map.merge(
       Map.new(env.enums, fn {name, enum} -> {name, Enum.map(enum.variants, & &1.name)} end)
