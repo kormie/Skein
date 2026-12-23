@@ -6,6 +6,7 @@ defmodule Skein.Runtime.HttpOneRequestTest do
   use ExUnitProperties
 
   alias Skein.Runtime.Http
+  alias Skein.Runtime.Replay
   alias Skein.Runtime.ScriptedServer
   alias Skein.Runtime.Trace
 
@@ -403,6 +404,56 @@ defmodule Skein.Runtime.HttpOneRequestTest do
 
       assert reason =~ "'h.test'"
       assert reason =~ "'localhost' answered POST with this 303 redirect"
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Replay
+  # ------------------------------------------------------------------
+
+  describe "replay of a call that got no answer" do
+    test "gives the same error again" do
+      closed = ScriptedServer.start(fn _, _ -> [:close] end)
+      silent = ScriptedServer.start(fn _, _ -> [{:wait, 2_000}] end)
+      call = fn port -> Http.post("http://localhost:#{port}/pay", @payment, @any_host) end
+
+      Application.put_env(:skein_runtime, :http_timeout_ms, 200)
+      on_exit(fn -> Application.delete_env(:skein_runtime, :http_timeout_ms) end)
+
+      assert {:error, :connection_failed} = call.(closed)
+      assert {:error, :timeout} = call.(silent)
+
+      spans = Trace.recent_spans(2) |> Enum.reverse() |> Enum.map(&Map.delete(&1, :_key))
+      assert [%{error: "ConnectionFailed"}, %{error: "Timeout"}] = spans
+
+      # Both as it is in memory and as `skein trace` writes it to a file.
+      for trace <- [spans, spans |> Jason.encode!() |> Jason.decode!()] do
+        Replay.with_replay(trace, fn ->
+          assert {:error, :connection_failed} = call.(closed)
+          assert {:error, :timeout} = call.(silent)
+        end)
+      end
+    end
+
+    test "tells the two errors apart in an older recording, which does not name them" do
+      # Those versions gave every call 30 seconds, so the time shows what happened.
+      for {duration, expected} <- [
+            {30_004_000, :timeout},
+            {1_200, :connection_failed},
+            {nil, :connection_failed}
+          ] do
+        event = %{
+          "kind" => "http",
+          "method" => "get",
+          "url" => "http://localhost/",
+          "outcome" => "error",
+          "duration_us" => duration
+        }
+
+        Replay.with_replay([event], fn ->
+          assert {:error, ^expected} = Http.get("http://localhost/", @any_host)
+        end)
+      end
     end
   end
 

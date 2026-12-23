@@ -534,6 +534,7 @@ Every effect call is automatically traced. The runtime records:
 | `url` | Target URL (HTTP), after percent-encoding. A redirected call has one entry for each hop |
 | `redirected_from` | The URL whose answer led to this hop (HTTP redirects only) |
 | `redirected_to` | The URL that this answer led to (HTTP redirects only) |
+| `error` | `"Timeout"` or `"ConnectionFailed"`, when no complete answer came (HTTP) |
 | `not_sent` | `true` when the call was refused before anything was sent (HTTP) |
 | `namespace` | Memory namespace (Memory) |
 | `model` | LLM model name (LLM) |

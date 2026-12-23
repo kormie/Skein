@@ -363,7 +363,10 @@ defmodule Skein.Runtime.Http do
   # Replayed responses reconstruct the spec Result from the recorded
   # status/body/headers. A redirect leads to the next recorded event, but only if
   # the recording shows that it was followed: older recordings hold redirects that
-  # went to the program as Status.
+  # went to the program as Status. A call that got no answer has no status.
+  defp recorded_result(_request, %{"status" => nil} = recorded),
+    do: {:error, recorded_error(recorded)}
+
   defp recorded_result(request, %{"status" => status, "response_body" => body} = recorded) do
     headers = recorded["response_headers"] || %{}
 
@@ -371,6 +374,17 @@ defmodule Skein.Runtime.Http do
       do: answer(request, status, body || "", headers),
       else: classify_response(status, body || "", headers)
   end
+
+  defp recorded_error(%{"error" => "Timeout"}), do: :timeout
+  defp recorded_error(%{"error" => "ConnectionFailed"}), do: :connection_failed
+
+  # Older recordings do not name the error. They gave every call 30 seconds, so a
+  # call that took that long was a timeout.
+  defp recorded_error(%{"duration_us" => duration})
+       when is_integer(duration) and duration >= @timeout_ms * 1000,
+       do: :timeout
+
+  defp recorded_error(_recorded), do: :connection_failed
 
   defp do_request(%{method: method, url: url, body: body} = request) do
     uri = URI.new!(url)
@@ -388,6 +402,13 @@ defmodule Skein.Runtime.Http do
           result -> {result, extra}
         end
 
+      # The name of the error is recorded so that it replays as itself.
+      {:error, :timeout} ->
+        {{:error, :timeout}, %{error: "Timeout"}}
+
+      {:error, :connection_failed} ->
+        {{:error, :connection_failed}, %{error: "ConnectionFailed"}}
+
       {:error, :no_certificate_authorities} ->
         reason =
           "Nothing was sent to '#{uri.host}'. This computer has no list of certificate " <>
@@ -395,9 +416,6 @@ defmodule Skein.Runtime.Http do
             "on most Linux systems it is the package ca-certificates"
 
         {{:error, {:denied, reason <> redirected_by(request)}}, %{not_sent: true}}
-
-      {:error, error} ->
-        {{:error, error}, %{}}
     end
   end
 
