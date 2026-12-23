@@ -2912,13 +2912,13 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module QueueScoped {
           capability queue.publish("codegen-jobs")
 
-          fn rogue() -> Result[String, PublishError] {
-            queue.publish("other-queue", "hello")
+          fn send(queue_name: String) -> Result[String, PublishError] {
+            queue.publish(queue_name, "hello")
           }
         }
         """)
 
-      assert {:error, {:denied, message}} = mod.rogue()
+      assert {:error, {:denied, message}} = mod.send("other-queue")
       assert message =~ "other-queue"
     end
 

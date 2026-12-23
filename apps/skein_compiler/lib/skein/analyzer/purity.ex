@@ -14,6 +14,7 @@ defmodule Skein.Analyzer.Purity do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Effects
   alias Skein.AST
   alias Skein.Error
@@ -179,9 +180,12 @@ defmodule Skein.Analyzer.Purity do
   defp check_envelope_providers(_, _env), do: []
 
   defp check_provider(kind, %AST.CapabilityImplement{} = implement, env) do
-    case Map.get(@provider_contracts, kind) do
+    case Map.get(@provider_contracts, Capabilities.intended_kind(kind)) do
       nil ->
-        [unsupported_provider_error(kind, implement, env)]
+        # No such capability at all is E0044, reported once, at the declaration
+        if Capabilities.known_kind?(kind),
+          do: [unsupported_provider_error(kind, implement, env)],
+          else: []
 
       contract ->
         provider_signature_errors(kind, contract, implement, env) ++

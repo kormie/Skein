@@ -1,0 +1,8 @@
+-- expect: E0044
+module CapabilityRenamedKind {
+  capability queue.in
+
+  handler queue "jobs" (msg) -> {
+    respond.json(200, "ok")
+  }
+}

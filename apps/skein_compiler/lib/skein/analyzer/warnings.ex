@@ -13,6 +13,7 @@ defmodule Skein.Analyzer.Warnings do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Effects
   alias Skein.AST
   alias Skein.Error
@@ -218,7 +219,8 @@ defmodule Skein.Analyzer.Warnings do
 
     env.capabilities
     |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta} ->
-      if kind in used_capabilities do
+      # A kind Skein does not have is an error (E0044), not an unused capability
+      if kind in used_capabilities or not Capabilities.known_kind?(kind) do
         []
       else
         span = Analyzer.span_from_meta(meta, "capability")

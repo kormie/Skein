@@ -76,6 +76,10 @@
       "category": "Store",
       "severity": "error"
     },
+    "E0044": {
+      "category": "Capability",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"
@@ -150,7 +154,7 @@
     },
     "E0013": {
       "category": "Capability",
-      "severity": "—"
+      "severity": "error"
     },
     "E0034": {
       "category": "Agent",

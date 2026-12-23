@@ -18,7 +18,7 @@ module ProviderUnsupportedCapability {
       capability uuid {
         implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-000000000001")! }
       }
-      capability store {
+      capability memory.kv("notes") {
         implement() -> String { "dead provider" }
       }
     }

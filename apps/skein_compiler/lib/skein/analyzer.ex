@@ -20,7 +20,7 @@ defmodule Skein.Analyzer do
   - E0010: Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method
   - E0011: Duplicate definition (same name declared twice in a scope)
   - E0012: Missing capability declaration
-  - E0013: Capability parameter mismatch
+  - E0013: Target written in an effect call (host, model, topic, queue) not covered by any declaration
 
   ### Tool (E001x)
   - E0014: Tool name not declared in `capability tool.use` params
@@ -56,6 +56,9 @@ defmodule Skein.Analyzer do
   - E0041: Invalid max_restarts value
   - E0042: Supervisor has no children (warning)
   - E0043: Invalid store.table declaration (typed tables: missing/unknown record type, or not exactly one @primary field)
+
+  ### Capability (E004x)
+  - E0044: Unknown capability kind
 
   ### Warnings (W000x)
   - W0001: Unused binding
@@ -434,8 +437,12 @@ defmodule Skein.Analyzer do
     # walk covers bodies the type-inference passes skip (test blocks).
     errors = errors ++ check_interpolation_shapes(ast.declarations ++ test_views, env)
 
-    # Pass 3: Capability checking — every effect call has a covering capability
-    errors = errors ++ Capabilities.check_capabilities(ast.declarations, env)
+    # Pass 3: Capability checking — every capability is one Skein has, and
+    # every effect call has a covering capability
+    errors =
+      errors ++
+        Capabilities.check_capability_kinds(ast, env) ++
+        Capabilities.check_capabilities(ast.declarations, env)
 
     # Pass 4: Unused binding warnings
     errors = errors ++ Warnings.check_unused_bindings_in_declarations(ast.declarations, env)
@@ -480,7 +487,8 @@ defmodule Skein.Analyzer do
     # Pass 0b: Annotate record literals with their Option-field plan (#294).
     ast = annotate_record_literals(ast, env)
 
-    errors = errors ++ run_agent_passes(ast, env)
+    errors =
+      errors ++ Capabilities.check_capability_kinds(ast, env) ++ run_agent_passes(ast, env)
 
     filter_result(errors, ast, env)
   end
@@ -1508,6 +1516,7 @@ defmodule Skein.Analyzer do
     capabilities =
       declarations
       |> Enum.filter(&match?(%AST.Capability{}, &1))
+      |> read_as_intended()
 
     # Error type names declared in tool `errors { ... }` blocks — these are
     # referenced as `ErrorName.from(e)` and are not module references
@@ -1638,31 +1647,15 @@ defmodule Skein.Analyzer do
     if has_capability do
       []
     else
-      source_label = handler_source_label(source)
-      deprecated_alias = deprecated_capability_alias(required_capability)
-
-      has_deprecated_alias =
-        deprecated_alias != nil and
-          Enum.any?(env.capabilities, fn %AST.Capability{kind: kind} ->
-            kind == deprecated_alias
-          end)
-
-      message =
-        if has_deprecated_alias do
-          "Capability '#{deprecated_alias}' was renamed to '#{required_capability}'. " <>
-            "Update the declaration: capability #{required_capability}"
-        else
-          "Capability '#{required_capability}' required but not declared. " <>
-            "#{source_label} handlers require this capability."
-        end
-
       span = capability_insertion_span(env)
 
       [
         %Error{
           code: "E0012",
           severity: :error,
-          message: message,
+          message:
+            "Capability '#{required_capability}' required but not declared. " <>
+              "#{handler_source_label(source)} handlers require this capability.",
           location: location_from_meta(meta, env.file),
           fix_hint:
             "Add a capability declaration to the module: capability #{required_capability}",
@@ -1769,17 +1762,10 @@ defmodule Skein.Analyzer do
   defp validate_declaration(%AST.Capability{}, _env), do: []
   defp validate_declaration(_, _env), do: []
 
-  @doc false
-  def handler_required_capability("http"), do: "http.in"
-  def handler_required_capability("queue"), do: "queue.consume"
-  def handler_required_capability("schedule"), do: "schedule.trigger"
-  def handler_required_capability("topic"), do: "topic.consume"
-  def handler_required_capability(_), do: "unknown"
+  @handler_capabilities Skein.EffectABI.handler_capabilities()
 
-  # Pre-1.0 renames: declaring the old name gets a targeted migration hint.
-  defp deprecated_capability_alias("queue.consume"), do: "queue.in"
-  defp deprecated_capability_alias("schedule.trigger"), do: "schedule.in"
-  defp deprecated_capability_alias(_), do: nil
+  @doc false
+  def handler_required_capability(source), do: Map.fetch!(@handler_capabilities, source)
 
   defp handler_source_label("http"), do: "HTTP"
   defp handler_source_label("queue"), do: "Queue"
@@ -4465,7 +4451,7 @@ defmodule Skein.Analyzer do
       if kind == "tool.use" do
         {:tool_use, params |> List.first() |> extract_tool_name_from_param()}
       else
-        kind
+        Capabilities.intended_kind(kind)
       end
     end)
     |> MapSet.new()
@@ -4592,7 +4578,7 @@ defmodule Skein.Analyzer do
       enums: enums,
       functions: functions,
       variables: variables,
-      capabilities: capabilities,
+      capabilities: read_as_intended(capabilities),
       tool_error_names: [],
       current_fn_return_type: nil,
       file: file,
@@ -4630,6 +4616,14 @@ defmodule Skein.Analyzer do
     }
     |> Map.put(:own_capabilities, agent_env.capabilities)
     |> Map.put(:source_lines, Map.get(module_env, :source_lines))
+  end
+
+  # A misspelled kind is an error of its own (E0044); every other check reads
+  # the declaration as what it was meant to be.
+  defp read_as_intended(capabilities) do
+    Enum.map(capabilities, fn %AST.Capability{kind: kind} = capability ->
+      %{capability | kind: Capabilities.intended_kind(kind)}
+    end)
   end
 
   defp capability_dedup_key(%AST.Capability{kind: kind, params: params}) do

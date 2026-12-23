@@ -2741,11 +2741,11 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      error = Enum.find(errors, &(&1.code == "E0012"))
-      assert error != nil
+      assert [%{code: "E0044"} = error] = errors
       assert error.message =~ "renamed"
       assert error.message =~ "queue.consume"
-      assert error.fix_code == "capability queue.consume"
+      assert error.fix_code == "queue.consume"
+      assert error.edit_kind == :replace
     end
 
     test "deprecated schedule.in capability produces a rename hint" do
@@ -2760,11 +2760,11 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      error = Enum.find(errors, &(&1.code == "E0012"))
-      assert error != nil
+      assert [%{code: "E0044"} = error] = errors
       assert error.message =~ "renamed"
       assert error.message =~ "schedule.trigger"
-      assert error.fix_code == "capability schedule.trigger"
+      assert error.fix_code == "schedule.trigger"
+      assert error.edit_kind == :replace
     end
 
     test "multiple queue handlers all require queue.consume" do

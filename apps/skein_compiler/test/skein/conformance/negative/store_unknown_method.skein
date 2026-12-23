@@ -4,7 +4,9 @@
 -- unknown one previously fell through to a silent :unknown and an unbound
 -- Core variable at BEAM compile.
 module StoreUnknownMethod {
-  capability store
+  capability store.table("users", User)
+
+  type User { id: String @primary }
 
   fn f() -> Int {
     let _x = store.users.frobnicate("k")

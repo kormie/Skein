@@ -5,11 +5,13 @@ description: How Skein enforces capability-based security for side effects like 
 
 ## Overview
 
-Skein uses a **capability system** to control side effects. Any function that performs I/O -- HTTP requests, stored records, model calls -- must be authorized by a capability declaration at the module level. This is checked at both compile time and runtime.
+Skein uses a **capability system** to control side effects. Any function that performs I/O -- HTTP requests, stored records, model calls -- must be authorized by a capability declaration at the module level. The compiler checks this, and the runtime checks it again on every call. [What Gets Checked, and When](#what-gets-checked-and-when) has the details.
+
+A capability is a permission, not a value. A module declares it once, for all the code inside the module. You never pass a capability to a function, return one, or store one.
 
 This design ensures:
-- **Visibility:** You can see exactly what a module can do by reading its capability declarations
-- **Security:** Modules cannot perform undeclared effects, even if code is injected
+- **Visibility:** You can see what a module's own code can do by reading its capability declarations
+- **Security:** A call to an effect the module did not declare does not compile
 - **Auditability:** Every effect call is traced with timing and outcome
 
 ## Capability Declarations
@@ -39,21 +41,23 @@ capability <namespace>.<kind>(<params>)
 | Capability | Purpose | Parameters |
 |------------|---------|------------|
 | `http.out` | Outbound HTTP requests | Host (optional), on any port, over http or https |
-| `http.in` | Inbound HTTP handlers | Route prefix (optional) |
+| `http.in` | Inbound HTTP handlers | Route prefix (optional, not checked) |
 | `store.table` | Access to one table of records kept in memory | Table name, record type (a declared `type` with one `@primary` field) |
 | `memory.kv` | Scoped KV memory | Namespace name |
-| `model` | LLM model access | Provider, model identifier |
+| `model` | LLM model access | Provider (not checked), model identifier |
 | `tool.use` | Tool execution | Tool name |
 | `queue.publish` | Publish to a named queue | Queue name |
-| `queue.consume` | Inbound queue handlers | Queue name (optional) |
+| `queue.consume` | Inbound queue handlers | Queue name (optional, not checked) |
 | `topic.publish` | Publish to a named topic | Topic name |
-| `topic.consume` | Subscribe to a named topic | Topic name |
-| `schedule.trigger` | Cron-based schedule handlers | Cron expression (optional) |
+| `topic.consume` | Subscribe to a named topic | Topic name (not checked) |
+| `schedule.trigger` | Cron-based schedule handlers | Cron expression (optional, not checked) |
 | `process.spawn` | Spawn supervised processes | Pool name (optional) |
 | `timer` | One-shot and recurring timers | Timer namespace (optional) |
 | `event.log` | Structured event logging | Log namespace (optional) |
 | `uuid` | `uuid.new()` — capability-gated randomness | None |
 | `instant` | `instant.now()` — capability-gated clock reads | None |
+
+This is the whole list. Any other kind is a compile error, E0044, with the closest real kind as the fix. A parameter marked "not checked" is a note for the reader: nothing compares it with the program.
 
 ### Wildcard Capabilities
 
@@ -70,6 +74,10 @@ module OpenClient {
 ```
 
 Use wildcard capabilities sparingly -- explicit host lists are preferred for security.
+
+### Capabilities and Tools
+
+Calling a tool needs `capability tool.use(ToolName)` and nothing else. The effects inside the tool are covered by the capabilities of the module that declares it, and the compiler does not report them to the caller. So a module's declarations tell you which tools it may call, and the tool's own module tells you what those tools may do. A `scenario` is the one place that spells out a tool's effects, in its [envelope](/Skein/language/testing/).
 
 ## Effect Calls
 
@@ -375,7 +383,29 @@ The full variant list for every effect error enum (`HttpError`, `LlmError`, `Too
 
 ## Compile-Time Checking
 
-The analyzer's capability checking pass (Pass 3) walks every function body looking for effect calls. When it finds one, it checks that the module declares the required capability.
+The compiler finds every effect call in a module, in functions, handlers, tools, agents, scenarios, and tests, and checks each one against the module's declarations.
+
+### What Gets Checked, and When
+
+| Check | When |
+|-------|------|
+| Every effect call and every handler has a declaration of its kind | Always at compile time (E0012) |
+| The table in `store.<table>.<method>` is declared | Always at compile time (E0012) |
+| The host, model, topic, or queue of a call is declared | At compile time when it is written in the call (E0013), otherwise when the program runs |
+| The tool of a call is declared | At compile time when it is written in the call (E0014), otherwise when the program runs |
+
+A target is written in the call when it is a string without `${...}`, or a tool name. A URL with `${...}` in it counts as well, if its host ends before the first `${...}`:
+
+```skein
+http.get("https://api.example.com/users/${id}")  -- host known: checked by the compiler
+http.get("https://api.example.com${path}")       -- `path` could go on with the host name: checked when it runs
+http.get("https://${host}/health")               -- checked when it runs
+http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
+```
+
+Both checks use the same rule. The host must equal a declared host exactly: upper and lower case differ, and there are no patterns such as `*.example.com`. For `model`, the model name counts and the provider does not.
+
+It does not matter where in an expression the call is. `let` bindings, `match` arms, the arguments of other calls, record fields, and pipes (`url |> http.get()`) are all looked into. The contents of annotations are not, because they never run.
 
 ### Error: Missing Capability (E0012)
 
@@ -401,29 +431,46 @@ Produces:
 
 The `fix_code` field gives agents the exact text to add to fix the error.
 
-### What Gets Checked
+### Error: Target Not Declared (E0013)
 
-The analyzer detects effect calls in all positions:
-- Top-level expressions in function bodies
-- Inside `let` bindings: `let result = http.get(url)`
-- Inside `match` arms: `true -> http.get(url)`
-- Inside pipe chains: `url |> http.get()` (the piped value becomes the call's first argument)
-- Nested within other expressions
+```skein
+module BadHost {
+  capability http.out("api.stripe.com")
+
+  fn refund(id: String) -> Result[HttpResponse, HttpError] {
+    http.post("https://api.strpe.com/v1/refunds/${id}", {})  -- ERROR: E0013
+  }
+}
+```
+
+Produces:
+
+```json
+{
+  "code": "E0013",
+  "severity": "error",
+  "message": "'http.post' may not use host 'api.strpe.com': no 'http.out' capability declares it. Declared: 'api.stripe.com'.",
+  "fix_hint": "Use a declared host, or, if this one is meant to be allowed, declare it: capability http.out(\"api.strpe.com\")",
+  "fix_code": "capability http.out(\"api.strpe.com\")"
+}
+```
+
+Read the hint before you apply the fix. The fix gives the module a new permission, and here the right repair is to correct the typo in the URL.
 
 ## Runtime Enforcement
 
-Even if the compiler is bypassed, the runtime enforces capabilities as a second layer of defense.
+The compiler cannot know a target that is computed while the program runs, so the runtime checks every call.
 
 When compiled code calls `http.get(url)`, the code generator emits a call to `Skein.Runtime.Http.get(url, capabilities)` where `capabilities` is the module's declared capability list. The runtime checks the URL's host against this list before making the request.
 
 ```skein
--- This compiles, but the runtime blocks it:
--- The URL host "api.blocked.com" doesn't match "api.allowed.com"
+-- This compiles, because the compiler does not know what `url` will be.
+-- Called with "https://api.blocked.com/data", it returns Err(HttpError.Denied(reason)).
 module Service {
   capability http.out("api.allowed.com")
 
   fn fetch(url: String) -> Result[String, HttpError] {
-    http.get("https://api.blocked.com/data")
+    http.get(url)
   }
 }
 ```

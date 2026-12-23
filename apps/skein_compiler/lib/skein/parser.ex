@@ -362,7 +362,7 @@ defmodule Skein.Parser do
   defp parse_capability([{:capability, {line, col}} | rest], file) do
     # Parse the dotted kind: e.g. http.out, store.table, memory.kv
     case parse_dotted_ident(rest, file) do
-      {:ok, kind, rest} ->
+      {:ok, kind, kind_span, rest} ->
         # Optional parenthesized params
         case rest do
           [{:lparen, _} | rest2] ->
@@ -377,7 +377,8 @@ defmodule Skein.Parser do
                 cap = %AST.Capability{
                   kind: kind,
                   params: params,
-                  meta: %{line: line, col: col, file: file}
+                  meta: %{line: line, col: col, file: file},
+                  kind_span: kind_span
                 }
 
                 {:ok, cap, rest3}
@@ -390,7 +391,8 @@ defmodule Skein.Parser do
             cap = %AST.Capability{
               kind: kind,
               params: [],
-              meta: %{line: line, col: col, file: file}
+              meta: %{line: line, col: col, file: file},
+              kind_span: kind_span
             }
 
             {:ok, cap, rest}
@@ -419,25 +421,27 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_dotted_ident([{:ident, _, name} | rest], file) do
-    parse_dotted_ident_rest(rest, file, name)
+  # Returns the dotted name and the source span it covers.
+  defp parse_dotted_ident([{:ident, {line, col}, name} | rest], _file) do
+    parse_dotted_ident_rest(rest, name, Error.span(line, col, String.length(name)))
   end
 
   # Handle keywords that can appear as capability kind prefixes (e.g., "tool.use")
-  defp parse_dotted_ident([{:tool, _} | rest], file) do
-    parse_dotted_ident_rest(rest, file, "tool")
+  defp parse_dotted_ident([{:tool, {line, col}} | rest], _file) do
+    parse_dotted_ident_rest(rest, "tool", Error.span(line, col, String.length("tool")))
   end
 
   defp parse_dotted_ident(tokens, file) do
     unexpected_token_error(tokens, file, "a capability kind (e.g., http.out)")
   end
 
-  defp parse_dotted_ident_rest([{:dot, _}, {:ident, _, part} | rest], file, acc) do
-    parse_dotted_ident_rest(rest, file, acc <> "." <> part)
+  defp parse_dotted_ident_rest([{:dot, _}, {:ident, {line, col}, part} | rest], acc, span) do
+    span = %{span | end: %{line: line, col: col + String.length(part)}}
+    parse_dotted_ident_rest(rest, acc <> "." <> part, span)
   end
 
-  defp parse_dotted_ident_rest(rest, _file, acc) do
-    {:ok, acc, rest}
+  defp parse_dotted_ident_rest(rest, acc, span) do
+    {:ok, acc, span, rest}
   end
 
   # ------------------------------------------------------------------

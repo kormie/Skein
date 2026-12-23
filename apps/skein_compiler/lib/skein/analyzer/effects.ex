@@ -117,4 +117,70 @@ defmodule Skein.Analyzer.Effects do
 
   # A stdlib call, `req.json[T]`, `respond.json(...)`, and so on.
   defp called(%AST.Call{}), do: []
+
+  # ------------------------------------------------------------------
+  # Targets
+  # ------------------------------------------------------------------
+
+  # capability kind => what its parameter names
+  @targets %{
+    "http.out" => "host",
+    "model" => "model",
+    "topic.publish" => "topic",
+    "queue.publish" => "queue"
+  }
+
+  @doc """
+  The word for what a capability of this kind is limited to (`"host"`,
+  `"model"`, ...), or `nil` when its calls name no target.
+  """
+  @spec target_word(String.t() | nil) :: String.t() | nil
+  def target_word(capability), do: Map.get(@targets, capability)
+
+  @doc """
+  The target of an effect call, when the call itself spells it out.
+
+  - `{:written, target}`: this is the target, whatever happens when the program
+    runs.
+  - `:no_host`: the URL is an HTTP target that can never have a host.
+  - `:unknown`: only the running program knows, or the effect has no target.
+
+  A string with `${...}` in it is a written target only for a URL whose host
+  ends before the first `${`: `"https://a.example/${path}"` always goes to
+  `a.example`, but `"https://a.example${x}"` goes wherever `x` says.
+  """
+  @spec written_target(effect()) :: {:written, String.t()} | :no_host | :unknown
+  def written_target(%{capability: capability, args: [%AST.StringLit{segments: segments} | _]})
+      when is_map_key(@targets, capability) do
+    case {capability, segments} do
+      {"http.out", segments} -> url_target(segments)
+      {_kind, []} -> {:written, ""}
+      {_kind, [{:literal, text}]} -> {:written, text}
+      {_kind, _interpolated} -> :unknown
+    end
+  end
+
+  def written_target(_effect), do: :unknown
+
+  defp url_target([]), do: url_host("")
+  defp url_target([{:literal, url}]), do: url_host(url)
+
+  defp url_target([{:literal, start} | _interpolated]) do
+    # Text after `scheme://host` can still change the host, until a `/`, `?` or
+    # `#` ends it. A start that is not even the beginning of `scheme://host`
+    # ("api.example/", "/path/") never gets one.
+    host_still_open? = start =~ ~r"\A([a-z][a-z0-9+.-]*(:|\z))?(/(/[^/?#]*)?)?\z"i
+
+    if host_still_open?, do: :unknown, else: url_host(start)
+  end
+
+  defp url_target(_starts_with_interpolation), do: :unknown
+
+  # The same reading of the URL as `Skein.Runtime.Capability.extract_host/1`.
+  defp url_host(url) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) and host != "" -> {:written, host}
+      _ -> :no_host
+    end
+  end
 end

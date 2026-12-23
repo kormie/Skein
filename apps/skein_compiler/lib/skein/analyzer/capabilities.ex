@@ -6,11 +6,18 @@ defmodule Skein.Analyzer.Capabilities do
   that covers it:
 
   - E0012: no declaration of the kind the call needs
-  - E0014: the tool named in the call is not one of those declared
+  - E0013: the declarations of that kind do not cover the target written in the
+    call (a host, model, topic or queue)
+  - E0014: the same for a tool name
+  - E0044: a declaration of a kind that does not exist
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
   `store.table` without a usable record type).
+
+  The target rules are the runtime's (`Skein.Runtime.Capability` and the check
+  in each effect module). A call the runtime would let through is never
+  rejected here, and a target only the running program knows is left to it.
 
   Shared helpers (tool-name extraction, error-location plumbing) stay in
   `Skein.Analyzer` and are reached through its `@doc false` seams.
@@ -19,7 +26,90 @@ defmodule Skein.Analyzer.Capabilities do
   alias Skein.Analyzer
   alias Skein.Analyzer.Effects
   alias Skein.AST
+  alias Skein.EffectABI
   alias Skein.Error
+
+  @kinds EffectABI.capability_kinds()
+
+  # namespace => the kind its calls need, for people who declare `llm` or
+  # `store` after the calls they want to make.
+  @namespace_kinds EffectABI.effect_namespaces()
+                   |> Map.reject(fn {_namespace, kind} -> is_nil(kind) end)
+                   |> Map.put("store", "store.table")
+
+  # Old names that existing programs may still use.
+  @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
+
+  # ------------------------------------------------------------------
+  # Capability kinds
+  # ------------------------------------------------------------------
+
+  @doc """
+  E0044: every capability declaration must be of a kind that exists. Covers the
+  whole program: the module, its agents, and scenario envelopes.
+  """
+  @spec check_capability_kinds(struct(), map()) :: [Error.t()]
+  def check_capability_kinds(program, env) do
+    for %AST.Capability{kind: kind} = declaration <- AST.walk(program),
+        not known_kind?(kind),
+        do: unknown_kind_error(declaration, env)
+  end
+
+  @doc "Whether Skein has a capability of this kind."
+  @spec known_kind?(String.t()) :: boolean()
+  def known_kind?(kind), do: kind in @kinds
+
+  @doc """
+  The kind a declaration most likely means: itself when it exists, otherwise the
+  one E0044 suggests, if any.
+
+  The other checks read declarations this way, so one misspelled kind is one
+  error. Without it they would also report the capability as missing and offer
+  to add a second declaration, which can allow far more than the first.
+  """
+  @spec intended_kind(String.t()) :: String.t()
+  def intended_kind(kind), do: if(known_kind?(kind), do: kind, else: suggest_kind(kind) || kind)
+
+  defp suggest_kind(kind) do
+    [head | _] = String.split(kind, ".")
+
+    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) ||
+      @namespace_kinds[head] || nil
+  end
+
+  defp similar_kind(kind) do
+    closest = Analyzer.closest_name(kind, @kinds)
+    if String.jaro_distance(kind, closest) > 0.75, do: closest
+  end
+
+  defp unknown_kind_error(%AST.Capability{kind: kind} = declaration, env) do
+    suggestion = suggest_kind(kind)
+    span = if suggestion, do: declaration.kind_span
+
+    {message, fix_hint} =
+      cond do
+        is_map_key(@renamed_kinds, kind) ->
+          {"Capability '#{kind}' was renamed to '#{suggestion}'", "Write '#{suggestion}' instead"}
+
+        suggestion ->
+          {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
+           "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
+
+        true ->
+          {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
+      end
+
+    %Error{
+      code: "E0044",
+      severity: :error,
+      message: message,
+      location: Analyzer.location_from_meta(declaration.meta, env.file),
+      fix_hint: fix_hint,
+      fix_code: suggestion,
+      span: span,
+      edit_kind: if(span, do: :replace)
+    }
+  end
 
   # ------------------------------------------------------------------
   # Pass 3: Capability checking
@@ -67,7 +157,12 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  defp check_effect(effect, env), do: check_kind_declared(effect, env)
+  defp check_effect(effect, env) do
+    case check_kind_declared(effect, env) do
+      [] -> check_target(effect, env)
+      errors -> errors
+    end
+  end
 
   defp check_kind_declared(%{namespace: namespace, capability: capability, meta: meta}, env) do
     if declarations_of(capability, env) != [] do
@@ -91,6 +186,83 @@ defmodule Skein.Analyzer.Capabilities do
       ]
     end
   end
+
+  # ------------------------------------------------------------------
+  # Targets: which host, model, topic or queue
+  # ------------------------------------------------------------------
+
+  defp check_target(%{capability: capability} = effect, env) do
+    case {allowed_targets(capability, env), Effects.written_target(effect)} do
+      {:any, _target} -> []
+      {_allowed, :unknown} -> []
+      {allowed, :no_host} -> [no_host_error(effect, allowed, env)]
+      {allowed, {:written, target}} -> undeclared_target_errors(effect, target, allowed, env)
+    end
+  end
+
+  defp undeclared_target_errors(%{capability: capability} = effect, target, allowed, env) do
+    if target in allowed do
+      []
+    else
+      declaration = ~s|capability #{capability}("#{escape(target)}")|
+      span = Analyzer.capability_insertion_span(env)
+
+      [
+        %Error{
+          code: "E0013",
+          severity: :error,
+          message:
+            "'#{effect.name}' may not use #{Effects.target_word(capability)} '#{target}': " <>
+              "no '#{capability}' capability declares it. Declared: #{list_targets(allowed)}.",
+          location: target_location(effect, env),
+          fix_hint:
+            "Use a declared #{Effects.target_word(capability)}, or, if this one is " <>
+              "meant to be allowed, declare it: #{declaration}",
+          fix_code: declaration,
+          span: span,
+          edit_kind: if(span, do: :insert_line)
+        }
+      ]
+    end
+  end
+
+  defp no_host_error(effect, allowed, env) do
+    %Error{
+      code: "E0013",
+      severity: :error,
+      message:
+        "'#{effect.name}' is called with a URL that has no host, so no 'http.out' " <>
+          "capability can allow it. Declared: #{list_targets(allowed)}.",
+      location: target_location(effect, env),
+      fix_hint: "Write the whole URL, starting with https:// and the host",
+      fix_code: nil
+    }
+  end
+
+  defp target_location(%{args: [%{meta: meta} | _]}, env),
+    do: Analyzer.location_from_meta(meta, env.file)
+
+  defp list_targets(allowed), do: Enum.map_join(allowed, ", ", &"'#{&1}'")
+
+  # The text as it is written between quotes in Skein source.
+  defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))
+
+  # What the declarations of a kind allow, read the way the runtime reads them:
+  # one with no parameters allows any target, and `model` names its model last.
+  defp allowed_targets(capability, env) do
+    params =
+      for declaration <- declarations_of(capability, env),
+          do: Enum.map(declaration.params, &AST.capability_param_to_string/1)
+
+    cond do
+      [] in params -> :any
+      capability == "model" -> Enum.map(params, &allowed_model/1)
+      true -> List.flatten(params)
+    end
+  end
+
+  defp allowed_model([model]), do: model
+  defp allowed_model([_provider, model | _]), do: model
 
   defp declarations_of(capability, env),
     do: Enum.filter(env.capabilities, &(&1.kind == capability))

@@ -133,7 +133,7 @@ shipped it.
   stays functional for the remainder of the major, and is removed no earlier
   than the next major.
 - Diagnostic *hints* that mention old names (like the `queue.in` →
-  `queue.consume` rename hint on E0012) are not deprecated surface; they stay
+  `queue.consume` rename hint on E0044) are not deprecated surface; they stay
   as long as they help.
 - Anything still deprecated when a major ships is removed in that major —
   majors do not carry deprecated surface forward.

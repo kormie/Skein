@@ -43,10 +43,13 @@ defmodule Skein.AST do
             params: [map()],
             nested: [Skein.AST.Capability.t()],
             implement: Skein.AST.CapabilityImplement.t() | nil,
-            meta: Skein.AST.meta()
+            meta: Skein.AST.meta(),
+            kind_span: Skein.Error.span() | nil
           }
 
-    defstruct [:kind, :params, :nested, :implement, :meta]
+    # kind_span covers the kind itself (meta points at `capability`), so a
+    # misspelled kind can be replaced exactly.
+    defstruct [:kind, :params, :nested, :implement, :meta, :kind_span]
   end
 
   defmodule CapabilityImplement do
@@ -629,6 +632,20 @@ defmodule Skein.AST do
 
     defstruct [:meta]
   end
+
+  @doc """
+  The text a capability parameter stands for when the program runs.
+
+  This is what `__capabilities__/0` lists and what the runtime compares a
+  target with, so the compile-time check reads parameters through it too. A
+  parameter that has no fixed text (a number, a string with `${...}`) becomes
+  `""`.
+  """
+  @spec capability_param_to_string(expr()) :: String.t()
+  def capability_param_to_string(%StringLit{segments: [{:literal, text}]}), do: text
+  def capability_param_to_string(%ToolRef{name: name}), do: name
+  def capability_param_to_string(%Identifier{name: name}), do: name
+  def capability_param_to_string(_no_fixed_text), do: ""
 
   # ------------------------------------------------------------------
   # Traversal
