@@ -188,7 +188,7 @@ carry are omitted, so every span kind renders without a fixed key set; only
 | `target` | string | What the event was about: a URL, a request path, a model, a table, a tool or a queue name. Omitted when absent. |
 | `url` | string | Request URL. Omitted when absent. |
 | `status` | integer | HTTP status code. Omitted when absent. |
-| `outcome` | string | `ok` / `err`. Omitted when absent. |
+| `outcome` | string | `ok` / `error`. Omitted when absent. |
 | `duration_us` | integer | Span duration in **microseconds**. Omitted when absent. |
 
 ## Diagnostic objects

@@ -1003,35 +1003,43 @@ defmodule Skein.CLI do
   Each span is the recorded event plus `:target`, what was called (a URL, a route,
   a model, a table), and `:time`, the time of day in UTC, where the event has them.
 
-  Returns `{:ok, %{spans: [...], count: n}}`, or `{:error, reason}` for malformed
-  flags and for a project that has no database.
+  Returns `{:ok, %{spans: [...], count: n, kind: kind, kinds: [...]}}`, where `:kind`
+  is the one that was asked for or `nil` and `:kinds` lists all that are recorded.
+  Returns `{:error, reason}` for malformed flags and for a project that has no
+  database.
   """
   @spec trace([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def trace(args) do
-    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()),
-         {:ok, events} <- read_events(events_db_path(Path.expand(project_dir)), opts) do
-      spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
-      {:ok, %{spans: spans, count: length(spans)}}
+    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()) do
+      db_path = events_db_path(Path.expand(project_dir))
+
+      if File.regular?(db_path) do
+        read_trace(db_path, Keyword.get(opts, :last, 10), opts[:kind])
+      else
+        {:error,
+         "No recorded events: there is no #{db_path}. If the project is somewhere else, " <>
+           "name it: skein trace <project-dir>. Otherwise start the service with 'skein run' " <>
+           "(without --no-persist), use it, then run 'skein trace' again."}
+      end
     end
   end
 
-  defp read_events(db_path, opts) do
-    if File.regular?(db_path) do
-      limit = Keyword.get(opts, :last, 10)
-
-      case SqliteBackend.read_recent(db_path, limit: limit, kind: opts[:kind]) do
-        {:ok, events} -> {:ok, events}
-        {:error, reason} -> {:error, "Cannot read #{db_path}: #{reason}"}
-      end
+  defp read_trace(db_path, limit, kind) do
+    with {:ok, events} <- SqliteBackend.read_recent(db_path, limit: limit, kind: kind),
+         {:ok, kinds} <- SqliteBackend.kinds(db_path) do
+      spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
+      {:ok, %{spans: spans, count: length(spans), kind: kind, kinds: kinds}}
     else
-      {:error,
-       "No recorded events: there is no #{db_path}. Start the service with 'skein run' " <>
-         "(without --no-persist), use it, then run 'skein trace' again."}
+      {:error, reason} -> {:error, "Cannot read #{db_path}: #{reason}"}
     end
   end
 
   # What was called, under the name each kind of event has for it.
   @target_keys ~w(url path model table name namespace queue topic cron task event key)
+
+  defp put_target(%{"child" => child, kind: :supervisor, event: what} = event) do
+    Map.merge(event, %{method: what, target: child})
+  end
 
   defp put_target(event) do
     # Events read back from the database have atom keys only for the fields the

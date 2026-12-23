@@ -35,6 +35,15 @@ defmodule Skein.CLI.RenderTest do
       assert Render.trace(%{count: 0, spans: []}) == "Traces (0):\n"
     end
 
+    test "says so when nothing is recorded, and when only other kinds are" do
+      assert Render.trace(%{count: 0, spans: [], kind: nil, kinds: []}) ==
+               "No events are recorded yet. Send the service a request, " <>
+                 "then run 'skein trace' again.\n"
+
+      assert Render.trace(%{count: 0, spans: [], kind: "LLM", kinds: ["handler", "llm"]}) ==
+               "No events of kind 'LLM'. The recorded kinds are: handler, llm.\n"
+    end
+
     test "a span missing method/url/status renders without crashing" do
       result = %{count: 1, spans: [%{kind: :uuid, duration_us: 100}]}
       assert Render.trace(result) == "Traces (1):\n  [uuid] (0.1ms)\n"

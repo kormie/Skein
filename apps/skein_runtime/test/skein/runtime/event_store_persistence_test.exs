@@ -385,6 +385,18 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
       assert numbers(SqliteBackend.read_recent(db_path, limit: 2, kind: "no_such_kind")) == []
     end
 
+    test "a limit that is larger than any SQLite integer returns everything",
+         %{db_path: db_path} do
+      limit = 99_999_999_999_999_999_999
+      assert numbers(SqliteBackend.read_recent(db_path, limit: limit)) == [4, 3, 2, 1]
+    end
+
+    test "SqliteBackend.kinds/1 lists the kinds that the file holds", %{db_path: db_path} do
+      assert SqliteBackend.kinds(db_path) == {:ok, ["http", "llm"]}
+      SqliteBackend.clear()
+      assert SqliteBackend.kinds(db_path) == {:ok, []}
+    end
+
     test "reads while the service still has the database open, and sees later events",
          %{db_path: db_path} do
       assert length(numbers(SqliteBackend.read_recent(db_path, limit: 10))) == 4

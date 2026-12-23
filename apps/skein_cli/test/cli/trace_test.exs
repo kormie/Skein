@@ -107,6 +107,7 @@ defmodule Skein.CLI.TraceTest do
       assert message =~ db_path(tmp)
       assert message =~ "skein run"
       assert message =~ "--no-persist"
+      assert message =~ "skein trace <project-dir>"
       refute File.exists?(Path.join(tmp, ".skein"))
     end
 
@@ -131,6 +132,11 @@ defmodule Skein.CLI.TraceTest do
       assert targets(result) == for(i <- 20..16//-1, do: "/item/#{i}")
     end
 
+    test "can be larger than any number of events", %{tmp_dir: tmp} do
+      service_recorded(tmp, [http_span("/a")])
+      assert {:ok, %{count: 1}} = CLI.trace([tmp, "--last", "99999999999999999999"])
+    end
+
     test "is 10 by default", %{tmp_dir: tmp} do
       service_recorded(tmp, for(i <- 1..15, do: http_span("/item/#{i}")))
       assert {:ok, %{count: 10}} = CLI.trace([tmp])
@@ -153,11 +159,28 @@ defmodule Skein.CLI.TraceTest do
       assert targets(CLI.trace([tmp, "--kind", "http", "--last", "2"])) == ["/new", "/old"]
     end
 
-    test "gives an empty result for a kind that has no events", %{tmp_dir: tmp} do
-      service_recorded(tmp, [http_span("/a")])
+    test "gives an empty result for a kind that has no events, and names the others",
+         %{tmp_dir: tmp} do
+      service_recorded(tmp, [http_span("/a"), llm_span()])
 
       assert {:ok, %{spans: [], count: 0}} =
-               CLI.trace([tmp, "--kind", "definitely_not_an_existing_kind"])
+               result = CLI.trace([tmp, "--kind", "definitely_not_an_existing_kind"])
+
+      text = Render.trace(elem(result, 1))
+      assert text =~ "definitely_not_an_existing_kind"
+      assert text =~ "http, llm"
+      assert Json.trace(result).data == %{spans: [], count: 0}
+    end
+  end
+
+  test "a service that was started and not used has recorded nothing, which is no error",
+       %{tmp_dir: tmp} do
+    service_recorded(tmp, [])
+
+    for args <- [[tmp], [tmp, "--kind", "http"]] do
+      assert {:ok, %{spans: [], count: 0}} = result = CLI.trace(args)
+      assert Render.trace(elem(result, 1)) =~ "No events are recorded yet"
+      assert Json.trace(result).data == %{spans: [], count: 0}
     end
   end
 
@@ -223,7 +246,9 @@ defmodule Skein.CLI.TraceTest do
         {%{kind: :schedule, cron: "* * * * *"}, "* * * * *"},
         {%{kind: :process, method: :spawn, task: "sync", pool: "background"}, "sync"},
         {%{kind: :user_event, event: "user.login", data: %{}}, "user.login"},
-        {%{kind: :annotation, key: "user", value: "Bob"}, "user"}
+        {%{kind: :annotation, key: "user", value: "Bob"}, "user"},
+        {%{kind: :supervisor, event: :child_started, supervisor: "Main", child: "Poller"},
+         "Poller"}
       ]
 
       service_recorded(tmp, Enum.map(events, &elem(&1, 0)))
@@ -232,6 +257,10 @@ defmodule Skein.CLI.TraceTest do
                events |> Enum.map(&elem(&1, 1)) |> Enum.reverse() |> Enum.take(10)
 
       assert targets(CLI.trace([tmp, "--last", "1", "--kind", "handler"])) == ["/users/7"]
+
+      # Which child it was does not replace what happened to it.
+      assert {:ok, result} = CLI.trace([tmp, "--kind", "supervisor"])
+      assert Render.trace(result) =~ "[supervisor] child_started Poller"
     end
   end
 end

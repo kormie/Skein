@@ -17,8 +17,24 @@ defmodule Skein.CLI.Render do
   `:url`), `:status`, `:outcome`, and `:duration_us` (string or atom keys both
   accepted). Missing fields are simply omitted, so every EventStore kind renders
   without crashing. The output ends with a trailing newline.
+
+  A result without spans can say why: `:kinds` lists the kinds that are recorded,
+  and `:kind` is the one that was asked for.
   """
-  @spec trace(%{spans: [map()], count: non_neg_integer()}) :: String.t()
+  @spec trace(%{
+          required(:spans) => [map()],
+          required(:count) => non_neg_integer(),
+          optional(:kind) => String.t() | nil,
+          optional(:kinds) => [String.t()]
+        }) :: String.t()
+  def trace(%{spans: [], kinds: []}) do
+    "No events are recorded yet. Send the service a request, then run 'skein trace' again.\n"
+  end
+
+  def trace(%{spans: [], kinds: kinds, kind: kind}) when is_binary(kind) do
+    "No events of kind '#{kind}'. The recorded kinds are: #{Enum.join(kinds, ", ")}.\n"
+  end
+
   def trace(%{spans: spans, count: count}) do
     header = "Traces (#{count}):"
     lines = Enum.map(spans, &trace_line/1)

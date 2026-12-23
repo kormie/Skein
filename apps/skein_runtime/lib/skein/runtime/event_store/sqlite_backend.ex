@@ -18,6 +18,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   alias Skein.Runtime.Repo
 
   @table_name "skein_events"
+  @max_sqlite_integer 0x7FFF_FFFF_FFFF_FFFF
 
   # @table_name is interpolated into the SQL strings below, which is only
   # safe while it stays a static identifier. Fail the build if it is ever
@@ -129,9 +130,42 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   """
   @spec read_recent(String.t(), keyword()) :: {:ok, [map()]} | {:error, String.t()}
   def read_recent(db_path, opts) when is_binary(db_path) do
+    sql = """
+    SELECT data FROM #{@table_name}
+    WHERE ?1 IS NULL OR kind = ?1
+    ORDER BY rowid DESC LIMIT ?2
+    """
+
+    limit = opts |> Keyword.fetch!(:limit) |> min(@max_sqlite_integer)
+
+    with {:ok, rows} <- read_only_query(db_path, sql, [Keyword.get(opts, :kind), limit]) do
+      {:ok, Enum.map(rows, fn [data] -> decode_event(data) end)}
+    end
+  end
+
+  @doc """
+  Lists the kinds of event that the database file at `db_path` holds, in
+  alphabetical order. Reads the file as `read_recent/2` does.
+  """
+  @spec kinds(String.t()) :: {:ok, [String.t()]} | {:error, String.t()}
+  def kinds(db_path) when is_binary(db_path) do
+    sql = "SELECT DISTINCT kind FROM #{@table_name} ORDER BY kind"
+
+    with {:ok, rows} <- read_only_query(db_path, sql, []) do
+      {:ok, List.flatten(rows)}
+    end
+  end
+
+  defp read_only_query(db_path, sql, params) do
     with {:ok, conn} <- open_read_only(db_path) do
       try do
-        read_recent_rows(conn, Keyword.get(opts, :kind), Keyword.fetch!(opts, :limit))
+        with {:ok, statement} <- Sqlite3.prepare(conn, sql),
+             :ok <- Sqlite3.bind(statement, params),
+             {:ok, rows} <- Sqlite3.fetch_all(conn, statement) do
+          {:ok, rows}
+        else
+          {:error, reason} -> {:error, to_string(reason)}
+        end
       after
         Sqlite3.close(conn)
       end
@@ -141,24 +175,6 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   defp open_read_only(db_path) do
     case Sqlite3.open(db_path, mode: :readonly) do
       {:ok, conn} -> {:ok, conn}
-      {:error, reason} -> {:error, to_string(reason)}
-    end
-  end
-
-  defp read_recent_rows(conn, kind, limit) do
-    sql = """
-    SELECT data FROM #{@table_name}
-    WHERE ?1 IS NULL OR kind = ?1
-    ORDER BY rowid DESC LIMIT ?2
-    """
-
-    # A service that is just starting or stopping can hold the file for a moment.
-    with :ok <- Sqlite3.execute(conn, "PRAGMA busy_timeout = 2000"),
-         {:ok, statement} <- Sqlite3.prepare(conn, sql),
-         :ok <- Sqlite3.bind(statement, [kind, limit]),
-         {:ok, rows} <- Sqlite3.fetch_all(conn, statement) do
-      {:ok, Enum.map(rows, fn [data] -> decode_event(data) end)}
-    else
       {:error, reason} -> {:error, to_string(reason)}
     end
   end
