@@ -60,11 +60,11 @@ module Hello {
 }
 ```
 
-Compile and run — no Erlang or Elixir install required:
+Check the file — no Erlang or Elixir install required:
 
 ```bash
 skein compile hello.skein
-# → Compiled: Skein.User.Hello
+# → Checked Skein.User.Hello, wrote nothing.
 ```
 
 Scaffold a full project with tests, build everything, and start a server:
@@ -75,6 +75,10 @@ cd my-service
 skein build
 skein test
 skein run
+
+# in a second terminal
+curl http://localhost:4000/hello/World
+# → {"greeting":"Hello, World!"}
 ```
 
 ## LLM Demo — Real Claude Calls with Traces
@@ -97,14 +101,14 @@ module Demo {
 
 ```bash
 skein compile demo.skein
-# ...exercise the module (e.g. via skein test or a running service), then:
+# ...call the module from a service that `skein run` serves, then:
 skein trace --last 2 --kind llm
 ```
 
 ```
 Traces (2):
-  [llm] chat (1244ms)
-  [llm] chat (387ms)
+  2026-01-15T09:30:14.902Z [llm] chat claude-opus-4-8 ok (1244.0ms)
+  2026-01-15T09:30:12.076Z [llm] chat claude-opus-4-8 ok (387.0ms)
 ```
 
 Every LLM call is capability-gated (the module must declare `capability model(...)`), type-checked, and automatically traced with token usage.

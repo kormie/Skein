@@ -98,16 +98,16 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 **CLI tooling:**
 
 - `skein new <dir>` -- scaffold a new project with `skein.toml`, `src/`, `test/`, `AGENTS.md`, `CLAUDE.md`, `README.md`, and `.gitignore` (git-inits by default)
-- `skein compile <file.skein>` -- compile a single `.skein` file
-- `skein build [dir]` -- compile all `.skein` files in a project's `src/` tree
-- `skein test [dir]` -- discover and run all tests across `src/` and `test/` directories
-- `skein run [dir]` -- compile and start an HTTP server for handler modules
-- `skein trace` -- view recent trace spans with `--last` and `--kind` filters
+- `skein compile <file.skein>` -- check a single `.skein` file (writes nothing)
+- `skein build [dir]` -- compile all `.skein` files in a project's `src/` tree, and write `.beam` files with `--output <dir>`
+- `skein test [dir|file.skein]` -- discover and run all tests across `src/` and `test/` directories, or those of one file
+- `skein run [dir|file.skein]` -- compile and start a server for the handlers of a project or of one file
+- `skein trace [dir]` -- show the newest events that `skein run` stored, with `--last` and `--kind` filters
 - `skein agents [dir]` -- create or refresh `AGENTS.md` in an existing project
 - `skein mcp` -- MCP server over stdio, so coding agents can compile, test, and trace Skein projects
 - `skein lsp` -- language server over stdio, for editor integrations
 - `skein completions zsh` -- print the zsh shell completion script
-- `skein version` / `skein help` -- version and usage info
+- `skein version` / `skein help` -- version and usage info; `skein <command> --help` explains one command
 
 **Editor tooling:**
 

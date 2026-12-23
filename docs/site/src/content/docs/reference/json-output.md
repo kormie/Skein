@@ -154,8 +154,11 @@ first). `ok` is `true` only when **no test failed and every file compiled**
 
 ## skein trace
 
-Reports recent trace spans from the runtime trace store. `ok` is always `true`
-on a successful read (an empty trace is success with `count: 0`).
+Reports the newest events, newest first, that `skein run` stored in the
+project's `.skein/events.db`. `--kind` picks events first and `--last` counts
+what is left. `ok` is `true` on a successful read (no matching events is success
+with `count: 0`). When the project has no `.skein/events.db`, the result is a
+[top-level error](#top-level-errors).
 
 ```json
 {
@@ -164,24 +167,26 @@ on a successful read (an empty trace is success with `count: 0`).
   "data": {
     "count": 2,
     "spans": [
-      { "kind": "http", "method": "get", "url": "/refunds", "status": 200, "outcome": "ok", "duration_us": 1500 },
-      { "kind": "llm", "method": "chat", "url": "anthropic", "outcome": "ok", "duration_us": 3200 }
+      { "time": "2026-01-15T09:30:14.902Z", "kind": "http", "method": "get", "target": "https://api.example.com/refunds", "url": "https://api.example.com/refunds", "status": 200, "outcome": "ok", "duration_us": 1500 },
+      { "time": "2026-01-15T09:30:14.871Z", "kind": "llm", "method": "chat", "target": "claude-opus-4-8", "outcome": "ok", "duration_us": 3200 }
     ]
   }
 }
 ```
 
-Each span is projected down to a **fixed, stable field set** — `kind`,
-`method`, `url`, `status`, `outcome`, `duration_us` — so arbitrary recorded
+Each span is projected down to a **fixed, stable field set** — `time`, `kind`,
+`method`, `target`, `url`, `status`, `outcome`, `duration_us` — so arbitrary recorded
 payloads never leak into (or break) the contract. Fields a given span does not
 carry are omitted, so every span kind renders without a fixed key set; only
 `kind` is effectively always present.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `kind` | string | Span kind: `http`, `llm`, `tool`, `memory`, `store`, `uuid`, `instant`, ... |
+| `time` | string | When the event happened, in UTC (ISO 8601, milliseconds). Omitted for events that an older version stored without it. |
+| `kind` | string | Span kind: `handler`, `http`, `llm`, `tool`, `memory`, `store`, `uuid`, `instant`, ... |
 | `method` | string | e.g. `get`/`post` for http, `chat`/`json` for llm. Omitted when absent. |
-| `url` | string | Request URL or backend name. Omitted when absent. |
+| `target` | string | What the event was about: a URL, a request path, a model, a table, a tool or a queue name. Omitted when absent. |
+| `url` | string | Request URL. Omitted when absent. |
 | `status` | integer | HTTP status code. Omitted when absent. |
 | `outcome` | string | `ok` / `err`. Omitted when absent. |
 | `duration_us` | integer | Span duration in **microseconds**. Omitted when absent. |

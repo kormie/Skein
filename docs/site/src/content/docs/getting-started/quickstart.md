@@ -38,7 +38,7 @@ This gives you:
 ```
 hello_world/
   skein.toml            # project config (incl. LLM backend)
-  src/main.skein        # module + tool + co-located test
+  src/main.skein        # module with an HTTP handler, a tool and a test
   test/main_test.skein  # integration test through the module's tool
   AGENTS.md             # Skein primer for coding agents
   CLAUDE.md             # one-line pointer to AGENTS.md
@@ -46,10 +46,10 @@ hello_world/
   .gitignore
 ```
 
-The scaffold already runs: `src/main.skein` declares a function, a `test`
-block next to it, and a tool — the one cross-module seam in Skein — and
-`test/main_test.skein` exercises that tool the way another service or
-agent would.
+The scaffold already runs: `src/main.skein` declares a function, an HTTP
+handler that serves it, a `test` block next to it, and a tool, which is how
+other modules and agents call this one. `test/main_test.skein` calls that tool
+the way another service or agent would.
 
 The project is also `git init`-ed for you (skip with `--no-git`), and
 `AGENTS.md` / `CLAUDE.md` can be skipped with `--no-agents` or regenerated
@@ -58,10 +58,12 @@ later in any project with `skein agents`.
 ## Write Your First Program
 
 Add functions to the `HelloWorld` module in `src/main.skein` (keep the
-scaffolded tool and test — `test/main_test.skein` calls the tool):
+scaffolded handler, tool and test, because the steps below use them):
 
 ```skein
 module HelloWorld {
+  capability http.in
+
   fn hello(name: String) -> String {
     "Hello, ${name}!"
   }
@@ -75,6 +77,11 @@ module HelloWorld {
       true  -> "positive"
       false -> "non-positive"
     }
+  }
+
+  -- `skein run` serves this route: curl http://localhost:4000/hello/World
+  handler http GET "/hello/:name" (req) -> {
+    respond.json(200, { greeting: hello(req.params.name) })
   }
 
   -- Tools are how other modules and agents call into this one.
@@ -105,16 +112,22 @@ module HelloWorld {
 
 ```bash
 skein compile src/main.skein
-# → Compiled: Skein.User.HelloWorld
+# → Checked Skein.User.HelloWorld, wrote nothing.
 ```
+
+This checks one file and reports its errors and warnings.
 
 ## Build the Whole Project
 
 ```bash
 skein build
+# → Checked 1 module, wrote nothing. Use --output <dir> to write .beam files.
 ```
 
-This compiles every `.skein` file in `src/`.
+This compiles every `.skein` file in `src/`. It keeps the result only when you
+say where: `skein build --output out` writes the `.beam` files to `out/`.
+`skein test` and `skein run` compile the source themselves, so they do not need
+a build first.
 
 ## Run Tests
 
@@ -127,9 +140,9 @@ Compiles and loads everything in `src/` and `test/` first, then runs every
 `test/` alike. On a fresh scaffold that's two tests: the module's own
 `test` block and the cross-module `tool.call` test.
 
-## Start a Server
+To run the tests of one file, name it: `skein test src/main.skein`.
 
-If your project has HTTP, queue, or schedule handlers:
+## Start a Server
 
 ```bash
 skein run
@@ -137,15 +150,40 @@ skein run
 
 The command compiles the project, starts the service on port 4000 by
 default (change with `--port`), and stays in the foreground while it runs.
+Call it from a second terminal:
+
+```bash
+curl http://localhost:4000/hello/World
+# → {"greeting":"Hello, World!"}
+```
+
+If a file does not compile, `skein run` prints the same errors as `skein build`
+and does not start. If your code calls a model and `skein.toml` configures none,
+it says so at startup, because every answer is then canned test text.
+
+`skein run hello.skein` serves a single file without a project around it.
 
 ## Inspect Traces
 
-Every effect (LLM calls, HTTP requests, store operations) is automatically traced:
+Every effect (LLM calls, HTTP requests, store operations) is automatically
+traced. `skein run` stores the events in `.skein/events.db`, and `skein trace`
+reads them from there, newest first, while the service runs and after it has
+stopped. In the project directory:
 
 ```bash
 skein trace --last 5
-skein trace --kind llm
 ```
+
+```
+Traces (1):
+  2026-01-15T09:30:12.076Z [handler] get /hello/World ok (4.5ms)
+```
+
+`skein trace --kind llm` shows only the model calls.
+
+The events hold prompts, model responses and other data as plain text. The
+scaffolded `.gitignore` keeps `.skein/` out of git, and `skein run --no-persist`
+stores nothing.
 
 ## All Commands
 
@@ -157,34 +195,40 @@ skein help
 Skein 1.0.0-rc.5 — AI-native language for the BEAM
 
 Usage: skein <command> [options]
+       skein <command> --help
 
 Commands:
-  compile <file.skein>       Compile a single .skein file
-  new <project-dir>          Scaffold a new Skein project
-  build [project-dir]        Compile all .skein files in a project (default: .)
-  test [project-dir]         Run all tests in a project (default: .)
-  run [project-dir]          Start the Skein service (default: .)
-  agents [project-dir]       Create or refresh AGENTS.md (default: .)
-  mcp                        Start the MCP server (stdio, for coding agents)
-  lsp                        Start the language server (stdio, for editors)
-  trace [options]            View recent trace spans
-  completions zsh            Print the zsh completion script
-  version                    Print version
-  help                       Show this help
+  compile <file.skein>          Check one .skein file (writes nothing)
+  new <project-dir>             Scaffold a new Skein project
+  build [project-dir]           Compile the files of a project (default: .)
+  test [project-dir|file.skein] Test a project (default: .) or one file
+  run [project-dir|file.skein]  Serve a project (default: .) or one file
+  agents [project-dir]          Create or refresh AGENTS.md (default: .)
+  mcp                           Start the MCP server (stdio, for coding agents)
+  lsp                           Start the language server (stdio, for editors)
+  trace [project-dir]           Show the newest events that skein run stored
+  completions zsh               Print the zsh completion script
+  version                       Print version
+  help                          Show this help
 
 Options:
-  new --backend <name>       LLM backend in skein.toml: anthropic (default),
-                             bedrock, openai_compatible, test
-  new --no-agents            Skip generating AGENTS.md / CLAUDE.md
-  new --no-git               Skip git init (a .gitignore is always written)
-  build --output <dir>       Write .beam files to directory
-  run --port <port>          Server port (default: 4000)
-  run --no-persist           Skip SQLite event persistence (default:
-                             events persist to .skein/events.db)
-  trace --last <n>           Number of traces (default: 10)
-  trace --kind <kind>        Filter by span kind
-  --json                     Machine-readable JSON output (compile, build,
-                             test, trace) — a versioned, documented envelope
+  new --backend <name>          LLM backend in skein.toml: anthropic (default),
+                                bedrock, openai_compatible, test
+  new --no-agents               Skip generating AGENTS.md / CLAUDE.md
+  new --no-git                  Skip git init (a .gitignore is always written)
+  build --output <dir>          Write .beam files to this directory
+                                (default: write nothing)
+  test --allow-live <effect>    Let tests use a real effect, such as model or
+                                http.out:api.example.com (can be repeated)
+  test --env <name>             LLM profile from skein.toml (or set SKEIN_ENV)
+  run --port <port>             Server port (default: 4000)
+  run --no-persist              Do not store events (default: all, with model
+                                prompts and responses, go to .skein/events.db)
+  run --env <name>              LLM profile from skein.toml (or set SKEIN_ENV)
+  trace --last <n>              Number of events (default: 10)
+  trace --kind <kind>           Only this kind: handler, http, llm, tool, ...
+  --json                        JSON output in a versioned, documented envelope
+                                (compile, build, test, trace)
 ```
 
 ## Building from Source

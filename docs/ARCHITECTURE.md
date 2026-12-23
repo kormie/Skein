@@ -675,7 +675,7 @@ Outside this tree:
 
 ## 4. Build Output for a Compiled Skein Service
 
-`skein build <project> --output <dir>` compiles every `.skein` file under `src/` and writes one `.beam` file per generated module into the output directory (a source file with nested agents produces several):
+`skein build <project> --output <dir>` compiles every `.skein` file under `src/` and writes one `.beam` file per generated module into the output directory (a source file with nested agents produces several). Without `--output` it only checks the files:
 
 ```
 _build/beam/
@@ -684,7 +684,7 @@ _build/beam/
 └── ...
 ```
 
-That is the entire build artifact — there is no OTP release assembly (no `bin/` start scripts, no `releases/<vsn>/sys.config`, no `vm.args`). To run a service, `skein run <project>` compiles the project and starts the runtime in the foreground (Bandit HTTP server plus queue/schedule/timer dispatch). Packaging a self-contained OTP release around the compiled `.beam` files is future work, not a current capability.
+That is the entire build artifact — there is no OTP release assembly (no `bin/` start scripts, no `releases/<vsn>/sys.config`, no `vm.args`). To run a service, `skein run <project>` (or `skein run <file.skein>`) compiles the source, stops with the diagnostics if a file does not compile, and starts the runtime in the foreground (Bandit HTTP server plus queue/schedule/timer dispatch). Packaging a self-contained OTP release around the compiled `.beam` files is future work, not a current capability.
 
 ---
 
