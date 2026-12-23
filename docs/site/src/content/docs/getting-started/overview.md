@@ -119,13 +119,9 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 
 See the [Editor Support](/Skein/editor/vscode/) docs for setup instructions.
 
-## What's Not Built Yet
+## What Is Missing
 
-- Agent pool supervision (`AgentPool` with max concurrency)
-
-Tool `policy` blocks (rate limits, approval workflows) were **cut from the language** (#319) — runtime policy enforcement is out of the language surface, not forthcoming.
-
-The [roadmap](/Skein/roadmap/overview/) lists what works, the known gaps, and what was cut.
+The [roadmap](/Skein/roadmap/overview/) lists the known gaps, the open questions, and what was cut and why.
 
 ## Technology Stack
 
