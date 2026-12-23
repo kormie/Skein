@@ -312,6 +312,55 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
     refute log =~ "skein_events"
   end
 
+  describe "a value that JSON has no form for" do
+    test "is stored: enum values with data, optional fields, sets", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      stored = [
+        {{:b, "card 4111"}, ["b", "card 4111"]},
+        {{:some, "x"}, "x"},
+        {%{name: "Ada", nick: {:some, "a"}, age: :none}, %{"name" => "Ada", "nick" => "a"}},
+        {MapSet.new([1, 2]), [1, 2]},
+        {%{at: ~U[2026-01-15 09:30:12Z]}, %{"at" => "2026-01-15T09:30:12Z"}}
+      ]
+
+      log =
+        capture_log(fn ->
+          for {value, _json} <- stored do
+            :ok = EventStore.append(%{kind: :user_event, event: "e", data: value})
+          end
+
+          assert :ok = Persistence.flush()
+        end)
+
+      refute log =~ "4111"
+      assert Enum.map(SqliteBackend.load_all(), & &1.data) == Enum.map(stored, &elem(&1, 1))
+    end
+
+    test "does not break GET /__skein/traces" do
+      :ok = EventStore.append(%{kind: :user_event, event: "e", data: {:b, "x"}})
+
+      conn =
+        :get
+        |> Plug.Test.conn("/__skein/traces")
+        |> Skein.Runtime.Router.dispatch_multi([])
+
+      assert conn.status == 200
+      assert [%{"event" => "e", "data" => ["b", "x"]}] = Jason.decode!(conn.resp_body)
+    end
+
+    property "never costs the event", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      check all(data <- one_of([term(), constant(self()), constant(&Enum.map/2), binary()])) do
+        :ok = EventStore.append(%{kind: :user_event, event: "e", data: %{data => 1, v: data}})
+        [%{id: id}] = EventStore.recent(1)
+        assert :ok = Persistence.flush()
+        assert {:ok, [%{id: ^id}]} = SqliteBackend.read_recent(db_path, limit: 1)
+      end
+    end
+  end
+
   describe "SqliteBackend.read_recent/2" do
     setup %{db_path: db_path} do
       assert :ok = Persistence.enable(db_path)

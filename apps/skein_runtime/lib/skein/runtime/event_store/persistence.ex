@@ -33,6 +33,8 @@ defmodule Skein.Runtime.EventStore.Persistence do
   - `kind`/`method`/`operation`/`outcome` values are re-atomized; all
     other atom values come back as strings (`nil` and booleans are
     preserved as JSON null/booleans)
+  - an enum value with data comes back as a list, `["shipped", "ups"]`; a
+    present optional field as its bare value, and an absent one not at all
   - nested map data keeps its JSON shape (string keys throughout)
   - `id`, `timestamp` and `wall_time` are the original append-time values.
     `timestamp` is a monotonic time from an earlier VM run, so it only orders

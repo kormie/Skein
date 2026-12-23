@@ -13,8 +13,9 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   """
 
   alias Exqlite.Sqlite3
-  alias Skein.Runtime.Repo
   alias Skein.Runtime.EventStore
+  alias Skein.Runtime.Options
+  alias Skein.Runtime.Repo
 
   @table_name "skein_events"
 
@@ -85,7 +86,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   def persist(%{id: id, timestamp: timestamp} = event)
       when is_binary(id) and is_integer(timestamp) do
     kind = to_string(Map.get(event, :kind, "unknown"))
-    data = event |> Map.delete(:_key) |> encode_event()
+    data = encode_event(event)
 
     Ecto.Adapters.SQL.query!(
       Repo,
@@ -216,10 +217,19 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     :ok
   end
 
-  # Encode event map to JSON, converting atom keys/values for storage
-  defp encode_event(event) do
+  @doc """
+  An event as JSON text, without the internal `:_key`.
+
+  An optional field that is present is its bare value, and one that is absent is
+  left out. A tuple, such as an enum value with data, is a list. A value that JSON
+  has no form for is written as text, so that it does not cost the whole event.
+  """
+  @spec encode_event(map()) :: String.t()
+  def encode_event(event) when is_map(event) do
     event
-    |> stringify_atoms()
+    |> Map.delete(:_key)
+    |> Options.strip()
+    |> json_value()
     |> Jason.encode!()
   end
 
@@ -230,19 +240,27 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     |> atomize_event()
   end
 
-  defp stringify_atoms(map) when is_map(map) do
-    Map.new(map, fn
-      {k, v} when is_atom(k) -> {Atom.to_string(k), stringify_value(v)}
-      {k, v} -> {k, stringify_value(v)}
-    end)
+  # nil and booleans are native JSON values, never text.
+  defp json_value(v) when is_boolean(v) or is_nil(v) or is_number(v), do: v
+  defp json_value(v) when is_atom(v), do: Atom.to_string(v)
+  defp json_value(v) when is_binary(v), do: String.replace_invalid(v)
+  defp json_value(v) when is_list(v), do: Enum.map(v, &json_value/1)
+  defp json_value(v) when is_tuple(v), do: v |> Tuple.to_list() |> json_value()
+  defp json_value(%MapSet{} = v), do: v |> MapSet.to_list() |> json_value()
+
+  defp json_value(%_{} = v) do
+    if Jason.Encoder.impl_for(v) == Jason.Encoder.Any, do: inspect(v), else: v
   end
 
-  # nil and booleans are native JSON values — never stringify them.
-  defp stringify_value(v) when is_boolean(v) or is_nil(v), do: v
-  defp stringify_value(v) when is_atom(v), do: Atom.to_string(v)
-  defp stringify_value(v) when is_map(v), do: stringify_atoms(v)
-  defp stringify_value(v) when is_list(v), do: Enum.map(v, &stringify_value/1)
-  defp stringify_value(v), do: v
+  defp json_value(v) when is_map(v) do
+    Map.new(v, fn {key, value} -> {json_key(key), json_value(value)} end)
+  end
+
+  defp json_value(v), do: inspect(v)
+
+  defp json_key(key) when is_atom(key) or is_number(key), do: to_string(key)
+  defp json_key(key) when is_binary(key), do: String.replace_invalid(key)
+  defp json_key(key), do: inspect(key)
 
   # Convert known keys back to atoms
   @atom_keys ~w(id kind timestamp method operation namespace key value event stream data order outcome duration_us wall_time)
