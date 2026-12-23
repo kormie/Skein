@@ -44,11 +44,11 @@ IO.puts("📝 Compiling Skein module with LLM capability...")
   module Demo {
     capability model("anthropic", "claude-opus-4-8")
 
-    fn greet(name: String) -> String {
+    fn greet(name: String) -> Result[String, LlmError] {
       llm.chat("claude-opus-4-8", "You are a friendly greeter. Respond in exactly one sentence.", name)
     }
 
-    fn classify(text: String) -> String {
+    fn classify(text: String) -> Result[String, LlmError] {
       llm.chat("claude-opus-4-8", "Classify the sentiment of this text as positive, negative, or neutral. Respond with just the word.", text)
     }
   }
