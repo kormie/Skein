@@ -165,6 +165,10 @@ defmodule Skein.Runtime.Replay do
     to_string(method) == "call"
   end
 
+  # A call that was refused before it was sent has no answer to serve. The
+  # replayed program is refused again by the same check.
+  defp replayable_event?(%{"not_sent" => true}), do: false
+
   defp replayable_event?(_event), do: true
 
   defp validate_expected(kind_str, event, expected) do
@@ -204,7 +208,8 @@ defmodule Skein.Runtime.Replay do
   defp extract_response(:http, event) do
     %{
       "status" => event["status"],
-      "response_body" => event["response_body"]
+      "response_body" => event["response_body"],
+      "response_headers" => event["response_headers"]
     }
   end
 

@@ -87,6 +87,9 @@ defmodule Skein.Runtime.HttpTest do
   alias Skein.Runtime.Capability
   alias Skein.Runtime.Http
   alias Skein.Runtime.HttpTest.WireServer
+  alias Skein.Runtime.LiveEffectError
+  alias Skein.Runtime.Replay
+  alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
   @any_host [%{kind: "http.out", params: []}]
@@ -422,6 +425,225 @@ defmodule Skein.Runtime.HttpTest do
   end
 
   # ------------------------------------------------------------------
+  # Redirects
+  # ------------------------------------------------------------------
+
+  # The same local server is reachable as "localhost" and as "127.0.0.1". To the
+  # permission check these are two hosts.
+  describe "redirects" do
+    @localhost_only [%{kind: "http.out", params: ["localhost"]}]
+    @both_hosts [%{kind: "http.out", params: ["localhost", "127.0.0.1"]}]
+
+    test "a GET follows a redirect to a declared host" do
+      for status <- [301, 302, 303, 307, 308] do
+        target = target_server()
+        port = redirect_server(status, "http://127.0.0.1:#{target}/final")
+
+        assert {:ok, %{status: 200, body: "arrived"}} =
+                 Http.get("http://localhost:#{port}/start", @both_hosts)
+
+        assert [%{method: "GET", target: "/final"}] = wire(target)
+      end
+    end
+
+    test "a redirect to an undeclared host is denied, and that host is never contacted" do
+      target = target_server()
+      port = redirect_server(302, "http://127.0.0.1:#{target}/secret")
+
+      assert {:error, {:denied, reason}} =
+               Http.get("http://localhost:#{port}/start", @localhost_only)
+
+      assert reason =~ "'127.0.0.1' not declared"
+      assert reason =~ "'localhost' answered GET with this 302 redirect"
+      assert [] = wire(target)
+    end
+
+    test "every hop is checked, not only the first" do
+      target = target_server()
+      second = redirect_server(302, "http://127.0.0.1:#{target}/secret")
+      first = redirect_server(302, "http://localhost:#{second}/next")
+
+      assert {:error, {:denied, reason}} = Http.get("http://localhost:#{first}/", @localhost_only)
+      assert reason =~ "'127.0.0.1' not declared"
+      assert [_] = wire(second)
+      assert [] = wire(target)
+    end
+
+    test "a relative Location, also with raw UTF-8 in it, stays on the same host" do
+      for {location, expected} <- [
+            {"/final?a=1", "/final?a=1"},
+            {"next", "/dir/next"},
+            {"../up", "/up"},
+            {"/café", "/caf%C3%A9"}
+          ] do
+        port =
+          WireServer.start(fn
+            %{target: "/dir/start"} -> {302, [{"location", location}], ""}
+            _ -> {200, [], "arrived"}
+          end)
+
+        assert {:ok, %{body: "arrived"}} =
+                 Http.get("http://localhost:#{port}/dir/start", @localhost_only)
+
+        assert [_, %{target: ^expected}] = wire(port)
+      end
+    end
+
+    test "a 303 answer to any method is followed with a GET that has no body" do
+      for {method, call} <- [
+            {"POST", &Http.post(&1, %{a: 1}, @both_hosts)},
+            {"PUT", &Http.put(&1, %{a: 1}, @both_hosts)},
+            {"PATCH", &Http.patch(&1, %{a: 1}, @both_hosts)},
+            {"DELETE", &Http.delete(&1, @both_hosts)}
+          ] do
+        target = target_server()
+        port = redirect_server(303, "http://127.0.0.1:#{target}/final")
+
+        assert {:ok, %{body: "arrived"}} = call.("http://localhost:#{port}/start")
+        assert [%{method: ^method}] = wire(port)
+        assert [%{method: "GET", target: "/final", body: ""}] = wire(target)
+      end
+    end
+
+    test "when a 303 leads to an undeclared host, the denial says that the write was answered" do
+      target = target_server()
+      port = redirect_server(303, "http://127.0.0.1:#{target}/final")
+
+      assert {:error, {:denied, reason}} =
+               Http.post("http://localhost:#{port}/start", %{a: 1}, @localhost_only)
+
+      assert reason =~ "'127.0.0.1' not declared"
+      assert reason =~ "'localhost' answered POST with this 303 redirect"
+      assert [] = wire(target)
+    end
+
+    test "any other redirect of a write comes back to the program, and nothing is sent again" do
+      for status <- [301, 302, 307, 308],
+          call <- [
+            &Http.post(&1, %{a: 1}, @both_hosts),
+            &Http.put(&1, %{a: 1}, @both_hosts),
+            &Http.patch(&1, %{a: 1}, @both_hosts),
+            &Http.delete(&1, @both_hosts)
+          ] do
+        target = target_server()
+        port = redirect_server(status, "http://127.0.0.1:#{target}/final")
+
+        assert {:error, {:status, ^status, "moved"}} = call.("http://localhost:#{port}/start")
+        assert [] = wire(target)
+      end
+    end
+
+    test "a 3xx that is not a redirect, or names no place to go, is Err(Status)" do
+      target = target_server()
+
+      for {status, headers} <- [
+            {300, [{"location", "http://127.0.0.1:#{target}/"}]},
+            {304, [{"location", "http://127.0.0.1:#{target}/"}]},
+            {305, [{"location", "http://127.0.0.1:#{target}/"}]},
+            {302, []}
+          ] do
+        port = WireServer.start(fn _ -> {status, headers, ""} end)
+
+        assert {:error, {:status, ^status, ""}} =
+                 Http.get("http://localhost:#{port}/", @both_hosts)
+      end
+
+      assert [] = wire(target)
+    end
+
+    test "five redirects are followed and a sixth is not" do
+      port =
+        WireServer.start(fn
+          %{target: "/0"} -> {200, [], "arrived"}
+          %{target: "/" <> n} -> {302, [{"location", "/#{String.to_integer(n) - 1}"}], ""}
+        end)
+
+      assert {:ok, %{body: "arrived"}} = Http.get("http://localhost:#{port}/5", @localhost_only)
+      assert length(wire(port)) == 6
+
+      assert {:error, {:denied, reason}} = Http.get("http://localhost:#{port}/6", @localhost_only)
+      assert reason =~ "5 redirects"
+      assert reason =~ "localhost"
+      assert length(wire(port)) == 6
+    end
+
+    test "a Location that is not an http URL is InvalidRequest and names who sent it" do
+      port = redirect_server(302, "ftp://files.example/x")
+
+      assert {:error, {:invalid_request, reason}} =
+               Http.get("http://localhost:#{port}/", @any_host)
+
+      assert reason =~ "ftp://files.example/x"
+      assert reason =~ "'localhost' answered GET with this 302 redirect"
+    end
+
+    test "each request has its own span, so the trace names every host that was called" do
+      target = target_server()
+      final = "http://127.0.0.1:#{target}/final"
+      port = redirect_server(302, final)
+      start = "http://localhost:#{port}/start"
+
+      Http.get(start, @both_hosts)
+
+      assert [
+               %{method: :get, url: ^final, status: 200, outcome: :ok, redirected_from: ^start},
+               %{method: :get, url: ^start, status: 302, outcome: :ok} = first
+             ] = Trace.recent_spans(10)
+
+      refute Map.has_key?(first, :redirected_from)
+
+      Trace.clear()
+      Http.get(start, @localhost_only)
+
+      assert [%{url: ^final, outcome: :error}, %{url: ^start, status: 302}] =
+               Trace.recent_spans(10)
+    end
+
+    test "under skein test, a hop is blocked unless its host is allowed too" do
+      target = target_server()
+      port = redirect_server(302, "http://127.0.0.1:#{target}/final")
+      url = "http://localhost:#{port}/start"
+
+      error =
+        assert_raise LiveEffectError, fn ->
+          TestPolicy.with_policy([allow_live: [{"http.out", "localhost"}]], fn ->
+            Http.get(url, @any_host)
+          end)
+        end
+
+      assert error.scope == "127.0.0.1"
+      assert [] = wire(target)
+
+      allow = [{"http.out", "localhost"}, {"http.out", "127.0.0.1"}]
+
+      TestPolicy.with_policy([allow_live: allow], fn ->
+        assert {:ok, %{body: "arrived"}} = Http.get(url, @any_host)
+      end)
+    end
+
+    test "a recorded redirect replays the same, with the servers gone" do
+      target = target_server()
+      port = redirect_server(302, "http://127.0.0.1:#{target}/final")
+      url = "http://localhost:#{port}/start"
+
+      assert {:ok, response} = Http.get(url, @both_hosts)
+      # A refused hop was never sent, so it must not take a place in the replay.
+      assert {:error, {:denied, denied}} = Http.get(url, @localhost_only)
+      assert {:ok, ^response} = Http.get("http://127.0.0.1:#{target}/final", @both_hosts)
+
+      trace = exported_trace()
+      stop_supervised!(target)
+      stop_supervised!(port)
+
+      Replay.with_replay(trace, fn ->
+        assert {:ok, ^response} = Http.get(url, @both_hosts)
+        assert {:error, {:denied, ^denied}} = Http.get(url, @localhost_only)
+        assert {:ok, ^response} = Http.get("http://127.0.0.1:#{target}/final", @both_hosts)
+      end)
+    end
+  end
+
+  # ------------------------------------------------------------------
   # HTTPS
   # ------------------------------------------------------------------
 
@@ -458,6 +680,26 @@ defmodule Skein.Runtime.HttpTest do
       assert {:error, :connection_failed} = Http.get("https://127.0.0.1:#{port}/", @any_host)
       assert [_only_the_first] = wire(port)
     end
+
+    test "a redirect from https to http is refused", %{tls: tls, roots: roots} do
+      trust(roots)
+      target = target_server()
+      location = "http://localhost:#{target}/final"
+      port = WireServer.start(fn _ -> {302, [{"location", location}], ""} end, tls)
+
+      assert {:error, {:denied, reason}} = Http.get("https://localhost:#{port}/", @any_host)
+      assert reason =~ "https to http"
+      assert reason =~ "localhost"
+      assert [] = wire(target)
+    end
+
+    test "a redirect from http to https is followed", %{tls: tls, roots: roots} do
+      trust(roots)
+      secure = WireServer.start(fn _ -> {200, [], "secure"} end, tls)
+      port = redirect_server(301, "https://localhost:#{secure}/")
+
+      assert {:ok, %{body: "secure"}} = Http.get("http://localhost:#{port}/", @any_host)
+    end
   end
 
   # Makes `roots` the only certificate authorities this machine trusts, for one test.
@@ -473,6 +715,14 @@ defmodule Skein.Runtime.HttpTest do
     end)
   end
 
+  defp target_server do
+    WireServer.start(fn _ -> {200, [], "arrived"} end)
+  end
+
+  defp redirect_server(status, location) do
+    WireServer.start(fn _ -> {status, [{"location", location}], "moved"} end)
+  end
+
   # The requests this server has received since the last look, oldest first.
   defp wire(port) do
     receive do
@@ -480,6 +730,15 @@ defmodule Skein.Runtime.HttpTest do
     after
       0 -> []
     end
+  end
+
+  # The recorded spans as `skein trace` and a golden file hold them: JSON, oldest first.
+  defp exported_trace do
+    Trace.recent_spans(100)
+    |> Enum.reverse()
+    |> Enum.map(&Map.delete(&1, :_key))
+    |> Jason.encode!()
+    |> Jason.decode!()
   end
 
   # ------------------------------------------------------------------

@@ -101,7 +101,7 @@ module or agent. There are no exceptions.
 | Capability | Grants |
 |------------|--------|
 | `http.in` | Declaring `handler http ...` |
-| `http.out("host")` | `http.get/post/put/delete` to that host |
+| `http.out("host")` | `http.get/post/put/patch/delete` to that host, on any port; a redirect to another host needs its own declaration |
 | `store.table("name", RecordType)` | `store.<name>.get/put/delete/query`, typed against `RecordType` (a declared `type` with exactly one `@primary` field) |
 | `memory.kv("namespace")` | `memory.put/get/delete/list` |
 | `model("provider", "model")` | `llm.chat/json/stream/embed` |

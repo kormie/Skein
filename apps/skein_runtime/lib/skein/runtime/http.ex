@@ -8,6 +8,17 @@ defmodule Skein.Runtime.Http do
   2. Traced with timing, metadata, and outcome
   3. Returns `{:ok, %HttpResponse}` or `{:error, <HttpError>}`
 
+  ## Redirects
+
+  A GET follows a redirect, at most 5 times. So does any other method when the
+  answer is 303, which turns the next request into a GET. Each hop is treated as
+  if the program had made that call itself: the same capability check, the same
+  `skein test` policy, the same replay, and a trace span of its own. `:httpc`
+  could follow redirects for us, but it would do so without any of these.
+
+  Any other redirect of a POST, PUT, PATCH or DELETE comes back to the program as
+  `Status(code, body)`, because only the program knows if it may write again.
+
   ## Text
 
   Skein strings are UTF-8, and bodies are sent and received as UTF-8. In a URL,
@@ -29,8 +40,9 @@ defmodule Skein.Runtime.Http do
   - **Transport failure** (`{:error, error}`) — the request never produced a
     response. `error` is `:timeout` (lowered `Timeout`) or `:connection_failed`
     (lowered `ConnectionFailed`).
-  - **Not sent** — `{:error, {:denied, reason}}` when the call is not allowed, and
-    `{:error, {:invalid_request, reason}}` when the URL or the body cannot be sent.
+  - **Not sent** — `{:error, {:denied, reason}}` when the call, or a redirect of
+    it, is not allowed, and `{:error, {:invalid_request, reason}}` when the URL
+    or the body cannot be sent.
 
   This module is called by compiled Skein code — the codegen emits calls
   like `Skein.Runtime.Http.get(url, capabilities)`.
@@ -42,6 +54,12 @@ defmodule Skein.Runtime.Http do
   alias Skein.Runtime.Replay
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
+
+  @max_redirects 5
+
+  # For the whole call, redirects included.
+  @timeout_ms 30_000
+  @connect_timeout_ms 10_000
 
   @doc """
   Performs an HTTP GET request.
@@ -147,15 +165,55 @@ defmodule Skein.Runtime.Http do
   end
 
   defp execute(method, url, body, capabilities) do
-    url = encode_url(url)
+    send_request(
+      %{
+        method: method,
+        url: encode_url(url),
+        body: body,
+        redirect: nil,
+        redirects: 0,
+        deadline: now_ms() + @timeout_ms
+      },
+      capabilities
+    )
+  end
 
-    Trace.with_recorded_span(%{kind: :http, method: method, url: url}, fn ->
-      with :ok <- check_url(url), :ok <- check_capability(url, capabilities) do
-        dispatch(method, url, body)
-      else
-        {:error, error} -> {{:error, error}, %{}}
-      end
-    end)
+  # Sends one request. A redirect comes back here as a new request, so there is
+  # no way to reach a host without passing the checks below.
+  defp send_request(request, capabilities) do
+    result =
+      Trace.with_recorded_span(span(request), fn ->
+        with :ok <- check_url(request.url),
+             :ok <- check_redirect(request),
+             :ok <- check_capability(request.url, capabilities) do
+          dispatch(request)
+        else
+          # `not_sent` tells replay that there is no recorded answer to serve.
+          {:error, {variant, reason}} ->
+            {{:error, {variant, reason <> redirected_by(request)}}, %{not_sent: true}}
+        end
+      end)
+
+    case result do
+      {:redirect, next} -> send_request(next, capabilities)
+      result -> result
+    end
+  end
+
+  defp span(%{method: method, url: url, redirect: nil}) do
+    %{kind: :http, method: method, url: url}
+  end
+
+  defp span(%{method: method, url: url, redirect: redirect}) do
+    %{kind: :http, method: method, url: url, redirected_from: redirect.from}
+  end
+
+  # Names the answer that sent us here. After a 303 the program must be able to
+  # tell that its write was received, although the call as a whole is refused.
+  defp redirected_by(%{redirect: nil}), do: ""
+
+  defp redirected_by(%{redirect: %{from: from, method: method, status: status}}) do
+    ". '#{host(from)}' answered #{method_string(method)} with this #{status} redirect"
   end
 
   # `URI.new/1` is the strict parser that `:httpc` uses too. The capability check
@@ -185,6 +243,18 @@ defmodule Skein.Runtime.Http do
       else: :ok
   end
 
+  defp check_redirect(%{redirects: redirects, url: url}) when redirects > @max_redirects do
+    {:error, {:denied, "Stopped after #{@max_redirects} redirects, before calling #{url}"}}
+  end
+
+  defp check_redirect(%{redirect: %{from: from}, url: url}) do
+    if URI.parse(from).scheme == "https" and URI.parse(url).scheme == "http",
+      do: {:error, {:denied, "A redirect from https to http is not followed: #{url}"}},
+      else: :ok
+  end
+
+  defp check_redirect(_request), do: :ok
+
   defp check_capability(url, capabilities) do
     with {:error, reason} <- Capability.check_http(url, capabilities) do
       {:error, {:denied, reason}}
@@ -207,18 +277,18 @@ defmodule Skein.Runtime.Http do
   # capability stack wins; then an active replay context serves recorded
   # responses; otherwise the live network. The recorded event must match the
   # live call's method and URL — divergence is a clear error.
-  defp dispatch(method, url, body) do
+  defp dispatch(%{method: method, url: url, body: body} = request) do
     case CapabilityStack.resolve("http.out") do
       {:implement, provider} ->
-        request = %{method: method_string(method), url: url, headers: %{}, body: body}
-        {provider.(request), %{implemented: true}}
+        provider_request = %{method: method_string(method), url: url, headers: %{}, body: body}
+        {provider.(provider_request), %{implemented: true}}
 
       :no_provider ->
-        dispatch_replay_or_live(method, url, body)
+        dispatch_replay_or_live(request)
     end
   end
 
-  defp dispatch_replay_or_live(method, url, body) do
+  defp dispatch_replay_or_live(%{method: method, url: url} = request) do
     case Replay.next_response(:http, %{method: method, url: url}) do
       :no_replay ->
         # Under `skein test`, an outbound request with no implement/replay is
@@ -228,10 +298,10 @@ defmodule Skein.Runtime.Http do
           raise LiveEffectError.new("http.out", host(url))
         end
 
-        do_request(method, url, body)
+        do_request(request)
 
       {:ok, recorded} ->
-        {recorded_result(recorded), %{replayed: true}}
+        {recorded_result(request, recorded), %{replayed: true}}
 
       :exhausted ->
         {{:error,
@@ -244,28 +314,32 @@ defmodule Skein.Runtime.Http do
   end
 
   # Replayed responses reconstruct the spec Result from the recorded
-  # status/body/headers: 2xx -> {:ok, HttpResponse}, non-2xx -> Err(Status).
-  defp recorded_result(%{"status" => status, "response_body" => body} = recorded) do
-    headers = Map.get(recorded, "response_headers", %{})
-    classify_response(status, body || "", headers)
+  # status/body/headers, and follow a recorded redirect to the next recorded event.
+  defp recorded_result(request, %{"status" => status, "response_body" => body} = recorded) do
+    answer(request, status, body || "", recorded["response_headers"] || %{})
   end
 
   # No `:ssl` options are given on purpose: `:httpc` then checks the server's
   # certificate chain and host name against the operating system's authorities.
-  defp do_request(method, url, body) do
+  defp do_request(%{method: method, url: url, body: body} = request) do
     ensure_inets_started()
     char_url = String.to_charlist(url)
     headers = [default_user_agent_header()]
+    time_left = max(request.deadline - now_ms(), 0)
 
-    request =
+    http_request =
       if body,
         do: {char_url, headers, ~c"application/json", body},
         else: {char_url, headers}
 
     case :httpc.request(
            method,
-           request,
-           [timeout: 30_000, connect_timeout: 10_000],
+           http_request,
+           [
+             timeout: time_left,
+             connect_timeout: min(time_left, @connect_timeout_ms),
+             autoredirect: false
+           ],
            body_format: :binary
          ) do
       {:ok, {{_version, status, _reason}, resp_headers, response_body}} ->
@@ -273,10 +347,38 @@ defmodule Skein.Runtime.Http do
         headers_map = normalize_headers(resp_headers)
         # Status/body/headers are recorded on the span so the trace replays.
         extra = %{status: status, response_body: body_string, response_headers: headers_map}
-        {classify_response(status, body_string, headers_map), extra}
+        {answer(request, status, body_string, headers_map), extra}
 
       {:error, reason} ->
         {{:error, classify_transport_error(reason)}, %{}}
+    end
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  # What a completed exchange means: the next request to send when it is a
+  # redirect that we follow, otherwise the program's Result.
+  defp answer(%{method: method} = request, status, _body, %{"location" => location})
+       when status == 303 or (method == :get and status in [301, 302, 307, 308]) do
+    next = %{
+      request
+      | method: :get,
+        body: nil,
+        url: resolve(encode_url(location), request.url),
+        redirect: %{from: request.url, method: method, status: status},
+        redirects: request.redirects + 1
+    }
+
+    {:redirect, next}
+  end
+
+  defp answer(_request, status, body, headers), do: classify_response(status, body, headers)
+
+  # A location that cannot be parsed is kept as it is, for `check_url/1` to report.
+  defp resolve(location, base) do
+    case :uri_string.resolve(location, base) do
+      url when is_binary(url) -> url
+      {:error, _, _} -> location
     end
   end
 

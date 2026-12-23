@@ -230,6 +230,12 @@ name and the record type it stores (`capability store.table("games", Game)`,
 §6.2). Both are required — a missing or unknown record type, or a type
 without exactly one `@primary` field, is `E0043`.
 
+**HTTP hosts.** `http.out("api.stripe.com")` allows every request to that host,
+on any port, over http or https. The name must match exactly: a subdomain is
+another host. `capability http.out` with no parameter allows any host. When a
+server redirects a call, the host of every hop is checked in the same way, so an
+allowed host cannot send the program to a host it did not declare (§6.1).
+
 ### 3.3 Functions
 
 ```
@@ -780,6 +786,13 @@ bool/null); it derives to the permissive JSON Schema `{}`. `Json` is directional
 be used where `Json` is expected, but a `Json` value cannot flow into a concretely-typed
 position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is not a type-system
 wildcard.
+
+**Redirects.** `http.get` follows a redirect (301, 302, 303, 307 or 308), at most five times in
+one call. The other methods follow only a 303, and the next request is then a GET. Each hop is
+treated as a call that the program made itself: it has the same capability check, the same
+`skein test` policy and its own trace span. A hop to an undeclared host, a hop from https to http
+and a sixth hop are `Err(HttpError.Denied(reason))`. Every other 3xx answer is
+`Err(HttpError.Status(code, body))`, like any answer that is not 2xx.
 
 **Text.** Bodies are sent and received as UTF-8. After the host, a URL may contain any text:
 characters that a URL cannot carry are percent-encoded (`/café` is sent as `/caf%C3%A9`), and

@@ -38,7 +38,7 @@ capability <namespace>.<kind>(<params>)
 
 | Capability | Purpose | Parameters |
 |------------|---------|------------|
-| `http.out` | Outbound HTTP requests | Host allowlist (optional) |
+| `http.out` | Outbound HTTP requests | Host (optional), on any port, over http or https |
 | `http.in` | Inbound HTTP handlers | Route prefix (optional) |
 | `store.table` | Access to one table of records kept in memory | Table name, record type (a declared `type` with one `@primary` field) |
 | `memory.kv` | Scoped KV memory | Namespace name |
@@ -84,6 +84,8 @@ http.put(url, body)
 http.patch(url, body)
 http.delete(url)
 ```
+
+`http.get` follows redirects, at most five in one call. The other methods follow only a 303 answer, with a GET. Every hop is checked as if your program had made that call itself, so an allowed host cannot send your program to a host you did not declare. Any other redirect of a POST, PUT, PATCH or DELETE comes back as `Err(HttpError.Status(code, body))`, because only your program knows if it is safe to write again.
 
 Text is UTF-8 in both directions. You can put any text after the host in a URL, such as `/search?q=${query}`: characters that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`).
 
@@ -350,7 +352,7 @@ The analyzer recognizes this pattern and checks it against declared capabilities
 **HTTP** effect calls return `Result[HttpResponse, HttpError]`. Since C2 (#297) the
 error side is the frozen structured-error ABI, not a bare string:
 - `{:ok, response}` on success — an `HttpResponse` record with `status`, `body`, and `headers`
-- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for capability violations; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
+- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
 
 **Memory** effect calls return `Result` tuples typed `Result[T, MemoryError]`:
 - `memory.get` returns `{:ok, value}` or `{:error, :not_found}` — matched as `Err(MemoryError.NotFound)` (or the bare `Err(NotFound)`) in Skein
@@ -432,6 +434,7 @@ module Service {
 2. Effect calls compile to runtime module calls with capabilities as a parameter
 3. The runtime validates the URL host against declared hosts
 4. Blocked requests return `{:error, {:denied, "Host 'x' not declared in http.out capabilities"}}` — `Err(HttpError.Denied(reason))` in Skein
+5. When a server redirects the call, steps 3 and 4 are done again for the new URL. The reason then also names the host that sent the redirect. After a 303 answer to a write, `Denied` means that the redirect was refused, not the write: the reason says which request was answered
 
 ## Effect Tracing
 
@@ -441,7 +444,8 @@ Every effect call is automatically traced. The runtime records:
 |-------|-------------|
 | `kind` | Event type (`:http`, `:memory`, `:llm`, `:store`, `:tool`, `:annotation`, `:user_event`, `:state_change`, `:process`, `:timer`) |
 | `method` | Operation (`:get`, `:post`, `:put`, `:chat`, `:json`, `:embed`, `:call`, etc.) |
-| `url` | Target URL (HTTP), as it was sent |
+| `url` | Target URL (HTTP), as it was sent. A redirected call has one entry for each request |
+| `redirected_from` | The URL whose answer led to this request (HTTP redirects only) |
 | `namespace` | Memory namespace (Memory) |
 | `model` | LLM model name (LLM) |
 | `name` | Tool name (Tool) |
