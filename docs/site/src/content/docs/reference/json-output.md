@@ -208,6 +208,7 @@ structured [`Skein.Error`](/Skein/compiler/errors/) — the same JSON the
 | `fix_hint` | string \| null | A human-readable suggestion. |
 | `fix_code` | string \| null | Suggested replacement text. |
 | `edit_kind` | string \| null | Machine-applicability discriminator (`replace`, `insert_before`, ...); `null` means `fix_code` is a template, not a literal edit. |
+| `fix_changes` | string \| null | What `fix_code` changes: `"code"`, or `"rules"` for what the program is allowed to do. Apply `code` fixes freely; never apply a `rules` fix without a person's approval. `null` when there is no `fix_code`. |
 
 A top-level error reason that is not a structured diagnostic (a usage or
 filesystem message) is reported as a minimal `{ "message": "..." }` object in

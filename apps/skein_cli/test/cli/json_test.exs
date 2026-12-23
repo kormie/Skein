@@ -194,6 +194,18 @@ defmodule Skein.CLI.JsonTest do
       assert [%{message: "type mismatch"}] = data.errors
     end
 
+    test "a compiler error says whether its fix changes the code or the rules" do
+      {:error, errors} =
+        Skein.Compiler.compile_string(
+          "module M { fn f(n: Int) -> Uuid { let _m = nn uuid.new() } }"
+        )
+
+      written = {:error, errors} |> Json.compile() |> Json.encode() |> Jason.decode!()
+
+      assert %{"E0010" => "code", "E0012" => "rules"} =
+               Map.new(written["data"]["errors"], &{&1["code"], &1["fix_changes"]})
+    end
+
     test "a string error (usage / missing file) is ok:false with a single message error" do
       assert %{ok: false, data: data} =
                Json.compile({:error, "Usage: skein compile <file.skein>"})

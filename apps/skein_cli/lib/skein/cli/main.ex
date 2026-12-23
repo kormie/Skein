@@ -318,14 +318,8 @@ defmodule Skein.CLI.Main do
   defp format_error(reason) when is_list(reason),
     do: Enum.map_join(reason, "\n", &format_error/1)
 
-  defp format_error(%{message: msg, location: %{file: f, line: l}} = error) do
-    base = "#{f}:#{l}: #{msg}"
-
-    case Map.get(error, :fix_hint) do
-      hint when is_binary(hint) and hint != "" -> base <> "\n  hint: #{hint}"
-      _ -> base
-    end
-  end
+  defp format_error(%{message: _, location: %{file: _, line: _}} = error),
+    do: Skein.CLI.Render.diagnostic(error)
 
   defp format_error(reason), do: inspect(reason)
 end

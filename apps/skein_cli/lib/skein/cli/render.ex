@@ -102,6 +102,39 @@ defmodule Skein.CLI.Render do
 
   defp duration(_), do: nil
 
+  @doc """
+  Renders a compiler diagnostic: where and what, the hint, and a note when the
+  suggested fix changes the rules of the program and not its code.
+  """
+  @spec diagnostic(map()) :: String.t()
+  def diagnostic(%{message: message, location: %{file: file, line: line}} = diagnostic) do
+    ["#{file}:#{line}: #{message}" | hint(diagnostic) ++ rules_note(diagnostic)]
+    |> Enum.join("\n  ")
+  end
+
+  defp hint(%{fix_hint: hint}) when is_binary(hint) and hint != "", do: ["hint: #{hint}"]
+  defp hint(_diagnostic), do: []
+
+  # Quotes the fix, because the hint may be about something else: for a forbidden
+  # phase change the hint repairs the code and only the fix widens the graph.
+  defp rules_note(%{fix_changes: :rules, fix_code: fix_code}) do
+    [
+      "note: #{name_fix(fix_code)} changes what the program is allowed to do, " <>
+        "not the code. Get it approved first."
+    ]
+  end
+
+  defp rules_note(_diagnostic), do: []
+
+  defp name_fix(""), do: "removing this"
+
+  defp name_fix(fix_code) do
+    case String.split(fix_code, "\n", parts: 2) do
+      [line] -> "`#{line}`"
+      [first, _rest] -> "`#{first} ...`"
+    end
+  end
+
   # Span maps may use atom or string keys depending on origin (live vs replayed
   # from JSON); accept both.
   defp field(span, key) when is_map(span) do

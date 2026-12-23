@@ -63,6 +63,60 @@ defmodule Skein.CLI.RenderTest do
     end
   end
 
+  describe "diagnostic/1" do
+    defp rendered(source, code) do
+      {:ok, %{errors: errors, warnings: warnings}} =
+        Skein.Compiler.check_string(source, "app.skein")
+
+      (errors ++ warnings) |> Enum.find(&(&1.code == code)) |> Render.diagnostic()
+    end
+
+    test "a fix to the code is a message and a hint" do
+      assert rendered("module M { fn f(amount: Int) -> Int { amout } }", "E0010") == """
+             app.skein:1: Unknown identifier 'amout'
+               hint: Did you mean 'amount'?\
+             """
+    end
+
+    test "a fix to the rules has a note that says which part needs approval" do
+      assert rendered("module M {\n  fn f() -> Uuid { uuid.new() }\n}", "E0012") == """
+             app.skein:2: Capability 'uuid' required but not declared. Effect calls to 'uuid' require this capability.
+               hint: Add a capability declaration to the module: capability uuid
+               note: `capability uuid` changes what the program is allowed to do, not the code. Get it approved first.\
+             """
+    end
+
+    test "the note is about the wider arrow, not about the repair in the hint" do
+      source = """
+      agent Refunds {
+        enum Phase { Review -> [Denied] Denied -> [] Paid -> [] }
+        on start(id: String) -> { transition(Phase.Review) }
+        on phase(Phase.Review) -> { transition(Phase.Paid) }
+        on phase(Phase.Denied) -> { stop() }
+        on phase(Phase.Paid) -> { stop() }
+      }
+      """
+
+      assert [_message, hint, note] = source |> rendered("E0030") |> String.split("\n")
+      assert hint == "  hint: Go to an allowed phase instead: Denied"
+      assert note =~ "note: `Review -> [Denied, Paid]` changes what the program is allowed to do"
+    end
+
+    test "the note stays on one line, and has words for a deletion" do
+      warning = rendered("module M {\n  capability uuid\n  fn f() -> Int { 1 }\n}", "W0002")
+      assert warning =~ "\n  note: removing this changes what the program is allowed to do"
+
+      error = rendered("module M { fn f() -> Int { Billing.refund(1) } }", "E0016")
+      assert error =~ "\n  note: `capability tool.use(Billing.Refund) ...` changes what"
+      assert length(String.split(error, "\n")) == 3
+    end
+
+    test "a diagnostic without a hint is only its message" do
+      bare = %{message: "It broke", location: %{file: "a.skein", line: 3, col: 1}}
+      assert Render.diagnostic(bare) == "a.skein:3: It broke"
+    end
+  end
+
   describe "build/1" do
     defp build_result(fields) do
       Map.merge(%{compiled: 0, errors: 0, modules: [], failed: []}, Map.new(fields))

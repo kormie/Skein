@@ -29,6 +29,14 @@ defmodule Skein.CLI.AgentsTest do
       assert content =~ "https://kormie.github.io/Skein/llms.txt"
     end
 
+    test "tells coding agents not to change the rules on their own", %{tmp_dir: tmp} do
+      {:ok, %{path: path}} = CLI.agents([tmp])
+      content = path |> File.read!() |> String.replace(~r/\s+/, " ")
+
+      assert content =~
+               "Never apply a `rules` fix on your own when you are editing an existing program"
+    end
+
     test "regeneration is idempotent", %{tmp_dir: tmp} do
       {:ok, %{path: path}} = CLI.agents([tmp])
       first = File.read!(path)
