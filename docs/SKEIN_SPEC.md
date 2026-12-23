@@ -857,8 +857,9 @@ and `+` keep their meaning in a URL, so inside a value write them as `%25`, `%23
 A URL that cannot be requested is `Err(HttpError.InvalidRequest(reason))`.
 
 **Response headers.** Header names are in lower case. When a header is repeated, its values are
-joined with `", "`. The exception is `set-cookie`: a cookie can have `", "` inside it, so there the
-values are joined with a line break, `"\n"`.
+joined with `", "`. There are two exceptions. A cookie can have `", "` inside it, so the values of
+`set-cookie` are joined with a line break, `"\n"`. A `location` is one URL, so only the first one is
+kept.
 
 ### 6.2 Store
 

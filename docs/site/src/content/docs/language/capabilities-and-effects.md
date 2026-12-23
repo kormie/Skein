@@ -131,7 +131,7 @@ A call sends its request once. Skein never repeats it for you, whatever the serv
 
 Text is UTF-8 in both directions. In a URL such as `/search?q=${query}`, characters after the host that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`). A `%` that does not start an escape, as in `50% off`, is `Err(HttpError.InvalidRequest(reason))`.
 
-Response headers have names in lower case. When a header is repeated, its values are joined with `", "`. The values of `set-cookie` are joined with a line break instead, because a cookie can have a comma inside it: `String.split(cookies, "\n")` gives them one by one.
+Response headers have names in lower case. When a header is repeated, its values are joined with `", "`. The values of `set-cookie` are joined with a line break instead, because a cookie can have a comma inside it: `String.split(cookies, "\n")` gives them one by one. A `location` is one URL, so only the first one is kept.
 
 ### Store Effects
 

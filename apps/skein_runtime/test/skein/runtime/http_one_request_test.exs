@@ -364,6 +364,24 @@ defmodule Skein.Runtime.HttpOneRequestTest do
       assert String.split(headers["set-cookie"], "\n") == [expires, "b=2"]
     end
 
+    test "that names the next URL twice leads to the first one" do
+      # A URL can have a comma in it, so two of them do not make a list.
+      for second <- ["/a,b", "/other"] do
+        port =
+          ScriptedServer.start(fn
+            1, _ -> [answer(302, "location: /a,b\r\nlocation: #{second}\r\n", "")]
+            _number, _request -> [answer(200, "", "ok")]
+          end)
+
+        assert {:ok, %{body: "ok"}} = get(port)
+        assert ["GET / " <> _, "GET /a,b HTTP" <> _] = requests(port)
+
+        trace = Trace.recent_spans(2) |> Enum.reverse() |> Enum.map(&Map.delete(&1, :_key))
+        Replay.with_replay(trace, fn -> assert {:ok, %{body: "ok"}} = get(port) end)
+        assert [] = requests(port)
+      end
+    end
+
     test "with a compressed body that nobody asked for is handed over as it is" do
       packed = :zlib.gzip("hello")
 

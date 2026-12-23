@@ -37,7 +37,8 @@ defmodule Skein.Runtime.Http do
 
   The names are in lower case. The values of a header that is repeated are joined
   with `", "`. A cookie can have that text inside it, so the values of `set-cookie`
-  are joined with a line break, which no header can hold.
+  are joined with a line break, which no header can hold. A `location` is one URL,
+  so only the first one is kept.
 
   ## Result shape (spec §6.1)
 
@@ -489,12 +490,13 @@ defmodule Skein.Runtime.Http do
     Enum.reduce(headers, %{}, fn {name, value}, map ->
       # A value may go on in the next line, if that starts with a space.
       value = value |> String.replace(~r/[ \t]*\r?\n[ \t]*/, " ") |> to_text()
-      Map.update(map, to_text(name), value, &(&1 <> separator(name) <> value))
+      Map.update(map, to_text(name), value, &join(name, &1, value))
     end)
   end
 
-  defp separator("set-cookie"), do: "\n"
-  defp separator(_name), do: ", "
+  defp join("location", first, _next), do: first
+  defp join("set-cookie", values, next), do: values <> "\n" <> next
+  defp join(_name, values, next), do: values <> ", " <> next
 
   defp user_agent do
     version =
