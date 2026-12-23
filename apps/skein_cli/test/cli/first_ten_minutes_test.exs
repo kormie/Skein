@@ -196,6 +196,32 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert trace =~ "[llm] chat claude-opus-4-8 ok"
   end
 
+  test "the model demo on the front page of the docs", %{tmp_dir: tmp} do
+    [_, demo] =
+      "../../../../docs/site/src/content/docs/index.mdx"
+      |> Path.expand(__DIR__)
+      |> File.read!()
+      |> String.split("## LLM Demo")
+
+    [_, source] = Regex.run(~r/```skein\n(.*?)```/s, demo)
+    [_, args] = Regex.run(~r/^skein run (.+)$/m, demo)
+    [_, path] = Regex.run(~r{^curl http://localhost:4000(/\S+)$}m, demo)
+    [_, trace_args] = Regex.run(~r/^skein (trace .+)$/m, demo)
+    [shown_trace] = Regex.run(~r/^Traces .*?(?=```)/ms, demo)
+
+    File.write!(Path.join(tmp, "demo.skein"), source)
+    http_port = free_port()
+
+    with_service(tmp, tmp, http_port, String.split(args), fn ->
+      assert {200, _} = get(http_port, path)
+    end)
+
+    assert {trace, 0} = skein(tmp, tmp, String.split(trace_args))
+    assert without_times(trace) == without_times(shown_trace)
+  end
+
+  defp without_times(trace), do: Regex.replace(~r/\S+Z |\(\S+ms\)/, trace, "")
+
   test "--help after any command prints its usage and does nothing else", %{tmp_dir: tmp} do
     assert {usage, 0} = skein(tmp, tmp, ["new", "should-not-exist", "--help"])
     assert usage =~ "Usage: skein new <project-dir>"

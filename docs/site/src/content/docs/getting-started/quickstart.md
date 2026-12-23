@@ -161,7 +161,9 @@ If a file does not compile, `skein run` prints the same errors as `skein build`
 and does not start. If your code calls a model and `skein.toml` configures none,
 it says so at startup, because every answer is then canned test text.
 
-`skein run hello.skein` serves a single file without a project around it.
+`skein run hello_http.skein` serves a single file without a project around it
+([this one](https://github.com/kormie/Skein/blob/main/examples/hello_http.skein)
+is among the examples).
 
 ## Inspect Traces
 

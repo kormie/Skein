@@ -83,10 +83,11 @@ curl http://localhost:4000/hello/World
 
 ## LLM Demo — Real Claude Calls with Traces
 
-Skein modules can declare LLM capabilities and make type-checked, traced calls to Claude:
+Skein modules can declare LLM capabilities and make type-checked, traced calls to Claude. Save this as `demo.skein`:
 
 ```skein
 module Demo {
+  capability http.in
   capability model("anthropic", "claude-opus-4-8")
 
   fn greet(name: String) -> String {
@@ -96,13 +97,28 @@ module Demo {
   fn classify(text: String) -> String {
     llm.chat("claude-opus-4-8", "Answer with one word.", "Classify this as positive or negative: ${text}")!
   }
+
+  handler http GET "/greet/:name" (req) -> {
+    let greeting = greet(req.params.name)
+    respond.json(200, { greeting: greeting, sentiment: classify(greeting) })
+  }
 }
 ```
 
+A `skein.toml` next to it names the backend. Without it, every model call returns canned test text:
+
+```toml
+[llm]
+backend = "anthropic"
+```
+
 ```bash
-skein compile demo.skein
-# ...call the module from a service that `skein run` serves, then:
-skein trace --last 2 --kind llm
+export ANTHROPIC_API_KEY=sk-ant-...
+skein run demo.skein
+
+# in a second terminal
+curl http://localhost:4000/greet/Ada
+skein trace --kind llm
 ```
 
 ```

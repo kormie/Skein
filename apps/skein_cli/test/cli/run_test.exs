@@ -241,6 +241,16 @@ defmodule Skein.CLI.RunTest do
       assert {:ok, %{doubled: 8}} = Skein.Runtime.Tool.call("FileTools.Double", %{n: 4}, caps)
     end
 
+    test "that the quickstart serves is an example with something to serve" do
+      root = Path.expand("../../../..", __DIR__)
+
+      page =
+        File.read!(Path.join(root, "docs/site/src/content/docs/getting-started/quickstart.md"))
+
+      assert [_, file] = Regex.run(~r/`skein run (\S+\.skein)`/, page)
+      assert {:ok, _config} = CLI.run_config([Path.join([root, "examples", file])])
+    end
+
     test "that does not exist is named in the error" do
       assert {:error, "File not found: no/such.skein"} = CLI.run_config(["no/such.skein"])
     end
