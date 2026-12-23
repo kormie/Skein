@@ -15,6 +15,22 @@ Each point is one recorded live run of the full suite. The raw data lives in
 [`conformance/writability/history.jsonl`](https://github.com/kormie/Skein/blob/main/conformance/writability/history.jsonl);
 the chart regenerates whenever a live run is recorded.
 
+The recorded runs give two numbers today:
+
+| Tasks that compile in the end | |
+|---|---|
+| With every machine-applicable fix applied | 12 of 12 |
+| With no automatic change to the rules of the program | 11 of 12 |
+
+Some fixes change what the program is allowed to do (a capability, or the phase
+graph of an agent) and not its code. The compiler
+[labels them](/Skein/compiler/errors/#code-or-rules) `rules`. A task here is a new
+program that the model writes from a brief, so the model is the author of the rules
+and the harness applies these fixes too. In an existing program they need a person's
+approval, so the second number leaves them out: it counts the tasks that became
+green with no `rules` fix applied on the way. The twelfth task is the scenario one.
+Its program calls a tool that it did not declare.
+
 ## How it works
 
 For each of twelve fixed tasks spanning the language surface — pure functions,
@@ -31,7 +47,8 @@ generate-compile-fix loop:
    signatures, checked in with the suite.
 2. Compile it and collect the structured diagnostics.
 3. Mechanically apply every machine-applicable fix (`span` + `edit_kind` +
-   `fix_code`), the way the LSP and MCP consumers do.
+   `fix_code`), and count the fixes to the code and the changes to the rules
+   apart.
 4. Feed the remaining diagnostics (JSON) back to the model and iterate to
    green, up to a cap.
 

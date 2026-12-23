@@ -40,8 +40,16 @@ defmodule Skein.CLI.BenchTest do
   }
   """
 
-  # E0012 with a machine-applicable insert_line fix that alone reaches green.
+  # E0010 with a machine-applicable fix to the code that alone reaches green.
   @fixable_module """
+  module Typo {
+    fn double(amount: Int) -> Int { amuont * 2 }
+  }
+  """
+
+  # E0012 with a machine-applicable insert_line fix that alone reaches green, but
+  # by changing what the program may do.
+  @undeclared_module """
   module Stash {
     fn stash() -> String {
       memory.put("k", "v")!
@@ -188,11 +196,54 @@ defmodule Skein.CLI.BenchTest do
       assert result.mechanically_converged
 
       assert [detail] = result.iterations_detail
-      assert "E0012" in detail.error_codes
-      assert "E0012" in detail.mechanical_fixes
+      assert "E0010" in detail.error_codes
+      assert detail.mechanical_fixes == ["E0010"]
+      assert detail.rule_changes == []
       assert detail.error_codes_after_fixes == []
 
       assert report.summary.mechanical_fix_applications == 1
+      assert report.summary.rule_changes == 0
+      assert report.summary.green_without_rule_changes == 1
+    end
+
+    test "a fix that changes the rules is applied, and counted apart" do
+      %{report: report} =
+        Bench.run(
+          generator:
+            scripted(%{
+              "code" => [@fixable_module],
+              "rules" => [@undeclared_module],
+              # Declares nothing in the first round, is repaired by the model in the
+              # second. The rules were still changed for it on the way.
+              "both" => [
+                String.replace(@undeclared_module, "k", ~s|" + 1 + "|),
+                @green_module
+              ]
+            }),
+          tasks: [task("code"), task("rules"), task("both")]
+        )
+
+      assert [code, rules, both] = report.tasks
+      assert Enum.all?(report.tasks, &(&1.status == :green))
+
+      assert [%{mechanical_fixes: ["E0010"], rule_changes: []}] = code.iterations_detail
+      assert [%{mechanical_fixes: [], rule_changes: ["E0012"]}] = rules.iterations_detail
+      assert [%{rule_changes: ["E0012"]}, %{rule_changes: []}] = both.iterations_detail
+
+      assert report.summary.green == 3
+      assert report.summary.green_without_rule_changes == 1
+      assert report.summary.mechanical_fix_applications == 1
+      assert report.summary.rule_changes == 2
+
+      text = Bench.render_summary(report)
+      assert text =~ "3/3 green"
+      assert text =~ ~r/green, rules untouched: +1\/3/
+      assert text =~ ~r/fixes applied to the code: +1$/m
+      assert text =~ ~r/changes made to the rules: +2$/m
+      assert text =~ ~r/code +green \(mechanical fixes\)$/m
+
+      assert text =~
+               ~r/rules +green \(mechanical fixes\), rules changed automatically \(E0012\)$/m
     end
 
     test "a task that never converges fails at the cap with its final codes" do
