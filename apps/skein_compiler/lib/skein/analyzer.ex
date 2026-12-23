@@ -5103,28 +5103,41 @@ defmodule Skein.Analyzer do
 
   # Insertion point for a new `capability` line: directly under the last
   # declaration the module/agent already has (matching its indentation),
-  # or as the first body line after the opening declaration.
+  # or as the first body line after the opening declaration. nil when that line
+  # goes on with something else, which would then be cut in two.
   @doc false
   def capability_insertion_span(env) do
     own_capabilities = Map.get(env, :own_capabilities, env.capabilities)
+    spans = for %AST.Capability{span: %{} = span} <- own_capabilities, do: span
 
-    positions =
-      for %AST.Capability{meta: %{line: line, col: col}} <- own_capabilities,
-          is_integer(line) and is_integer(col),
-          do: {line, col}
+    case {Enum.max_by(spans, &{&1.end.line, &1.end.col}, fn -> nil end), env[:decl_meta]} do
+      {%{start: start, end: stop}, _} ->
+        if ends_line?(stop, env), do: Error.point(stop.line + 1, start.col)
 
-    case Enum.max(positions, fn -> nil end) do
-      {line, col} ->
-        Error.point(line + 1, col)
+      {nil, %{line: line, col: col}} when is_integer(line) and is_integer(col) and line > 0 ->
+        if source_line(env, line, "module M {") =~ ~r/^[^{]*\{\s*(--.*)?$/,
+          do: Error.point(line + 1, col + 2)
 
-      nil ->
-        case Map.get(env, :decl_meta) do
-          %{line: line, col: col} when is_integer(line) and is_integer(col) and line > 0 ->
-            Error.point(line + 1, col + 2)
+      _ ->
+        nil
+    end
+  end
 
-          _ ->
-            nil
-        end
+  # Nothing but a comment comes after this position on its line.
+  defp ends_line?(%{line: line, col: col}, env),
+    do: env |> source_line(line, "") |> String.slice((col - 1)..-1//1) =~ ~r/^\s*(--.*)?$/
+
+  @doc false
+  def alone_on_its_lines?(%{start: start, end: stop}, env) do
+    ends_line?(stop, env) and
+      env |> source_line(start.line, "") |> String.slice(0, start.col - 1) |> String.trim() == ""
+  end
+
+  # Without the source text, assume the usual layout.
+  defp source_line(env, line, usual) do
+    case env[:source_lines] do
+      nil -> usual
+      lines -> Enum.at(lines, line - 1, "")
     end
   end
 

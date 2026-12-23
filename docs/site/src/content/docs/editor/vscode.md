@@ -128,7 +128,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
-| `W0002` | Unused capability | Deletes the unused declaration line |
+| `W0002` | Unused capability | Deletes the unused declaration, with its lines when nothing else is on them |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 
 Diagnostics without an exact fix simply offer no action.

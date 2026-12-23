@@ -369,7 +369,7 @@ defmodule Skein.Parser do
         case rest do
           [{:lparen, _} | rest2] ->
             case parse_capability_params(rest2, file, []) do
-              {:ok, params, rest3} ->
+              {:ok, params, {end_line, end_col}, rest3} ->
                 # Convert params to ToolRef nodes for tool.use capabilities
                 params =
                   if kind == "tool.use",
@@ -380,7 +380,11 @@ defmodule Skein.Parser do
                   kind: kind,
                   params: params,
                   meta: %{line: line, col: col, file: file},
-                  kind_span: kind_span
+                  kind_span: kind_span,
+                  span: %{
+                    start: %{line: line, col: col},
+                    end: %{line: end_line, col: end_col + 1}
+                  }
                 }
 
                 {:ok, cap, rest3}
@@ -394,7 +398,8 @@ defmodule Skein.Parser do
               kind: kind,
               params: [],
               meta: %{line: line, col: col, file: file},
-              kind_span: kind_span
+              kind_span: kind_span,
+              span: %{kind_span | start: %{line: line, col: col}}
             }
 
             {:ok, cap, rest}
@@ -405,8 +410,9 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_capability_params([{:rparen, _} | rest], _file, acc) do
-    {:ok, Enum.reverse(acc), rest}
+  # Also returns the position of the closing bracket
+  defp parse_capability_params([{:rparen, position} | rest], _file, acc) do
+    {:ok, Enum.reverse(acc), position, rest}
   end
 
   defp parse_capability_params([{:comma, _} | rest], file, acc) do

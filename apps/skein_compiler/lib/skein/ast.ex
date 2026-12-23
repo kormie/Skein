@@ -44,12 +44,14 @@ defmodule Skein.AST do
             nested: [Skein.AST.Capability.t()],
             implement: Skein.AST.CapabilityImplement.t() | nil,
             meta: Skein.AST.meta(),
-            kind_span: Skein.Error.span() | nil
+            kind_span: Skein.Error.span() | nil,
+            span: Skein.Error.span() | nil
           }
 
     # kind_span covers the kind itself (meta points at `capability`), so a
-    # misspelled kind can be replaced exactly.
-    defstruct [:kind, :params, :nested, :implement, :meta, :kind_span]
+    # misspelled kind can be replaced exactly. span covers the declaration, from
+    # `capability` to the closing bracket, without the envelope of a scenario.
+    defstruct [:kind, :params, :nested, :implement, :meta, :kind_span, :span]
   end
 
   defmodule CapabilityImplement do
