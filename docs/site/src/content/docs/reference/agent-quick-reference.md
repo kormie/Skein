@@ -18,7 +18,8 @@ skein/
 ├── docs/
 │   ├── SKEIN_SPEC.md            # Complete language specification
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
-│   ├── ROADMAP.md               # Development roadmap
+│   ├── ROADMAP.md               # What works, what does not, what was cut
+│   ├── STABILITY.md             # Status and versions
 │   └── site/                    # Astro + Starlight documentation site
 ├── editors/
 │   └── vscode/                  # VS Code extension (grammar, snippets, LSP client)
@@ -129,17 +130,4 @@ Every compiler error is a `%Skein.Error{}` struct with fields: `code`, `severity
 
 ## Current Status
 
-All phases complete — MVP reached. The full compilation pipeline supports:
-- Modules with functions, let bindings, match expressions, pipes, string interpolation
-- Type checking with inference, JSON schema derivation, constraint annotations
-- Capability-based security with compile-time and runtime enforcement
-- HTTP/queue/schedule handlers with route matching and path parameters
-- ETS-backed store operations with capability gating and typed tables (C5, #255) — `capability store.table("users", User)` names the record type, operations are type-checked, writes are schema-checked at runtime
-- Agent state machines with phase transitions, compile-time transition validation
-- Scoped KV memory with namespace isolation
-- LLM client with pluggable backends, schema-validated JSON decoding for `llm.json[T]` (responses are recursively validated against the derived schema — C3, #298; violations are `Err(LlmError.InvalidSchema(violations))`), and streaming
-- Automatic trace recording for all effect calls
-- Full CLI tooling (new, build, test, run, trace)
-- VS Code extension with LSP (diagnostics, symbols, hover, completions, go-to-definition)
-
-**Test suite:** the full umbrella unit and property suites run green — see CI for current counts
+Skein is an experiment. Nothing in it is frozen or promised, and it is not for production. See [Stability and versions](/Skein/reference/stability/). The [roadmap](/Skein/roadmap/overview/) lists what works and the known gaps.

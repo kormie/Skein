@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying the Skein alpha! Before filing, skim the
+        Thanks for trying Skein! It is an experiment, and bugs are expected. Before filing, skim the
         [roadmap](https://kormie.github.io/Skein/roadmap/overview/) — known gaps are listed there —
         and search existing issues. Compiler errors are structured on purpose; pasting the full
         error output (including `fix_hint`/`fix_code`) makes bugs much faster to fix.
@@ -16,7 +16,7 @@ body:
     attributes:
       label: Skein version
       description: Output of `skein version` (or the commit SHA if built from source).
-      placeholder: "skein 0.1.5"
+      placeholder: "skein x.y.z"
     validations:
       required: true
 

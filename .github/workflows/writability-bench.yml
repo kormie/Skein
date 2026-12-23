@@ -1,4 +1,4 @@
-# LIVE runs of the agent-writability benchmark (#320) — scheduled + on-demand.
+# LIVE runs of the agent-writability benchmark, on a schedule and on demand.
 #
 # CI and release-readiness run the benchmark in replay mode (deterministic,
 # no LLM calls — bench_replay_test.exs and the release-readiness workflow).
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
   schedule:
     # Mondays and Thursdays, 09:00 UTC. Secrets are never exposed to fork
-    # PRs on these triggers. Dial the cadence here after the rc.5 soak.
+    # PRs on these triggers.
     - cron: "0 9 * * 1,4"
 
 permissions:
@@ -105,7 +105,7 @@ jobs:
           git push -u origin "$BRANCH"
 
           {
-            echo "Automated live run of the agent-writability benchmark (#320)."
+            echo "Automated live run of the agent-writability benchmark."
             echo
             echo "**Result: $SUMMARY** (model: $(jq -r '.model' bench_report.json), trigger: ${{ github.event_name }})"
             echo

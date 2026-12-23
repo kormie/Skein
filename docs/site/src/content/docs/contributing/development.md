@@ -154,7 +154,7 @@ mod.hello()
 ### Git Conventions
 - Branch naming: `<topic>/<short-description>` (e.g., `compiler/named-args`)
 - Commit messages: `[component] description` (e.g., `[parser] accept named arguments in calls`)
-- One roadmap item / issue per PR; reference it with `Closes #NN`
+- One change per pull request. If it fixes an issue, write `Closes #NN`
 
 ## Architecture Decisions
 
@@ -260,8 +260,9 @@ General workflow for extending the compiler:
 
 - `docs/SKEIN_SPEC.md` -- Complete language specification
 - `docs/ARCHITECTURE.md` -- Compiler and runtime architecture
-- `docs/ROADMAP.md` -- Development roadmap
+- [Roadmap](/Skein/roadmap/overview/) -- What works, what does not, what is undecided
+- [Stability and versions](/Skein/reference/stability/) -- What to expect from a release, and how to update a snapshot
 - `docs/design/first-principles.md` -- The original design, and what became of its main ideas
-- `docs/history/` -- Old audits and a replaced design, kept for the record
+- `docs/history/` -- Old audits, designs and plans, kept for the record
 - Erlang `:cerl` module docs -- `https://www.erlang.org/doc/apps/compiler/cerl`
 - Core Erlang spec -- `https://www.it.uu.se/research/group/hipe/cerl/`

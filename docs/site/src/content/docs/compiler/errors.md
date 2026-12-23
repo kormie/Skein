@@ -139,7 +139,7 @@ The compiler's `with` chain short-circuits on the first error list.
 
 ## Error Code Reference
 
-All error codes are aligned with the language specification. Agents can rely on stable codes for automated error handling.
+The language specification has the same codes. A [snapshot test](/Skein/reference/stability/#snapshots-of-the-public-surface) makes sure that none of them changes by accident.
 
 ### Syntax Errors
 
