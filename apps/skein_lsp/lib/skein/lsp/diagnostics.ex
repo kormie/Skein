@@ -91,7 +91,8 @@ defmodule Skein.Lsp.Diagnostics do
         "fix_hint" => error.fix_hint,
         "fix_code" => error.fix_code,
         "span" => encode_span(error.span),
-        "edit_kind" => error.edit_kind && to_string(error.edit_kind)
+        "edit_kind" => error.edit_kind && to_string(error.edit_kind),
+        "fix_changes" => error.fix_changes && to_string(error.fix_changes)
       }
     }
   end

@@ -16,12 +16,19 @@ defmodule Skein.Lsp.CodeActions do
     * `delete_line` — delete the line(s) the span covers
 
   Diagnostics without span data fall back to the phase-1 per-code
-  mapping (issue #108): E0001 missing-token, W0002 unused capability, and
-  W0001 unused binding. The handler answers
-  from the diagnostic's `data` payload alone (shipped by
+  mapping (issue #108): E0001 missing-token and W0001 unused binding. The
+  handler answers from the diagnostic's `data` payload alone (shipped by
   `Skein.Lsp.Diagnostics`) plus the document source — no recompile.
 
   Diagnostics with neither produce no action.
+
+  ## Fixes that change the rules
+
+  A fix can change the code or what the program is allowed to do
+  (`fix_changes`, see `Skein.Error`). One that changes the rules is still
+  offered, because the person at the keyboard may decide that. Its title says
+  what it does, and it is not preferred, so "auto fix" leaves it alone. A fix
+  that does not say what it changes is not offered.
   """
 
   alias GenLSP.Structures.{CodeAction, Position, Range, TextEdit, WorkspaceEdit}
@@ -54,9 +61,14 @@ defmodule Skein.Lsp.CodeActions do
     line = field(start, :line) || 0
     character = field(start, :character) || 0
 
+    edit_kind = Map.get(data, "edit_kind")
+    fix_changes = Map.get(data, "fix_changes")
+
     edits =
-      generic_edits(Map.get(data, "edit_kind"), Map.get(data, "span"), fix_code) ||
-        build_edits(code, fix_code, message, line, character, source)
+      if fix_changes in ["code", "rules"] do
+        generic_edits(edit_kind, Map.get(data, "span"), fix_code) ||
+          build_edits(code, fix_code, message, line, character, source)
+      end
 
     case edits do
       nil ->
@@ -64,13 +76,26 @@ defmodule Skein.Lsp.CodeActions do
 
       edits ->
         %CodeAction{
-          title: fix_hint || "Apply Skein fix",
+          title: title(fix_changes, fix_hint, edit_kind, fix_code),
           kind: "quickfix",
+          is_preferred: fix_changes == "code",
           diagnostics: [diagnostic],
           edit: %WorkspaceEdit{changes: %{uri => edits}}
         }
     end
   end
+
+  # The hint of a fix to the rules leads with the repair of the code, which is not
+  # what the action does. So its title spells out the edit.
+  defp title("rules", _fix_hint, edit_kind, fix_code),
+    do: "Change what the program may do: #{describe_edit(edit_kind, fix_code)}"
+
+  defp title("code", fix_hint, _edit_kind, _fix_code), do: fix_hint || "Apply Skein fix"
+
+  defp describe_edit("delete_line", _fix_code), do: "remove this declaration"
+  defp describe_edit("replace", ""), do: "remove this"
+  defp describe_edit("replace", fix_code), do: "write #{fix_code}"
+  defp describe_edit(_insert, fix_code), do: "add #{fix_code}"
 
   # ------------------------------------------------------------------
   # Generic span + edit_kind application (phase 2)
@@ -154,19 +179,6 @@ defmodule Skein.Lsp.CodeActions do
       _ ->
         nil
     end
-  end
-
-  # Unused capability: delete the declaration's whole line.
-  defp build_edits("W0002", _fix_code, _message, line, _character, _source) do
-    [
-      %TextEdit{
-        range: %Range{
-          start: %Position{line: line, character: 0},
-          end: %Position{line: line + 1, character: 0}
-        },
-        new_text: ""
-      }
-    ]
   end
 
   # Unused binding: replace the name on the diagnostic's line with the

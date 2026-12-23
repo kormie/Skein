@@ -125,13 +125,15 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
-| `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent |
-| `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call. This gives the program a new permission, so check first that the target is right |
+| `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
+| `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `W0002` | Unused capability | Deletes the unused declaration line |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 
-Diagnostics without a mapped fix simply offer no action.
+Diagnostics without an exact fix simply offer no action.
+
+A quickfix that changes what the program is allowed to do, and not its code, says so in its title, for example `Change what the program may do: add capability http.out("api.stripe.com")`. It is not the preferred action, so **Auto Fix** (`Shift+Alt+.`) does not apply it. Check first that the rule is what is wrong. A typo in a host name shows the same error as a host that you forgot to declare.
 
 ### Semantic Tokens
 
@@ -194,7 +196,7 @@ The extension has two components:
 | `Skein.Lsp.Symbols` | AST → document symbol extraction |
 | `Skein.Lsp.HoverProvider` | Symbol resolution, hover info, go-to-definition |
 | `Skein.Lsp.Completions` | Context-aware completion engine |
-| `Skein.Lsp.CodeActions` | Quickfix code actions from each error's `fix_hint`/`fix_code` |
+| `Skein.Lsp.CodeActions` | Quickfix code actions from each error's `fix_hint`/`fix_code`, with a title that tells a fix to the rules from a fix to the code |
 | `Skein.Lsp.SemanticTokens` | Lexer-based semantic token encoding |
 
 ### Starting the Language Server
