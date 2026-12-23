@@ -809,13 +809,14 @@ Compiler errors are emitted as structured JSON so an LLM can parse them, underst
       "location": { "file": "billing.skein", "line": 45, "col": 5 },
       "context": "http.post(\"https://api.stripe.com/v1/refunds\", ...)",
       "fix_hint": "Add 'capability http.out(\"api.stripe.com\")' to the module or handler",
-      "fix_code": "capability http.out(\"api.stripe.com\")"
+      "fix_code": "capability http.out(\"api.stripe.com\")",
+      "fix_changes": "rules"
     }
   ]
 }
 ```
 
-The `fix_hint` and `fix_code` fields are designed for LLM consumption. An agent editing Skein code can read the error, apply the suggested fix, and recompile — in a tight loop.
+The `fix_hint` and `fix_code` fields are designed for LLM consumption, and `fix_changes` says what the fix would change. An agent editing Skein code applies a `code` fix and recompiles, in a tight loop. The fix above is a `rules` fix: it changes what the program is allowed to do. An agent does not apply that to an existing program on its own. It repairs the code or asks a person.
 
 ### 10.3 Capability Blocks as Specifications
 
