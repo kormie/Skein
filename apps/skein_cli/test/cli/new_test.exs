@@ -109,6 +109,31 @@ defmodule Skein.CLI.NewTest do
       assert result.passed == 2
     end
 
+    test "the new service answers the request that its README shows", %{tmp_dir: tmp} do
+      project_dir = Path.join(tmp, "served_app")
+      {:ok, _} = CLI.new([project_dir])
+
+      readme = File.read!(Path.join(project_dir, "README.md"))
+      [_, path, answer] = Regex.run(~r{curl http://localhost:4000(/\S+)\n# (.+)\n}, readme)
+
+      assert {:ok, %{port: 4000, modules: [module]}} = CLI.run_config([project_dir])
+
+      conn =
+        :get
+        |> Plug.Test.conn(path)
+        |> Skein.Runtime.Router.dispatch(module)
+
+      assert conn.status == 200
+      assert conn.resp_body == answer
+    end
+
+    test "git ignores everything that skein run stores", %{tmp_dir: tmp} do
+      project_dir = Path.join(tmp, "ignoring_app")
+      {:ok, _} = CLI.new([project_dir, "--no-git"])
+
+      assert ".skein/" in String.split(File.read!(Path.join(project_dir, ".gitignore")), "\n")
+    end
+
     test "breaking src/main.skein turns the scaffold tests red", %{tmp_dir: tmp} do
       project_dir = Path.join(tmp, "breakable_app")
       {:ok, _} = CLI.new([project_dir])

@@ -229,7 +229,8 @@ defmodule Skein.CLI do
     # BEAM crash dumps
     erl_crash.dump
 
-    # local runtime state (the saved event log)
+    # what `skein run` stores here, model prompts and responses included
+    .skein/
     *.db
     *.db-shm
     *.db-wal
@@ -475,8 +476,18 @@ defmodule Skein.CLI do
     # Run tests
     skein test
 
-    # Start the service
+    # Start the service on port 4000
     skein run
+    ```
+
+    Then, in another terminal:
+
+    ```bash
+    curl http://localhost:4000/hello/World
+    # {"greeting":"Hello, World!"}
+
+    # See what the service did
+    skein trace
     ```
 
     ## Testing
@@ -498,8 +509,15 @@ defmodule Skein.CLI do
 
     """
     module #{module_name} {
+      capability http.in
+
       fn hello(name: String) -> String {
         "Hello, ${name}!"
+      }
+
+      -- `skein run` serves this route: curl http://localhost:4000/hello/World
+      handler http GET "/hello/:name" (req) -> {
+        respond.json(200, { greeting: hello(req.params.name) })
       }
 
       -- Tools are how other modules and agents call into this one.
