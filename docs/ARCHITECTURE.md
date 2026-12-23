@@ -609,19 +609,12 @@ defmodule Skein.Runtime.Replay do
   @spec next_response(atom(), map()) ::
           {:ok, term()} | {:mismatch, String.t()} | :exhausted | :no_replay
   def next_response(kind, expected)
-
-  # Replay events, returning {event, result} tuples
-  @spec replay(list(map())) :: list({map(), term()})
-  def replay(spans)
 end
 ```
 
-Supported event kinds: `handler`, `llm`, `memory`, `http`, `state_change`, `user_event`, `annotation`. Unknown kinds are passed through gracefully.
-
-Used by compiled golden test functions:
+A compiled golden test calls two of these:
 1. `load_trace/1` reads and parses the JSON event stream file
-2. Test body runs assertions against the loaded event data
-3. `replay/1` re-dispatches events and collects results
+2. `with_replay/2` runs the test body, which gets its model, HTTP and tool results from that recording
 
 **Effect interception.** Inside `with_replay/2`, the effect runtimes consult the replay context before touching the outside world:
 
@@ -640,6 +633,8 @@ SkeinRuntime.Application (Application)
 └── SkeinRuntime.Supervisor (Supervisor, one_for_one)
     ├── Skein.Runtime.EtsTables (GenServer — owns ALL named runtime ETS
     │     tables: memory, store, event store, timers, tool registry, ...)
+    ├── Skein.Runtime.EventStore.Persistence (GenServer: saves the event log
+    │     to SQLite when saving is turned on)
     ├── Skein.Runtime.Process (DynamicSupervisor — process.spawn tasks)
     ├── Skein.Runtime.Queue (GenServer — queue dispatch)
     ├── Skein.Runtime.Topic (GenServer — pub/sub fan-out)

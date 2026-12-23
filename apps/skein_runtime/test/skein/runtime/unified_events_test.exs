@@ -10,7 +10,6 @@ defmodule Skein.Runtime.UnifiedEventsTest do
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.Memory
   alias Skein.Runtime.Trace
-  alias Skein.Runtime.Replay
 
   @namespace "unified_test"
   @caps [%{kind: "memory.kv", params: ["unified_test"]}]
@@ -141,78 +140,6 @@ defmodule Skein.Runtime.UnifiedEventsTest do
 
     test "rebuild_from_events returns empty map when no events" do
       assert Memory.rebuild_from_events(@namespace) == %{}
-    end
-  end
-
-  # ------------------------------------------------------------------
-  # Replay new event kinds
-  # ------------------------------------------------------------------
-
-  describe "Replay.replay with unified event kinds" do
-    test "replays state_change events" do
-      spans = [
-        %{
-          "kind" => "state_change",
-          "namespace" => "sessions",
-          "operation" => "put",
-          "key" => "user",
-          "value" => "alice"
-        }
-      ]
-
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :state_change
-      assert result.namespace == "sessions"
-      assert result.operation == "put"
-      assert result.key == "user"
-      assert result.value == "alice"
-      assert result.replayed == true
-    end
-
-    test "replays user_event events" do
-      spans = [
-        %{"kind" => "user_event", "event" => "login", "data" => %{"user" => "bob"}}
-      ]
-
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :user_event
-      assert result.event == "login"
-      assert result.data == %{"user" => "bob"}
-      assert result.replayed == true
-    end
-
-    test "replays annotation events" do
-      spans = [
-        %{"kind" => "annotation", "key" => "step", "value" => "analysis_complete"}
-      ]
-
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :annotation
-      assert result.key == "step"
-      assert result.value == "analysis_complete"
-      assert result.replayed == true
-    end
-
-    test "replays mixed unified event stream" do
-      spans = [
-        %{"kind" => "handler", "method" => "post", "path" => "/login", "status" => 200},
-        %{"kind" => "user_event", "event" => "login", "data" => %{}},
-        %{
-          "kind" => "state_change",
-          "namespace" => "sessions",
-          "operation" => "put",
-          "key" => "user",
-          "value" => "alice"
-        },
-        %{"kind" => "annotation", "key" => "step", "value" => "authenticated"},
-        %{"kind" => "http", "method" => "get", "url" => "https://api.example.com"}
-      ]
-
-      results = Replay.replay(spans)
-      assert length(results) == 5
-
-      kinds = Enum.map(results, fn {_span, result} -> result.kind end)
-      assert kinds == [:handler, :user_event, :state_change, :annotation, :http]
     end
   end
 end
