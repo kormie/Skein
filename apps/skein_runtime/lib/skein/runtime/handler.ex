@@ -10,6 +10,8 @@ defmodule Skein.Runtime.Handler do
 
   Routes use `:param` syntax for path parameters. For example:
   - `/users/:id` matches `/users/123` and binds `id` to `"123"`
+  - `/hello/:name` matches `/hello/Ada%20Lovelace` and binds `name` to
+    `"Ada Lovelace"`
   - `/users` matches exactly `/users`
 
   ## Request Map
@@ -118,6 +120,9 @@ defmodule Skein.Runtime.Handler do
   @doc """
   Matches a route pattern against a request path, extracting parameters.
 
+  A parameter is percent-decoded. One that is not percent-encoded UTF-8 is handed
+  over as it was sent.
+
   Returns `{:ok, params}` or `:no_match`.
   """
   @spec match_route([String.t()], [String.t()], map()) :: {:ok, map()} | :no_match
@@ -126,7 +131,8 @@ defmodule Skein.Runtime.Handler do
   def match_route(_route, [], _params), do: :no_match
 
   def match_route([":" <> param_name | route_rest], [value | path_rest], params) do
-    match_route(route_rest, path_rest, Map.put(params, String.to_atom(param_name), value))
+    params = Map.put(params, String.to_atom(param_name), percent_decode(value))
+    match_route(route_rest, path_rest, params)
   end
 
   def match_route([segment | route_rest], [segment | path_rest], params) do
@@ -134,6 +140,13 @@ defmodule Skein.Runtime.Handler do
   end
 
   def match_route(_route, _path, _params), do: :no_match
+
+  defp percent_decode(segment) do
+    decoded = URI.decode(segment)
+    if String.valid?(decoded), do: decoded, else: segment
+  rescue
+    ArgumentError -> segment
+  end
 
   # Split a path into segments, filtering out empty strings
   defp split_path(path) do
