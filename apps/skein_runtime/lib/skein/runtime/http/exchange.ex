@@ -171,6 +171,9 @@ defmodule Skein.Runtime.Http.Exchange do
     answer = Enum.reduce(parts, answer, &add/2)
 
     cond do
+      Enum.any?(parts, &encoded?/1) ->
+        {:error, :connection_failed}
+
       not match?({:done, _ref}, List.last(parts)) ->
         read(conn, sent, answer)
 
@@ -186,6 +189,21 @@ defmodule Skein.Runtime.Http.Exchange do
         {:ok, %{answer | body: IO.iodata_to_binary(answer.body)}}
     end
   end
+
+  # An encoding for the transport, such as `gzip, chunked`, that we did not ask for.
+  # Mint does not undo it: the program would get the chunks as they were sent, and
+  # could not see that an answer is cut off.
+  defp encoded?({:headers, _ref, headers}) do
+    encodings =
+      for {"transfer-encoding", value} <- headers,
+          encoding <- value |> String.downcase() |> String.split([",", " ", "\t"], trim: true),
+          uniq: true,
+          do: encoding
+
+    encodings not in [[], ["chunked"], ["identity"]]
+  end
+
+  defp encoded?(_part), do: false
 
   defp add({:status, _ref, status}, _answer), do: %{status: status, headers: [], body: []}
   # A chunked answer can have more headers after the body.

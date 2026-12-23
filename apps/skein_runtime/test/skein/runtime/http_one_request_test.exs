@@ -382,6 +382,15 @@ defmodule Skein.Runtime.HttpOneRequestTest do
       end
     end
 
+    test "in an encoding that nobody asked for is ConnectionFailed" do
+      # The chunks would be left in the body, and an answer that is cut off would look complete.
+      for encoding <- ["gzip, chunked", "chunked, gzip", "gzip"] do
+        head = "HTTP/1.1 200 OK\r\ntransfer-encoding: #{encoding}\r\n\r\n"
+        port = ScriptedServer.start(fn _, _ -> [head <> "2\r\nok\r\n0\r\n\r\n"] end)
+        assert {:error, :connection_failed} = get(port)
+      end
+    end
+
     test "with a compressed body that nobody asked for is handed over as it is" do
       packed = :zlib.gzip("hello")
 
