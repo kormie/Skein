@@ -42,7 +42,8 @@ Read them — they are written for agents.
 
 - `"code"`: the code. Apply it.
 - `"rules"`: what the program is allowed to do, that is, a capability or the
-  phase graph of an agent. Plain output marks these with a `note:` line.
+  phase graph of an agent. Plain output marks these with a `note:` line, except
+  in a syntax error.
 
 Never apply a `rules` fix on your own when you are editing an existing program.
 Repair the code, or stop and ask. The rule may be there to stop exactly what you

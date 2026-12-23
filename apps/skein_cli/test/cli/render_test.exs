@@ -111,6 +111,37 @@ defmodule Skein.CLI.RenderTest do
       assert length(String.split(error, "\n")) == 3
     end
 
+    test "a declaration that is not finished has no note, there is no rule to change yet" do
+      assert rendered(
+               ~s|module M {\n  capability http.out("a.example"\n  fn f() -> Int { 1 }\n}|,
+               "E0001"
+             ) ==
+               """
+               app.skein:3: Expected an expression, got 'fn'
+                 hint: Expected an expression\
+               """
+
+      for source <- [
+            "agent A {\n  enum Phase { review -> [Paid] }\n}",
+            ~s|module M { scenario "s" { capability http.out("a.example") { let x = 1 } } }|
+          ],
+          do: refute(rendered(source, "E0001") =~ "note:")
+    end
+
+    test "a semicolon after ordinary code has nothing to do with the rules" do
+      for statement <- [
+            ~s|let what = "missing capability";|,
+            "let what = 1; -- the capability of this module"
+          ] do
+        source = "module M {\n  fn f() -> Int {\n    #{statement}\n    1\n  }\n}"
+
+        assert rendered(source, "E0001") == """
+               app.skein:3: Unexpected character: ;
+                 hint: Skein does not use semicolons; a statement ends at the end of the line\
+               """
+      end
+    end
+
     test "a diagnostic without a hint is only its message" do
       bare = %{message: "It broke", location: %{file: "a.skein", line: 3, col: 1}}
       assert Render.diagnostic(bare) == "a.skein:3: It broke"

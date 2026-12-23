@@ -104,7 +104,8 @@ defmodule Skein.CLI.Render do
 
   @doc """
   Renders a compiler diagnostic: where and what, the hint, and a note when the
-  suggested fix changes the rules of the program and not its code.
+  suggested fix changes the rules of the program and not its code. A syntax error
+  has no note: a declaration that is not finished is not a rule yet.
   """
   @spec diagnostic(map()) :: String.t()
   def diagnostic(%{message: message, location: %{file: file, line: line}} = diagnostic) do
@@ -117,7 +118,7 @@ defmodule Skein.CLI.Render do
 
   # Quotes the fix, because the hint may be about something else: for a forbidden
   # phase change the hint repairs the code and only the fix widens the graph.
-  defp rules_note(%{fix_changes: :rules, fix_code: fix_code}) do
+  defp rules_note(%{code: code, fix_changes: :rules, fix_code: fix_code}) when code != "E0001" do
     [
       "note: #{name_fix(fix_code)} changes what the program is allowed to do, " <>
         "not the code. Get it approved first."
