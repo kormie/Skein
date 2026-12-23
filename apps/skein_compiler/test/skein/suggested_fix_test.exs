@@ -58,6 +58,32 @@ defmodule Skein.SuggestedFixTest do
       assert error.fix_code == "Review -> [Paid]"
       assert error.fix_changes == :rules
     end
+
+    defp illegal_change(source) do
+      assert %Error{} =
+               error = Enum.find(diagnostics(source), &(&1.message =~ "cannot transition to"))
+
+      error
+    end
+
+    test "never sends anyone to a phase that does not exist" do
+      # The first is a phase with a typo in the graph, so the call may be right
+      error = illegal_change(review_agent("Piad, Denied"))
+      assert error.fix_hint == "Go to an allowed phase instead: Denied"
+      assert error.fix_code == "Review -> [Denied, Paid]"
+
+      error = illegal_change(review_agent("Piad, Dneied"))
+      assert error.fix_hint == "Correct the phase graph first: there is no phase Piad or Dneied"
+      assert error.fix_code == "Review -> [Paid]"
+    end
+
+    test "does not call a phase final when it is the handler that has the typo" do
+      source =
+        String.replace(review_agent("Paid"), "on phase(Phase.Review)", "on phase(Phase.Reviw)")
+
+      assert illegal_change(source).fix_hint ==
+               "There is no phase Reviw: correct the name in 'on phase(Phase.Reviw)'"
+    end
   end
 
   # ------------------------------------------------------------------
