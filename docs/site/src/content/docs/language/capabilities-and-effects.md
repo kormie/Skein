@@ -85,6 +85,8 @@ http.patch(url, body)
 http.delete(url)
 ```
 
+Text is UTF-8 in both directions. You can put any text after the host in a URL, such as `/search?q=${query}`: characters that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`).
+
 ### Store Effects
 
 ```skein
@@ -439,7 +441,7 @@ Every effect call is automatically traced. The runtime records:
 |-------|-------------|
 | `kind` | Event type (`:http`, `:memory`, `:llm`, `:store`, `:tool`, `:annotation`, `:user_event`, `:state_change`, `:process`, `:timer`) |
 | `method` | Operation (`:get`, `:post`, `:put`, `:chat`, `:json`, `:embed`, `:call`, etc.) |
-| `url` | Target URL (HTTP) |
+| `url` | Target URL (HTTP), as it was sent |
 | `namespace` | Memory namespace (Memory) |
 | `model` | LLM model name (LLM) |
 | `name` | Tool name (Tool) |

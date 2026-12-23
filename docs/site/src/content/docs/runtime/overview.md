@@ -72,10 +72,10 @@ The HTTP client wraps Erlang's built-in `:httpc` module. It is the target of com
 
 ```elixir
 Skein.Runtime.Http.get(url, capabilities)
-#=> {:ok, body} | {:error, reason}
+#=> {:ok, %{status: 200, body: body, headers: headers}} | {:error, http_error}
 
 Skein.Runtime.Http.post(url, body, capabilities)
-#=> {:ok, body} | {:error, reason}
+#=> {:ok, %{status: 200, body: body, headers: headers}} | {:error, http_error}
 
 Skein.Runtime.Http.put(url, body, capabilities)
 Skein.Runtime.Http.patch(url, body, capabilities)
@@ -83,10 +83,13 @@ Skein.Runtime.Http.delete(url, capabilities)
 ```
 
 Every call:
-1. Checks the URL against `capabilities` via `Skein.Runtime.Capability`
-2. If allowed, makes the HTTP request
-3. Records a trace span with timing and outcome
-4. Returns `{:ok, body}` for 2xx responses, `{:error, reason}` otherwise
+1. Percent-encodes characters that a URL cannot carry, and refuses a URL that cannot be requested
+2. Checks the URL against `capabilities` via `Skein.Runtime.Capability`
+3. If allowed, makes the HTTP request
+4. Records a trace span with timing and outcome
+5. Returns `{:ok, response}` for 2xx responses, `{:error, http_error}` otherwise
+
+Bodies are UTF-8 in both directions; a response that is not valid UTF-8 is read as Latin-1. For https, the server's certificate and host name are always verified against the operating system's certificate authorities.
 
 The runtime uses `:httpc` rather than a third-party HTTP library to minimize dependencies. The `:inets` and `:ssl` OTP applications are started automatically.
 

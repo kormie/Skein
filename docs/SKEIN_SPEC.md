@@ -781,6 +781,11 @@ be used where `Json` is expected, but a `Json` value cannot flow into a concrete
 position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is not a type-system
 wildcard.
 
+**Text.** Bodies are sent and received as UTF-8. After the host, a URL may contain any text:
+characters that a URL cannot carry are percent-encoded (`/café` is sent as `/caf%C3%A9`), and
+existing `%XX` escapes are kept. A URL that still cannot be requested is
+`Err(HttpError.InvalidRequest(reason))`.
+
 ### 6.2 Store
 
 ```

@@ -8,6 +8,12 @@ defmodule Skein.Runtime.Http do
   2. Traced with timing, metadata, and outcome
   3. Returns `{:ok, %HttpResponse}` or `{:error, <HttpError>}`
 
+  ## Text
+
+  Skein strings are UTF-8, and bodies are sent and received as UTF-8. In a URL,
+  what comes after the host may hold any text: characters that a URL cannot carry
+  are percent-encoded before the call.
+
   ## Result shape (spec §6.1)
 
   `http.<verb>` returns `Result[HttpResponse, HttpError]`:
@@ -23,6 +29,8 @@ defmodule Skein.Runtime.Http do
   - **Transport failure** (`{:error, error}`) — the request never produced a
     response. `error` is `:timeout` (lowered `Timeout`) or `:connection_failed`
     (lowered `ConnectionFailed`).
+  - **Not sent** — `{:error, {:denied, reason}}` when the call is not allowed, and
+    `{:error, {:invalid_request, reason}}` when the URL or the body cannot be sent.
 
   This module is called by compiled Skein code — the codegen emits calls
   like `Skein.Runtime.Http.get(url, capabilities)`.
@@ -139,16 +147,60 @@ defmodule Skein.Runtime.Http do
   end
 
   defp execute(method, url, body, capabilities) do
-    Trace.with_recorded_span(%{kind: :http, method: method, url: url}, fn ->
-      case Capability.check_http(url, capabilities) do
-        :ok ->
-          dispatch(method, url, body)
+    url = encode_url(url)
 
-        {:error, reason} ->
-          # HttpError.Denied(reason) — the frozen ABI form (C2/#297).
-          {{:error, {:denied, reason}}, %{}}
+    Trace.with_recorded_span(%{kind: :http, method: method, url: url}, fn ->
+      with :ok <- check_url(url), :ok <- check_capability(url, capabilities) do
+        dispatch(method, url, body)
+      else
+        {:error, error} -> {{:error, error}, %{}}
       end
     end)
+  end
+
+  # `URI.new/1` is the strict parser that `:httpc` uses too. The capability check
+  # has a more lenient one, so a URL that the two read differently is refused:
+  # the host we check must be the host that is called.
+  defp check_url(url) do
+    called_host =
+      case URI.new(url) do
+        {:ok, uri} -> uri.host || ""
+        {:error, _part} -> :malformed
+      end
+
+    advice =
+      cond do
+        not (url =~ ~r{\Ahttps?://}i) -> "It must start with http:// or https://"
+        # Only the host can still hold these: the rest is percent-encoded by now.
+        url =~ ~r/[^\x00-\x7F]/ -> "Write an international host name as ASCII (xn--...)"
+        called_host == "" -> "It names no host"
+        called_host != host(url) -> "Check the host and port"
+        called_host =~ "%" -> "Write the host name without % escapes"
+        url =~ ~r/%(?![0-9A-Fa-f]{2})/ -> "Write a percent sign as %25"
+        true -> nil
+      end
+
+    if advice,
+      do: {:error, {:invalid_request, "'#{url}' is not a URL that can be requested. #{advice}"}},
+      else: :ok
+  end
+
+  defp check_capability(url, capabilities) do
+    with {:error, reason} <- Capability.check_http(url, capabilities) do
+      {:error, {:denied, reason}}
+    end
+  end
+
+  # A URL is ASCII on the wire. After the host, a character that a URL cannot
+  # carry is written as the percent-encoded bytes of its UTF-8 form. Escapes that
+  # are already there stay as they are. Works on a relative URL too.
+  defp encode_url(url) do
+    [origin, rest] =
+      Regex.run(~r{\A((?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^/?#]*)?(.*)\z}s, url,
+        capture: :all_but_first
+      )
+
+    origin <> URI.encode(rest, &(&1 == ?% or (&1 not in ~c"[]" and URI.char_unescaped?(&1))))
   end
 
   # Resolution order (#282): a scenario `implement` provider on the active
@@ -198,35 +250,26 @@ defmodule Skein.Runtime.Http do
     classify_response(status, body || "", headers)
   end
 
+  # No `:ssl` options are given on purpose: `:httpc` then checks the server's
+  # certificate chain and host name against the operating system's authorities.
   defp do_request(method, url, body) do
     ensure_inets_started()
     char_url = String.to_charlist(url)
     headers = [default_user_agent_header()]
 
     request =
-      case {method, body} do
-        {m, nil} when m in [:get, :delete] ->
-          {char_url, headers}
-
-        {_m, body} when is_binary(body) ->
-          content_type = ~c"application/json"
-          {char_url, headers, content_type, String.to_charlist(body)}
-      end
-
-    http_method =
-      case method do
-        :patch -> :put
-        other -> other
-      end
+      if body,
+        do: {char_url, headers, ~c"application/json", body},
+        else: {char_url, headers}
 
     case :httpc.request(
-           http_method,
+           method,
            request,
-           [{:timeout, 30_000}, {:connect_timeout, 10_000}],
-           []
+           [timeout: 30_000, connect_timeout: 10_000],
+           body_format: :binary
          ) do
       {:ok, {{_version, status, _reason}, resp_headers, response_body}} ->
-        body_string = List.to_string(response_body)
+        body_string = to_text(response_body)
         headers_map = normalize_headers(resp_headers)
         # Status/body/headers are recorded on the span so the trace replays.
         extra = %{status: status, response_body: body_string, response_headers: headers_map}
@@ -263,12 +306,21 @@ defmodule Skein.Runtime.Http do
 
   defp decode_body(body), do: body
 
-  # httpc returns headers as a list of {charlist, charlist}; map to a
-  # String => String map. Already-normalized maps pass through (replay).
+  # Skein strings are UTF-8. Bytes that are not UTF-8 (an old Latin-1 page, a
+  # picture) are read as Latin-1, one character for each byte, so the result is
+  # always a valid string.
+  defp to_text(bytes) do
+    if String.valid?(bytes), do: bytes, else: :unicode.characters_to_binary(bytes, :latin1)
+  end
+
+  # httpc returns headers as a list of {name, value}, each a list of bytes; map to
+  # a String => String map. Already-normalized maps pass through (replay).
   defp normalize_headers(headers) when is_map(headers), do: headers
 
   defp normalize_headers(headers) when is_list(headers) do
-    Map.new(headers, fn {k, v} -> {to_string(k), to_string(v)} end)
+    Map.new(headers, fn {k, v} ->
+      {to_text(:erlang.list_to_binary(k)), to_text(:erlang.list_to_binary(v))}
+    end)
   end
 
   defp normalize_headers(_), do: %{}
