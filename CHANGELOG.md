@@ -159,6 +159,21 @@
   soon as the answer is known.
 - Types that contain each other have one definition each in the JSON Schema.
 - Compiled modules and agents export `__enums__/0`, the JSON Schemas of their enums.
+- **The documents say what Skein is: an experiment.** `docs/STABILITY.md` said that the
+  language was frozen and that version numbers kept promises. Nothing is frozen or promised,
+  and Skein is not for production. The page now says that, which versions exist, and what has
+  to be true before there can be a 1.0. The `v1.0.0-rc.5` prerelease does not mean that 1.0 is
+  near.
+- **The roadmap is short.** `docs/ROADMAP.md` lists what works, the known gaps, the open
+  questions, and what was cut and why. The old one is `docs/history/roadmap-2026-07.md`.
+- `CONTRIBUTING.md` and `CLAUDE.md` are shorter and describe the code as it is today.
+- Documentation pages no longer show a version number that goes out of date. A test checks
+  this, and that every link between files, pages and headings leads somewhere. The "Distribution"
+  page is gone from the site. The quickstart says how to install, the development guide how to
+  build.
+- For maintainers: a release needs a new version in the two `mix.exs` files and a date on the
+  changelog section, and nothing else. `scripts/check-release.sh` checks both, and the release
+  workflow runs it before it makes a tag.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
