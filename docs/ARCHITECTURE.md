@@ -650,7 +650,8 @@ SkeinRuntime.Application (Application)
     ├── Skein.Runtime.Queue (GenServer — queue dispatch)
     ├── Skein.Runtime.Topic (GenServer — pub/sub fan-out)
     ├── Skein.Runtime.Schedule (GenServer — cron dispatch)
-    └── Skein.Runtime.Timer (GenServer — timers)
+    ├── Skein.Runtime.Timer (GenServer — timers)
+    └── Skein.Runtime.Idempotent (GenServer: deletes expired keys)
 ```
 
 `EtsTables` starts first so sibling processes (and everything after app
