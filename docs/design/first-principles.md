@@ -1,5 +1,43 @@
 # Skein Language Design — From First Principles
 
+> **This is the original design, first written on 7 February 2026, before there was a compiler.**
+> It explains why Skein looks the way it does. It is not a description of the language today:
+> for that, read [the specification](../SKEIN_SPEC.md). Later edits only kept the examples in step
+> with the syntax and added the part of P4 about clocks and random IDs (June 2026).
+
+## What became of it
+
+Checked against the code on 23 December 2026.
+
+| Idea in this document | Status | Today |
+|---|---|---|
+| One way to write each thing: `match` is the only conditional, no lambdas, no `return`, no exceptions | Kept | |
+| The whole specification fits in a model's context (P2) | Kept | It is about 60 KB of text |
+| Named types produce JSON Schema, constraints included | Kept | |
+| Effects need a declared capability, and the clock and random IDs count as effects | Kept | |
+| Agents are state machines, and the compiler checks every transition | Kept | |
+| Tools separate the contract from the implementation | Kept | |
+| `Result` with `!`, `?` or `match`, and no other error path but a crash | Kept | |
+| Compiler errors are JSON with a hint and a suggested fix | Kept | |
+| The compiler rejects a call to an undeclared host or model | Changed | The compiler checks the kind of capability. The host and the model name are checked when the call runs, which gives an `Err` |
+| Capabilities limit methods, paths, operations and cost, per handler | Changed | They are declared per module or agent, and none of those limits exist |
+| Records are structural | Changed | Records are nominal: `User { ... }` is the only way to make a `User` |
+| `${...}` takes any expression | Changed | It takes a name or a field path, and only simple values |
+| Tests stub tools with `stubs:` and `run_sync` | Changed | A `scenario` gives each capability its own `implement` block |
+| Replay in three modes: recorded, live and mixed | Changed | Recorded only, through `golden` tests |
+| Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is skipped, and the skip is recorded in the event log |
+| A crashed agent resumes from its last checkpoint | Changed | There are no checkpoints. Its supervisor starts it again from `on start` |
+| Traces form a tree and carry cost, tenant and user | Changed | Traces are a flat list of events with timing, outcome and token counts |
+| Stored types produce a database schema and migrations | Dropped | `store` is in memory. Only the event log is saved to disk |
+| `resume` inside the language | Dropped | Elixir code can resume a suspended agent with `Skein.Runtime.Agent.resume/2` |
+| Starting agents from a handler, and `AgentPool` with a size limit | Dropped | An agent starts under a supervisor or from Elixir code |
+| Tool policies: approval, rate limits, allowed phases | Dropped | A `policy` block is a compile error |
+| Calling Erlang and Elixir with `extern`, and raw `behaviour` blocks | Dropped | |
+| Hot code upgrades, clustering, and `skein deploy` | Dropped | |
+| Tuples, reading another agent's memory, `llm.rerank`, and the `Task`, `Stream`, `Config` and `Secret` modules | Dropped | `process.spawn` runs background work |
+
+---
+
 **A BEAM language designed for humans to build agent services, and for agents to write code in.**
 
 *Draft — February 2026*
@@ -1032,7 +1070,7 @@ This puts everything together in a realistic service.
 ```
 module IncidentTriage {
   capability http.in
-  capability http.out("api.github.com")
+  capability http.out("api.example.com")
   capability store.table("incidents", Incident)
   capability topic.publish("incident.created")
   capability topic.consume("incident.created")
@@ -1098,7 +1136,7 @@ module IncidentTriage {
 
     on phase(Phase.Gather) -> {
       let incident = Incident.get(state.incident_id)!
-      let deploys = http.get("https://api.github.com/repos/koho/core/deployments")
+      let deploys = http.get("https://api.example.com/deployments")
       let recent = deploys?
         |> List.filter(fn d -> { d.created_at > incident.created_at - Duration.hours(6) })
 
