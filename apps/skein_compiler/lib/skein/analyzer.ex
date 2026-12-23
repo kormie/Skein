@@ -17,7 +17,7 @@ defmodule Skein.Analyzer do
   - E0003: Invalid number literal
 
   ### Name Resolution (E001x)
-  - E0010: Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method
+  - E0010: Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond`
   - E0011: Duplicate definition (same name declared twice in a scope)
   - E0012: Missing capability declaration
   - E0013: Target written in an effect call (host, model, topic, queue) not covered by any declaration
@@ -28,7 +28,7 @@ defmodule Skein.Analyzer do
   - E0017: Duplicate scoped capability declaration (memory.kv, event.log, process.spawn, timer)
 
   ### Type Checking (E002x)
-  - E0020: Type mismatch (return type, match arm types, operator types, arity, argument types for fn/stdlib/effect/fn-typed-variable calls, wrong-shape callbacks in higher-order slots, tool implement bodies vs the Result[output, error] contract, provider bodies vs their declared return, a bare fn name or bare Ok/Err used as a value, non-scalar interpolation segments, calling a non-function value)
+  - E0020: Type mismatch (return type, match arm types, operator types, arity, argument types for fn/stdlib/effect/fn-typed-variable calls, wrong-shape callbacks in higher-order slots, tool implement bodies vs the Result[output, error] contract, provider bodies vs their declared return, a bare fn name or bare Ok/Err used as a value, non-scalar interpolation segments, calling a non-function value, `x.name(...)` where `x` has no functions of its own)
   - E0021: Non-exhaustive match (warning)
   - E0022: Invalid `!` on non-Result type
   - E0023: Invalid `?` on non-Result type (or enclosing fn doesn't return Result)
@@ -122,6 +122,9 @@ defmodule Skein.Analyzer do
 
   # Store operations: store.<table>.<method>(...)
   @store_methods Skein.EffectABI.store_methods()
+
+  # Response constructors: respond.<name>(status, body)
+  @respond_functions ["html", "json", "text"]
 
   # Declared return types per effect method (spec §6). Effects return
   # `Result[T, E]`, so a missing `!`/`?` (or `match`) is a *compile* error
@@ -2270,8 +2273,12 @@ defmodule Skein.Analyzer do
   end
 
   defp check_handler(%AST.Handler{param: param, body: body} = handler, env) do
-    # Add the request parameter to scope as :dynamic (runtime-provided map)
-    handler_env = %{env | variables: Map.put(env.variables, param, :dynamic)}
+    # Add the request parameter to scope as :dynamic (runtime-provided map).
+    # It is the one value that has a function, `json`. A schedule handler may
+    # have no parameter.
+    variables = if param, do: Map.put(env.variables, param, :dynamic), else: env.variables
+    handler_env = env |> Map.put(:variables, variables) |> Map.put(:request, param)
+
     {type, errors} = infer_type(body, handler_env)
     note_types(handler, [type])
     errors
@@ -2552,8 +2559,6 @@ defmodule Skein.Analyzer do
       # for reaching the tool's input (#336). The fields are directly in
       # scope; a `let input = value` template would shadow them.
       name == "input" and is_map_key(env, :tool_input_fields) ->
-        fields = Enum.join(env.tool_input_fields, ", ")
-
         {:unknown,
          [
            %Error{
@@ -2561,9 +2566,7 @@ defmodule Skein.Analyzer do
              severity: :error,
              message: "Unknown identifier 'input'",
              location: location_from_meta(meta, env.file),
-             fix_hint:
-               "Tool implement bodies receive the input fields directly in scope " <>
-                 "(#{fields}) — use the field name itself, not input.<field>"
+             fix_hint: tool_input_hint(env)
            }
          ]}
 
@@ -3163,7 +3166,7 @@ defmodule Skein.Analyzer do
 
             {type, args_errors ++ ctor_errors}
 
-          cross_module_call_head?(mod_name, env) ->
+          cross_module_call_head?(mod_name, fn_name, env) ->
             {:unknown,
              args_errors ++ [cross_module_call_error(mod_name, fn_name, length(args), meta, env)]}
 
@@ -3179,20 +3182,30 @@ defmodule Skein.Analyzer do
           effect_namespace?(mod_name) ->
             {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
 
-          # req.json[T] / msg.json[T] on a handler param — typed Result[T, _]
-          # so bare use (no !/?) is a compile error like any other effect.
-          fn_name == "json" and match?(%AST.TypeRef{}, type_param) ->
+          # req.json[T]() / msg.json[T]() on the handler param: typed
+          # Result[T, _], so bare use (no !/?) is a compile error like any
+          # other effect.
+          fn_name == "json" and match?(%AST.TypeRef{}, type_param) and args == [] and
+            mod_name == Map.get(env, :request) and env.variables[mod_name] == :dynamic ->
             {{:result, resolve_type(type_param, env.types), :unknown}, args_errors}
 
           # Tool error construction (ErrName.from(cause)): the runtime shape is
-          # {:err_atom, cause} and there is no lattice type for tool error
-          # variants until the structured-error ABI lands (C2/#297) — the
-          # sanctioned :dynamic seam, not an inference failure.
-          mod_name in env.tool_error_names and fn_name == "from" ->
+          # {:err_atom, cause} and there is no type for tool error variants, so
+          # the value is dynamic. That is not an inference failure.
+          mod_name in env.tool_error_names and fn_name == "from" and length(args) == 1 ->
             {:dynamic, args_errors}
 
-          true ->
+          mod_name == "respond" and fn_name in @respond_functions ->
             {:unknown, args_errors}
+
+          # Codegen translates only the calls that are named above
+          true ->
+            {:unknown,
+             args_errors ++
+               [
+                 unknown_head_error(target, env) ||
+                   dotted_call_error(mod_name, fn_name, args, meta, env)
+               ]}
         end
 
       # Bare constructor call: Ok(x), Err(e), or Variant(args)
@@ -3260,7 +3273,7 @@ defmodule Skein.Analyzer do
       # (`let g = &f` then `g()` — codegen applies the bound closure). Any
       # other variable, or an unknown lowercase name, is a structured error at
       # the call site (#293 / B4) — never a silent :unknown.
-      %AST.Identifier{name: <<c, _::binary>> = name} when c in ?a..?z ->
+      %AST.Identifier{name: name} ->
         cond do
           Map.has_key?(env.variables, name) ->
             variable_call_result(name, Map.get(env.variables, name), args_results, meta, env)
@@ -3308,15 +3321,16 @@ defmodule Skein.Analyzer do
         {:unknown,
          args_errors ++
            [
-             %Error{
-               code: "E0020",
-               severity: :error,
-               message: "This expression cannot be called as a function",
-               location: location_from_meta(meta, env.file),
-               fix_hint:
-                 "Call a declared fn, a stdlib function, an effect, or a fn-typed variable",
-               fix_code: nil
-             }
+             unknown_head_error(target, env) ||
+               %Error{
+                 code: "E0020",
+                 severity: :error,
+                 message: "This expression cannot be called as a function",
+                 location: location_from_meta(meta, env.file),
+                 fix_hint:
+                   "Call a declared fn, a stdlib function, an effect, or a fn-typed variable",
+                 fix_code: nil
+               }
            ]}
     end
   end
@@ -3589,6 +3603,13 @@ defmodule Skein.Analyzer do
            ]}
     end
   end
+
+  # Statements that hold expressions. They have no value of their own, but a
+  # mistake in what they hold is a mistake like any other.
+  def infer_type(%AST.Idempotent{key: key}, env), do: {:unknown, elem(infer_type(key, env), 1)}
+
+  def infer_type(%AST.Suspend{reason: reason}, env),
+    do: {:unknown, elem(infer_type(reason, env), 1)}
 
   # Catch-all
   def infer_type(_expr, _env) do
@@ -5348,11 +5369,12 @@ defmodule Skein.Analyzer do
   # name: declared types and enums (variant constructors such as
   # `Status.Banned("spam")`) and tool error types (`SearchError.from(e)`) are
   # not module references.
-  defp cross_module_call_head?(mod_name, env) do
+  defp cross_module_call_head?(mod_name, fn_name, env) do
     String.match?(mod_name, ~r/^[A-Z]/) and
       mod_name not in @stdlib_modules and
       not Map.has_key?(env.types, mod_name) and
-      mod_name not in env.tool_error_names
+      mod_name not in env.tool_error_names and
+      (mod_name == env.module_name or is_nil(similar_name(mod_name, call_heads(fn_name, env))))
   end
 
   defp cross_module_call_error(mod_name, fn_name, arity, meta, env) do
@@ -5384,6 +5406,128 @@ defmodule Skein.Analyzer do
         fix_changes: :rules
       }
     end
+  end
+
+  # What a call can name before its dot, with the functions of each.
+  defp call_heads(env) do
+    for({module, functions} <- @stdlib_registry, do: {module, Map.keys(functions)})
+    |> Enum.into(@effect_methods)
+    |> Map.merge(%{
+      "respond" => @respond_functions,
+      "store" => Enum.map(@store_methods, &"<table>.#{&1}")
+    })
+    |> Map.merge(
+      Map.new(env.enums, fn {name, enum} -> {name, Enum.map(enum.variants, & &1.name)} end)
+    )
+    |> Map.merge(Map.new(env.tool_error_names, &{&1, ["from"]}))
+  end
+
+  defp call_heads(fn_name, env),
+    do: for({head, functions} <- call_heads(env), fn_name in functions, do: head)
+
+  # The error for a call whose first name is unknown, like repond.json(...) or
+  # stor.users.get(...). nil when that name is known.
+  defp unknown_head_error(%AST.FieldAccess{subject: subject, field: fn_name}, env) do
+    with %AST.Identifier{name: name, meta: meta} <- first_name(subject),
+         heads = Map.keys(env.variables) ++ Map.keys(call_heads(env)),
+         false <- name in heads or is_map_key(env.functions, name) or is_map_key(env.types, name) do
+      owners = call_heads(fn_name, env)
+      suggestion = similar_name(name, owners) || similar_name(name, heads)
+      span = if suggestion, do: span_from_meta(meta, name)
+
+      %Error{
+        code: "E0010",
+        severity: :error,
+        message: "Unknown identifier '#{name}'",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          cond do
+            name == "input" and is_map_key(env, :tool_input_fields) ->
+              tool_input_hint(env)
+
+            suggestion ->
+              "Did you mean '#{suggestion}'?"
+
+            owners != [] ->
+              "'#{fn_name}' is a function of #{Enum.join(owners, ", ")}"
+
+            true ->
+              "Before the dot goes an effect (http), a standard library module (String) or respond"
+          end,
+        fix_code: suggestion,
+        span: span,
+        edit_kind: if(span, do: :replace),
+        fix_changes: if(suggestion, do: :code)
+      }
+    else
+      _known -> nil
+    end
+  end
+
+  defp unknown_head_error(_target, _env), do: nil
+
+  defp tool_input_hint(env) do
+    "Tool implement bodies receive the input fields directly in scope " <>
+      "(#{Enum.join(env.tool_input_fields, ", ")}) — use the field name itself, not input.<field>"
+  end
+
+  defp first_name(%AST.FieldAccess{subject: subject}), do: first_name(subject)
+  defp first_name(subject), do: subject
+
+  # The error for `head.name(...)` when `head` is known but has no such
+  # function.
+  defp dotted_call_error(head, name, args, meta, env) do
+    functions = Map.get(call_heads(env), head, [])
+    module = env.variables |> Map.get(head) |> format_type() |> String.split("[") |> hd()
+
+    {code, message, hint, fix_code} =
+      cond do
+        # Only a tool error gets here with a function that it has
+        name in functions ->
+          {"E0020", "'#{head}.#{name}' expects 1 argument, got #{length(args)}",
+           "Pass the value that explains the error", "#{head}.#{name}(cause)"}
+
+        functions != [] ->
+          {"E0010", "Unknown function '#{head}.#{name}'",
+           "Available functions: #{Enum.join(functions, ", ")}",
+           "#{head}.#{closest_name(name, functions)}"}
+
+        # `text.length()`: a library function takes the value as an argument
+        @stdlib_registry[module][name] ->
+          call = "#{module}.#{name}(#{head}#{if args != [], do: ", ..."})"
+          {"E0020", "'#{head}.#{name}' cannot be called", "Write #{call}", call}
+
+        name == "json" ->
+          {"E0020", "'#{head}.json' cannot be called",
+           "A request body is read with req.json[T]()", nil}
+
+        true ->
+          {"E0020", "'#{head}.#{name}' cannot be called",
+           "Only an effect, a standard library module and respond have functions. " <>
+             "A field is read without parentheses", nil}
+      end
+
+    %Error{
+      code: code,
+      severity: :error,
+      message: message,
+      location: location_from_meta(meta, env.file),
+      fix_hint: hint,
+      fix_code: fix_code,
+      fix_changes: if(fix_code, do: :code)
+    }
+  end
+
+  # The candidate that `name` looks like a slip for. A fix that is applied
+  # without asking rests on this, so it has to be close: `App` is not `Map`.
+  defp similar_name(name, candidates) do
+    likeness = fn candidate ->
+      if String.downcase(candidate) == String.downcase(name),
+        do: 1.0,
+        else: String.jaro_distance(candidate, name)
+    end
+
+    candidates |> Enum.filter(&(likeness.(&1) > 0.83)) |> Enum.max_by(likeness, fn -> nil end)
   end
 
   # "fetch_data" -> "FetchData"
