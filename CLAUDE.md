@@ -21,7 +21,6 @@ skein/
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
 │   ├── ROADMAP.md               # Canonical prioritized work list
 │   ├── STABILITY.md             # Versioning and stability policy (what's frozen post-1.0)
-│   ├── diagrams/                # Architecture diagrams (mermaid/DOT sources)
 │   └── site/                    # Astro + Starlight documentation site
 ├── apps/
 │   ├── skein_compiler/          # Lexer, parser, analyzer, code generator
