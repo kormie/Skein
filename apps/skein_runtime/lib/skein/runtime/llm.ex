@@ -600,6 +600,19 @@ defmodule Skein.Runtime.Llm.Error do
     %__MODULE__{kind: :provider_error, detail: %{code: code, message: message}}
   end
 
+  # A redirect is never followed: the server that it names was not configured, and it
+  # would get the prompt and the key.
+  @doc false
+  @spec redirected(300..399) :: t()
+  def redirected(status) do
+    provider_error(
+      "#{status}",
+      "The model server answered with a redirect. Skein does not follow it, because the " <>
+        "prompt and the API key would go to an address that you did not configure. " <>
+        "Set the final address in the configuration"
+    )
+  end
+
   @spec capability_error(String.t()) :: t()
   def capability_error(reason) do
     %__MODULE__{kind: :capability_error, detail: %{reason: reason}}

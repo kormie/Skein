@@ -153,7 +153,12 @@ defmodule Skein.Runtime.Llm.OpenAiCompatibleBackend do
     base_url = Map.fetch!(config, :base_url)
     url = String.trim_trailing(base_url, "/") <> path
 
-    case Req.post(url, json: body, headers: headers(config), receive_timeout: @receive_timeout) do
+    case Req.post(url,
+           json: body,
+           headers: headers(config),
+           receive_timeout: @receive_timeout,
+           redirect: false
+         ) do
       {:ok, %Req.Response{status: 200, body: response_body}} ->
         {:ok, response_body}
 
@@ -241,6 +246,8 @@ defmodule Skein.Runtime.Llm.OpenAiCompatibleBackend do
   defp map_http_error(401, _body) do
     Error.provider_error("unauthorized", "Invalid or missing API key")
   end
+
+  defp map_http_error(status, _body) when status in 300..399, do: Error.redirected(status)
 
   defp map_http_error(status, body) do
     Error.provider_error("#{status}", extract_error_message(body))

@@ -58,6 +58,9 @@ llama.cpp, and vLLM. Details:
   (SSE framing varies too much across local servers)
 - A server that is down produces a structured `LlmError` naming the
   `base_url` — never a crash
+- A redirect is not followed, because the prompt and the key would go to an
+  address that you did not configure. The call is a `ProviderError`; set the
+  final address as `base_url`
 
 Capability checks and tracing are unchanged: every call is still checked
 against the declared `model(...)` capability, and each llm trace span

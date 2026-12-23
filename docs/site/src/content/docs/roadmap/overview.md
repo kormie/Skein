@@ -88,7 +88,7 @@ Everything below is implemented and tested.
 
 ### LLM Integration
 
-- Production **Anthropic backend** (Messages API): `chat`, `json` (schema-in-system-prompt), `stream` (SSE), retry on 429, structured errors, API-key redaction
+- Production **Anthropic backend** (Messages API): `chat`, `json` (schema-in-system-prompt), `stream` (SSE), structured errors, API-key redaction
 - Model-scoped runtime capability checks: `llm.chat("model-x", ...)` without a matching `capability model(...)` is blocked
 - Current model IDs throughout examples and docs
 

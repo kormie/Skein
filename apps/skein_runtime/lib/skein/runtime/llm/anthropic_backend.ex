@@ -170,7 +170,12 @@ defmodule Skein.Runtime.Llm.AnthropicBackend do
   end
 
   defp post(body) do
-    case Req.post(api_url(), json: body, headers: headers(), receive_timeout: @receive_timeout) do
+    case Req.post(api_url(),
+           json: body,
+           headers: headers(),
+           receive_timeout: @receive_timeout,
+           redirect: false
+         ) do
       {:ok, %Req.Response{status: 200, body: response_body}} ->
         {:ok, response_body}
 
@@ -190,6 +195,7 @@ defmodule Skein.Runtime.Llm.AnthropicBackend do
            json: body,
            headers: headers(),
            receive_timeout: @receive_timeout,
+           redirect: false,
            into: :self
          ) do
       {:ok, %Req.Response{status: 200, body: %Req.Response.Async{} = async}} ->
@@ -383,6 +389,8 @@ defmodule Skein.Runtime.Llm.AnthropicBackend do
   def map_http_error(403, _body) do
     Error.provider_error("forbidden", "Access denied")
   end
+
+  def map_http_error(status, _body) when status in 300..399, do: Error.redirected(status)
 
   def map_http_error(status, body) do
     message = extract_error_message(body)
