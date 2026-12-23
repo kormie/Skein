@@ -161,7 +161,7 @@ defmodule Skein.Analyzer.AgentChecks do
     # Build transition map: source_phase -> allowed_targets
     transition_map =
       Map.new(variants, fn %AST.Variant{name: name, transitions: targets} ->
-        {name, MapSet.new(targets)}
+        {name, targets}
       end)
 
     variant_names = MapSet.new(variants, & &1.name)
@@ -196,12 +196,12 @@ defmodule Skein.Analyzer.AgentChecks do
             []
 
           true ->
-            allowed = Map.get(transition_map, source_phase, MapSet.new())
+            allowed = Map.get(transition_map, source_phase, [])
 
-            if MapSet.member?(allowed, target_phase) do
+            if target_phase in allowed do
               []
             else
-              allowed_list = allowed |> MapSet.to_list() |> Enum.join(", ")
+              allowed_list = Enum.join(allowed, ", ")
 
               [
                 %Error{
@@ -210,9 +210,10 @@ defmodule Skein.Analyzer.AgentChecks do
                   message:
                     "Invalid transition: Phase.#{source_phase} cannot transition to Phase.#{target_phase}. Allowed targets: [#{allowed_list}]",
                   location: Analyzer.location_from_meta(tmeta, env.file),
-                  fix_hint:
-                    "Update the Phase enum to allow this transition or use an allowed target",
-                  fix_code: "#{source_phase} -> [#{allowed_list}, #{target_phase}]"
+                  fix_hint: transition_hint(allowed),
+                  # The hint repairs the code. This widens the phase graph, for
+                  # a person who decides that the graph is what is wrong.
+                  fix_code: "#{source_phase} -> [#{Enum.join(allowed ++ [target_phase], ", ")}]"
                 }
               ]
             end
@@ -220,6 +221,9 @@ defmodule Skein.Analyzer.AgentChecks do
       end)
     end)
   end
+
+  defp transition_hint([]), do: "This phase is final: remove the transition"
+  defp transition_hint(allowed), do: "Go to an allowed phase instead: #{Enum.join(allowed, ", ")}"
 
   defp collect_transitions_from_handlers(handlers) do
     Enum.flat_map(handlers, fn handler ->

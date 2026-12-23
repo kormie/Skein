@@ -1824,7 +1824,7 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @min can only be applied to Int or Float, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @min or change the field type to Int or Float",
+        fix_hint: "Change the field type to Int or Float, or remove @min",
         fix_code: "Int"
       }
     ]
@@ -1838,7 +1838,7 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @max can only be applied to Int or Float, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @max or change the field type to Int or Float",
+        fix_hint: "Change the field type to Int or Float, or remove @max",
         fix_code: "Int"
       }
     ]
@@ -1852,7 +1852,7 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @one_of can only be applied to String, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @one_of or change the field type to String",
+        fix_hint: "Change the field type to String, or remove @one_of",
         fix_code: "String"
       }
     ]

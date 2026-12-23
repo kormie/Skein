@@ -60,7 +60,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       assert [action] = Enum.filter(actions, &(&1.title =~ "capability"))
 
       edit = single_edit(action)
-      assert edit.new_text == "  capability http.out\n"
+      assert edit.new_text == ~s|  capability http.out("example.com")\n|
       assert edit.range.start == %Position{line: 1, character: 0}
     end
 
@@ -80,7 +80,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       assert [action] = Enum.filter(actions, &(&1.title =~ "capability"))
 
       edit = single_edit(action)
-      assert edit.new_text == "  capability http.out\n"
+      assert edit.new_text == ~s|  capability http.out("example.com")\n|
       assert edit.range.start == %Position{line: 2, character: 0}
     end
   end
@@ -128,6 +128,13 @@ defmodule Skein.Lsp.CodeActionsTest do
 
       assert String.slice(line, edit.range.start.character, 6) == "unused"
       assert edit.range.end.character - edit.range.start.character == 6
+    end
+  end
+
+  test "a declaration that a person has to complete is not offered as an edit" do
+    for call <- ["http.get(url)", "store.users.get(url)", "tool.call(url, {})"] do
+      source = "module M {\n  fn f(url: String) -> Int { let _r = #{call} 1 }\n}"
+      assert actions_for(source) == [], call
     end
   end
 

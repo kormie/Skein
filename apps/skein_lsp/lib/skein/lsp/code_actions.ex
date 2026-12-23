@@ -16,8 +16,8 @@ defmodule Skein.Lsp.CodeActions do
     * `delete_line` — delete the line(s) the span covers
 
   Diagnostics without span data fall back to the phase-1 per-code
-  mapping (issue #108): E0001 missing-token, E0012 missing capability,
-  W0002 unused capability, and W0001 unused binding. The handler answers
+  mapping (issue #108): E0001 missing-token, W0002 unused capability, and
+  W0001 unused binding. The handler answers
   from the diagnostic's `data` payload alone (shipped by
   `Skein.Lsp.Diagnostics`) plus the document source — no recompile.
 
@@ -156,37 +156,6 @@ defmodule Skein.Lsp.CodeActions do
     end
   end
 
-  # Missing capability: insert the declaration line after the last
-  # existing capability, or after the module/agent opening line.
-  defp build_edits("E0012", "capability " <> _ = fix_code, _message, _line, _character, source) do
-    lines = String.split(source, "\n")
-
-    capability_index = last_index(lines, &Regex.match?(~r/^\s*capability\b/, &1))
-    opening_index = Enum.find_index(lines, &Regex.match?(~r/^\s*(module|agent)\b.*\{/, &1))
-
-    case capability_index || opening_index do
-      nil ->
-        nil
-
-      index ->
-        reference_line = Enum.at(lines, index)
-
-        indent =
-          if capability_index,
-            do: line_indent(reference_line),
-            else: line_indent(reference_line) <> "  "
-
-        position = %Position{line: index + 1, character: 0}
-
-        [
-          %TextEdit{
-            range: %Range{start: position, end: position},
-            new_text: indent <> fix_code <> "\n"
-          }
-        ]
-    end
-  end
-
   # Unused capability: delete the declaration's whole line.
   defp build_edits("W0002", _fix_code, _message, line, _character, _source) do
     [
@@ -229,17 +198,4 @@ defmodule Skein.Lsp.CodeActions do
 
   defp field(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, to_string(key))
-
-  defp last_index(lines, predicate) do
-    lines
-    |> Enum.with_index()
-    |> Enum.reduce(nil, fn {line, index}, acc ->
-      if predicate.(line), do: index, else: acc
-    end)
-  end
-
-  defp line_indent(line) do
-    [indent] = Regex.run(~r/^[ \t]*/, line)
-    indent
-  end
 end
