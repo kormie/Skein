@@ -11,6 +11,8 @@ defmodule SkeinRuntime.MixProject do
       lockfile: "../../mix.lock",
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
+      # Loaded by test_helper.exs, not test files themselves.
+      test_ignore_filters: [&String.starts_with?(&1, "test/support/")],
       deps: deps()
     ]
   end

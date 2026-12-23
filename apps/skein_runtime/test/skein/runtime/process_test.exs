@@ -214,29 +214,6 @@ defmodule Skein.Runtime.ProcessTest do
     end
   end
 
-  describe "list_children/0" do
-    test "returns empty list when no children" do
-      assert SpawnProcess.list_children() == []
-    end
-
-    test "returns pids of running children" do
-      test_pid = self()
-
-      {:ok, _pid} =
-        SpawnProcess.spawn(
-          fn ->
-            send(test_pid, :ready)
-            Process.sleep(5000)
-          end,
-          [%{kind: "process.spawn", params: []}]
-        )
-
-      assert_receive :ready, 1000
-      children = SpawnProcess.list_children()
-      assert length(children) >= 1
-    end
-  end
-
   describe "reset_all/0" do
     test "terminates all children" do
       test_pid = self()

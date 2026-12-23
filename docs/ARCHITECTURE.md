@@ -149,7 +149,6 @@ defmodule Skein.AST do
   defmodule FnRef,        do: defstruct [:name, :meta]                 # &function_name
   defmodule Transition,   do: defstruct [:phase, :meta]
   defmodule Emit,         do: defstruct [:event_name, :fields, :meta]
-  defmodule Respond,      do: defstruct [:status, :body, :meta]
 end
 ```
 
@@ -584,7 +583,7 @@ Skein.Runtime.Llm.stream(model, system, input, on_chunk_fn, capabilities)
 #=> {:ok, "assembled response text"}
 ```
 
-The backend behaviour defines an optional `stream/3` callback returning `{:ok, [chunks]}`. For testing, pluggable backends (`StreamingTestBackend`, `DynamicStreamBackend`) return deterministic chunk sequences.
+The backend behaviour defines an optional `stream/3` callback returning `{:ok, [chunks]}`. For testing, `StreamingTestBackend` returns a fixed sequence of chunks.
 
 ### 2.12 Replay Engine (`Skein.Runtime.Replay`)
 
@@ -614,10 +613,6 @@ defmodule Skein.Runtime.Replay do
   # Replay events, returning {event, result} tuples
   @spec replay(list(map())) :: list({map(), term()})
   def replay(spans)
-
-  # Reconstruct memory state for a namespace from events
-  @spec rebuild_memory(list(map()), String.t()) :: %{String.t() => any()}
-  def rebuild_memory(events, namespace)
 end
 ```
 
@@ -627,7 +622,6 @@ Used by compiled golden test functions:
 1. `load_trace/1` reads and parses the JSON event stream file
 2. Test body runs assertions against the loaded event data
 3. `replay/1` re-dispatches events and collects results
-4. `rebuild_memory/2` reconstructs memory state at any point from `:state_change` events
 
 **Effect interception.** Inside `with_replay/2`, the effect runtimes consult the replay context before touching the outside world:
 

@@ -22,13 +22,6 @@ defmodule Skein.Runtime.Replay do
       events = Skein.Runtime.Replay.load_trace("path/to/trace.json")
       # ... assertions using event data ...
 
-  ## Memory Reconstruction
-
-  The replay engine can reconstruct memory state from `:state_change` events:
-
-      state = Skein.Runtime.Replay.rebuild_memory(events, "sessions")
-      # => %{"user_id" => "u-123", "decision" => "approved"}
-
   """
 
   @doc """
@@ -74,36 +67,6 @@ defmodule Skein.Runtime.Replay do
     Enum.map(spans, fn span ->
       result = replay_span(span)
       {span, result}
-    end)
-  end
-
-  @doc """
-  Reconstructs memory state for a namespace from a list of events.
-
-  Filters for `state_change` events matching the given namespace, then
-  replays puts and deletes in order to produce the final state.
-
-  Returns a map of `%{key => value}`.
-  """
-  @spec rebuild_memory(list(map()), String.t()) :: %{String.t() => any()}
-  def rebuild_memory(events, namespace) when is_list(events) and is_binary(namespace) do
-    events
-    |> Enum.filter(fn event ->
-      (event["kind"] == "state_change" or Map.get(event, :kind) == :state_change) and
-        (event["namespace"] == namespace or Map.get(event, :namespace) == namespace)
-    end)
-    |> Enum.reduce(%{}, fn event, acc ->
-      operation = event["operation"] || event[:operation]
-      key = event["key"] || event[:key]
-
-      case to_string(operation) do
-        "put" ->
-          value = event["value"] || event[:value]
-          Map.put(acc, key, value)
-
-        "delete" ->
-          Map.delete(acc, key)
-      end
     end)
   end
 

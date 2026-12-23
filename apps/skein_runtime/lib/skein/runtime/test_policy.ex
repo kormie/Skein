@@ -131,10 +131,6 @@ defmodule Skein.Runtime.TestPolicy do
     :ok
   end
 
-  @doc "The effect tokens `--allow-live` accepts."
-  @spec gatable_effects() :: [String.t()]
-  def gatable_effects, do: @gatable_effects
-
   @doc """
   Parses one `--allow-live` argument (`<effect>[:<scope>]`) into an allow entry.
 

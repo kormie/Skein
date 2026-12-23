@@ -280,10 +280,6 @@ Every operation:
 **Test backends:**
 - `Skein.Runtime.Llm.TestBackend` -- deterministic responses for testing
 - `Skein.Runtime.Llm.StreamingTestBackend` -- deterministic streaming chunks for testing
-- `Skein.Runtime.Llm.FailingBackend` -- always returns errors (for error-path testing)
-- `Skein.Runtime.Llm.FailingStreamBackend` -- always returns errors during streaming
-- `Skein.Runtime.Llm.InvalidJsonBackend` -- returns invalid JSON (for parse-error testing)
-- `Skein.Runtime.Llm.DynamicStreamBackend` -- configurable chunks via `{module, chunks}` tuple
 
 Custom backends implement the `Skein.Runtime.Llm.Backend` behaviour.
 

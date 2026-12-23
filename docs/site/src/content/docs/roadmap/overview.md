@@ -73,7 +73,7 @@ Everything below is implemented and tested.
 
 | Sub-phase | Name | Summary |
 |-----------|------|---------|
-| 8a | Test Infrastructure | Scenario tests (`given`/`expect`), golden trace tests, replay engine (trace loading + memory rebuild) |
+| 8a | Test Infrastructure | Scenario tests (`given`/`expect`), golden trace tests, replay engine (trace loading) |
 | 8b | Storage Backend | Typed, in-memory store tables. A generated database layer was built, never connected, and later removed; the event log is saved to SQLite |
 | 8c | HTTP Server | Bandit + Plug integration, `req.json[T]` body validation |
 | 8d | Canonical Examples | 14 working programs with integration tests |

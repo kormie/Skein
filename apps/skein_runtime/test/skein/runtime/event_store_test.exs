@@ -282,26 +282,6 @@ defmodule Skein.Runtime.EventStoreTest do
   # since/1 — time-based filtering
   # ------------------------------------------------------------------
 
-  describe "since/1" do
-    test "returns events since a given timestamp" do
-      EventStore.append(%{kind: :effect, order: 1})
-      Process.sleep(1)
-
-      # Get the timestamp of the first event to use as boundary
-      [first] = EventStore.recent(1)
-      cutoff = first.timestamp
-
-      Process.sleep(1)
-      EventStore.append(%{kind: :effect, order: 2})
-      EventStore.append(%{kind: :effect, order: 3})
-
-      events = EventStore.since(cutoff)
-      # Should include events strictly after the cutoff
-      assert length(events) >= 2
-      assert Enum.all?(events, &(&1.timestamp >= cutoff))
-    end
-  end
-
   # ------------------------------------------------------------------
   # snapshot/1 — export for golden tests
   # ------------------------------------------------------------------

@@ -165,19 +165,6 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc """
-  Returns a list of pids for all running supervised children.
-  """
-  @spec list_children() :: [pid()]
-  def list_children do
-    ensure_started()
-
-    __MODULE__
-    |> DynamicSupervisor.which_children()
-    |> Enum.map(fn {_, pid, _, _} -> pid end)
-    |> Enum.filter(&is_pid/1)
-  end
-
-  @doc """
   Resets the supervisor by terminating all children. Used in tests.
   """
   @spec reset_all() :: :ok

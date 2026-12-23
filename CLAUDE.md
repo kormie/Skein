@@ -79,9 +79,8 @@ skein/
 │   │   │   │       ├── idempotent.ex    # idempotent(key) TTL tracking
 │   │   │   │       ├── replay.ex        # Event replay
 │   │   │   │       └── stdlib/          # Stdlib runtime modules (String, List, ...)
-│   │   │   ├── skein_runtime/
-│   │   │   │   └── application.ex   # Supervises Queue/Topic/Schedule/Timer/Process
-│   │   │   └── skein_runtime.ex
+│   │   │   └── skein_runtime/
+│   │   │       └── application.ex   # Supervises Queue/Topic/Schedule/Timer/Process
 │   │   └── test/
 │   ├── skein_cli/               # CLI tooling (skein new, build, test, run, trace, ...)
 │   │   ├── lib/
