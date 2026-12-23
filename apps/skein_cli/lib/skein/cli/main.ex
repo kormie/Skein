@@ -89,6 +89,11 @@ defmodule Skein.CLI.Main do
         # Keep the process alive — the server runs in the supervision tree
         Process.sleep(:infinity)
 
+      {:error, {:compile_failed, failed}} ->
+        print_diagnostics(failed)
+        IO.puts(:stderr, "The service was not started, because these files do not compile.")
+        System.halt(1)
+
       {:error, reason} ->
         IO.puts(:stderr, "Error: #{format_error(reason)}")
         System.halt(1)
@@ -221,10 +226,7 @@ defmodule Skein.CLI.Main do
     IO.puts("Build complete: #{result.compiled} compiled, #{result.errors} errors")
 
     if result.errors > 0 do
-      for f <- result.failed do
-        IO.puts(:stderr, format_error(f.errors))
-      end
-
+      print_diagnostics(result.failed)
       System.halt(1)
     else
       System.halt(0)
@@ -234,6 +236,10 @@ defmodule Skein.CLI.Main do
   defp render_build({:error, reason}) do
     IO.puts(:stderr, "Error: #{format_error(reason)}")
     System.halt(1)
+  end
+
+  defp print_diagnostics(failed) do
+    Enum.each(failed, &IO.puts(:stderr, format_error(&1.errors)))
   end
 
   defp render_test({:ok, result}) do
@@ -252,9 +258,7 @@ defmodule Skein.CLI.Main do
     if result.compile_errors > 0 do
       IO.puts(:stderr, "#{result.compile_errors} file(s) failed to compile and were not tested:")
 
-      for f <- result.compile_failed do
-        IO.puts(:stderr, format_error(f.errors))
-      end
+      print_diagnostics(result.compile_failed)
     end
 
     if result.failed > 0 or result.compile_errors > 0 do

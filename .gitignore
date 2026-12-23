@@ -25,6 +25,9 @@ erl_crash.dump
 # Skein build output
 /_release/
 
+# Events that `skein run` stores in the directory it runs in
+.skein/
+
 # Burrito standalone binary output
 /burrito_out/
 
