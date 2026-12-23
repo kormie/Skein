@@ -44,7 +44,7 @@ concurrency:
 
 env:
   MIX_ENV: prod
-  OTP_VERSION: "28.1"
+  OTP_VERSION: "28.5.0.6"
   ELIXIR_VERSION: "1.19.5-otp-28"
 
 jobs:
@@ -62,6 +62,7 @@ jobs:
         with:
           otp-version: ${{ env.OTP_VERSION }}
           elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
 
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
@@ -180,6 +181,7 @@ jobs:
         with:
           otp-version: ${{ env.OTP_VERSION }}
           elixir-version: ${{ env.ELIXIR_VERSION }}
+          version-type: strict
 
       - name: Install dependencies
         run: |
