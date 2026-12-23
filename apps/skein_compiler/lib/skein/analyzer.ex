@@ -100,6 +100,10 @@ defmodule Skein.Analyzer do
           | :dynamic
           | :unknown
           | {:widened, skein_type, skein_type}
+          # The output of a tool, and the value slot of a map literal. It checks
+          # like :unknown, but keeps the type of each field, which decides how
+          # the field is written as JSON.
+          | {:fields, %{String.t() => skein_type}}
 
   # ------------------------------------------------------------------
   # Effect tables — DERIVED from the authoritative effect-ABI registry
@@ -337,6 +341,7 @@ defmodule Skein.Analyzer do
           variables: %{String.t() => skein_type},
           capabilities: [AST.Capability.t()],
           tool_error_names: [String.t()],
+          tool_outputs: %{String.t() => skein_type},
           current_fn_return_type: skein_type | nil,
           file: String.t()
         }
@@ -1054,11 +1059,17 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp effect_call_return_type("llm", "json", %AST.TypeRef{} = type_param, env) do
+  defp effect_call_return_type("llm", "json", _args, %AST.TypeRef{} = type_param, env) do
     {:result, resolve_type(type_param, env.types), {:enum, "LlmError"}}
   end
 
-  defp effect_call_return_type(namespace, method, _type_param, env) do
+  # A tool of another module is not known here.
+  defp effect_call_return_type("tool", "call", [tool | _], _type_param, env) do
+    output = Map.get(env.tool_outputs, extract_tool_name_from_expr(tool), :dynamic)
+    {:result, output, {:enum, "ToolError"}}
+  end
+
+  defp effect_call_return_type(namespace, method, _args, _type_param, env) do
     @effect_return_types
     |> Map.get({namespace, method}, :dynamic)
     |> normalize_enum_refs(env)
@@ -1105,7 +1116,30 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # What comes out of a collection has the type of what went in.
+  @same_list ~w(filter tail take drop sort sort_by reverse uniq)
+  @one_of_list ~w(find first last head)
+
+  defp stdlib_return_type("List", name, _table_return, [{:list, element} | _])
+       when name in @same_list,
+       do: {:list, known_type(element)}
+
+  defp stdlib_return_type("List", name, _table_return, [{:list, element} | _])
+       when name in @one_of_list,
+       do: {:option, known_type(element)}
+
+  defp stdlib_return_type("Map", "get", _table_return, [{:map, _key, value} | _]),
+    do: {:option, known_type(value)}
+
+  defp stdlib_return_type("Map", "values", _table_return, [{:map, _key, value} | _]),
+    do: {:list, known_type(value)}
+
+  defp stdlib_return_type("Option", "unwrap", table_return, [{:option, inner}, default]),
+    do: if(types_compatible?(default, inner), do: known_type(inner), else: table_return)
+
   defp stdlib_return_type(_mod_name, _fn_name, table_return, _arg_types), do: table_return
+
+  defp known_type(type), do: if(permissive_type?(type), do: :dynamic, else: type)
 
   defp unknown_effect_method_error(namespace, method, meta, env) do
     known = Map.get(@effect_methods, namespace, [])
@@ -1534,6 +1568,14 @@ defmodule Skein.Analyzer do
       |> Enum.filter(&match?(%AST.ToolDecl{}, &1))
       |> Enum.flat_map(& &1.errors)
 
+    # The runtime checks what a tool returns against its declared output, so
+    # the caller knows the type of each field.
+    tool_outputs =
+      for %AST.ToolDecl{name: name, output: output} <- declarations, into: %{} do
+        fields = Map.new(output || [], &{&1.name, resolve_type(&1.type, types)})
+        {name, {:fields, fields}}
+      end
+
     %{
       module_name: module_name,
       types: types,
@@ -1542,6 +1584,7 @@ defmodule Skein.Analyzer do
       variables: %{},
       capabilities: capabilities,
       tool_error_names: tool_error_names,
+      tool_outputs: tool_outputs,
       current_fn_return_type: nil,
       file: file,
       decl_meta: meta
@@ -1989,11 +2032,19 @@ defmodule Skein.Analyzer do
     end
   end
 
+  defp forget_entries({:fields, _}), do: :unknown
+
+  defp forget_entries(type) when is_tuple(type),
+    do: type |> Tuple.to_list() |> Enum.map(&forget_entries/1) |> List.to_tuple()
+
+  defp forget_entries(type), do: type
+
   # Internal inference states plus the sanctioned dynamic seam — the types
   # that must not trip "wrong type" diagnostics mid-inference.
   defp permissive_type?(:unknown), do: true
   defp permissive_type?(:dynamic), do: true
   defp permissive_type?({:widened, _, _}), do: true
+  defp permissive_type?({:fields, _}), do: true
   defp permissive_type?(_), do: false
 
   # First `{:widened, a, b}` marker inside an inferred type, if any.
@@ -2914,7 +2965,7 @@ defmodule Skein.Analyzer do
              args_errors ++ [cross_module_call_error(mod_name, fn_name, length(args), meta, env)]}
 
           effect_namespace?(mod_name) and effect_method?(mod_name, fn_name) ->
-            {effect_call_return_type(mod_name, fn_name, type_param, env),
+            {effect_call_return_type(mod_name, fn_name, args, type_param, env),
              args_errors ++
                effect_call_arity_errors(mod_name, fn_name, args, meta, env) ++
                effect_call_type_errors(mod_name, fn_name, args_results, meta, env)}
@@ -3203,17 +3254,22 @@ defmodule Skein.Analyzer do
         }
       end)
 
-    {{:list, canonical}, element_errors ++ homogeneity_errors}
+    # Map literals may differ from one element to the next. What the first one
+    # holds then says nothing about the rest.
+    elem_type =
+      if Enum.all?(element_types, &(&1 == canonical)),
+        do: canonical,
+        else: forget_entries(canonical)
+
+    {{:list, elem_type}, element_errors ++ homogeneity_errors}
   end
 
   def infer_type(%AST.MapLit{entries: entries}, env) do
-    errors =
-      Enum.flat_map(entries, fn {_key, value} ->
-        {_type, errs} = infer_type(value, env)
-        errs
-      end)
+    results = Enum.map(entries, fn {key, value} -> {key, infer_type(value, env)} end)
+    fields = Map.new(results, fn {key, {type, _errors}} -> {key, type} end)
 
-    {{:map, :string, :unknown}, errors}
+    {{:map, :string, {:fields, fields}},
+     Enum.flat_map(results, fn {_, {_, errors}} -> errors end)}
   end
 
   # Nominal record literal: TypeName { field: expr, ... }. Checked field-by-field
@@ -3428,6 +3484,9 @@ defmodule Skein.Analyzer do
       # dynamically-typed fields — the seam C1/C3/C5 close.
       :dynamic ->
         {:dynamic, subject_errors}
+
+      {:fields, fields} ->
+        {Map.get(fields, field, :dynamic), subject_errors}
 
       {:user_type, type_name} ->
         case Map.get(env.types, type_name) do
@@ -3858,6 +3917,14 @@ defmodule Skein.Analyzer do
   end
 
   defp bind_pattern(
+         %AST.Call{target: %AST.Identifier{name: "Some"}, args: [arg]},
+         {:option, inner_type},
+         env
+       ) do
+    bind_pattern(arg, inner_type, env)
+  end
+
+  defp bind_pattern(
          %AST.Call{target: %AST.Identifier{name: variant_name}, args: args},
          subject_type,
          env
@@ -4202,6 +4269,10 @@ defmodule Skein.Analyzer do
   defp unify_types(t, :unknown), do: t
   defp unify_types(:dynamic, t), do: t
   defp unify_types(t, :dynamic), do: t
+  # Two map literals with different entries: which one it is, is not known.
+  defp unify_types({:fields, _}, {:fields, _}), do: :unknown
+  defp unify_types({:fields, _}, t), do: t
+  defp unify_types(t, {:fields, _}), do: t
   defp unify_types({:widened, _, _} = widened, _), do: widened
   defp unify_types(_, {:widened, _, _} = widened), do: widened
   defp unify_types({:list, a}, {:list, b}), do: {:list, unify_or_unknown(a, b)}
@@ -4318,6 +4389,8 @@ defmodule Skein.Analyzer do
   def types_compatible?(_, :dynamic), do: true
   def types_compatible?({:widened, _, _}, _), do: true
   def types_compatible?(_, {:widened, _, _}), do: true
+  def types_compatible?({:fields, _}, _), do: true
+  def types_compatible?(_, {:fields, _}), do: true
   # Json accepts any value (#291): every Skein value is a JSON value, so any
   # type may flow INTO a Json-typed position. The reverse is deliberately
   # false — a Json value cannot flow into a concrete type without an explicit
@@ -4636,6 +4709,7 @@ defmodule Skein.Analyzer do
       variables: variables,
       capabilities: capabilities,
       tool_error_names: [],
+      tool_outputs: %{},
       current_fn_return_type: nil,
       file: file,
       decl_meta: meta
@@ -4668,6 +4742,7 @@ defmodule Skein.Analyzer do
         functions: Map.merge(module_env.functions, agent_env.functions),
         capabilities: merged_capabilities,
         tool_error_names: module_env.tool_error_names,
+        tool_outputs: module_env.tool_outputs,
         file: module_env.file
     }
     |> Map.put(:own_capabilities, agent_env.capabilities)
@@ -4745,6 +4820,7 @@ defmodule Skein.Analyzer do
     do: "fn(#{Enum.map_join(params, ", ", &format_type/1)}) -> #{format_type(ret)}"
 
   def format_type(:unknown), do: "<unknown>"
+  def format_type({:fields, _}), do: "<unknown>"
   def format_type(:dynamic), do: "<dynamic>"
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)

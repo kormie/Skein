@@ -444,4 +444,69 @@ defmodule Skein.AnalyzerCallTypingTest do
              end)
     end
   end
+
+  # Field access and JSON both depend on the type of a value. It should not be
+  # lost on the way out of a collection, an Option or a tool.
+  describe "a value keeps its type" do
+    @orders """
+    type Order { id: String @primary, total: Int }
+    """
+
+    defp mismatch(body) do
+      errors =
+        analyze_errors("""
+        module M {
+          #{@orders}
+          capability tool.use(M.Find)
+          tool M.Find {
+            description: "Find"
+            input { id: String }
+            output { order: Order, orders: List[Order], note: Option[String] }
+            implement { Err("none") }
+          }
+          fn big(order: Order) -> Bool { order.total > 100 }
+          fn first_total(orders: List[Order], by_id: Map[String, Order], one: Option[Order]) -> String {
+            #{body}
+          }
+        }
+        """)
+
+      for %{code: "E0020", message: message} <- errors, do: message
+    end
+
+    test "out of a list or a map" do
+      for option <- [
+            "List.first(orders)",
+            "List.last(orders)",
+            "List.find(orders, &big)",
+            "List.first(List.filter(orders, &big))",
+            "List.first(List.reverse(List.take(orders, 2)))",
+            "Map.get(by_id, \"a\")",
+            "List.first(Map.values(by_id))"
+          ] do
+        assert mismatch("match #{option} { Some(o) -> o.totl  None -> \"\" }") ==
+                 ["Type 'Order' has no field 'totl'"],
+               option
+
+        assert mismatch("match #{option} { Some(o) -> o.id  None -> \"\" }") == [], option
+      end
+    end
+
+    test "out of an Option" do
+      assert mismatch("match one { Some(o) -> o.totl  None -> \"\" }") ==
+               ["Type 'Order' has no field 'totl'"]
+
+      assert mismatch("Option.unwrap(one, Order { id: \"\", total: 0 }).totl") ==
+               ["Type 'Order' has no field 'totl'"]
+    end
+
+    test "out of a tool of the same module" do
+      call = "tool.call(M.Find, { id: \"a\" })!"
+
+      assert mismatch("#{call}.order.totl") == ["Type 'Order' has no field 'totl'"]
+      assert mismatch("#{call}.order.id") == []
+      # Not declared in the output, so nothing is known about it.
+      assert mismatch("#{call}.other") == []
+    end
+  end
 end
