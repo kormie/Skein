@@ -186,6 +186,8 @@ handler schedule "0 9 * * MON" (tick) -> {
 
 ```rust
 module Payments {
+  capability http.out("api.stripe.com")
+
   tool Stripe.CreateRefund {
     description: "Creates a refund via Stripe."
 
