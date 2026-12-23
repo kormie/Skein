@@ -1,6 +1,6 @@
 ---
 name: bump-version
-description: Cut a new Skein release by bumping the version. Use when the user wants to release a new version, bump the version, or prepare a release PR (e.g. "bump to 0.1.6", "cut a release", "prepare the next version"). Updates mix.exs, the CHANGELOG, and the doc version banners; verifies them against the release gates; and opens the release PR.
+description: Cut a new Skein release by bumping the version. Use only when the user asks to release a new version, bump the version, or prepare a release PR (e.g. "bump to 0.1.6", "cut a release", "prepare the next version"). Updates both mix.exs files and the CHANGELOG, runs the release check, and opens the release PR.
 allowed-tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 
@@ -11,15 +11,20 @@ Releasing Skein is **"merge one PR that bumps the version."** Merging that PR to
 build + GitHub Release (`.github/workflows/release.yml` → `build.yml`). There is
 no manual `git tag` step.
 
-This skill prepares that PR and verifies it against the **same gates the release
-workflow enforces after merge**, so nothing half-releases.
+So never change a `version:` for any other reason: on `main`, a new number
+publishes a release.
+
+This skill prepares that PR and runs the **same check that the release workflow
+runs after the merge**, so nothing half-releases. A release changes three files:
+the two `mix.exs` files and `CHANGELOG.md`. No page shows the current version.
 
 ## Inputs
 
-- **Target version** (e.g. `0.1.6`). If the user didn't specify one, read the
-  current version from `mix.exs` and propose the next patch bump, then confirm
-  before proceeding. Use plain `MAJOR.MINOR.PATCH` (no `v` prefix in the files;
-  the tag will be `v<version>`).
+- **Target version** (e.g. `0.1.6`). If the user didn't specify one, show them
+  the current version and the newest tags, propose a number, and confirm it before
+  proceeding. No `v` prefix in the files; the tag will be `v<version>`. A number
+  with `-`, such as `1.2.0-rc.1`, publishes a prerelease, which the install script
+  skips.
 
 ## Steps
 
@@ -35,60 +40,46 @@ workflow enforces after merge**, so nothing half-releases.
    - `apps/skein_cli/mix.exs` → `version: "<NEW>"`
 
    Leave the per-app `skein_compiler` / `skein_runtime` / `skein_lsp` versions
-   alone — only the root and `skein_cli` are part of the release-version
-   contract.
+   alone — `skein version` and the tag come from the root and `skein_cli`.
 
-3. **Add a dated CHANGELOG section.** Insert `## v<NEW> (YYYY-MM-DD)` (today's
-   date) at the top of `CHANGELOG.md`, directly above the previous version's
-   section. Draft the notes from the work merged since the last release:
+3. **Date the CHANGELOG section.** Turn the `## Unreleased` heading into
+   `## v<NEW> (YYYY-MM-DD)` with today's date, or add that heading above the
+   previous version if there is none. Compare it with the work merged since the
+   last release, and add what is missing:
    ```bash
    git log --no-merges "v<PREV>..HEAD" --pretty='- %s'
    ```
-   Summarize into the changelog's existing section headings (Language &
-   Compiler, CLI, Runtime, Testing, Spec & Docs, CI, VS Code Extension, …).
-   Write for humans — group and explain, don't dump raw commit subjects.
+   Write for a person who uses Skein: what changed for them, in plain words. Don't
+   dump raw commit subjects.
 
-4. **Update the version banners the release lint checks** — every
-   `skein X.Y.Z` / `Skein X.Y.Z` string in `README.md` or `docs/`:
-   ```bash
-   grep -rEn '[Ss]kein [0-9]+\.[0-9]+\.[0-9]+' README.md docs --include='*.md' --include='*.mdx'
-   ```
-   Update each to `<NEW>` (these are version-display banners, e.g.
-   `skein version  # → skein <NEW>` and `Skein <NEW> — AI-native …`). Do **not**
-   touch the VS Code extension version (`skein-lang-…`, `v0.1.3+`) or example
-   `0.1.0` data — only the `skein <version>` banners.
-
-5. **Run the preflight** (mirrors the release workflow's gates exactly):
+4. **Run the check:**
    ```bash
    bash scripts/check-release.sh
    ```
-   It must print `Release preflight PASSED for v<NEW>`. Fix anything it flags
-   (version mismatch, missing/undated changelog, drifted banner) before
-   continuing — these are the exact checks that would otherwise fail the
-   `Release` run after merge. If it prints a `NOTE` that the tag already exists,
-   the version wasn't actually bumped — pick a new one.
+   It must print `Release check PASSED for v<NEW>`. Fix anything it flags. If it
+   prints a `NOTE` that the tag already exists, the version wasn't actually bumped
+   — pick a new one.
 
-6. **Branch, commit, push, and open the PR:**
+5. **Branch, commit, push, and open the PR:**
    - Branch: `release/v<NEW>` (or the session's designated branch, if one is
      set — never push straight to `main`).
-   - Commit: `[release] v<NEW>: bump versions, changelog, doc banners`
+   - Commit: `[release] v<NEW>`
    - Push with `-u`, then open a PR titled `Release v<NEW>` whose body is the
      new changelog section.
 
-7. **Hand off the last step.** Tell the user: review and merge the PR. On a green
+6. **Hand off the last step.** Tell the user: review and merge the PR. On a green
    merge, `release.yml` tags `v<NEW>` and `build.yml` publishes the binaries, the
    VS Code extension, the docs snapshot, and the `llms*.txt` files — automatically.
 
 ## Notes
 
-- The release gates run **post-merge** in `release.yml`; this skill's preflight
-  is how you catch problems **before** merging. If you change the gate logic in
-  the workflow, update `scripts/check-release.sh` to match (and vice versa).
-- For a full pre-release pass (tests, gates, real binaries for all targets, a
-  CLI smoke test on the built binary, docs + llms*.txt build), dispatch the
-  **Release Readiness** workflow (`.github/workflows/release-readiness.yml`)
+- `release.yml` runs `scripts/check-release.sh` **after** the merge; step 4 is how
+  you catch problems **before** it.
+- For a full pre-release pass (tests, the release check, real binaries for all
+  targets, a CLI smoke test on the built binary, docs + llms*.txt build), dispatch
+  the **Release Readiness** workflow (`.github/workflows/release-readiness.yml`)
   on the bump branch or main with `expected_version: <NEW>`. It runs everything
   the post-merge flow will, without tagging or publishing anything.
 - Don't create or push the `v<NEW>` tag yourself — the workflow owns tagging. A
-  human-pushed tag still works (it triggers `build.yml` directly) but bypasses
-  the changelog/banner gates this flow exists to enforce.
+  human-pushed tag still works (it triggers `build.yml` directly) but skips the
+  check.
