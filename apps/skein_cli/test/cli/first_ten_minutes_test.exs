@@ -32,14 +32,7 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     ]
   end
 
-  # Runs `skein <args>` in `dir`. Returns what it printed and its exit status.
-  defp skein(dir, tmp, args) do
-    System.cmd(elixir(), arguments(args), cd: dir, env: environment(tmp), stderr_to_stdout: true)
-  end
-
-  # Runs `skein run <args>`, calls `fun` once the service listens, then stops it.
-  # Returns everything that the service printed.
-  defp with_service(dir, tmp, http_port, args, fun) do
+  defp start(dir, tmp, args) do
     env =
       for {name, value} <- environment(tmp) do
         {to_charlist(name), if(value, do: to_charlist(value), else: false)}
@@ -52,10 +45,22 @@ defmodule Skein.CLI.FirstTenMinutesTest do
         :stderr_to_stdout,
         cd: dir,
         env: env,
-        args: arguments(["run", "--port", "#{http_port}" | args])
+        args: arguments(args)
       ])
 
     {:os_pid, os_pid} = Port.info(port, :os_pid)
+    {port, os_pid}
+  end
+
+  # Runs `skein <args>` in `dir`. Returns what it printed and its exit status.
+  defp skein(dir, tmp, args) do
+    dir |> start(tmp, args) |> collect_output("")
+  end
+
+  # Runs `skein run <args>`, calls `fun` once the service listens, then stops it.
+  # Returns everything that the service printed.
+  defp with_service(dir, tmp, http_port, args, fun) do
+    {port, os_pid} = service = start(dir, tmp, ["run", "--port", "#{http_port}" | args])
 
     try do
       wait_until_listening(http_port, port, "")
@@ -64,7 +69,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
       System.cmd("kill", ["#{os_pid}"], stderr_to_stdout: true)
     end
 
-    collect_output(port, "")
+    {printed, _status} = collect_output(service, "")
+    printed
   end
 
   defp wait_until_listening(http_port, port, output, attempts \\ 300) do
@@ -90,12 +96,16 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     end
   end
 
-  defp collect_output(port, output) do
+  # A command that should end and does not, such as a `skein run` that should have
+  # refused to start, is killed, so that it does not outlive the test.
+  defp collect_output({port, os_pid} = process, output) do
     receive do
-      {^port, {:data, data}} -> collect_output(port, output <> data)
-      {^port, {:exit_status, _status}} -> output
+      {^port, {:data, data}} -> collect_output(process, output <> data)
+      {^port, {:exit_status, status}} -> {output, status}
     after
-      20_000 -> flunk("the service did not stop:\n#{output}")
+      60_000 ->
+        System.cmd("kill", ["-KILL", "#{os_pid}"], stderr_to_stdout: true)
+        flunk("skein did not stop:\n#{output}")
     end
   end
 
@@ -123,6 +133,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert built =~ "wrote nothing"
     assert built =~ "--output"
     assert {"Tests: 2 passed, 0 failed (2 total)\n", 0} = skein(project, tmp, ["test"])
+    # What `mix skein.test -- my-app` hands over.
+    assert {"Tests: 2 passed" <> _, 0} = skein(tmp, tmp, ["test", "--", "my-app"])
 
     assert {nothing_yet, 1} = skein(project, tmp, ["trace"])
     assert nothing_yet =~ "skein run"

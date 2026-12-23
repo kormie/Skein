@@ -332,6 +332,18 @@ defmodule Skein.CLI.RunTest do
       assert notice =~ "--no-persist"
     end
 
+    test "come with an error, not a crash, when events cannot be stored",
+         %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "ReadOnlyApi")
+      # A file in the place of the directory fails like a directory that is not writable.
+      File.write!(Path.join(tmp, ".skein"), "")
+
+      assert {:error, message} = CLI.run([tmp, "--port", "#{get_free_port()}"])
+      assert message =~ Path.join([tmp, ".skein", "events.db"])
+      assert message =~ "--no-persist"
+      refute message =~ "\\"
+    end
+
     test "are printed when the service starts", %{tmp_dir: tmp, src_dir: src} do
       write_service(src, "PrintingApi")
 

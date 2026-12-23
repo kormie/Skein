@@ -809,14 +809,17 @@ defmodule Skein.CLI do
 
   defp maybe_enable_persistence(%{project_dir: project_dir}) do
     db_path = events_db_path(project_dir)
-    File.mkdir_p!(Path.dirname(db_path))
 
     case Persistence.enable(db_path) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        {:error, "Failed to enable event persistence at #{db_path}: #{inspect(reason)}"}
+        reason = if is_binary(reason), do: reason, else: inspect(reason)
+
+        {:error,
+         "Cannot store events in #{db_path}: #{reason}. " <>
+           "Use --no-persist to run without storing them."}
     end
   end
 

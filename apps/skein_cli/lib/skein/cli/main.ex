@@ -40,16 +40,19 @@ defmodule Skein.CLI.Main do
   handler functions.
 
   `--help` (or `-h`) anywhere after a command prints the usage of that command
-  and does nothing else.
+  and does nothing else. A `--` right after the command is dropped, so that
+  `mix skein.test -- my-app` means the same as `mix skein.test my-app`.
   """
   @spec dispatch([String.t()]) :: no_return()
-  def dispatch([command | rest] = args) do
+  def dispatch([command | rest]) do
+    rest = with ["--" | rest] <- rest, do: rest
+
     with true <- Enum.any?(rest, &(&1 in ["--help", "-h"])),
          {:ok, text} <- Usage.command(command) do
       IO.write(text)
       System.halt(0)
     else
-      _ -> dispatch_command(args)
+      _ -> dispatch_command([command | rest])
     end
   end
 
