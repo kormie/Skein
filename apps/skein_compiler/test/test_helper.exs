@@ -13,7 +13,7 @@ if File.dir?(umbrella_build) do
   # Ensure key runtime applications are loaded (not started) so their
   # config is available for integration tests
   # Add OTP application ebin paths needed by runtime integration tests
-  for otp_app <- [:crypto, :asn1, :public_key, :ssl, :inets] do
+  for otp_app <- [:crypto, :asn1, :public_key, :ssl] do
     case :code.lib_dir(otp_app, :ebin) do
       {:error, _} ->
         # Try to find it from Erlang's root
@@ -40,7 +40,6 @@ if File.dir?(umbrella_build) do
         :asn1,
         :public_key,
         :ssl,
-        :inets,
         :telemetry
       ] do
     Application.ensure_all_started(app)

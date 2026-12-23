@@ -66,7 +66,7 @@ See the [Agents page](/Skein/runtime/agents/) for detailed documentation.
 
 ### `Skein.Runtime.Http`
 
-The HTTP client wraps Erlang's built-in `:httpc` module. It is the target of compiled `http.get`, `http.post`, etc. calls.
+The HTTP client is the target of compiled `http.get`, `http.post`, etc. calls. A call sends its request once and never repeats it.
 
 **API:**
 
@@ -85,14 +85,22 @@ Skein.Runtime.Http.delete(url, capabilities)
 Every call:
 1. Percent-encodes characters that a URL cannot carry, and refuses a URL that cannot be requested
 2. Checks the URL against `capabilities` via `Skein.Runtime.Capability`
-3. If allowed, makes the HTTP request
+3. If allowed, sends the HTTP request, once
 4. Records a trace span with timing and outcome
 5. Follows a redirect of a GET, or a 303 answer to any method, by starting again at step 1 with the new URL, at most five times
 6. Returns `{:ok, response}` for 2xx responses, `{:error, http_error}` otherwise
 
-A redirected call therefore gives one span for each hop, linked by `redirected_to` and `redirected_from`. The whole call, redirects included, has 30 seconds. Bodies are UTF-8 in both directions; a response that is not valid UTF-8 is read as Latin-1. For https, the server's certificate and host name are always verified against the operating system's certificate authorities.
+A redirected call therefore gives one span for each hop, linked by `redirected_to` and `redirected_from`. The whole call, redirects included, has 30 seconds. Bodies are UTF-8 in both directions; a response that is not valid UTF-8 is read as Latin-1.
 
-The runtime uses `:httpc` rather than a third-party HTTP library to minimize dependencies. The `:inets` and `:ssl` OTP applications are started automatically.
+For https, the server's certificate and host name are always verified against the operating system's certificate authorities. A computer without them (some small container images) gets `{:error, {:denied, reason}}` for every https call, and nothing is sent; install the package `ca-certificates`. Skein does not bring a list of its own, which would grow old. Plain http needs no certificates.
+
+A response body is never unpacked. The runtime does not ask for a compressed one. If a server sends it all the same, `body` has one character for each byte and `headers` has `content-encoding`.
+
+The client is [Mint](https://hex.pm/packages/mint), because it sends what it is told to send and nothing by itself. Erlang's own `:httpc` sends a request again for as long as the server answers 503 with a short `Retry-After`, and no option turns that off.
+
+Each request has its own connection, which is not kept for the next one. A server may close a kept connection just when the next request goes out, and then a client must either repeat that request or report a failure. With a new connection for each request, neither happens, and calls never wait for each other. The price is a new TCP and TLS handshake for each request.
+
+A call returns as soon as the answer is complete. If the server refuses a large upload before all of it is sent, the rest is not sent. The same is true after a `Timeout`: an upload does not go on behind your program's back. (For https, what is already encrypted can still go out for up to 10 seconds.)
 
 ### `Skein.Runtime.Capability`
 
@@ -478,7 +486,8 @@ The runtime manages its external dependencies carefully:
 
 | Dependency | Purpose |
 |-----------|---------|
-| `:inets` (OTP) | HTTP client (`:httpc`) |
+| `mint` | HTTP client for `http.*` |
+| `req` | HTTP client for the model backends |
 | `:ssl` (OTP) | HTTPS support |
 | `jason` | JSON encoding/decoding |
 | `bandit` | HTTP server |

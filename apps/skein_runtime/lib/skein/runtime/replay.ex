@@ -215,6 +215,8 @@ defmodule Skein.Runtime.Replay do
       "status" => event["status"],
       "response_body" => event["response_body"],
       "response_headers" => event["response_headers"],
+      "error" => event["error"],
+      "duration_us" => event["duration_us"],
       "redirected_to" => event["redirected_to"]
     }
   end

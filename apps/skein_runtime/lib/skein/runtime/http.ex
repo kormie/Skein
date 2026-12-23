@@ -2,19 +2,23 @@ defmodule Skein.Runtime.Http do
   @moduledoc """
   Runtime HTTP client for Skein effect calls.
 
-  Wraps Erlang's `:httpc` module to make outbound HTTP requests.
   Every call is:
   1. Checked against the module's declared capabilities
   2. Traced with timing, metadata, and outcome
   3. Returns `{:ok, %HttpResponse}` or `{:error, <HttpError>}`
+
+  ## One call, one request
+
+  A call sends its request once. It is never repeated, whatever the server answers
+  and whenever the connection drops: only the program knows if a payment may be
+  made twice. `Skein.Runtime.Http.Exchange` keeps this promise.
 
   ## Redirects
 
   A GET follows a redirect, at most 5 times. So does any other method when the
   answer is 303, which turns the next request into a GET. Each hop is treated as
   if the program had made that call itself: the same capability check, the same
-  `skein test` policy, the same replay, and a trace span of its own. `:httpc`
-  could follow redirects for us, but it would do so without any of these.
+  `skein test` policy, the same replay, and a trace span of its own.
 
   Any other redirect of a POST, PUT, PATCH or DELETE comes back to the program as
   `Status(code, body)`, because only the program knows if it may write again.
@@ -24,6 +28,17 @@ defmodule Skein.Runtime.Http do
   Skein strings are UTF-8, and bodies are sent and received as UTF-8. In a URL,
   characters after the host that a URL cannot carry are percent-encoded before the
   call. A `%` that does not start an escape is refused, because it may be a mistake.
+
+  A body is never unpacked. We do not ask for a compressed one, and if a server
+  sends it all the same, the program gets the packed bytes, one character for each
+  byte, and the header `content-encoding`.
+
+  ## Headers
+
+  The names are in lower case. The values of a header that is repeated are joined
+  with `", "`. A cookie can have that text inside it, so the values of `set-cookie`
+  are joined with a line break, which no header can hold. A `location` is one URL,
+  so only the first one is kept.
 
   ## Result shape (spec §6.1)
 
@@ -37,12 +52,12 @@ defmodule Skein.Runtime.Http do
   - **Non-2xx** (`{:error, {:status, code, body}}`) — the spec `HttpError`
     `Status(code, body)` variant, which the caller can `match` on to react to
     upstream 4xx/5xx instead of getting an opaque raise (skein-testing#22).
-  - **Transport failure** (`{:error, error}`) — the request never produced a
-    response. `error` is `:timeout` (lowered `Timeout`) or `:connection_failed`
-    (lowered `ConnectionFailed`).
+  - **Transport failure** (`{:error, error}`) — no complete response came.
+    `error` is `:timeout` (lowered `Timeout`) or `:connection_failed` (lowered
+    `ConnectionFailed`). The server may have received the request all the same.
   - **Not sent** — `{:error, {:denied, reason}}` when the call, or a redirect of
-    it, is not allowed, and `{:error, {:invalid_request, reason}}` when the URL
-    or the body cannot be sent.
+    it, is not allowed or the server of an https URL cannot be checked, and
+    `{:error, {:invalid_request, reason}}` when the URL or the body cannot be sent.
 
   This module is called by compiled Skein code — the codegen emits calls
   like `Skein.Runtime.Http.get(url, capabilities)`.
@@ -50,6 +65,7 @@ defmodule Skein.Runtime.Http do
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.CapabilityStack
+  alias Skein.Runtime.Http.Exchange
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
   alias Skein.Runtime.TestPolicy
@@ -60,7 +76,6 @@ defmodule Skein.Runtime.Http do
   # For the whole call, redirects included. The application setting
   # `:http_timeout_ms` overrides it.
   @timeout_ms 30_000
-  @connect_timeout_ms 10_000
 
   @doc """
   Performs an HTTP GET request.
@@ -227,8 +242,8 @@ defmodule Skein.Runtime.Http do
           ". The #{method_string(request.first_method)} before it was answered with a 303 redirect"
   end
 
-  # `URI.new/1` is the strict parser that `:httpc` uses too. The capability check
-  # has a more lenient one, so a URL that the two read differently is refused:
+  # `URI.new/1` is the strict parser that `do_request/1` uses too. The capability
+  # check has a more lenient one, so a URL that the two read differently is refused:
   # the host we check must be the host that is called.
   defp check_url(%{url: url, written_url: written_url}) do
     {called_host, port} =
@@ -349,7 +364,10 @@ defmodule Skein.Runtime.Http do
   # Replayed responses reconstruct the spec Result from the recorded
   # status/body/headers. A redirect leads to the next recorded event, but only if
   # the recording shows that it was followed: older recordings hold redirects that
-  # went to the program as Status.
+  # went to the program as Status. A call that got no answer has no status.
+  defp recorded_result(_request, %{"status" => nil} = recorded),
+    do: {:error, recorded_error(recorded)}
+
   defp recorded_result(request, %{"status" => status, "response_body" => body} = recorded) do
     headers = recorded["response_headers"] || %{}
 
@@ -358,32 +376,25 @@ defmodule Skein.Runtime.Http do
       else: classify_response(status, body || "", headers)
   end
 
-  # No `:ssl` options are given on purpose: `:httpc` then checks the server's
-  # certificate chain and host name against the operating system's authorities.
+  defp recorded_error(%{"error" => "Timeout"}), do: :timeout
+  defp recorded_error(%{"error" => "ConnectionFailed"}), do: :connection_failed
+
+  # Older recordings do not name the error. They gave every call 30 seconds, so a
+  # call that took that long was a timeout.
+  defp recorded_error(%{"duration_us" => duration})
+       when is_integer(duration) and duration >= @timeout_ms * 1000,
+       do: :timeout
+
+  defp recorded_error(_recorded), do: :connection_failed
+
   defp do_request(%{method: method, url: url, body: body} = request) do
-    ensure_inets_started()
-    char_url = String.to_charlist(url)
-    headers = [default_user_agent_header()]
-    time_left = max(request.deadline - now_ms(), 0)
+    uri = URI.new!(url)
+    headers = [user_agent() | credentials(uri)] ++ content_type(body)
 
-    http_request =
-      if body,
-        do: {char_url, headers, ~c"application/json", body},
-        else: {char_url, headers}
-
-    case :httpc.request(
-           method,
-           http_request,
-           [
-             timeout: time_left,
-             connect_timeout: min(time_left, @connect_timeout_ms),
-             autoredirect: false
-           ],
-           body_format: :binary
-         ) do
-      {:ok, {{_version, status, _reason}, resp_headers, response_body}} ->
-        body_string = to_text(response_body)
-        headers_map = normalize_headers(resp_headers)
+    case Exchange.run(method_string(method), uri, headers, body, request.deadline) do
+      {:ok, %{status: status, headers: headers, body: body}} ->
+        body_string = to_text(body)
+        headers_map = normalize_headers(headers)
         # Status/body/headers are recorded on the span so the trace replays.
         extra = %{status: status, response_body: body_string, response_headers: headers_map}
 
@@ -392,8 +403,20 @@ defmodule Skein.Runtime.Http do
           result -> {result, extra}
         end
 
-      {:error, reason} ->
-        {{:error, classify_transport_error(reason)}, %{}}
+      # The name of the error is recorded so that it replays as itself.
+      {:error, :timeout} ->
+        {{:error, :timeout}, %{error: "Timeout"}}
+
+      {:error, :connection_failed} ->
+        {{:error, :connection_failed}, %{error: "ConnectionFailed"}}
+
+      {:error, :no_certificate_authorities} ->
+        reason =
+          "Nothing was sent to '#{uri.host}'. This computer has no list of certificate " <>
+            "authorities, so it cannot check who an https server is. Install the list: " <>
+            "on most Linux systems it is the package ca-certificates"
+
+        {{:error, {:denied, reason <> redirected_by(request)}}, %{not_sent: true}}
     end
   end
 
@@ -459,44 +482,41 @@ defmodule Skein.Runtime.Http do
     if String.valid?(bytes), do: bytes, else: :unicode.characters_to_binary(bytes, :latin1)
   end
 
-  # httpc returns headers as a list of {name, value}, each a list of bytes; map to
-  # a String => String map. Already-normalized maps pass through (replay).
+  # The wire has a list of headers, the program gets a map of strings. Maps are
+  # already normalized (replay).
   defp normalize_headers(headers) when is_map(headers), do: headers
 
   defp normalize_headers(headers) when is_list(headers) do
-    Map.new(headers, fn {k, v} ->
-      {to_text(:erlang.list_to_binary(k)), to_text(:erlang.list_to_binary(v))}
+    Enum.reduce(headers, %{}, fn {name, value}, map ->
+      # A value may go on in the next line, if that starts with a space.
+      value = value |> String.replace(~r/[ \t]*\r?\n[ \t]*/, " ") |> to_text()
+      Map.update(map, to_text(name), value, &join(name, &1, value))
     end)
   end
 
-  defp normalize_headers(_), do: %{}
+  defp join("location", first, _next), do: first
+  defp join("set-cookie", values, next), do: values <> "\n" <> next
+  defp join(_name, values, next), do: values <> ", " <> next
 
-  # Map a transport-level failure to an HttpError variant atom. We keep the
-  # nullary variants from the spec (Timeout / ConnectionFailed); Status is an
-  # {:ok, response} concern, not a transport error.
-  defp classify_transport_error(:timeout), do: :timeout
-  defp classify_transport_error({:failed_connect, _}), do: :connection_failed
-  defp classify_transport_error(_), do: :connection_failed
-
-  defp default_user_agent_header do
+  defp user_agent do
     version =
       case :application.get_key(:skein_runtime, :vsn) do
         {:ok, vsn} -> List.to_string(vsn)
         _ -> "dev"
       end
 
-    {~c"User-Agent", String.to_charlist("skein/#{version}")}
+    {"user-agent", "skein/#{version}"}
   end
 
-  defp ensure_inets_started do
-    case :inets.start() do
-      :ok -> :ok
-      {:error, {:already_started, :inets}} -> :ok
-    end
+  # https://user:password@host/ asks for Basic authentication.
+  defp credentials(%URI{userinfo: userinfo}) when userinfo in [nil, ""], do: []
 
-    case :ssl.start() do
-      :ok -> :ok
-      {:error, {:already_started, :ssl}} -> :ok
-    end
+  defp credentials(%URI{userinfo: userinfo}) do
+    [user | password] = String.split(userinfo, ":", parts: 2)
+    credentials = URI.decode(user) <> ":" <> URI.decode(Enum.join(password))
+    [{"authorization", "Basic " <> Base.encode64(credentials)}]
   end
+
+  defp content_type(nil), do: []
+  defp content_type(_body), do: [{"content-type", "application/json"}]
 end

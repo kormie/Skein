@@ -90,6 +90,7 @@ defmodule Skein.Runtime.HttpTest do
   alias Skein.Runtime.HttpTest.WireServer
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
+  alias Skein.Runtime.ScriptedServer
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
@@ -779,6 +780,83 @@ defmodule Skein.Runtime.HttpTest do
       assert {:ok, %{body: "ok"}} = Http.get("https://localhost:#{port}/", @any_host)
       assert {:error, :connection_failed} = Http.get("https://127.0.0.1:#{port}/", @any_host)
       assert [_only_the_first] = wire(port)
+    end
+
+    test "a server that offers only old ciphers is refused", %{tls: tls, roots: roots} do
+      trust(roots)
+
+      # Erlang still has this one, and does not use it unless it is told to.
+      old = %{cipher: :aes_128_cbc, key_exchange: :ecdhe_ecdsa, mac: :sha, prf: :default_prf}
+      assert old in :ssl.cipher_suites(:all, :"tlsv1.2")
+      tls = [versions: [:"tlsv1.2"], ciphers: [old]] ++ tls
+      port = WireServer.start(fn _ -> {200, [], "ok"} end, tls)
+
+      assert {:error, :connection_failed} = Http.get("https://localhost:#{port}/", @any_host)
+      assert [] = wire(port)
+    end
+
+    test "sends one request, and does not wait for the server to close the connection",
+         %{tls: tls, roots: roots} do
+      trust(roots)
+      busy = "HTTP/1.1 503 Busy\r\nretry-after: 1\r\ncontent-length: 4\r\n\r\nbusy"
+
+      # This server keeps the connection open after its answer.
+      for {steps, expected} <- [
+            {[busy], {:status, 503, "busy"}},
+            {[:close], :connection_failed}
+          ] do
+        port = ScriptedServer.start(fn _number, _request -> steps end, tls)
+
+        {microseconds, result} =
+          :timer.tc(fn -> Http.post("https://localhost:#{port}/", %{a: 1}, @any_host) end)
+
+        assert {:error, expected} == result
+        assert microseconds < 900_000
+        assert_receive {:request, ^port, "POST / " <> _}
+        refute_receive {:request, ^port, _}, 50
+      end
+    end
+
+    test "an answer that comes before the request is sent does not wait for that",
+         %{tls: tls, roots: roots} do
+      trust(roots)
+      large = String.duplicate("x", 20_000_000)
+      busy = "HTTP/1.1 503 Busy\r\nconnection: close\r\ncontent-length: 4\r\n\r\nbusy"
+      steps = [busy, {:wait, :infinity}]
+      port = ScriptedServer.start(fn _, _ -> steps end, [read: :head] ++ tls)
+
+      {microseconds, result} =
+        :timer.tc(fn -> Http.post("https://localhost:#{port}/", large, @any_host) end)
+
+      assert {:error, {:status, 503, "busy"}} = result
+      assert microseconds < 3_000_000
+    end
+
+    test "the time limit holds when the server does not read the request",
+         %{tls: tls, roots: roots} do
+      trust(roots)
+      Application.put_env(:skein_runtime, :http_timeout_ms, 1_000)
+      on_exit(fn -> Application.delete_env(:skein_runtime, :http_timeout_ms) end)
+
+      {:ok, listen} = :ssl.listen(0, [:binary, active: false, recbuf: 1_000] ++ tls)
+      {:ok, {_address, port}} = :ssl.sockname(listen)
+
+      start_supervised!(
+        {Task,
+         fn ->
+           {:ok, socket} = :ssl.transport_accept(listen)
+           {:ok, _socket} = :ssl.handshake(socket)
+           Process.sleep(:infinity)
+         end}
+      )
+
+      body = String.duplicate("x", 20_000_000)
+
+      {microseconds, result} =
+        :timer.tc(fn -> Http.post("https://localhost:#{port}/", body, @any_host) end)
+
+      assert {:error, :timeout} = result
+      assert microseconds < 2_500_000
     end
 
     test "a redirect from https to http is refused", %{tls: tls, roots: roots} do
