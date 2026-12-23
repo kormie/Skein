@@ -381,11 +381,16 @@ defmodule Skein.Analyzer do
   def analyze(ast, opts \\ [])
 
   def analyze(%AST.Module{} = ast, opts) do
+    # Before anything else: every capability is of a kind Skein has (E0044).
+    # The passes below see a misspelled kind as the one that was meant.
+    {ast, kind_errors} = Capabilities.resolve_kinds(ast)
+
     env = build_initial_env(ast) |> put_source_text(opts)
 
     # Pass 0a: Resolve named arguments into positional order (desugaring).
     # Later passes and codegen only ever see positional arguments.
     {ast, errors} = resolve_named_args(ast, env)
+    errors = kind_errors ++ errors
 
     # Pass 0b: Annotate record literals with their Option-field plan (#294),
     # so codegen can wrap present Option fields in Some and inject None for
@@ -437,12 +442,8 @@ defmodule Skein.Analyzer do
     # walk covers bodies the type-inference passes skip (test blocks).
     errors = errors ++ check_interpolation_shapes(ast.declarations ++ test_views, env)
 
-    # Pass 3: Capability checking — every capability is one Skein has, and
-    # every effect call has a covering capability
-    errors =
-      errors ++
-        Capabilities.check_capability_kinds(ast, env) ++
-        Capabilities.check_capabilities(ast.declarations, env)
+    # Pass 3: Capability checking — every effect call has a covering capability
+    errors = errors ++ Capabilities.check_capabilities(ast.declarations, env)
 
     # Pass 4: Unused binding warnings
     errors = errors ++ Warnings.check_unused_bindings_in_declarations(ast.declarations, env)
@@ -479,6 +480,9 @@ defmodule Skein.Analyzer do
   end
 
   def analyze(%AST.Agent{} = ast, opts) do
+    # Before anything else, as for a module: unknown capability kinds (E0044)
+    {ast, kind_errors} = Capabilities.resolve_kinds(ast)
+
     env = build_agent_env(ast) |> put_source_text(opts)
 
     # Pass 0a: Resolve named arguments into positional order (desugaring).
@@ -487,8 +491,7 @@ defmodule Skein.Analyzer do
     # Pass 0b: Annotate record literals with their Option-field plan (#294).
     ast = annotate_record_literals(ast, env)
 
-    errors =
-      errors ++ Capabilities.check_capability_kinds(ast, env) ++ run_agent_passes(ast, env)
+    errors = kind_errors ++ errors ++ run_agent_passes(ast, env)
 
     filter_result(errors, ast, env)
   end
@@ -1516,7 +1519,6 @@ defmodule Skein.Analyzer do
     capabilities =
       declarations
       |> Enum.filter(&match?(%AST.Capability{}, &1))
-      |> read_as_intended()
 
     # Error type names declared in tool `errors { ... }` blocks — these are
     # referenced as `ErrorName.from(e)` and are not module references
@@ -4451,7 +4453,7 @@ defmodule Skein.Analyzer do
       if kind == "tool.use" do
         {:tool_use, params |> List.first() |> extract_tool_name_from_param()}
       else
-        Capabilities.intended_kind(kind)
+        kind
       end
     end)
     |> MapSet.new()
@@ -4578,7 +4580,7 @@ defmodule Skein.Analyzer do
       enums: enums,
       functions: functions,
       variables: variables,
-      capabilities: read_as_intended(capabilities),
+      capabilities: capabilities,
       tool_error_names: [],
       current_fn_return_type: nil,
       file: file,
@@ -4616,14 +4618,6 @@ defmodule Skein.Analyzer do
     }
     |> Map.put(:own_capabilities, agent_env.capabilities)
     |> Map.put(:source_lines, Map.get(module_env, :source_lines))
-  end
-
-  # A misspelled kind is an error of its own (E0044); every other check reads
-  # the declaration as what it was meant to be.
-  defp read_as_intended(capabilities) do
-    Enum.map(capabilities, fn %AST.Capability{kind: kind} = capability ->
-      %{capability | kind: Capabilities.intended_kind(kind)}
-    end)
   end
 
   defp capability_dedup_key(%AST.Capability{kind: kind, params: params}) do

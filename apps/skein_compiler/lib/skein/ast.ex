@@ -647,6 +647,26 @@ defmodule Skein.AST do
   def capability_param_to_string(%Identifier{name: name}), do: name
   def capability_param_to_string(_no_fixed_text), do: ""
 
+  @doc """
+  Reads an expression as the name of a tool: `Price` or `Shop.Price` becomes a
+  `ToolRef`. Anything that is not such a name is returned as it is.
+  """
+  @spec to_tool_ref(expr()) :: expr()
+  def to_tool_ref(expression) do
+    case dotted_name(expression) do
+      nil -> expression
+      name -> %ToolRef{name: name, meta: expression.meta}
+    end
+  end
+
+  defp dotted_name(%Identifier{name: <<first, _::binary>> = name}) when first in ?A..?Z, do: name
+
+  defp dotted_name(%FieldAccess{subject: subject, field: field}) do
+    if prefix = dotted_name(subject), do: prefix <> "." <> field
+  end
+
+  defp dotted_name(_expression), do: nil
+
   # ------------------------------------------------------------------
   # Traversal
   # ------------------------------------------------------------------

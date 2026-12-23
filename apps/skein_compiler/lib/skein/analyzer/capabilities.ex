@@ -9,7 +9,8 @@ defmodule Skein.Analyzer.Capabilities do
   - E0013: the declarations of that kind do not cover the target written in the
     call (a host, model, topic or queue)
   - E0014: the same for a tool name
-  - E0044: a declaration of a kind that does not exist
+  - E0044: a declaration of a kind that does not exist (checked before all
+    other passes, see `resolve_kinds/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
@@ -45,36 +46,55 @@ defmodule Skein.Analyzer.Capabilities do
   # ------------------------------------------------------------------
 
   @doc """
-  E0044: every capability declaration must be of a kind that exists. Covers the
-  whole program: the module, its agents, and scenario envelopes.
+  E0044: every capability declaration in the program is of a kind that exists,
+  in the module, in its agents and in scenario envelopes.
+
+  Returns the errors, and the program with each misspelled kind replaced by the
+  one its error suggests. The other checks work on that program, so one
+  misspelled kind is one error. Otherwise they would also report the capability
+  as missing and offer to add a second declaration, which can allow far more
+  than the first.
   """
-  @spec check_capability_kinds(struct(), map()) :: [Error.t()]
-  def check_capability_kinds(program, env) do
-    for %AST.Capability{kind: kind} = declaration <- AST.walk(program),
-        not known_kind?(kind),
-        do: unknown_kind_error(declaration, env)
+  @spec resolve_kinds(program) :: {program, [Error.t()]}
+        when program: AST.Module.t() | AST.Agent.t()
+  def resolve_kinds(program) do
+    errors =
+      for %AST.Capability{} = declaration <- AST.walk(program),
+          not known_kind?(declaration.kind),
+          do: unknown_kind_error(declaration)
+
+    {if(errors == [], do: program, else: as_intended(program)), errors}
   end
+
+  defp as_intended(%AST.Module{declarations: declarations} = module),
+    do: %{module | declarations: Enum.map(declarations, &as_intended/1)}
+
+  defp as_intended(%AST.Capability{kind: kind, params: params} = capability) do
+    capability = %{capability | nested: Enum.map(capability.nested || [], &as_intended/1)}
+
+    case if(known_kind?(kind), do: kind, else: suggest_kind(kind)) do
+      nil -> capability
+      # The parser reads parameters as tool names only after a correct `tool.use`
+      "tool.use" -> %{capability | kind: "tool.use", params: Enum.map(params, &AST.to_tool_ref/1)}
+      intended -> %{capability | kind: intended}
+    end
+  end
+
+  # An agent or a scenario
+  defp as_intended(%{capabilities: capabilities} = declaration),
+    do: %{declaration | capabilities: Enum.map(capabilities, &as_intended/1)}
+
+  # Any other declaration has no capabilities of its own
+  defp as_intended(declaration), do: declaration
 
   @doc "Whether Skein has a capability of this kind."
   @spec known_kind?(String.t()) :: boolean()
   def known_kind?(kind), do: kind in @kinds
 
-  @doc """
-  The kind a declaration most likely means: itself when it exists, otherwise the
-  one E0044 suggests, if any.
-
-  The other checks read declarations this way, so one misspelled kind is one
-  error. Without it they would also report the capability as missing and offer
-  to add a second declaration, which can allow far more than the first.
-  """
-  @spec intended_kind(String.t()) :: String.t()
-  def intended_kind(kind), do: if(known_kind?(kind), do: kind, else: suggest_kind(kind) || kind)
-
   defp suggest_kind(kind) do
     [head | _] = String.split(kind, ".")
 
-    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) ||
-      @namespace_kinds[head] || nil
+    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
   end
 
   defp similar_kind(kind) do
@@ -82,7 +102,7 @@ defmodule Skein.Analyzer.Capabilities do
     if String.jaro_distance(kind, closest) > 0.75, do: closest
   end
 
-  defp unknown_kind_error(%AST.Capability{kind: kind} = declaration, env) do
+  defp unknown_kind_error(%AST.Capability{kind: kind} = declaration) do
     suggestion = suggest_kind(kind)
     span = if suggestion, do: declaration.kind_span
 
@@ -103,7 +123,7 @@ defmodule Skein.Analyzer.Capabilities do
       code: "E0044",
       severity: :error,
       message: message,
-      location: Analyzer.location_from_meta(declaration.meta, env.file),
+      location: Analyzer.location_from_meta(declaration.meta, "unknown"),
       fix_hint: fix_hint,
       fix_code: suggestion,
       span: span,

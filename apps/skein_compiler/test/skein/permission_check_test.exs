@@ -394,18 +394,21 @@ defmodule Skein.PermissionCheckTest do
   end
 
   # Builds a function that makes the same call with the target as a parameter,
-  # which always compiles, so what it returns is the runtime's own answer.
+  # which always compiles, so what it returns is the runtime's own answer:
+  # "allowed", "denied", or "invalid" for a URL that can never be requested.
   defp runtime_check(kind, params_of_each) do
     {_capability, _call, error, _code} = Map.fetch!(@kinds, kind)
+    invalid = if kind == :http, do: ~s|Err(HttpError.InvalidRequest(_)) -> "invalid"|
 
     {:module, module} =
       Compiler.compile_string("""
       module PermissionCheckRuntime {
         #{declarations(kind, params_of_each)}
-        fn allowed(target: String) -> Bool {
+        fn answer(target: String) -> String {
           match #{call(kind, "target")} {
-            Err(#{error}.Denied(_)) -> false
-            _ -> true
+            Err(#{error}.Denied(_)) -> "denied"
+            #{invalid}
+            _ -> "allowed"
           }
         }
       }
@@ -416,7 +419,7 @@ defmodule Skein.PermissionCheckTest do
 
     fn target ->
       CapabilityStack.with_envelope(%{providers: %{"http.out" => answer}}, fn ->
-        module.allowed(target)
+        module.answer(target)
       end)
     end
   end
@@ -481,9 +484,15 @@ defmodule Skein.PermissionCheckTest do
 
   property "for a target in the source, the compiler and the runtime give the same answer" do
     check all({kind, params, target} <- kind_params_and_target(), max_runs: 400) do
-      assert compiler_allows?(kind, params, literal(target)) ==
-               runtime_check(kind, params).(target),
-             "#{kind} #{inspect(target)} with #{inspect(params)} declared"
+      compiler_allows? = compiler_allows?(kind, params, literal(target))
+      message = "#{kind} #{inspect(target)} with #{inspect(params)} declared"
+
+      case runtime_check(kind, params).(target) do
+        "allowed" -> assert compiler_allows?, message
+        "denied" -> refute compiler_allows?, message
+        # Nothing is sent, so there is no permission for the two to agree on.
+        "invalid" -> :ok
+      end
     end
   end
 
@@ -507,11 +516,12 @@ defmodule Skein.PermissionCheckTest do
             max_runs: 400
           ) do
       source = String.slice(literal(start), 0..-2//1) <> "${x}" <> rest <> "\""
-      allowed? = runtime_check(:http, params)
+      answer = runtime_check(:http, params)
 
       if not compiler_allows?(:http, params, source) do
         for value <- values do
-          refute allowed?.(start <> value <> rest), "#{source} with x = #{inspect(value)}"
+          refute answer.(start <> value <> rest) == "allowed",
+                 "#{source} with x = #{inspect(value)}"
         end
       end
     end
@@ -614,6 +624,126 @@ defmodule Skein.PermissionCheckTest do
       assert {:ok, fixed} = Edit.apply_fix(source, error)
       assert fixed =~ ~s|  capability  http.out("api.stripe.com")\n|
       assert diagnostics(fixed) == []
+    end
+
+    # A module, an agent and two levels of envelope, each declaring tools.
+    @declares_tools """
+    module M {
+      capability tool.use(Shop.Price)
+      capability tool.use(Shop.Stock)
+
+      tool Shop.Stock { input { x: Int } output { n: Int } implement { Ok({ n: 1 }) } }
+
+      tool Shop.Price {
+        input { x: Int }
+        output { n: Int }
+        implement { tool.call(Shop.Stock, { x: 1 }) }
+      }
+
+      agent A {
+        capability tool.use(Bank.Pay)
+        enum Phase { Work -> [] }
+        on start(u: String) -> { transition(Phase.Work) }
+        on phase(Phase.Work) -> {
+          let paid = tool.call(Bank.Pay, {})
+          stop()
+        }
+      }
+
+      scenario "s" {
+        capability tool.use(Shop.Price) {
+          capability tool.use(Shop.Stock)
+        }
+        expect { assert tool.call(Shop.Price, { x: 1 })!.n == 1 }
+      }
+    }
+    """
+
+    test "a misspelled `tool.use` is one error too, wherever it is declared" do
+      assert diagnostics(@declares_tools) == []
+      declarations = String.split(@declares_tools, "tool.use")
+      assert length(declarations) == 6
+
+      for written <- ["tol.use", "tools.use", "tool.call"], position <- 1..5 do
+        {before, rest} = Enum.split(declarations, position)
+        source = Enum.join(before, "tool.use") <> written <> Enum.join(rest, "tool.use")
+
+        assert [%{code: "E0044"} = error] = diagnostics(source), source
+        assert Edit.apply_fix(source, error) == {:ok, @declares_tools}
+      end
+    end
+
+    # Every clean program in the repository that declares something, with the
+    # place of each kind in its text.
+    defp declared_kinds do
+      root = Path.expand("../../../..", __DIR__)
+
+      for pattern <- [
+            "examples/**/*.skein",
+            "conformance/dogfood/**/*.skein",
+            "apps/skein_compiler/test/skein/conformance/positive/*.skein"
+          ],
+          path <- Path.wildcard(Path.join(root, pattern)),
+          source = File.read!(path),
+          [_, {at, length}] <- Regex.scan(~r/^\s*capability\s+([a-z.]+)/m, source, return: :index),
+          do: {source, at, length}
+    end
+
+    # The slips people make: a letter left out, doubled, or swapped with the next.
+    defp misspelled(word) do
+      gen all(
+            at <- integer(0..(String.length(word) - 2)),
+            slip <- member_of([:left_out, :doubled, :swapped])
+          ) do
+        {before, <<a::binary-size(1), b::binary-size(1), rest::binary>>} =
+          String.split_at(word, at)
+
+        case slip do
+          :left_out -> before <> b <> rest
+          :doubled -> before <> a <> a <> b <> rest
+          :swapped -> before <> b <> a <> rest
+        end
+      end
+    end
+
+    property "one misspelled kind in a real program is one error, and its fix restores the program" do
+      declared = declared_kinds()
+
+      check all(
+              {source, at, length} <- member_of(declared),
+              kind = binary_part(source, at, length),
+              written <- misspelled(kind),
+              written != kind and written =~ ~r/\A[a-z]+(\.[a-z]+)?\z/
+            ) do
+        <<before::binary-size(at), _::binary-size(length), rest::binary>> = source
+        found = diagnostics(before <> written <> rest)
+
+        assert %{fix_code: suggestion} = error = Enum.find(found, &(&1.code == "E0044")), written
+
+        # Some slips are as close to another kind (`http.ut`). What follows from
+        # a wrong guess is not what this test is about.
+        if suggestion == kind do
+          assert Enum.map(found, & &1.code) -- codes(source) == ["E0044"], written
+          assert Edit.apply_fix(before <> written <> rest, error) == {:ok, source}
+        end
+      end
+    end
+
+    test "a misspelled kind does not hide a second mistake in the same declaration" do
+      source = """
+      module M {
+        capability tool.use(A.B)
+        capability uuid
+        tool A.B { input { x: Int } output { id: Uuid } implement { Ok({ id: uuid.new() }) } }
+        scenario "s" {
+          capability tool.use(A.B) { capability uuidx { implement() -> Int { 1 } } }
+          expect { let made = tool.call(A.B, { x: 1 })! }
+        }
+      }
+      """
+
+      assert [%{code: "E0044"}, %{code: "E0038"} = contract] = diagnostics(source)
+      assert contract.message =~ "Provider for capability 'uuid' must be 'implement() -> Uuid'"
     end
 
     test "is found in agents and in scenario envelopes, at any depth" do

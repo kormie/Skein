@@ -180,9 +180,9 @@ defmodule Skein.Analyzer.Purity do
   defp check_envelope_providers(_, _env), do: []
 
   defp check_provider(kind, %AST.CapabilityImplement{} = implement, env) do
-    case Map.get(@provider_contracts, Capabilities.intended_kind(kind)) do
+    case Map.get(@provider_contracts, kind) do
       nil ->
-        # No such capability at all is E0044, reported once, at the declaration
+        # A capability that does not exist at all has been reported (E0044)
         if Capabilities.known_kind?(kind),
           do: [unsupported_provider_error(kind, implement, env)],
           else: []

@@ -371,7 +371,7 @@ defmodule Skein.Parser do
                 # Convert params to ToolRef nodes for tool.use capabilities
                 params =
                   if kind == "tool.use",
-                    do: convert_tool_use_params(params),
+                    do: Enum.map(params, &AST.to_tool_ref/1),
                     else: params
 
                 cap = %AST.Capability{
@@ -3065,10 +3065,6 @@ defmodule Skein.Parser do
   defp op_to_atom(:and_and), do: :&&
   defp op_to_atom(:or_or), do: :||
 
-  # ------------------------------------------------------------------
-  # ToolRef conversion helpers
-  # ------------------------------------------------------------------
-
   # For tool.call(ToolName, args) and tool.schema(ToolName), convert the
   # first PascalCase identifier arg to a ToolRef AST node.
   defp maybe_convert_tool_ref_arg(
@@ -3076,44 +3072,8 @@ defmodule Skein.Parser do
          [first_arg | rest]
        )
        when method in ["call", "schema"] do
-    [expr_to_tool_ref(first_arg) | rest]
+    [AST.to_tool_ref(first_arg) | rest]
   end
 
   defp maybe_convert_tool_ref_arg(_target, args), do: args
-
-  # Convert capability tool.use params to ToolRef nodes.
-  defp convert_tool_use_params(params) do
-    Enum.map(params, &expr_to_tool_ref/1)
-  end
-
-  # Convert a PascalCase Identifier or dotted FieldAccess chain to a ToolRef.
-  # Non-matching expressions pass through unchanged.
-  defp expr_to_tool_ref(%AST.Identifier{name: <<first, _::binary>> = name, meta: meta})
-       when first in ?A..?Z do
-    %AST.ToolRef{name: name, meta: meta}
-  end
-
-  defp expr_to_tool_ref(%AST.FieldAccess{meta: meta} = fa) do
-    case collect_dotted_tool_name(fa) do
-      nil -> fa
-      name -> %AST.ToolRef{name: name, meta: meta}
-    end
-  end
-
-  defp expr_to_tool_ref(other), do: other
-
-  # Collect "Stripe.CreateRefund" from nested FieldAccess(Identifier("Stripe"), "CreateRefund")
-  defp collect_dotted_tool_name(%AST.FieldAccess{subject: subject, field: field}) do
-    case collect_dotted_tool_name(subject) do
-      nil -> nil
-      prefix -> prefix <> "." <> field
-    end
-  end
-
-  defp collect_dotted_tool_name(%AST.Identifier{name: <<first, _::binary>> = name})
-       when first in ?A..?Z do
-    name
-  end
-
-  defp collect_dotted_tool_name(_), do: nil
 end
