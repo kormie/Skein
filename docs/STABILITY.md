@@ -1,135 +1,56 @@
-# Skein Stability and Versioning Policy
+# Stability and versions
 
-**Status: FROZEN at the v1.0.0-rc.5 gate** (Wave F, 2026-07-02, #332). Every Stable surface in
-the table below is now declared frozen and guarded by an **executable gate**, not prose: the
-frozen vectors under `conformance/freeze/` (reserved + contextual keywords, the diagnostics
-registry and structured-error fields, the full effect ABI + error shapes, JSON Schema derivation
-vectors, CLI commands/flags + `skein.toml` keys + `--json` shapes, compiled-metadata classes, and
-EventStore persisted event vectors) fail the test suite on any drift, and release-readiness
-asserts them before a tag. Between rc.5 and v1.0.0 GA a frozen surface changes only for a
-release-blocking defect, with the vector diff called out in the CHANGELOG; the semver *promises*
-below bind when v1.0.0 tags. v1.0.0 has **not** been released yet — the rc soaks first (see
-`docs/ROADMAP.md`).
+Skein is an experiment. Nothing in it is frozen or promised. The language, the commands and
+every file format can change in any release, without a warning first. Do not use it in
+production.
 
-Skein is a language, a runtime, and a toolchain that ship together as one
-versioned artifact. "Semver" therefore means more here than it does for a
-library: a Skein version number makes promises about source programs, about
-machine-consumed compiler output, and about persisted runtime data — not just
-about an Elixir API.
+## What you can get today
 
-A version is `MAJOR.MINOR.PATCH`:
+- **`main`** has the newest code. The specification and all the documentation describe `main`.
+- **v0.5.0**, from July 2026, is the last full release at the time of writing (December 2026).
+  The install script always gives you the last full release.
+- **v1.0.0-rc.5** came out just after it and is a prerelease. The install script skips
+  prereleases. The name comes from a plan that was dropped. It does not mean that 1.0 is near.
 
-- **PATCH** (`1.0.x`) — bug fixes only. No surface changes of any kind: a
-  program that compiled cleanly keeps compiling with identical diagnostics,
-  and no new language surface, flags, or config keys appear.
-- **MINOR** (`1.x.0`) — additive changes. New language constructs, new stdlib
-  functions, new error codes, new CLI flags and `skein.toml` keys, new effect
-  methods. Existing programs compile and behave identically.
-- **MAJOR** (`2.0.0`) — breaking changes, including removals of deprecated
-  surface.
+`main` is ahead of both, so an installed `skein` can lack something that you read about here.
+The [changelog](../CHANGELOG.md) says what each version changed, and the
+[releases page](https://github.com/kormie/Skein/releases) has them all. A build from `main`
+prints the number of the last tag, although its code is newer.
 
-## Stability classes
+## Snapshots of the public surface
 
-Every public surface belongs to one of three classes:
+`conformance/freeze/` holds snapshots of what other people and programs can see: the keywords,
+the error codes, the signature of every effect (a call that reaches outside the program, such
+as `http.get`), the JSON Schemas made from types, the help text, and the versions of the
+`--json` output. Two test files hold their snapshots themselves: `metadata_freeze_test.exs` for
+the functions that every compiled module has, and `event_store_freeze_test.exs` for the shape
+of saved events.
 
-- **Stable** — covered by the promises above. Breaking it requires a major
-  release.
-- **Evolving** — may gain capability in minor releases; consumers must
-  tolerate additions (new map keys, new fields, new enum members). Removals
-  and shape changes still require a major.
-- **Internal** — no compatibility promise at any version. Do not build on it.
+A test fails when one of these changes. That is not a promise of stability. It makes sure that
+somebody meant the change, and that it shows in the diff.
 
-| Surface | Class | Notes |
-|---|---|---|
-| Language: spec grammar + semantics | **Stable** | See "The language" below |
-| Error and warning codes (`E####`/`W####`) | **Stable, append-only** | See "Error codes" below |
-| Structured-error ABI (effect error enum variants + their lowered tuple forms, spec §6) | **Stable** | The matchable forms are pinned by `Skein.EffectABI.error_enums/0` and the runtime ABI-matrix tests (C2/#297). New variants in minors; existing variants never change shape. The blocked-live `LiveEffectError` raise stays uncatchable — a frozen decision |
-| Compiled-module metadata (`__handlers__/0`, `__tools__/0`, `__tests__/0`, `__supervisors__/0`) | **Evolving** | Entries may gain fields in minors; existing fields never change meaning |
-| EventStore persisted event shapes (SQLite) | **Stable** | Frozen at the Wave F gate (#332): the persisted-and-reloaded shapes are pinned by frozen vectors (the inline persisted-shape vectors in `event_store_freeze_test.exs` + the persistence round-trip tests). The SQLite backend rides the ordinary append path (`Persistence.enable/1`; `skein run` enables it by default, #299). Shapes gain fields in minors, never change or lose them before a major. Replay depends on them; see "Stored traces" below |
-| `skein.toml` format | **Stable** | New keys in minors; unknown keys are never errors |
-| CLI commands and flags | **Stable** | New commands/flags in minors; removals/renames major |
-| JSON Schema derivation | **Stable** | The schema derived from a given type declaration only changes in a major |
-| Tooling protocols: MCP tool result shapes, LSP diagnostic `data` payload | **Evolving** | Additive in minors — consumers must ignore unknown keys |
-| Compiler module APIs (`Skein.Lexer`, `Skein.Parser`, `Skein.Analyzer`, `Skein.CodeGen.*`) | **Internal** | The CLI/MCP/LSP are the supported entry points |
-| Core Erlang output shape | **Internal** | Only the *behavior* of compiled code is promised |
-| Runtime module APIs not reachable from Skein source | **Internal** | e.g. `Skein.Runtime.EtsTables`, backend internals |
+If you meant it, update the snapshot in the same commit:
 
-### The language
+```bash
+FREEZE_REGEN=1 mix test apps/skein_compiler/test/skein/freeze/ apps/skein_cli/test/cli/cli_surface_freeze_test.exs
+git diff conformance/freeze/
+```
 
-The spec (`docs/SKEIN_SPEC.md`) is the contract. A breaking change is anything
-that makes a previously valid program fail to compile or change behavior —
-including new *reserved* keywords, which would break programs using that word
-as an identifier. Skein's contextual-keyword machinery exists precisely to
-keep additions non-breaking: new constructs prefer contextual keywords
-(recognized only in their position, usable as identifiers everywhere else —
-as `if` is in match-arm guards) over reserved ones.
+The first command writes the files and then fails on purpose, so that nobody leaves it switched
+on. It writes the help text, the shell completions, the effect signatures and the JSON Schemas.
+Edit the other snapshots by hand; the failing test says which one.
 
-New *warnings* are additive and may appear in minors; new *errors* on
-previously-accepted programs are breaking, with one exception: a program that
-only compiled because of a compiler bug (accepted surface the spec already
-prohibited) may start erroring in a patch, with a changelog note.
+## What a version number means
 
-### Error codes
+A higher number is newer. That is all. It does not say what still works, so read the changelog
+before you upgrade.
 
-Diagnostic codes are machine-consumed — LSP code actions, MCP
-`skein_compile_check`, and agents key off the `code` field. After 1.0:
+## Before there can be a 1.0
 
-- Codes are **append-only**: a code is never renumbered, repurposed, or
-  deleted (a code can stop being emitted, but its meaning is retired with it).
-- The structured shape (`code`, `severity`, `message`, `location`,
-  `fix_hint`, `fix_code`, `context`, `span`, `edit_kind`) only gains fields.
-- `edit_kind` values are append-only: an existing kind never changes meaning
-  (spec §7 defines the application semantics of each).
-- Message *text* may be reworded in minors; tooling must key off `code`, not
-  message text.
+- People who did not write Skein have built something with it, and their problems have changed
+  the language.
+- The gaps that can lose work or do it twice are closed. The [roadmap](ROADMAP.md) lists them.
+- The open design questions on that page have answers.
+- Someone is ready to keep old programs working, and has written down for how long.
 
-### Stored traces (EventStore schema)
-
-Recorded traces are replayable data: events recorded by any 1.x runtime
-replay on every later 1.y (y ≥ x). Event shapes only gain fields within 1.x;
-existing fields are never renamed or repurposed. A major release may change
-the storage schema, in which case it must document a JSON export path for
-traces worth keeping (no export command ships in 1.0).
-
-### `skein.toml` and the CLI
-
-Config keys and CLI flags are additive within a major. Unknown `skein.toml`
-keys are ignored (never errors), so a project file written for 1.x parses on
-1.0. Flag *defaults* don't change within a major.
-
-### JSON Schema derivation
-
-External systems consume derived schemas (LLM structured output, tool input
-validation). For a fixed type declaration, the derived schema is stable
-within a major: same properties, same `required`, same variant encoding. New
-type-system constructs map to *new* schema output without altering the output
-for existing declarations.
-
-## Release cadence and branching
-
-- Releases are cut from `main` by the auto-tag flow: a green version-bump
-  merge tags and publishes (binaries, docs snapshot, GitHub Release).
-- There are no long-lived release branches by default. A `release/1.x` branch
-  is created on demand only when a severe defect needs a patch after `main`
-  has moved on to unreleasable work.
-- Patches ship as needed; minors ship when additive work accumulates; there
-  is no calendar cadence.
-
-## Spec versioning
-
-The spec is frozen per minor: each `1.x.0` release snapshots the docs
-(including the spec and the `llms*.txt` endpoints) under that version, and
-the spec does not change for the lifetime of that minor except for erratum
-fixes that don't alter surface. The spec version is the binary version that
-shipped it.
-
-## Deprecation policy
-
-- Surface is deprecated in a minor (compiler warning or documented notice),
-  stays functional for the remainder of the major, and is removed no earlier
-  than the next major.
-- Diagnostic *hints* that mention old names (like the `queue.in` →
-  `queue.consume` rename hint on E0044) are not deprecated surface; they stay
-  as long as they help.
-- Anything still deprecated when a major ships is removed in that major —
-  majors do not carry deprecated surface forward.
+There is no date for any of this.

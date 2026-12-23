@@ -95,10 +95,10 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Roadmap',
+          label: 'Status',
           items: [
-            { label: 'Overview', slug: 'roadmap/overview' },
-            { label: 'Distribution', slug: 'roadmap/distribution' },
+            { label: 'Stability and Versions', slug: 'reference/stability' },
+            { label: 'Roadmap', slug: 'roadmap/overview' },
           ],
         },
         {
@@ -110,7 +110,6 @@ export default defineConfig({
             { label: 'Agent Quick Reference', slug: 'reference/agent-quick-reference' },
             { label: 'Agent Primer', slug: 'reference/agent-primer' },
             { label: 'Writability Benchmark', slug: 'reference/writability-benchmark' },
-            { label: 'Stability & Versioning', slug: 'reference/stability' },
           ],
         },
       ],
