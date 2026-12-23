@@ -122,7 +122,7 @@ skein/
 │   └── market_research/         # Multi-file example (agent + service)
 ├── conformance/                 # Executable release gates: dogfood corpus + pins,
 │                                #   frozen-surface vectors (freeze/), writability recordings
-└── .docs-config.json            # Documentation site configuration
+└── scripts/check-release.sh     # The release checks, to run before a version bump is merged
 ```
 
 ## Technology Choices
@@ -424,44 +424,12 @@ Published documentation lives at https://kormie.github.io/Skein/ and is built wi
 - **Agent entry point:** https://kormie.github.io/Skein/llms.txt
 - **Full docs for agents:** https://kormie.github.io/Skein/llms-full.txt
 - **Compact docs for agents:** https://kormie.github.io/Skein/llms-small.txt
-- **Site config:** `.docs-config.json` (source mappings, sections, terminology)
 - **Build:** `cd docs/site && bun install && bunx astro build`
 - **Dev server:** `cd docs/site && bunx astro dev`
 
-## Claude Plugins and Skills
+## Things That Will Trip You Up
 
-The `github-pages-astro` plugin (`.claude/plugins/github-pages-astro/`) provides documentation site tooling:
-
-### Slash Commands
-
-| Command | Description |
-|---------|-------------|
-| `/docs-init` | Scaffold an Astro + Starlight site and generate `.docs-config.json` |
-| `/docs-build` | Build the docs site and validate `llms.txt` output |
-| `/docs-dev` | Start the Astro dev server for live preview |
-| `/docs-sync` | Audit documentation freshness against the codebase |
-
-### Skills (auto-activated)
-
-| Skill | Description |
-|-------|-------------|
-| `docs-site` | Authoring and maintaining Astro + Starlight pages using `.docs-config.json` |
-| `dual-docs` | Writing documentation that serves both human readers and AI agents |
-
-### Hooks
-
-- **Stop:** Runs `docs-freshness-check.sh` (warns about stale docs on session end)
-- **SessionEnd:** Runs `stop-dev-server.sh` (cleans up any running Astro dev server)
-
-### Workflows
-
-| Command | Description |
-|---------|-------------|
-| `/release-readiness [version]` | Dynamic workflow (`.claude/workflows/release-readiness.js`): full pre-release pass — build/test/preflight gates, toolchain e2e, and an adversarially verified sweep of every docs page, spec section, example, and meta-doc. Run before cutting a release tag; pass the intended version (e.g. `1.0.0-rc.1`) to also assert the bump is staged. |
-
-## Session Memory
-
-Accumulated learnings, gotchas, and project state are stored in `.claude/memory/MEMORY.md`. Consult this file at the start of each session for up-to-date context on completed phases, known pitfalls (e.g., `input` is a keyword, `stop()` needs parens, GenServer race conditions in tests), architecture notes, and user preferences.
+Read the list of that name in `CONTRIBUTING.md` before you start.
 
 ## Issue Tracking & Milestones
 

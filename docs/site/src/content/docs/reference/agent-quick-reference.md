@@ -15,7 +15,6 @@ Skein is a programming language that compiles to BEAM bytecode and runs on the E
 skein/
 ├── mix.exs                      # Root umbrella project
 ├── CLAUDE.md                    # Agent instructions
-├── .docs-config.json            # Documentation site config
 ├── docs/
 │   ├── SKEIN_SPEC.md            # Complete language specification
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
