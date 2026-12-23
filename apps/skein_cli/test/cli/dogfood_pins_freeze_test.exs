@@ -8,8 +8,7 @@ defmodule Skein.CLI.DogfoodPinsFreezeTest do
   project must pin a full commit SHA (not a branch or tag, which move)
   and an exact expected test count, and the checked-in corpus must have a
   directory per pin. The corpus itself is executed by
-  `dogfood_corpus_test.exs`; CI's dogfood job clones each upstream repo
-  at its pin.
+  `dogfood_corpus_test.exs` and by CI's dogfood job.
   """
 
   @pins_file Path.expand("../../../../conformance/dogfood.json", __DIR__)
