@@ -836,6 +836,13 @@ be used where `Json` is expected, but a `Json` value cannot flow into a concrete
 position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is not a type-system
 wildcard.
 
+**One call, one request.** A call sends its request once; Skein never repeats it for you, whatever
+the server answers and whenever the connection drops. `Timeout` (a call has 30 seconds) and
+`ConnectionFailed` mean that no complete answer came. They do not say if the server received the
+request. For https, nothing is sent to a server that cannot prove who it is with a certificate: that
+is `ConnectionFailed`, or `Denied(reason)` if this computer has no list of certificate authorities
+to check it with.
+
 **Redirects.** `http.get` follows a redirect (301, 302, 303, 307 or 308), at most five times in
 one call. The other methods follow only a 303, and the next request is then a GET. Each hop is
 treated as a call that the program made itself: it has the same capability check, the same
@@ -848,6 +855,10 @@ a `%` that does not start an escape. Characters that a URL cannot carry are perc
 (`/café` is sent as `/caf%C3%A9`), and `%XX` escapes are not encoded a second time. `%`, `#`, `&`
 and `+` keep their meaning in a URL, so inside a value write them as `%25`, `%23`, `%26` and `%2B`.
 A URL that cannot be requested is `Err(HttpError.InvalidRequest(reason))`.
+
+**Response headers.** Header names are in lower case. When a header is repeated, its values are
+joined with `", "`. The exception is `set-cookie`: a cookie can have `", "` inside it, so there the
+values are joined with a line break, `"\n"`.
 
 ### 6.2 Store
 

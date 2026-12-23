@@ -125,9 +125,13 @@ http.patch(url, body)
 http.delete(url)
 ```
 
+A call sends its request once. Skein never repeats it for you, whatever the server answers and whenever the connection drops: a 503 is `Err(HttpError.Status(503, body))` at once, and your program decides what to do. After `Timeout` or `ConnectionFailed` the server may still have received the request, so before you repeat a payment, make sure that the server can tell a repeated one from a new one.
+
 `http.get` follows redirects, at most five in one call. The other methods follow only a 303 answer, with a GET. Every hop is checked as if your program had made that call itself, so an allowed host cannot send your program to a host you did not declare. Any other redirect of a POST, PUT, PATCH or DELETE comes back as `Err(HttpError.Status(code, body))`, because only your program knows if it is safe to write again. That error does not hold the new address. The recorded event does, in `response_headers`, but `skein trace` does not print it.
 
 Text is UTF-8 in both directions. In a URL such as `/search?q=${query}`, characters after the host that a URL cannot carry are percent-encoded for you. Four characters keep their meaning in a query, so write them as escapes when they are part of a value: `%` (`%25`), `#` (`%23`), `&` (`%26`) and `+` (`%2B`). A `%` that does not start an escape, as in `50% off`, is `Err(HttpError.InvalidRequest(reason))`.
+
+Response headers have names in lower case. When a header is repeated, its values are joined with `", "`. The values of `set-cookie` are joined with a line break instead, because a cookie can have a comma inside it: `String.split(cookies, "\n")` gives them one by one.
 
 ### Store Effects
 
@@ -392,7 +396,7 @@ The analyzer recognizes this pattern and checks it against declared capabilities
 **HTTP** effect calls return `Result[HttpResponse, HttpError]`. Since C2 (#297) the
 error side is the frozen structured-error ABI, not a bare string:
 - `{:ok, response}` on success — an `HttpResponse` record with `status`, `body`, and `headers`
-- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
+- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed, and for an https call on a computer without a list of certificate authorities; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
 
 **Memory** effect calls return `Result` tuples typed `Result[T, MemoryError]`:
 - `memory.get` returns `{:ok, value}` or `{:error, :not_found}` — matched as `Err(MemoryError.NotFound)` (or the bare `Err(NotFound)`) in Skein

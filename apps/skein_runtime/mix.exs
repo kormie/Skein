@@ -19,7 +19,7 @@ defmodule SkeinRuntime.MixProject do
 
   def application do
     [
-      extra_applications: [:logger, :inets, :ssl],
+      extra_applications: [:logger, :ssl],
       mod: {SkeinRuntime.Application, []}
     ]
   end
@@ -37,6 +37,8 @@ defmodule SkeinRuntime.MixProject do
       {:ecto_sqlite3, "~> 0.17"},
       {:stream_data, "~> 1.1", only: [:test, :dev]},
       {:propcheck, "~> 1.4", only: [:test, :dev]},
+      # http.* uses Mint itself, the model backends use Req
+      {:mint, "~> 1.7"},
       {:req, "~> 0.5"},
       # runtime: false — started on demand by the Bedrock backend's
       # credential-chain resolution; with no credentials found the app
