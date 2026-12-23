@@ -446,6 +446,7 @@ Every effect call is automatically traced. The runtime records:
 | `method` | Operation (`:get`, `:post`, `:put`, `:chat`, `:json`, `:embed`, `:call`, etc.) |
 | `url` | Target URL (HTTP), as it was sent. A redirected call has one entry for each request |
 | `redirected_from` | The URL whose answer led to this request (HTTP redirects only) |
+| `redirected_to` | The URL that this answer led to (HTTP redirects only) |
 | `namespace` | Memory namespace (Memory) |
 | `model` | LLM model name (LLM) |
 | `name` | Tool name (Tool) |

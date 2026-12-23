@@ -90,7 +90,7 @@ Every call:
 5. Follows a redirect of a GET, or a 303 answer to any method, by starting again at step 1 with the new URL, at most five times
 6. Returns `{:ok, response}` for 2xx responses, `{:error, http_error}` otherwise
 
-A redirect therefore gives one span for each request, and the later ones carry `redirected_from`. The whole call, redirects included, has 30 seconds. Bodies are UTF-8 in both directions; a response that is not valid UTF-8 is read as Latin-1. For https, the server's certificate and host name are always verified against the operating system's certificate authorities.
+A redirected call therefore gives one span for each hop, linked by `redirected_to` and `redirected_from`. The whole call, redirects included, has 30 seconds. Bodies are UTF-8 in both directions; a response that is not valid UTF-8 is read as Latin-1. For https, the server's certificate and host name are always verified against the operating system's certificate authorities.
 
 The runtime uses `:httpc` rather than a third-party HTTP library to minimize dependencies. The `:inets` and `:ssl` OTP applications are started automatically.
 

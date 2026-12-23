@@ -424,6 +424,24 @@ defmodule Skein.Runtime.HttpTest do
     end
   end
 
+  describe "a URL that is percent-encoded on the wire" do
+    @written "https://api.example.com/search?q=café au lait&ids[]=1"
+
+    test "matches a recorded URL that is not encoded" do
+      event = %{"kind" => "http", "method" => "GET", "status" => 200, "response_body" => "ok"}
+
+      for recorded <- [@written, URI.encode(@written)] do
+        Replay.with_replay([Map.put(event, "url", recorded)], fn ->
+          assert {:ok, %{body: "ok"}} = Http.get(@written, @any_host)
+        end)
+      end
+
+      Replay.with_replay([Map.put(event, "url", "https://api.example.com/other")], fn ->
+        assert {:error, {:denied, "Replay mismatch" <> _}} = Http.get(@written, @any_host)
+      end)
+    end
+  end
+
   # ------------------------------------------------------------------
   # Redirects
   # ------------------------------------------------------------------
@@ -591,6 +609,7 @@ defmodule Skein.Runtime.HttpTest do
              ] = Trace.recent_spans(10)
 
       refute Map.has_key?(first, :redirected_from)
+      assert first.redirected_to == final
 
       Trace.clear()
       Http.get(start, @localhost_only)
@@ -639,6 +658,36 @@ defmodule Skein.Runtime.HttpTest do
         assert {:ok, ^response} = Http.get(url, @both_hosts)
         assert {:error, {:denied, ^denied}} = Http.get(url, @localhost_only)
         assert {:ok, ^response} = Http.get("http://127.0.0.1:#{target}/final", @both_hosts)
+      end)
+    end
+
+    test "a recording in which a redirect was not followed replays as it was recorded" do
+      # Older versions gave these answers to the program and did not follow them.
+      event = fn method, path, status, location ->
+        %{
+          "kind" => "http",
+          "method" => method,
+          "url" => "http://localhost" <> path,
+          "status" => status,
+          "response_body" => path,
+          "response_headers" => %{"location" => location}
+        }
+      end
+
+      trace = [
+        event.("put", "/orders/1", 303, "/orders/1/status"),
+        event.("get", "/loop", 302, "/loop"),
+        event.("get", "/fine", 200, "/unused")
+      ]
+
+      Replay.with_replay(trace, fn ->
+        assert {:error, {:status, 303, "/orders/1"}} =
+                 Http.put("http://localhost/orders/1", %{a: 1}, @localhost_only)
+
+        assert {:error, {:status, 302, "/loop"}} =
+                 Http.get("http://localhost/loop", @localhost_only)
+
+        assert {:ok, %{body: "/fine"}} = Http.get("http://localhost/fine", @localhost_only)
       end)
     end
   end

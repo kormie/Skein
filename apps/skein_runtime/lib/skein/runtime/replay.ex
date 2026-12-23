@@ -192,10 +192,15 @@ defmodule Skein.Runtime.Replay do
   end
 
   # HTTP methods are recorded as atoms (:get) but may appear as "GET" in
-  # hand-written traces — method comparison is case-insensitive. Everything
-  # else (URLs, model names, tool names) must match exactly.
+  # hand-written traces — method comparison is case-insensitive. The live URL is
+  # percent-encoded, and a hand-written trace may hold it as the program wrote it.
+  # Everything else (model names, tool names) must match exactly.
   defp values_match?(:method, recorded, expected) do
     String.downcase(to_string(recorded)) == String.downcase(to_string(expected))
+  end
+
+  defp values_match?(:url, recorded, expected) do
+    Skein.Runtime.Http.encode_url(to_string(recorded)) == to_string(expected)
   end
 
   defp values_match?(_key, recorded, expected) do
@@ -209,7 +214,8 @@ defmodule Skein.Runtime.Replay do
     %{
       "status" => event["status"],
       "response_body" => event["response_body"],
-      "response_headers" => event["response_headers"]
+      "response_headers" => event["response_headers"],
+      "redirected_to" => event["redirected_to"]
     }
   end
 

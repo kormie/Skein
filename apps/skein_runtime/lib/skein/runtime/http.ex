@@ -261,10 +261,15 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  # A URL is ASCII on the wire. After the host, a character that a URL cannot
-  # carry is written as the percent-encoded bytes of its UTF-8 form. Escapes that
-  # are already there stay as they are. Works on a relative URL too.
-  defp encode_url(url) do
+  @doc """
+  Percent-encodes what a URL cannot carry.
+
+  A URL is ASCII on the wire. After the host, a character that a URL cannot carry
+  is written as the percent-encoded bytes of its UTF-8 form. Escapes that are
+  already there are not encoded again. Works on a relative URL too.
+  """
+  @spec encode_url(String.t()) :: String.t()
+  def encode_url(url) when is_binary(url) do
     [origin, rest] =
       Regex.run(~r{\A((?:[A-Za-z][A-Za-z0-9+.-]*:)?//[^/?#]*)?(.*)\z}s, url,
         capture: :all_but_first
@@ -314,9 +319,15 @@ defmodule Skein.Runtime.Http do
   end
 
   # Replayed responses reconstruct the spec Result from the recorded
-  # status/body/headers, and follow a recorded redirect to the next recorded event.
+  # status/body/headers. A redirect leads to the next recorded event, but only if
+  # the recording shows that it was followed: older recordings hold redirects that
+  # went to the program as Status.
   defp recorded_result(request, %{"status" => status, "response_body" => body} = recorded) do
-    answer(request, status, body || "", recorded["response_headers"] || %{})
+    headers = recorded["response_headers"] || %{}
+
+    if recorded["redirected_to"],
+      do: answer(request, status, body || "", headers),
+      else: classify_response(status, body || "", headers)
   end
 
   # No `:ssl` options are given on purpose: `:httpc` then checks the server's
@@ -347,7 +358,11 @@ defmodule Skein.Runtime.Http do
         headers_map = normalize_headers(resp_headers)
         # Status/body/headers are recorded on the span so the trace replays.
         extra = %{status: status, response_body: body_string, response_headers: headers_map}
-        {answer(request, status, body_string, headers_map), extra}
+
+        case answer(request, status, body_string, headers_map) do
+          {:redirect, next} = redirect -> {redirect, Map.put(extra, :redirected_to, next.url)}
+          result -> {result, extra}
+        end
 
       {:error, reason} ->
         {{:error, classify_transport_error(reason)}, %{}}
