@@ -25,6 +25,36 @@ defmodule Skein.CLI.Render do
     Enum.join([header | lines], "\n") <> "\n"
   end
 
+  @doc """
+  Renders a `Skein.CLI.build/1` result to one line that says what was written.
+
+  When files did not compile the line ends with a colon, and the diagnostics
+  follow it.
+  """
+  @spec build(map()) :: String.t()
+  def build(result) do
+    written =
+      case result do
+        %{output_dir: dir, beam_files: files} ->
+          "Wrote #{count(length(files), ".beam file")} to #{dir}."
+
+        %{compiled: compiled} ->
+          "Checked #{count(compiled, "module")}, wrote nothing."
+      end
+
+    next =
+      cond do
+        result.errors > 0 -> " #{count(result.errors, "file")} did not compile:"
+        is_map_key(result, :output_dir) -> ""
+        true -> " Use --output <dir> to write .beam files."
+      end
+
+    written <> next <> "\n"
+  end
+
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(n, noun), do: "#{n} #{noun}s"
+
   defp trace_line(span) do
     parts =
       [

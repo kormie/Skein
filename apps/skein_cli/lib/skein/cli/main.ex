@@ -11,6 +11,8 @@ defmodule Skein.CLI.Main do
 
   use Application
 
+  alias Skein.CLI.Usage
+
   @impl true
   def start(_type, _args) do
     children = []
@@ -36,9 +38,24 @@ defmodule Skein.CLI.Main do
 
   This is the main routing function that maps subcommands to their
   handler functions.
+
+  `--help` (or `-h`) anywhere after a command prints the usage of that command
+  and does nothing else.
   """
   @spec dispatch([String.t()]) :: no_return()
-  def dispatch(["compile" | rest]) do
+  def dispatch([command | rest] = args) do
+    with true <- Enum.any?(rest, &(&1 in ["--help", "-h"])),
+         {:ok, text} <- Usage.command(command) do
+      IO.write(text)
+      System.halt(0)
+    else
+      _ -> dispatch_command(args)
+    end
+  end
+
+  def dispatch([]), do: dispatch_command(["help"])
+
+  defp dispatch_command(["compile" | rest]) do
     {json?, rest} = take_json_flag(rest)
     result = Skein.CLI.compile(rest)
 
@@ -49,7 +66,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["new" | rest]) do
+  defp dispatch_command(["new" | rest]) do
     case Skein.CLI.new(rest) do
       {:ok, dir} ->
         IO.puts("Created project at #{dir}")
@@ -61,7 +78,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["build" | rest]) do
+  defp dispatch_command(["build" | rest]) do
     {json?, rest} = take_json_flag(rest)
     result = Skein.CLI.build(rest)
 
@@ -72,7 +89,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["test" | rest]) do
+  defp dispatch_command(["test" | rest]) do
     {json?, rest} = take_json_flag(rest)
     result = Skein.CLI.test_all(rest)
 
@@ -83,7 +100,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["run" | rest]) do
+  defp dispatch_command(["run" | rest]) do
     case Skein.CLI.run(rest) do
       {:ok, _pid} ->
         # Keep the process alive — the server runs in the supervision tree
@@ -100,7 +117,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["trace" | rest]) do
+  defp dispatch_command(["trace" | rest]) do
     {json?, rest} = take_json_flag(rest)
     result = Skein.CLI.trace(rest)
 
@@ -111,7 +128,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["agents" | rest]) do
+  defp dispatch_command(["agents" | rest]) do
     case Skein.CLI.agents(rest) do
       {:ok, %{path: path, action: :created}} ->
         IO.puts("Created #{path}")
@@ -127,7 +144,7 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["mcp" | _]) do
+  defp dispatch_command(["mcp" | _]) do
     # The MCP server owns stdout — route logging to stderr so JSON-RPC
     # frames stay clean (same as the lsp subcommand).
     :logger.remove_handler(:default)
@@ -141,7 +158,7 @@ defmodule Skein.CLI.Main do
     System.halt(0)
   end
 
-  def dispatch(["lsp" | _]) do
+  defp dispatch_command(["lsp" | _]) do
     # The LSP owns stdout — route logging to stderr so protocol frames
     # stay clean.
     :logger.remove_handler(:default)
@@ -155,7 +172,7 @@ defmodule Skein.CLI.Main do
     Process.sleep(:infinity)
   end
 
-  def dispatch(["completions" | rest]) do
+  defp dispatch_command(["completions" | rest]) do
     case Skein.CLI.completions(rest) do
       {:ok, script} ->
         IO.puts(script)
@@ -167,25 +184,20 @@ defmodule Skein.CLI.Main do
     end
   end
 
-  def dispatch(["version" | _]) do
+  defp dispatch_command(["version" | _]) do
     IO.puts("skein #{version()}")
     System.halt(0)
   end
 
-  def dispatch(["help" | _]) do
+  defp dispatch_command([help | _]) when help in ["help", "--help", "-h"] do
     print_usage()
     System.halt(0)
   end
 
-  def dispatch([unknown | _]) do
+  defp dispatch_command([unknown | _]) do
     IO.puts(:stderr, "Unknown command: #{unknown}\n")
     print_usage()
     System.halt(1)
-  end
-
-  def dispatch([]) do
-    print_usage()
-    System.halt(0)
   end
 
   # ------------------------------------------------------------------
@@ -213,7 +225,7 @@ defmodule Skein.CLI.Main do
       IO.puts(:stderr, "Warning: #{format_error(w)}")
     end
 
-    IO.puts("Compiled: #{inspect(mod)}")
+    IO.puts("Checked #{inspect(mod)}, wrote nothing.")
     System.halt(0)
   end
 
@@ -223,7 +235,7 @@ defmodule Skein.CLI.Main do
   end
 
   defp render_build({:ok, result}) do
-    IO.puts("Build complete: #{result.compiled} compiled, #{result.errors} errors")
+    IO.write(Skein.CLI.Render.build(result))
 
     if result.errors > 0 do
       print_diagnostics(result.failed)
@@ -285,50 +297,14 @@ defmodule Skein.CLI.Main do
     System.halt(1)
   end
 
-  defp print_usage do
-    IO.puts(usage_text())
-  end
+  defp print_usage, do: IO.puts(usage_text())
 
   @doc """
   The skein help text. Public so the completion drift test can assert
   every listed subcommand appears in the generated completion script.
   """
   @spec usage_text() :: String.t()
-  def usage_text do
-    """
-    Skein #{version()} — AI-native language for the BEAM
-
-    Usage: skein <command> [options]
-
-    Commands:
-      compile <file.skein>       Compile a single .skein file
-      new <project-dir>          Scaffold a new Skein project
-      build [project-dir]        Compile all .skein files in a project (default: .)
-      test [project-dir]         Run all tests in a project (default: .)
-      run [project-dir]          Start the Skein service (default: .)
-      agents [project-dir]       Create or refresh AGENTS.md (default: .)
-      mcp                        Start the MCP server (stdio, for coding agents)
-      lsp                        Start the language server (stdio, for editors)
-      trace [options]            View recent trace spans
-      completions zsh            Print the zsh completion script
-      version                    Print version
-      help                       Show this help
-
-    Options:
-      new --backend <name>       LLM backend in skein.toml: anthropic (default),
-                                 bedrock, openai_compatible, test
-      new --no-agents            Skip generating AGENTS.md / CLAUDE.md
-      new --no-git               Skip git init (a .gitignore is always written)
-      build --output <dir>       Write .beam files to directory
-      run --port <port>          Server port (default: 4000)
-      run --no-persist           Skip SQLite event persistence (default:
-                                 events persist to .skein/events.db)
-      trace --last <n>           Number of traces (default: 10)
-      trace --kind <kind>        Filter by span kind
-      --json                     Machine-readable JSON output (compile, build,
-                                 test, trace) — a versioned, documented envelope
-    """
-  end
+  def usage_text, do: Usage.overview(version())
 
   defp version do
     Application.spec(:skein_cli, :vsn) |> to_string()

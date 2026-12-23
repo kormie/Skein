@@ -53,4 +53,35 @@ defmodule Skein.CLI.RenderTest do
       assert Render.trace(%{count: 1, spans: [%{}]}) == "Traces (1):\n  [?]\n"
     end
   end
+
+  describe "build/1" do
+    defp build_result(fields) do
+      Map.merge(%{compiled: 0, errors: 0, modules: [], failed: []}, Map.new(fields))
+    end
+
+    test "says that nothing was written, and how to write something" do
+      assert Render.build(build_result(compiled: 1)) ==
+               "Checked 1 module, wrote nothing. Use --output <dir> to write .beam files.\n"
+
+      assert Render.build(build_result(compiled: 3)) =~ "Checked 3 modules, wrote nothing."
+    end
+
+    test "says what was written and where" do
+      written = [compiled: 2, beam_files: ["/out/a.beam", "/out/b.beam"], output_dir: "/out"]
+      assert Render.build(build_result(written)) == "Wrote 2 .beam files to /out.\n"
+
+      written = [compiled: 1, beam_files: ["/out/a.beam"], output_dir: "/out"]
+      assert Render.build(build_result(written)) == "Wrote 1 .beam file to /out.\n"
+    end
+
+    test "says how many files did not compile" do
+      assert Render.build(build_result(compiled: 2, errors: 1)) ==
+               "Checked 2 modules, wrote nothing. 1 file did not compile:\n"
+
+      partial = [compiled: 1, errors: 2, beam_files: ["/out/a.beam"], output_dir: "/out"]
+
+      assert Render.build(build_result(partial)) ==
+               "Wrote 1 .beam file to /out. 2 files did not compile:\n"
+    end
+  end
 end
