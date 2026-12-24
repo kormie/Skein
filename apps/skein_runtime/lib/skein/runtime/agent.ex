@@ -12,6 +12,16 @@ defmodule Skein.Runtime.Agent do
   occurs, the gen_statem moves to the new state and queues an `:execute_phase`
   internal event, which then runs the phase handler.
 
+  ## How a handler ends
+
+  `transition`, `stop` and `suspend` leave the handler from wherever they are, by
+  throwing. `run_handler/1` catches that and says how the handler ended. Any other
+  end is `{:value, value}`, so no value of a program can be taken for a transition.
+
+  A handler that ends with an `Err` takes the agent down, with the error in the
+  reason. After any other value the agent stays where it is, and a warning in the
+  log says so.
+
   ## Generated Module Interface
 
   Each compiled Skein agent generates a module with:
@@ -20,6 +30,75 @@ defmodule Skein.Runtime.Agent do
   - `__start_handler__/2` — The `on start(...)` handler
   - `__phase_handler__/3` — Phase-specific handlers dispatched by phase name
   """
+
+  require Logger
+
+  alias Skein.Runtime.EventStore
+
+  # Thrown to leave a handler, and caught by `run_handler/1`. A program cannot
+  # throw, so it cannot make one of these.
+  @leave :"$skein_leave_handler"
+
+  # Process dictionary keys: the events of the handler that runs, and its phase.
+  @emitted :skein_agent_emitted
+  @phase :skein_agent_phase
+
+  @typedoc "How a handler ended."
+  @type outcome ::
+          {:transition, phase :: atom()}
+          | {:suspend, reason :: String.t()}
+          | :stop
+          | {:value, term()}
+
+  # ------------------------------------------------------------------
+  # Called by the generated handlers
+  # ------------------------------------------------------------------
+
+  @doc """
+  Runs the body of a handler. Returns how it ended, and the events it emitted.
+  """
+  @spec run_handler((-> term())) :: {outcome(), [map()]}
+  def run_handler(body) when is_function(body, 0) do
+    Process.put(@emitted, [])
+
+    outcome =
+      try do
+        {:value, body.()}
+      catch
+        :throw, {@leave, outcome} -> outcome
+      end
+
+    {outcome, @emitted |> Process.delete() |> Enum.reverse()}
+  end
+
+  @doc """
+  Leaves the handler that is running: `transition`, `suspend` or `stop`.
+  """
+  @spec leave_handler(outcome()) :: no_return()
+  def leave_handler(outcome), do: throw({@leave, outcome})
+
+  @doc """
+  Records an event of an agent, at once, so that it is there whatever happens
+  next.
+  """
+  @spec emit(String.t(), map()) :: :ok
+  def emit(name, data) do
+    Process.put(@emitted, [Map.put(data, :event, name) | Process.get(@emitted, [])])
+
+    if instance_id = Process.get(:skein_agent_instance_id) do
+      EventStore.append(%{
+        kind: :user_event,
+        event: name,
+        data: data,
+        agent: Process.get(:skein_agent_name),
+        instance_id: instance_id,
+        phase: Process.get(@phase),
+        wall_time: System.system_time(:microsecond)
+      })
+    end
+
+    :ok
+  end
 
   @doc """
   Starts an agent process. Called by the generated `start_link/1`.
@@ -117,18 +196,19 @@ defmodule Skein.Runtime.Agent do
       agent_name: agent_name
     }
 
-    # Call the start handler which should return a transition action
-    result = module.__start_handler__(args, data.state)
-    handle_init_result(result, data)
+    case run_start(data) do
+      {:next_state, phase, data, actions} -> {:ok, phase, data, actions}
+      {:keep_state, data} -> {:ok, :__idle__, data}
+      {:stop, reason, _data} -> {:stop, reason}
+    end
   end
 
   @impl true
   # Internal event to execute the phase handler after a transition
-  def handle_event(:internal, :execute_phase, phase, data) do
-    module = data.module
-    result = module.__phase_handler__(phase, data.state, data.events)
-    handle_phase_result(result, data, phase)
-  end
+  def handle_event(:internal, :execute_phase, phase, data), do: run_phase(phase, data)
+
+  # The end of an agent that stopped in `on start`.
+  def handle_event(:internal, :finish, _phase, data), do: {:stop, :normal, data}
 
   # Query operations via call
   def handle_event({:call, from}, :get_phase, phase, data) do
@@ -170,140 +250,52 @@ defmodule Skein.Runtime.Agent do
   end
 
   # ------------------------------------------------------------------
-  # Init result processing
+  # Running a handler
   # ------------------------------------------------------------------
 
-  defp handle_init_result(result, data) do
-    flush_events_to_store(result, data, :start)
-
-    case result do
-      {:transition, next_phase, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        # Transition to the phase and queue the phase handler execution
-        {:ok, next_phase, new_data, [{:next_event, :internal, :execute_phase}]}
-
-      {:suspend, reason, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events,
-            suspend_reason: reason
-        }
-
-        {:ok, :suspended, new_data}
-
-      {:stop, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        {:stop, :normal, new_data}
-
-      {:keep, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        {:ok, :__idle__, new_data}
-
-      other ->
-        {:stop, {:unexpected_handler_result, :start, other}}
-    end
+  defp run_start(data) do
+    Process.put(@phase, :start)
+    after_handler(data.module.__start_handler__(data.args, data.state), :on_start, data)
   end
 
-  # ------------------------------------------------------------------
-  # Phase handler result processing
-  # ------------------------------------------------------------------
+  defp run_phase(phase, data) do
+    Process.put(@phase, phase)
+    after_handler(data.module.__phase_handler__(phase, data.state, data.events), phase, data)
+  end
 
-  defp handle_phase_result(result, data, phase) do
-    flush_events_to_store(result, data, phase)
+  # What gen_statem does next.
+  defp after_handler({outcome, events}, handler, data) do
+    data = %{data | events: data.events ++ events}
 
-    case result do
-      {:transition, next_phase, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+    case outcome do
+      {:transition, next_phase} ->
+        {:next_state, next_phase, data, [{:next_event, :internal, :execute_phase}]}
 
-        {:next_state, next_phase, new_data, [{:next_event, :internal, :execute_phase}]}
+      {:suspend, reason} ->
+        {:next_state, :suspended, %{data | suspend_reason: reason}, []}
 
-      {:suspend, reason, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events,
-            suspend_reason: reason
-        }
+      # A process cannot end as part of a start that works.
+      :stop when handler == :on_start ->
+        {:next_state, :__finished__, data, [{:next_event, :internal, :finish}]}
 
-        {:next_state, :suspended, new_data}
+      :stop ->
+        {:stop, :normal, data}
 
-      {:stop, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+      {:value, {:error, error}} ->
+        {:stop, {:handler_failed, handler, error}, data}
 
-        {:stop, :normal, new_data}
+      {:value, _value} ->
+        Logger.warning(
+          "Agent #{data.agent_name} (#{data.instance_id}) does nothing more: " <>
+            "#{describe_handler(handler)} ended without transition, stop or suspend"
+        )
 
-      {:keep, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        {:keep_state, new_data}
-
-      _other ->
-        # Non-control-flow return (e.g., bare expression) — keep state
         {:keep_state, data}
     end
   end
 
-  # Durably records the events a handler emitted (issue #72). Handler
-  # results carry only the events from that invocation; the events list is
-  # always the last tuple element. Flushing happens BEFORE the result is
-  # acted on, so events emitted ahead of a crashing transition survive.
-  defp flush_events_to_store(result, data, phase)
-       when is_tuple(result) and tuple_size(result) >= 3 do
-    case elem(result, tuple_size(result) - 1) do
-      events when is_list(events) ->
-        Enum.each(events, fn
-          %{} = event_map ->
-            Skein.Runtime.EventStore.append(%{
-              kind: :user_event,
-              event: Map.get(event_map, :event),
-              data: Map.delete(event_map, :event),
-              agent: data.agent_name,
-              instance_id: data.instance_id,
-              phase: phase,
-              wall_time: System.system_time(:microsecond)
-            })
-
-          _other ->
-            :ok
-        end)
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp flush_events_to_store(_result, _data, _phase), do: :ok
-
-  defp merge_state(old, new) when is_map(new), do: Map.merge(old, new)
-  defp merge_state(old, _), do: old
+  defp describe_handler(:on_start), do: "'on start'"
+  defp describe_handler(phase), do: "the handler of phase '#{phase}'"
 
   # Generates a unique instance ID for memory scoping.
   # Uses 16 cryptographically random bytes, hex-encoded (32 chars).

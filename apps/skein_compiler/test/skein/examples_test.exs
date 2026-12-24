@@ -308,7 +308,7 @@ defmodule Skein.ExamplesTest do
 
       # The Failed phase handler returns a suspend tuple
       result = mod.__phase_handler__(:failed, %{}, [])
-      assert {:suspend, "Requires human review", %{}, []} = result
+      assert {{:suspend, "Requires human review"}, []} = result
     end
   end
 
@@ -343,8 +343,8 @@ defmodule Skein.ExamplesTest do
       {:module, mod} =
         Compiler.compile_file(Path.join(project_root(), "examples/hello_llm.skein"))
 
-      assert {:transition, :done, _, _} = mod.__phase_handler__(:start, %{}, [])
-      assert {:stop, %{}, []} = mod.__phase_handler__(:done, %{}, [])
+      assert {{:transition, :done}, _} = mod.__phase_handler__(:start, %{}, [])
+      assert {:stop, []} = mod.__phase_handler__(:done, %{}, [])
     end
   end
 
@@ -483,7 +483,7 @@ defmodule Skein.ExamplesTest do
       {:module, mod} =
         Compiler.compile_file(Path.join(project_root(), "examples/incident_triage.skein"))
 
-      assert {:transition, :classify, _state, _events} =
+      assert {{:transition, :classify}, _events} =
                mod.__start_handler__(%{alert_id: "alert-42"}, [])
 
       Skein.Runtime.Memory.clear("default")
@@ -735,7 +735,7 @@ defmodule Skein.ExamplesTest do
         Compiler.compile_file(Path.join(project_root(), "examples/market_research/agent.skein"))
 
       result = mod.__phase_handler__(:complete, %{}, [])
-      assert {:stop, %{}, []} = result
+      assert {:stop, []} = result
     end
 
     test "has all phase handlers" do
@@ -756,7 +756,7 @@ defmodule Skein.ExamplesTest do
         Compiler.compile_file(Path.join(project_root(), "examples/market_research/agent.skein"))
 
       result = mod.__start_handler__(%{topic: "AI chips", industry: "semiconductors"}, [])
-      assert {:transition, :briefing, _, _} = result
+      assert {{:transition, :briefing}, _} = result
     end
   end
 
@@ -1040,19 +1040,19 @@ defmodule Skein.ExamplesTest do
         Tool.register_module(service)
 
         with_research_api(fn ->
-          assert {:transition, :briefing, _, _} = agent.__start_handler__(@brief, [])
-          assert {:transition, :gathering, _, _} = agent.__phase_handler__(:briefing, %{}, [])
+          assert {{:transition, :briefing}, _} = agent.__start_handler__(@brief, [])
+          assert {{:transition, :gathering}, _} = agent.__phase_handler__(:briefing, %{}, [])
 
-          assert {:transition, :analyzing, _, [%{event: "MarketDataGathered"}]} =
+          assert {{:transition, :analyzing}, [%{event: "MarketDataGathered"}]} =
                    agent.__phase_handler__(:gathering, %{}, [])
 
-          assert {:transition, :reporting, _, [%{event: "AnalysisComplete"}]} =
+          assert {{:transition, :reporting}, [%{event: "AnalysisComplete"}]} =
                    agent.__phase_handler__(:analyzing, %{}, [])
 
-          assert {:transition, :complete, _, [%{event: "ReportGenerated"}]} =
+          assert {{:transition, :complete}, [%{event: "ReportGenerated"}]} =
                    agent.__phase_handler__(:reporting, %{}, [])
 
-          assert {:stop, _, _} = agent.__phase_handler__(:complete, %{}, [])
+          assert {:stop, _} = agent.__phase_handler__(:complete, %{}, [])
         end)
 
         assert {:ok, "report_complete"} = Memory.get("default", "phase_status", @memory_caps)
@@ -1081,7 +1081,7 @@ defmodule Skein.ExamplesTest do
           assert error =~ "connection_failed"
 
           agent.__start_handler__(@brief, [])
-          assert {:suspend, reason, _, _} = agent.__phase_handler__(:gathering, %{}, [])
+          assert {{:suspend, reason}, _} = agent.__phase_handler__(:gathering, %{}, [])
           assert reason =~ "Market search failed"
         end)
 
@@ -1096,7 +1096,7 @@ defmodule Skein.ExamplesTest do
         # suspends — but no implement executes, so no http span appears.
         # Tool registration at module load (skein build/test/run) is what
         # separates these two outcomes.
-        assert {:suspend, _reason, _state, _events} = agent.__phase_handler__(:gathering, %{}, [])
+        assert {{:suspend, _reason}, _events} = agent.__phase_handler__(:gathering, %{}, [])
 
         spans = Trace.recent_spans(100)
         refute Enum.any?(spans, &(&1.kind == :http))

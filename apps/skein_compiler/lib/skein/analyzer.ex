@@ -63,7 +63,7 @@ defmodule Skein.Analyzer do
   ### Warnings (W000x)
   - W0001: Unused binding
   - W0002: Unused capability
-  - W0003: Unreachable code after `stop()`
+  - W0003: Unreachable code after `stop()`, `transition()` or `suspend()`
   - W0004: Enum match covers only specific values of a variant
   """
 
@@ -462,13 +462,12 @@ defmodule Skein.Analyzer do
     # Pass 5: Unused capability warnings (use in nested agents and tests counts)
     errors = errors ++ Warnings.check_unused_capabilities(ast.declarations, env)
 
-    # Pass 6: Unreachable code after stop() warnings
-    errors = errors ++ check_unreachable_after_stop(ast.declarations)
+    # Pass 6: Unreachable code warnings
+    errors = errors ++ check_unreachable(ast.declarations)
 
-    # Pass 7: agent-only lifecycle calls (transition/suspend/stop) outside
-    # agent handlers — test/scenario/golden bodies included, so codegen
-    # never sees these nodes on the module path
-    errors = errors ++ AgentChecks.check_agent_only_calls(ast.declarations ++ test_views, env)
+    # Pass 7: agent-only lifecycle calls (transition/suspend/stop/emit) outside
+    # agent handlers, so codegen never sees these nodes on the module path
+    errors = errors ++ AgentChecks.check_agent_only_calls(ast.declarations, env)
 
     # Pass 8: idempotent() outside handler check
     errors = errors ++ check_idempotent_outside_handler(ast.declarations, env)
@@ -526,6 +525,7 @@ defmodule Skein.Analyzer do
 
     # Pass 4: Validate transition() calls match declared transitions
     errors = errors ++ AgentChecks.validate_transition_calls(ast, env)
+    errors = errors ++ AgentChecks.check_agent_only_calls(ast.fns, env)
 
     # Pass 5: Type-check agent function bodies
     errors = errors ++ check_functions(ast.fns, env)
@@ -546,8 +546,8 @@ defmodule Skein.Analyzer do
     # this walk is what rejects "${Foo}" inside them.
     errors = errors ++ check_interpolation_shapes(all_decls, env)
 
-    # Pass 6: Unreachable code after stop() warnings
-    errors = errors ++ check_unreachable_after_stop(all_decls)
+    # Pass 6: Unreachable code warnings
+    errors = errors ++ check_unreachable(all_decls)
 
     # Pass 7: Capability checking — verify effect calls have covering capabilities
     errors = errors ++ Capabilities.check_capabilities(all_decls, env)
@@ -3473,6 +3473,28 @@ defmodule Skein.Analyzer do
      Enum.flat_map(results, fn {_, {_, errors}} -> errors end)}
   end
 
+  # `transition`, `stop` and `suspend` leave the handler, so they have no value,
+  # and fit wherever a value of any type is expected.
+  def infer_type(%AST.Suspend{reason: reason, meta: meta}, env) do
+    {type, errors} = infer_type(reason, env)
+
+    if types_compatible?(type, :string) do
+      {:unknown, errors}
+    else
+      error = %Error{
+        code: "E0020",
+        severity: :error,
+        message: "The reason of a suspend must be a String, got #{format_type(type)}",
+        location: location_from_meta(Map.get(reason, :meta) || meta, env.file),
+        fix_hint: "Say in a String what the agent waits for",
+        fix_code: "suspend(\"waiting for approval\")",
+        fix_changes: :code
+      }
+
+      {:unknown, errors ++ [error]}
+    end
+  end
+
   # The fields of an event are ordinary expressions.
   def infer_type(%AST.Emit{fields: fields} = node, env) do
     results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
@@ -5228,47 +5250,48 @@ defmodule Skein.Analyzer do
   end
 
   # ------------------------------------------------------------------
-  # W0003: Unreachable code after stop()
+  # W0003: Unreachable code after stop(), transition() or suspend()
   # ------------------------------------------------------------------
 
-  defp check_unreachable_after_stop(declarations) do
-    declarations
-    |> Enum.filter(&match?(%AST.Fn{}, &1))
-    |> Enum.flat_map(fn %AST.Fn{body: body, meta: fn_meta} ->
-      check_block_for_unreachable(body, Map.get(fn_meta, :file, "unknown"))
-    end)
+  defp check_unreachable(declarations) do
+    for %AST.Fn{meta: meta} = declaration <- declarations,
+        %AST.Block{expressions: expressions} <- AST.walk(declaration),
+        {exit, next} <- unreachable(expressions) do
+      %Error{
+        code: "W0003",
+        severity: :warning,
+        message: "Unreachable code after #{exit}",
+        location: location_from_meta(extract_meta(next), Map.get(meta, :file, "unknown")),
+        fix_hint: "Remove this code: #{exit} leaves the handler, so nothing after it runs",
+        fix_code: "",
+        fix_changes: :code
+      }
+    end
   end
 
-  defp check_block_for_unreachable(%AST.Block{expressions: exprs}, file) do
-    exprs
-    |> Enum.chunk_every(2, 1, :discard)
-    |> Enum.flat_map(fn [expr, next_expr] ->
-      if is_stop_call?(expr) do
-        next_meta = extract_meta(next_expr)
-
-        [
-          %Error{
-            code: "W0003",
-            severity: :warning,
-            message: "Unreachable code after stop()",
-            location: location_from_meta(next_meta, file),
-            fix_hint: "Remove the code after stop() — it will never be executed",
-            fix_code: "",
-            fix_changes: :code
-          }
-        ]
-      else
-        []
-      end
-    end)
+  # The first thing in a block that is never reached, and what is in the way.
+  defp unreachable([expression, next | rest]) do
+    case leaves(expression) do
+      nil -> unreachable([next | rest])
+      exit -> [{exit, next}]
+    end
   end
 
-  defp check_block_for_unreachable(_, _file), do: []
+  defp unreachable(_last), do: []
 
-  defp is_stop_call?(%AST.Stop{}), do: true
-  defp is_stop_call?(%AST.Call{target: %AST.Identifier{name: "stop"}, args: []}), do: true
-  defp is_stop_call?(%AST.Suspend{}), do: true
-  defp is_stop_call?(_), do: false
+  # What leaves the handler for certain when this node is evaluated, or nil.
+  defp leaves(%AST.Transition{}), do: "transition()"
+  defp leaves(%AST.Stop{}), do: "stop()"
+  defp leaves(%AST.Suspend{}), do: "suspend()"
+
+  defp leaves(%AST.Match{subject: subject, arms: arms}) do
+    leaves(subject) ||
+      if(arms != [] and Enum.all?(arms, &leaves(&1.body)), do: "a match that leaves in every arm")
+  end
+
+  # The right side of these may be skipped.
+  defp leaves(%AST.BinaryOp{op: op, left: left}) when op in [:&&, :||], do: leaves(left)
+  defp leaves(node), do: node |> AST.children() |> Enum.find_value(&leaves/1)
 
   defp extract_meta(%{meta: meta}), do: meta
   defp extract_meta(_), do: %{line: 0, col: 0}

@@ -134,7 +134,7 @@ defmodule Skein.LlmSchemaFlowTest do
 
     agent_mod = Skein.Agent.SchemaFromAgent.Decider
 
-    assert {:transition, :done, _state, _events} =
+    assert {{:transition, :done}, _events} =
              agent_mod.__phase_handler__(:analyze, %{}, [])
 
     schema = SchemaRecordingBackend.captured_schema()
