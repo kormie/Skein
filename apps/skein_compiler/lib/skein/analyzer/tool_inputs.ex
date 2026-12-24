@@ -52,16 +52,20 @@ defmodule Skein.Analyzer.ToolInputs do
     for problem <- problems, do: error(problem, name, tool, meta, env)
   end
 
-  # The fields of a value: `:written` for a map literal, where each one is there because the
-  # program says so, and `:other` for a value that can have more than the tool needs. nil if
-  # they are not known.
-  defp fields({:map, _, {:fields, %{} = fields}}, _env), do: {:written, fields}
-  defp fields({:fields, %{} = fields}, _env), do: {:other, fields}
+  @doc """
+  The fields of a value: `:written` for a map literal, where each one is there because the
+  program says so, and `:other` for a value that can have more than the tool needs. nil if
+  they are not known.
+  """
+  @spec fields(Analyzer.skein_type(), map()) ::
+          {:written | :other, %{String.t() => Analyzer.skein_type()}} | nil
+  def fields({:map, _, {:fields, %{} = fields}}, _env), do: {:written, fields}
+  def fields({:fields, %{} = fields}, _env), do: {:other, fields}
 
-  defp fields({:user_type, "state"}, %{agent: agent} = env),
+  def fields({:user_type, "state"}, %{agent: agent} = env),
     do: {:other, declared_fields(AgentChecks.state_record(agent), env.types)}
 
-  defp fields({:user_type, name} = type, env) do
+  def fields({:user_type, name} = type, env) do
     case env.types do
       %{^name => %AST.TypeDecl{} = record} ->
         {:other, declared_fields(record, env.types)}
@@ -71,7 +75,7 @@ defmodule Skein.Analyzer.ToolInputs do
     end
   end
 
-  defp fields(_type, _env), do: nil
+  def fields(_type, _env), do: nil
 
   defp declared_fields(%AST.TypeDecl{fields: fields}, types),
     do: Map.new(fields, &{&1.name, Analyzer.resolve_type(&1.type, types)})

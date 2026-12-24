@@ -378,8 +378,10 @@ module HelloHttp {
 ```
 
 All three helpers take two arguments:
-- **status**: An integer HTTP status code (e.g., `200`, `201`, `404`, `500`)
-- **body**: The value to send as the response body. `respond.json` takes any value, the other two take a string
+- **status**: An `Int`, such as `200`, `201`, `404` or `500`. One that is written out is from 100 to 599
+- **body**: The value to send as the response body. `respond.json` takes any value, the other two take a `String` (an `Email` and a `Url` are fine too). Put a number or an id into a text: `"${order.id}"`
+
+Anything else is an error (E0020). The compiler does not know the type of a message or of what `memory.get` gives, so it cannot check such a value.
 
 Call them in the handler. What they give has no type that you can write down, so an `fn` cannot return it.
 
@@ -428,7 +430,7 @@ handler http GET "/orders/:id" (req) -> {
 
 ## Idempotent Handlers
 
-The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped.
+The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped. The key is a `String`. An id goes into a text: `idempotent("order:${order.id}")`.
 
 ```skein
 module BillingWorker {

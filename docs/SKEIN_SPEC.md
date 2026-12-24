@@ -418,8 +418,11 @@ request. A handler that is left with nothing to answer is an error (`E0011`).
 difference. `/users/me` below `/users/:id` is another: write it above. `skein run`
 serves the files of `src/` together, and there a handler in an earlier file is one above.
 
-An HTTP handler answers with `respond.*`. If its body ends in any other value, the
-answer is that value as JSON, with status 200. A request body of more than 8,000,000
+An HTTP handler answers with `respond.json(status, body)`, `respond.text(status, body)` or
+`respond.html(status, body)`. The status is an `Int`, and one that is written out is from 100
+to 599. The body of `text` and `html` is a `String`, `Email` or `Url`, and that of `json` is any
+value (§4.4). Anything else is an error (`E0020`). If the body of the handler ends in another
+value, the answer is that value as JSON, with status 200. A request body of more than 8,000,000
 bytes gets status 413, and no handler runs.
 
 **A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
@@ -629,7 +632,7 @@ assertion     = "assert" expr
 
 A scenario has one `expect` block, and its items can be in any order.
 
-Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
+Only `assert` checks something, and what it checks is a `Bool` (`E0020`). A Bool that is written as a statement of its own, such as `n == 1` or
 `is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
 that is a statement follow the same rule. A call to a function of the module that can only give `true`
 is accepted, because that is how a function with asserts of its own ends.
@@ -978,7 +981,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
-9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. A letter in a signature of §5 is one type in the whole call, see there.
+9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String` or `List`: read the field that is needed, as in `result.id`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. A letter in a signature of §5 is one type in the whole call, see there.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
@@ -1045,6 +1048,8 @@ Such a value is written by looking at the value itself:
 - A `Duration` is a number of seconds inside a program, and nothing tells it from
   an `Int`. It is written as that number.
 - The keys of a `Map` are written as they are in the program (`in_transit`).
+- A function is the one value that has no JSON form. The compiler reports one in
+  `respond.json`, `http.*` and `llm.*` (`E0020`).
 
 So give such a value a type before it leaves: put it in a record field, or return
 it from a function, that declares the type.
@@ -1332,6 +1337,11 @@ names of the two do not matter, but both must hold the same records: the same fi
 the same types, `@primary` on the same one, and the same `@min`, `@max` and `@one_of`
 (`E0043`).
 
+**A filter** names fields of the record, each with the value that it has to have, and the answer
+of `query` has the records that fit all of them: `store.games.query({ level: 3, won: true })`.
+`{}` gives every record. For an `Option` field the value is the one inside, as in a record
+literal (§3.11). A name that is no field of the record, and a value of another type, are `E0020`.
+
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
 crashes on miss, `store.users.put(r)?` propagates the error.
@@ -1535,6 +1545,8 @@ Claiming the key is atomic. For an HTTP handler, an answer with a status of 400 
 more is a failure here too: the caller was told that it did not work, so a retry
 must not be skipped.
 
+The key is a `String`, `Email` or `Url` (`E0020`). A number or an id goes into a text: `"${order.id}"`.
+
 This is not exactly-once processing. A run that fails halfway does not undo what it
 did before that, and the retry starts at the beginning. A key is a plain string that
 all handlers of a node share, so two handlers of one queue or topic need different keys:
@@ -1559,7 +1571,7 @@ A **run** is everything that one HTTP request, message, tick of a schedule or fi
 timer caused, with the agents and tasks that it started. Its events have the same `run`.
 
 ```
-trace.annotate(key: String, value: String) -> ()             -- add metadata to current span
+trace.annotate(key: String, value: T) -> ()                  -- add metadata to current span
 event.log(name: String, data: T) -> Result[String, String]   -- record structured user event
 ```
 
@@ -1697,7 +1709,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of something that is not a `Bool` (§3.10), a status that HTTP does not have (§3.6), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

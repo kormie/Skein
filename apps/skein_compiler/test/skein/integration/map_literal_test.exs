@@ -128,6 +128,40 @@ defmodule Skein.Integration.MapLiteralTest do
     assert message =~ ~s(Unknown filter field "colour")
   end
 
+  test "a filter has the value of an Option field itself, as a record literal has" do
+    mod =
+      compile!("""
+      module Loans {
+        capability store.table("loans", Loan)
+        type Loan {
+          id: String @primary
+          reader: Option[String]
+        }
+        fn add(id: String, reader: Option[String]) -> Result[Loan, StoreError] {
+          match reader {
+            Some(name) -> store.loans.put(Loan { id: id, reader: name })
+            None -> store.loans.put(Loan { id: id })
+          }
+        }
+        fn of(reader: String) -> Result[Int, StoreError] {
+          Ok(List.length(store.loans.query({ reader: reader })?))
+        }
+        fn like(loan: Loan) -> Result[Int, StoreError] {
+          Ok(List.length(store.loans.query({ reader: loan.reader })?))
+        }
+      }
+      """)
+
+    {:ok, ada} = mod.add("1", {:some, "Ada"})
+    {:ok, _} = mod.add("2", {:some, "Ada"})
+    {:ok, nobody} = mod.add("3", :none)
+
+    assert mod.of("Ada") == {:ok, 2}
+    assert mod.of("Bo") == {:ok, 0}
+    assert mod.like(ada) == {:ok, 2}
+    assert mod.like(nobody) == {:ok, 1}
+  end
+
   test "a message that is a map literal is read like any other" do
     mod =
       compile!("""

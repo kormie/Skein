@@ -73,7 +73,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [
         %{name: "url", type: :string, optional: false},
-        %{name: "json", type: :dynamic, optional: false}
+        %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :dynamic, {:user_type, "HttpError"}},
@@ -88,7 +88,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [
         %{name: "url", type: :string, optional: false},
-        %{name: "json", type: :dynamic, optional: false}
+        %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :dynamic, {:user_type, "HttpError"}},
@@ -103,7 +103,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [
         %{name: "url", type: :string, optional: false},
-        %{name: "json", type: :dynamic, optional: false}
+        %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :dynamic, {:user_type, "HttpError"}},
@@ -186,7 +186,7 @@ defmodule Skein.EffectABI do
       params: [
         %{name: "model", type: :string, optional: false},
         %{name: "system", type: :string, optional: false},
-        %{name: "input", type: :dynamic, optional: false}
+        %{name: "input", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, {:user_type, "LlmError"}},
@@ -204,7 +204,7 @@ defmodule Skein.EffectABI do
       params: [
         %{name: "model", type: :string, optional: false},
         %{name: "system", type: :string, optional: false},
-        %{name: "input", type: :dynamic, optional: false}
+        %{name: "input", type: :json, optional: false}
       ],
       named_args: true,
       return: :from_type_param,
@@ -220,7 +220,7 @@ defmodule Skein.EffectABI do
       params: [
         %{name: "model", type: :string, optional: false},
         %{name: "system", type: :string, optional: false},
-        %{name: "input", type: :dynamic, optional: false},
+        %{name: "input", type: :json, optional: false},
         %{name: "on_chunk", type: {:fn, [:string], :dynamic}, optional: true}
       ],
       named_args: true,
@@ -337,7 +337,7 @@ defmodule Skein.EffectABI do
       return: :dynamic,
       runtime: {:"Elixir.Skein.Runtime.Trace", :annotate},
       dispatch: :generic,
-      spec_lines: ["trace.annotate(key: String, value: String) -> ()"]
+      spec_lines: ["trace.annotate(key: String, value: T) -> ()"]
     },
     %{
       ns: "event",
@@ -417,7 +417,7 @@ defmodule Skein.EffectABI do
       method: "cancel",
       capability: "timer",
       scoped: :label,
-      params: [%{name: "ref", type: :dynamic, optional: false}],
+      params: [%{name: "ref", type: :string, optional: false}],
       named_args: true,
       return: {:result, :string, :string},
       runtime: {:"Elixir.Skein.Runtime.Timer", :cancel},

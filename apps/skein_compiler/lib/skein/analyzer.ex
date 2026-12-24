@@ -14,6 +14,7 @@ defmodule Skein.Analyzer do
 
   alias Skein.Analyzer.AgentChecks
   alias Skein.Analyzer.Annotations
+  alias Skein.Analyzer.Arguments
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Library
@@ -94,7 +95,7 @@ defmodule Skein.Analyzer do
   @effect_return_types Skein.EffectABI.effect_return_types()
 
   # The return types of store.<table>.<method> for a table without a valid declaration,
-  # see `store_call_type/5`. The type of its records is not known.
+  # see `store_call_type/6`. The type of its records is not known.
   @store_return_types Skein.EffectABI.store_return_types()
 
   # Keywords of other languages that Skein does not have. Where an expression is
@@ -908,7 +909,7 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp store_call_type(table, method, args_results, meta, env) do
+  defp store_call_type(table, method, args, args_results, meta, env) do
     case store_record_decl(table, env) do
       {:ok, type_name, decl} ->
         record_type = {:user_type, type_name}
@@ -929,7 +930,16 @@ defmodule Skein.Analyzer do
               {{:result, {:list, record_type}, {:enum, "StoreError"}}, [{"filters", :dynamic}]}
           end
 
-        {return_type, store_arg_errors(table, method, expected_params, args_results, meta, env)}
+        errors =
+          case {method, args, args_results} do
+            {"query", [filter], [{type, _errors}]} ->
+              Arguments.filter("store.#{table}.query", {filter, type}, decl, meta, env)
+
+            _ ->
+              store_arg_errors(table, method, expected_params, args_results, meta, env)
+          end
+
+        {return_type, errors}
 
       :untyped ->
         # E0012 or E0043 reports the declaration, and one error is enough.
@@ -1104,6 +1114,12 @@ defmodule Skein.Analyzer do
     }
   end
 
+  defp respond_errors(name, [status, body], [{status_type, _}, {body_type, _}], meta, env),
+    do: Arguments.respond(name, {status, status_type}, {body, body_type}, meta, env)
+
+  defp respond_errors(name, args, _args_results, meta, env),
+    do: effect_call_arity_errors("respond", name, args, meta, env)
+
   # The number of arguments of an effect, or of `respond`
   defp effect_call_arity_errors(namespace, method, args, meta, env) do
     {kind, params} =
@@ -1144,7 +1160,7 @@ defmodule Skein.Analyzer do
     params = Map.fetch!(@effect_params, {namespace, method})
 
     for {%{name: param_name, type: expected}, {actual, _errors}} <- Enum.zip(params, args_results),
-        not types_compatible?(actual, expected) do
+        not Arguments.fits?(actual, expected) do
       %Error{
         code: "E0020",
         severity: :error,
@@ -2556,9 +2572,10 @@ defmodule Skein.Analyzer do
   end
 
   # An assert has no value of its own, but its expression can be wrong.
-  def infer_type(%AST.Assert{expr: expr}, env) do
-    {_expr_type, expr_errors} = infer_type(expr, env)
-    {:unknown, expr_errors}
+  def infer_type(%AST.Assert{expr: expr, meta: meta}, env) do
+    {type, errors} = infer_type(expr, env)
+
+    {:unknown, errors ++ Arguments.assertion({expr, type}, meta, env)}
   end
 
   # RefundAgent.start(...) and RefundAgent.resume(id, Phase.X)
@@ -2601,7 +2618,9 @@ defmodule Skein.Analyzer do
         field: method
       }
       when method in @store_methods ->
-        {return_type, store_errors} = store_call_type(table, method, args_results, meta, env)
+        {return_type, store_errors} =
+          store_call_type(table, method, args, args_results, meta, env)
+
         {return_type, args_errors ++ store_errors}
 
       %AST.Identifier{name: name} when is_map_key(env.functions, name) ->
@@ -2747,8 +2766,7 @@ defmodule Skein.Analyzer do
             {:dynamic, args_errors}
 
           mod_name == "respond" and fn_name in @respond_functions ->
-            {:unknown,
-             args_errors ++ effect_call_arity_errors(mod_name, fn_name, args, meta, env)}
+            {:unknown, args_errors ++ respond_errors(fn_name, args, args_results, meta, env)}
 
           # Codegen translates only the calls that are named above
           true ->
@@ -3160,10 +3178,11 @@ defmodule Skein.Analyzer do
 
   # Statements that hold expressions. They have no value of their own, but a
   # mistake in what they hold is a mistake like any other.
-  def infer_type(%AST.Idempotent{key: key}, env), do: {:unknown, elem(infer_type(key, env), 1)}
+  def infer_type(%AST.Idempotent{key: key, meta: meta}, env) do
+    {type, errors} = infer_type(key, env)
 
-  def infer_type(%AST.Suspend{reason: reason}, env),
-    do: {:unknown, elem(infer_type(reason, env), 1)}
+    {:unknown, errors ++ Arguments.key({key, type}, meta, env)}
+  end
 
   def infer_type(_expr, _env) do
     {:unknown, []}
@@ -3283,7 +3302,7 @@ defmodule Skein.Analyzer do
       for {%AST.Field{name: param_name, type: param_type}, {actual, _}} <-
             Enum.zip(params, args_results),
           expected = resolve_type(param_type, env.types),
-          not types_compatible?(actual, expected) do
+          not Arguments.fits?(actual, expected) do
         %Error{
           code: "E0020",
           severity: :error,
@@ -3300,6 +3319,11 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # `${...}` takes the types that have one obvious form as text. The code generator has
+  # a list too, for values whose type is open, and a test runs every type of this one
+  # (`analyzer_interpolation_test.exs`).
+  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant]
+
   # The library function that reads a type from a text, such as `Int.parse`
   @parsers for {module, %{"parse" => %{return_type: {:result, type, _}}}} <- @stdlib_registry,
                into: %{},
@@ -3315,6 +3339,16 @@ defmodule Skein.Analyzer do
     cond do
       whole ->
         whole
+
+      expected == :string and actual in @interpolable_types ->
+        "#{usual}. A text can hold it: \"${value}\""
+
+      match?({:fields, _}, actual) ->
+        "#{usual}. The output of a tool is an object. Read the field that is needed, as in result.id"
+
+      # Every other value fits
+      expected == :json ->
+        "A function is not data. Call it, as in total(order), and pass what it gives"
 
       actual == :string and is_map_key(@parsers, expected) ->
         "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
@@ -3981,14 +4015,8 @@ defmodule Skein.Analyzer do
   # Interpolation checking
   # ------------------------------------------------------------------
 
-  # `${...}` takes the types that have one obvious form as text. The code generator has
-  # a list too, for values whose type is open, and a test runs every type of this one
-  # (`analyzer_interpolation_test.exs`).
-  #
   # A name in upper case is not checked here: `check_interpolation_shapes/2` has
   # reported it.
-  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant]
-
   defp interpolation_segment_errors(%AST.Identifier{name: <<c, _::binary>>}, _env)
        when c in ?A..?Z,
        do: []
@@ -4339,7 +4367,8 @@ defmodule Skein.Analyzer do
     do: "fn(#{Enum.map_join(params, ", ", &format_type/1)}) -> #{format_type(ret)}"
 
   def format_type(:unknown), do: "<unknown>"
-  def format_type({:fields, _}), do: "<dynamic>"
+  def format_type({:fields, {:tool, _name, [_ | _]}}), do: "<dynamic>"
+  def format_type({:fields, _}), do: "the output of a tool"
   def format_type(:dynamic), do: "<dynamic>"
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)

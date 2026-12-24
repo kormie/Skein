@@ -138,7 +138,8 @@ defmodule Skein.Runtime.Store do
   Queries records matching the given filters.
 
   Filters is a map of field names (atoms or strings) to values. A record matches if all
-  of them are equal.
+  of them are equal. The value for an `Option` field is the one inside, as in a record
+  literal, or an `Option`.
 
   Returns `{:ok, records}`, where the list may be empty, or `{:error, reason}`. A filter
   on a field that the records do not have is an error, so that a typing mistake does not
@@ -252,7 +253,10 @@ defmodule Skein.Runtime.Store do
   # strings if a plain map was stored.
   defp matches_filters?(record, filters) when is_map(record) and is_map(filters) do
     fields = Map.new(record, fn {key, value} -> {to_string(key), value} end)
-    Enum.all?(filters, fn {key, value} -> Map.fetch(fields, to_string(key)) == {:ok, value} end)
+
+    Enum.all?(filters, fn {key, value} ->
+      Map.fetch(fields, to_string(key)) in [{:ok, value}, {:ok, {:some, value}}]
+    end)
   end
 
   defp check_store_capability(table_name, capabilities) do
