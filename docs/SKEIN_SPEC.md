@@ -410,16 +410,9 @@ store outlives agent processes).
 
 ### 3.10 Tests
 
-> **Status: landed (reconciled 2026-07-02, #279).** The 1.0 testing surface is
-> **scenario-scoped capability environments** — a `scenario` declares the complete capability
-> environment a tool may exercise as a nested
-> `capability tool.use(T) { capability <effect>(...) { implement(...) } }` tree, with `test` reserved
-> for pure unit tests (no effects). Everything below is implemented: parser/AST (#280), envelope
-> coverage of each tool's transitive effect summary (E0028, #281), the runtime resolution stack
-> (#282), transitive provider/test purity (E0029, #295), provider contracts (E0038, #295), and the
-> test-runner default policy + live-effect blocking (#283). The superseded `via` design is **not**
-> the 1.0 surface (and is a structured parse error). Design record:
-> `docs/design/scenario-capability-environments.md`.
+A `test` is a unit test of pure code and has no effects (`E0029`). A `scenario` tests code that
+has them, and declares what stands in for the outside world. A `golden` test replays a recorded
+trace.
 
 ```
 test_decl     = "test" string block
@@ -442,10 +435,41 @@ above), `given` is the home for **seeding stateful fixtures** — e.g.
 under test will read. Plain value bindings inside `expect` use ordinary `let`; `given` earns its
 place by making fixture-seeding declarative and visually separate from the assertions.
 
-A nested capability with an `implement` block uses that controlled (test-only, pure) provider; one
-with no `implement` block falls through to the test-runner default policy. A capability envelope holds
-at most one `implement` block. `implement` reuses the keyword tool bodies already use. There is no
-`via` form — a `via` after a capability is rejected with a fix pointing at the envelope form.
+**Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
+the calls that need the capability, in place of the real service. Where it is written says whose
+calls it answers:
+
+- Directly in the scenario: the calls that the scenario makes itself, in `given`, in `expect`, and in
+  the functions they use.
+- Inside `capability tool.use(T) { ... }`, the *envelope* of the tool `T`: the calls that `T` makes.
+
+```
+scenario "each part has its own ids" {
+  capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000aa")! } }
+  capability tool.use(Ids.New) {
+    capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000bb")! } }
+  }
+  expect { ... }                 -- uuid.new() here gives ...aa, and inside Ids.New ...bb
+}
+```
+
+A tool gets what its own envelope declares and nothing else. It does not get a stand-in that is
+written outside the envelope, because the scenario then would not show what the tool runs with. A tool
+that calls another one has the envelope of that one inside its own, and a tool that calls itself keeps
+its envelope. Work that is started with `process.spawn` or `timer` keeps the stand-ins of the code that
+started it.
+
+A stand-in answers for the target that its capability names, and for no other:
+`capability http.out("api.stripe.com") { ... }` answers for that host. Without a target it answers every
+call of its kind. For several hosts or models, write a capability for each.
+
+A capability without an `implement` block gets the default of the test runner (below). A default never
+takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
+one that is not declared next to them fails the test. A tool that is called without an envelope does
+too, where the compiler could not see the call (`E0028` otherwise).
+
+There is no `via` form: a `via` after a capability is rejected with a fix that points at the
+envelope.
 
 A provider replaces a specific effect, so its signature is fixed by the capability it controls and is
 checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers are `implement() -> Uuid`, `instant`

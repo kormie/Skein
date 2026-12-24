@@ -1483,15 +1483,16 @@ defmodule Skein.CodeGen.CoreErlang do
     discard_var = :cerl.c_var(gen_var())
     body = :cerl.c_let([discard_var], wrapped, :cerl.c_atom(:ok))
 
-    # Register the scenario capability envelopes (#282) BEFORE the body runs, so
-    # tool.call pushes them and effects resolve against their `implement`
-    # providers. Always registers (an empty map when there are no envelopes) so
-    # one scenario's envelopes never leak into the next.
-    register = scenario_envelope_registration(envelope_caps || [], base_scope)
-    reg_discard = :cerl.c_var(gen_var())
-    final = :cerl.c_let([reg_discard], register, body)
+    # The whole scenario runs inside its capabilities, `given` included, and they
+    # are gone when it ends, however it ends.
+    in_scenario =
+      :cerl.c_call(
+        :cerl.c_atom(:"Elixir.Skein.Runtime.CapabilityStack"),
+        :cerl.c_atom(:with_envelope),
+        [build_envelope(envelope_caps || [], base_scope), :cerl.c_fun([], body)]
+      )
 
-    :cerl.c_fun([], final)
+    :cerl.c_fun([], in_scenario)
   end
 
   # Generate a __test_N__/0 function for a golden declaration
@@ -1542,49 +1543,48 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], wrapped)
   end
 
-  # Build `Skein.Runtime.CapabilityStack.register_envelopes(%{tool => envelope})`
-  # from a scenario's tool.use envelopes (#282).
-  defp scenario_envelope_registration(capabilities, base_scope) do
-    pairs =
-      capabilities
-      |> Enum.filter(&match?(%AST.Capability{kind: "tool.use"}, &1))
-      |> Enum.map(fn cap ->
-        :cerl.c_map_pair(
-          :cerl.abstract(tool_use_cap_name(cap)),
-          build_tool_envelope(cap, base_scope)
-        )
-      end)
+  # What a scenario, or one tool in it, declares: an envelope as described in
+  # `Skein.Runtime.CapabilityStack`.
+  defp build_envelope(capabilities, base_scope, tool \\ []) do
+    {tools, effects} = Enum.split_with(capabilities, &(&1.kind == "tool.use"))
 
-    :cerl.c_call(
-      :cerl.c_atom(:"Elixir.Skein.Runtime.CapabilityStack"),
-      :cerl.c_atom(:register_envelopes),
-      [:cerl.c_map(pairs)]
+    providers =
+      for capability <- effects, key <- provider_keys(capability) do
+        provider =
+          if capability.implement,
+            do: build_provider_closure(capability.implement, base_scope),
+            else: :cerl.c_atom(:test_default)
+
+        :cerl.c_map_pair(:cerl.abstract(key), provider)
+      end
+
+    nested =
+      for capability <- tools, name <- AST.capability_targets(capability) do
+        tool = [:cerl.c_map_pair(:cerl.c_atom(:tool), :cerl.abstract(name))]
+
+        :cerl.c_map_pair(
+          :cerl.abstract(name),
+          build_envelope(capability.nested || [], base_scope, tool)
+        )
+      end
+
+    :cerl.c_map(
+      tool ++
+        [
+          :cerl.c_map_pair(:cerl.c_atom(:providers), :cerl.c_map(providers)),
+          :cerl.c_map_pair(:cerl.c_atom(:nested), :cerl.c_map(nested))
+        ]
     )
   end
 
-  # A runtime envelope map: %{tool: name, providers: %{kind => fun}, nested: %{tool => envelope}}.
-  defp build_tool_envelope(%AST.Capability{nested: nested} = cap, base_scope) do
-    nested = nested || []
-
-    provider_pairs =
-      nested
-      |> Enum.filter(fn c -> c.kind != "tool.use" and c.implement != nil end)
-      |> Enum.map(fn c ->
-        :cerl.c_map_pair(:cerl.abstract(c.kind), build_provider_closure(c.implement, base_scope))
-      end)
-
-    nested_pairs =
-      nested
-      |> Enum.filter(fn c -> c.kind == "tool.use" end)
-      |> Enum.map(fn c ->
-        :cerl.c_map_pair(:cerl.abstract(tool_use_cap_name(c)), build_tool_envelope(c, base_scope))
-      end)
-
-    :cerl.c_map([
-      :cerl.c_map_pair(:cerl.c_atom(:tool), :cerl.abstract(tool_use_cap_name(cap))),
-      :cerl.c_map_pair(:cerl.c_atom(:providers), :cerl.c_map(provider_pairs)),
-      :cerl.c_map_pair(:cerl.c_atom(:nested), :cerl.c_map(nested_pairs))
-    ])
+  # The calls that a capability in a scenario is for: those to each target it
+  # names, or all of its kind. The runtime looks a host up in lower case.
+  defp provider_keys(%AST.Capability{kind: kind} = capability) do
+    case AST.capability_targets(capability) do
+      [] -> [kind]
+      hosts when kind == "http.out" -> Enum.map(hosts, &{kind, String.downcase(&1, :ascii)})
+      targets -> Enum.map(targets, &{kind, &1})
+    end
   end
 
   # An `implement(params) -> T { body }` provider compiles to a closure over its
@@ -1614,14 +1614,6 @@ defmodule Skein.CodeGen.CoreErlang do
           "(#{Map.get(meta, :file, "?")}:#{Map.get(meta, :line, "?")}). " <>
           "The analyzer accepted a program codegen cannot lower — please report this compiler bug."
     }
-  end
-
-  defp tool_use_cap_name(%AST.Capability{params: params}) do
-    case params do
-      [%AST.ToolRef{name: name} | _] -> name
-      [%AST.StringLit{segments: [{:literal, name}]} | _] -> name
-      _ -> nil
-    end
   end
 
   defp type_ref_to_string(%AST.TypeRef{name: name, params: []}) do

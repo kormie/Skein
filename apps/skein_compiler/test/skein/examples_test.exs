@@ -1071,9 +1071,8 @@ defmodule Skein.ExamplesTest do
       test "the agent asks for a human when the research API cannot be reached",
            %{service: service, agent: agent} do
         Tool.register_module(service)
-        unreachable = %{providers: %{"http.out" => fn _ -> {:error, :connection_failed} end}}
 
-        CapabilityStack.with_envelope(unreachable, fn ->
+        with_http(fn _ -> {:error, :connection_failed} end, fn ->
           assert {:error, {:execution_error, "Research.SearchMarket", error}} =
                    Tool.call("Research.SearchMarket", @brief, @tool_caps)
 
@@ -1106,8 +1105,18 @@ defmodule Skein.ExamplesTest do
 
   # Stands in for https://api.research.example, which does not exist. The
   # permission check still runs, so a call to an undeclared host never gets here.
-  defp with_research_api(fun),
-    do: CapabilityStack.with_envelope(%{providers: %{"http.out" => &research_api/1}}, fun)
+  defp with_research_api(fun), do: with_http(&research_api/1, fun)
+
+  # Every tool of the example gets this answer for its HTTP calls.
+  defp with_http(answer, fun) do
+    envelopes =
+      for tool <- ["SearchMarket", "AnalyzeCompetitor", "GenerateSwot"], into: %{} do
+        name = "Research." <> tool
+        {name, %{tool: name, providers: %{"http.out" => answer}}}
+      end
+
+    CapabilityStack.with_envelope(%{nested: envelopes}, fun)
+  end
 
   defp research_api(%{method: "POST", url: "https://api.research.example" <> path, body: json}) do
     # Atom keys, because that is how `r.body.competitors` reads a body.

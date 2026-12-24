@@ -1,7 +1,7 @@
 defmodule Skein.Runtime.Llm.ProviderBackend do
   @moduledoc """
-  LLM backend that serves responses from a scenario `implement` provider on the
-  active capability stack (#282).
+  LLM backend that serves responses from a scenario `implement` provider for the
+  model that is called.
 
   When a `model` provider is installed (the `capability model(...) { implement(req:
   LlmRequest) -> Result[LlmResponse, LlmError] { ... } }` block in a scenario
@@ -20,6 +20,7 @@ defmodule Skein.Runtime.Llm.ProviderBackend do
   @behaviour Skein.Runtime.Llm.Backend
 
   alias Skein.Runtime.CapabilityStack
+  alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Llm.Error
 
   @impl true
@@ -46,7 +47,7 @@ defmodule Skein.Runtime.Llm.ProviderBackend do
   end
 
   defp provide(model, system, input) do
-    case CapabilityStack.resolve("model") do
+    case CapabilityStack.resolve("model", model) do
       {:implement, provider} ->
         request = %{model: model, system: system, prompt: Skein.Runtime.Llm.input_text(input)}
 
@@ -56,6 +57,9 @@ defmodule Skein.Runtime.Llm.ProviderBackend do
           {:error, _} = error -> error
           other -> {:ok, other}
         end
+
+      {:not_for, models} ->
+        raise LiveEffectError.no_stand_in("model", model, models)
 
       :no_provider ->
         {:error, Error.provider_error("implement", "no model provider on the capability stack")}

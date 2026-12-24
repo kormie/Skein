@@ -417,13 +417,13 @@ defmodule Skein.PermissionCheckTest do
     # What the runtime checks against is what the source declares
     assert Enum.map(module.__capabilities__(), & &1.params) == params_of_each
 
-    # An allowed request gets a canned answer instead of the network.
+    # An allowed request gets a canned answer instead of the network, and the
+    # scenario has an envelope for every tool.
     answer = fn _request -> {:ok, %{status: 200, body: %{}, headers: %{}}} end
 
     fn target ->
-      CapabilityStack.with_envelope(%{providers: %{"http.out" => answer}}, fn ->
-        module.answer(target)
-      end)
+      envelope = %{providers: %{"http.out" => answer}, nested: %{target => %{tool: target}}}
+      CapabilityStack.with_envelope(envelope, fn -> module.answer(target) end)
     end
   end
 

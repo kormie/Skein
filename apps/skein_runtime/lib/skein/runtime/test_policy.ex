@@ -85,6 +85,14 @@ defmodule Skein.Runtime.TestPolicy do
     end
   end
 
+  @doc """
+  True when the person who runs the tests allowed this effect to go live, with
+  `--allow-live`. Outside a policy this is always false.
+  """
+  @spec allows_live?(String.t(), scope() | nil) :: boolean()
+  def allows_live?(effect_key, scope) when is_binary(effect_key),
+    do: active?() and not block_live?(effect_key, scope || :all)
+
   @doc "Produces the next deterministic test UUID (`...-0000000000NN`, from 1)."
   @spec next_uuid() :: binary()
   def next_uuid do
