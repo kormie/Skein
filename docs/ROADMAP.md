@@ -35,9 +35,8 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
 - The `errors { ... }` block of a tool and the `@unique` annotation have no effect.
-- Larger programs miss a remainder operator, constants in a module, a way to copy a record with
-  one field changed, and functions for hashing and encoding. You can match on `Some(x)`, but you
-  cannot write it as a value.
+- There is no remainder operator, no module constant, no way to copy a record with one field
+  changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
 - A program cannot call Erlang or Elixir code. There is no package manager.
 
 ### Running a program
@@ -47,7 +46,8 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - `idempotent(key)` skips work whose key it has seen. It marks the key before the work is done, in
   memory, for one hour. A crash in the middle loses the work, and two calls at the same moment
   can both run. So it is not "exactly once", and not even a strict "at most once".
-- Tests control the clock, ids, HTTP and model calls. They do not control the order of messages.
+- Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
+  topics or timers, and no test controls the order of messages.
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
@@ -79,11 +79,11 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - **Anonymous functions.** A named function can be tested and traced. `&name` passes it on.
 - **Rules inside a tool** (a `policy` block for approval and rate limits). It was parsed and then
   ignored. A rule that nobody enforces is worse than no rule.
-- **Test doubles by name** (`via`). A `scenario` lists the permissions of the tool under test and
-  can replace each one. A [design note](design/scenario-capability-environments.md) compares them.
+- **Test doubles by name** (`via`). A `scenario` lists the permissions of the tool under test, and
+  can replace the clock, ids, HTTP and models.
+  A [design note](design/scenario-capability-environments.md) compares the two.
 - **Database tables made from types.** The code was built, but no program could reach it.
-- **Hot code upgrades, hosting, a marketplace for tools.** They were in earlier plans. None of
-  them helps to find out if the language is a good idea.
+- **Hot code upgrades, hosting, a tool marketplace.** They do not show if the language is any good.
 
 The [old roadmap](history/roadmap-2026-07.md) has the details up to July 2026. To suggest a
 change, [open an issue](https://github.com/kormie/Skein/issues).

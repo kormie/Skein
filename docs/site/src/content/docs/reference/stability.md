@@ -10,15 +10,16 @@ production.
 ## What you can get today
 
 - **`main`** has the newest code. The specification and all the documentation describe `main`.
-- **v0.5.0**, from July 2026, is the last full release at the time of writing (December 2026).
-  The install script always gives you the last full release.
-- **v1.0.0-rc.5** came out just after it and is a prerelease. The install script skips
-  prereleases. The name comes from a plan that was dropped. It does not mean that 1.0 is near.
+- **The last full release** is what the install script gives you. In December 2026 that was
+  v0.5.0, from July.
+- **A prerelease** has a `-` in its number, and the install script skips it. v1.0.0-rc.5 is one,
+  from the same day as v0.5.0. Its name comes from a plan that was dropped. It does not mean
+  that 1.0 is near.
 
-`main` is ahead of both, so an installed `skein` can lack something that you read about here.
-The [changelog](https://github.com/kormie/Skein/blob/main/CHANGELOG.md) says what each version changed, and the
+`main` is usually ahead of both, so an installed `skein` can lack something that you read about
+here. The [changelog](https://github.com/kormie/Skein/blob/main/CHANGELOG.md) says what each version changed, and the
 [releases page](https://github.com/kormie/Skein/releases) has them all. A build from `main`
-prints the number of the last tag, although its code is newer.
+prints the number of the last version, although its code is newer.
 
 ## Snapshots of the public surface
 
@@ -41,12 +42,12 @@ git diff conformance/freeze/
 
 The first command writes the files and then fails on purpose, so that nobody leaves it switched
 on. It writes the help text, the shell completions, the effect signatures and the JSON Schemas.
-Edit the other snapshots by hand; the failing test says which one.
+Edit `keywords.json`, `diagnostics.json`, `cli_surface.json` and the two test files by hand.
 
 ## What a version number means
 
-A higher number is newer. That is all. It does not say what still works, so read the changelog
-before you upgrade.
+Not much. It does not say what still works, and a higher number is not always newer: v0.5.0 came
+out after v1.0.0-rc.4. Go by the dates in the changelog, and read it before you upgrade.
 
 ## Before there can be a 1.0
 

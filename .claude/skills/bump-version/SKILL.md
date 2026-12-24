@@ -16,7 +16,8 @@ publishes a release.
 
 This skill prepares that PR and runs the **same check that the release workflow
 runs after the merge**, so nothing half-releases. A release changes three files:
-the two `mix.exs` files and `CHANGELOG.md`. No page shows the current version.
+the two `mix.exs` files and `CHANGELOG.md`. No page has to change:
+`docs/STABILITY.md` names two old versions with their dates, so it stays true.
 
 ## Inputs
 
