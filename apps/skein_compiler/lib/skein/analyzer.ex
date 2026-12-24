@@ -31,6 +31,8 @@ defmodule Skein.Analyzer do
   # The records that the parameter of an HTTP handler is made of
   @request_types Requests.types()
 
+  @reserved Skein.Lexer.keywords()
+
   @type skein_type ::
           :int
           | :float
@@ -3214,6 +3216,17 @@ defmodule Skein.Analyzer do
     {:unknown, [no_state_in_fn_error("state", field, meta, env)]}
   end
 
+  # The code of a tool has each field of the input as a variable. A reserved word cannot be
+  # the name of a variable, so that field, and no other, is read as `input.type`.
+  def infer_type(
+        %AST.FieldAccess{subject: %AST.Identifier{name: "input"}, field: field, meta: meta},
+        %{tool_input_fields: _fields, variables: variables} = env
+      )
+      when field in @reserved and is_map_key(variables, field) and
+             not is_map_key(variables, "input") do
+    infer_type(%AST.Identifier{name: field, meta: meta}, env)
+  end
+
   def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
     {subject_type, _errors} = subject_result = infer_type(subject, env)
     note_types(node, [subject_type])
@@ -5020,9 +5033,16 @@ defmodule Skein.Analyzer do
   defp unknown_head_error(_target, _env), do: nil
 
   defp tool_input_hint(env) do
-    "Tool implement bodies receive the input fields directly in scope " <>
-      "(#{Enum.join(env.tool_input_fields, ", ")}) — use the field name itself, not input.<field>"
+    names = Enum.map_join(env.tool_input_fields, ", ", &readable_input/1)
+
+    "Tool implement bodies receive the input fields directly in scope (#{names}) — " <>
+      if Enum.any?(env.tool_input_fields, &(&1 in @reserved)),
+        do: "use these names",
+        else: "use the field name itself, not input.<field>"
   end
+
+  defp readable_input(name) when name in @reserved, do: "input.#{name}"
+  defp readable_input(name), do: name
 
   defp first_name(%AST.FieldAccess{subject: subject}), do: first_name(subject)
   defp first_name(subject), do: subject

@@ -114,7 +114,7 @@ The generated `input_schema` is:
 
 Constraint annotations (`@min`, `@max`, `@description`, `@one_of`, `@default`) are included in the schema. `Option[T]` fields are excluded from `required`.
 
-A caller outside Skein sends input in the JSON form that this schema describes, and inside `implement` the fields are Skein values: an enum field matches its variants. See [Values as JSON](/Skein/language/types/#values-as-json).
+A caller outside Skein sends input in the JSON form that this schema describes, and inside `implement` the fields are Skein values: an enum field matches its variants. Each is a variable with the name of the field, `amount` and not `input.amount`. Only a field whose name is a reserved word, such as `type`, is read as `input.type`. See [Values as JSON](/Skein/language/types/#values-as-json).
 
 ## Tool Metadata
 

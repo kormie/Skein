@@ -226,7 +226,9 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 - Tool `implement` bodies see their input fields directly in scope
   (`amount`, not `input.amount`) and must return the output shape wrapped
   in `Ok({ ... })`; `input`/`output` are contextual keywords only inside
-  tool declarations.
+  tool declarations. A field whose name is a reserved word is read as `input.type`.
+- The keys of a map literal have no quotes: `{ type: "a" }`, not `{ "type": "a" }`.
+  For a key that is no name: `Map.put(map, "content-type", value)`.
 - `stop()` must be called with parentheses.
 - `on start` takes typed parameters (`on start(order_id: String)`), not a
   bare context argument.

@@ -48,8 +48,10 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
-After a dot a reserved word is the name of a field like any other: `req.params.type` on the
-route `/:type` (§3.6).
+A reserved word is still the name of a field, because `type` and `match` are common keys of JSON:
+before a `:` in a `type`, a record, a map, an `emit` and the input and output of a tool, and after a
+dot. `Hook { type: "paid" }` has `hook.type`, and the route `/:type` has `req.params.type` (§3.6).
+A parameter, a field of `state` and the data of a variant cannot have such a name.
 
 > `resume` is not reserved. An agent is resumed with a call on its name,
 > `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
@@ -330,7 +332,8 @@ module with an agent, which gets the functions of the module.
 
 ```
 type_decl   = "type" UpperIdent "{" field* "}"
-field       = lower_ident ":" type_expr annotation* [","]
+field       = field_name ":" type_expr annotation* [","]
+field_name  = lower_ident | keyword              -- §2.3
 annotation  = "@" lower_ident ["(" expr ")"]     -- the value is written out, see §4.2
 
 type_expr   = UpperIdent                              -- simple type: String, Int
@@ -352,7 +355,8 @@ JSON will do, it is `Json`.
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent ["(" field* ")"]
+variant     = UpperIdent ["(" variant_field* ")"]
+variant_field = lower_ident ":" type_expr [","]
 ```
 
 Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
@@ -496,6 +500,9 @@ implement_block = "implement" block
 The blocks can be in any order, and each is there at most once (`E0001`). The
 description is a fixed text, without `${...}`. The whole program knows a tool by its name
 alone, so two modules cannot both have a tool `Refund` (`E0011`).
+
+The code in `implement` has each field of the input as a variable: `amount`, and not
+`input.amount`. Only a field whose name is a reserved word is read as `input.type`.
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -769,7 +776,7 @@ data as plain text.
 expr        = let_expr | match_expr | pipe_expr | emit_expr
             | transition_expr | lifecycle_expr | respond_expr | call_expr
             | binary_op | unary_op | field_access | literal | record_lit
-            | ident | fn_ref | block
+            | map_lit | ident | fn_ref | block
 
 let_expr      = "let" pattern "=" expr
 match_expr    = "match" expr "{" match_arm+ "}"
@@ -777,13 +784,14 @@ match_arm     = pattern [ "if" expr ] "->" expr
 pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a "!" or "?" after the call belongs to the whole pipe:
                 -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
-emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
+emit_expr     = "emit" UpperIdent "{" (field_name ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
 transition_expr = "transition" "(" expr ")"
 lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
               | "idempotent" "(" expr ")"      -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
-record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
+record_lit    = UpperIdent "{" (field_name ":" expr)* "}"
+map_lit       = "{" (field_name ":" expr)* "}"
 call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
                 -- only json has a type_expr, and it always does (§3.4)
                 -- the "(" must be on the same line as the callee's final
@@ -810,7 +818,9 @@ Records are **nominal** and `TypeName { field: expr, ... }` is the one way to
 construct them. The literal is checked against the type's declaration: unknown
 fields, missing required fields, and per-field type mismatches are compile
 errors (`E0020`; an unknown type name is `E0024`). A plain `{ ... }` literal
-is a `Map`, never a record — it does not coerce to a nominal type. `Option`
+is a `Map`, never a record — it does not coerce to a nominal type. Its keys are names
+without quotes (`E0001`). `Map.put(map, "content-type", value)` puts any other text
+into a map as a key (§5.5). `Option`
 fields may be omitted (the constructed field is `None`); a present `Option[T]`
 field takes the bare inner `T` value, and presence implies `Some` — exactly as
 JSON decode treats a present optional field. There is no `Some(...)`

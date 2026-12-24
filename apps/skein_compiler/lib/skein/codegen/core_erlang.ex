@@ -2175,6 +2175,15 @@ defmodule Skein.CodeGen.CoreErlang do
     raise codegen_invariant_error("'#{name}.#{field}' is not a value", node)
   end
 
+  # `input.type` in a tool. The field is a variable like the others, which the program
+  # cannot write by its name alone, because that is a reserved word.
+  defp generate_expr(
+         %AST.FieldAccess{subject: %AST.Identifier{name: "input"}, field: field, meta: meta},
+         scope
+       )
+       when is_map_key(scope, field) and not is_map_key(scope, "input"),
+       do: generate_expr(%AST.Identifier{name: field, meta: meta}, scope)
+
   # Field access. A declared record has the field, under its atom. Anything else
   # may be data that came in as JSON, or may not have the field.
   defp generate_expr(%AST.FieldAccess{subject: subject, field: field} = node, scope) do

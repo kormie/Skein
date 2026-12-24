@@ -188,9 +188,10 @@ defmodule Skein.Parser do
   end
 
   defp parse_agent_body([{:ident, at, "state"} | rest], file, acc) do
+    # A field of the state has the name of a parameter, which cannot be a reserved word
     with :ok <- once(acc.state, "state", "agent", at, file),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
-         {:ok, fields, rest} <- parse_fields(rest, file, []),
+         {:ok, fields, rest} <- parse_fields(rest, file, [], &expect_lower_ident/2),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
       state_fields =
         Enum.map(fields, fn field ->
@@ -1297,12 +1298,14 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_fields([{:rbrace, _} | _] = tokens, _file, acc) do
+  defp parse_fields(tokens, file, acc, expect_name \\ &expect_field_name/2)
+
+  defp parse_fields([{:rbrace, _} | _] = tokens, _file, acc, _expect_name) do
     {:ok, Enum.reverse(acc), tokens}
   end
 
-  defp parse_fields(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+  defp parse_fields(tokens, file, acc, expect_name) do
+    with {:ok, name, rest} <- expect_name.(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, type, rest} <- parse_type_expr(rest, file),
          {:ok, annotations, rest} <- parse_annotations(rest, file) do
@@ -1313,7 +1316,7 @@ defmodule Skein.Parser do
         meta: meta_from_tokens(tokens, file)
       }
 
-      rest |> skip_comma() |> parse_fields(file, [field | acc])
+      rest |> skip_comma() |> parse_fields(file, [field | acc], expect_name)
     end
   end
 
@@ -2870,7 +2873,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary(
-         [{:upper_ident, {line, col}, name}, {:lbrace, _}, {:ident, _, _}, {:colon, _} | _] =
+         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {:colon, _} | _] =
            [_upper, _lbrace | after_brace],
          file
        ) do
@@ -2933,8 +2936,9 @@ defmodule Skein.Parser do
   end
 
   # Map literal or block as primary expression
-  # Disambiguate: { ident: ... } is a map literal, { expr ... } is a block
-  defp parse_primary([{:lbrace, _}, {:ident, _, _}, {:colon, _} | _] = tokens, file) do
+  # Disambiguate: { name: ... } is a map literal, { expr ... } is a block. No expression
+  # has a ':' after its first token, so what stands before it is meant as a name.
+  defp parse_primary([{:lbrace, _}, _, {:colon, _} | _] = tokens, file) do
     parse_map_literal(tokens, file)
   end
 
@@ -2992,6 +2996,20 @@ defmodule Skein.Parser do
     end
   end
 
+  # A reserved word where a value has to be, and nothing after it that belongs to its
+  # construct: it is meant as the name of a field, which is read after a dot.
+  defp parse_primary([{word, at}, {next, _} | _] = tokens, file)
+       when word in @reserved and next not in [:lparen, :colon] do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '#{word}'",
+      fix_hint:
+        "'#{word}' is a reserved word, so no value has this name alone. A field with this name " <>
+          "is read after a dot: event.#{word}, or input.#{word} in a tool",
+      span: token_span(tokens)
+    })
+  end
+
   defp parse_primary(tokens, file) do
     unexpected_token_error(tokens, file, "an expression")
   end
@@ -3041,7 +3059,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_map_entries(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+    with {:ok, name, rest} <- expect_field_name(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, value, rest} <- parse_expression(rest, file) do
       parse_map_entries(rest, file, [{name, value} | acc])
@@ -3061,7 +3079,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_emit_fields(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+    with {:ok, name, rest} <- expect_field_name(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, value, rest} <- parse_expression(rest, file) do
       parse_emit_fields(rest, file, [{name, value} | acc])
@@ -3158,6 +3176,39 @@ defmodule Skein.Parser do
          fix_changes: :code
        }
      ]}
+  end
+
+  # The name of a field, with a ':' after it. A reserved word means nothing there, so it
+  # is a name like any other: `type` and `match` are common keys of JSON.
+  defp expect_field_name([{word, _}, {:colon, _} = colon | rest], _file) when word in @reserved,
+    do: {:ok, Atom.to_string(word), [colon | rest]}
+
+  defp expect_field_name([{:string, at, segments}, {:colon, _} | _], file),
+    do: single_error(at, file, quoted_name_error(at, segments))
+
+  defp expect_field_name(tokens, file), do: expect_lower_ident(tokens, file)
+
+  defp quoted_name_error({line, col}, segments) do
+    error = %Error{code: "E0001", message: "The name of a field is written without quotes"}
+
+    with [literal: text] <- segments, true <- text =~ ~r/\A[a-z_][a-zA-Z0-9_]*\z/ do
+      %{
+        error
+        | fix_hint: "Write #{text}: instead of \"#{text}\":",
+          fix_code: text,
+          fix_changes: :code,
+          edit_kind: :replace,
+          span: Error.span(line, col, String.length(text) + 2)
+      }
+    else
+      _ ->
+        %{
+          error
+          | fix_hint:
+              "A name has only letters, digits and '_', and it starts with a small letter or " <>
+                "'_'. Map.put(map, key, value) puts any other text into a map as a key"
+        }
+    end
   end
 
   defp expect_upper_ident([{:upper_ident, _, name} | rest], _file) do

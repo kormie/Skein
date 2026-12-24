@@ -40,7 +40,7 @@ Skein.Lexer.tokenize("let x = 42")
 
 ### Keywords
 
-Reserved words that cannot be used as identifiers:
+Reserved words that cannot be used as identifiers. The parser still takes one as the name of a field, before a `:` or after a dot:
 
 ```skein
 module  fn       let      match    type       enum
