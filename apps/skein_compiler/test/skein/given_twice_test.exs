@@ -225,10 +225,11 @@ defmodule Skein.GivenTwiceTest do
                for(%{code: "E0011", location: %{line: line}} <- errors(source), do: line)
     end
 
-    test "is an error if the language has a type of that name and the program would mean that one" do
+    test "is an error if the language has a type of that name" do
       for {declaration, name} <- [
             {"type Duration { hours: Int }", "type 'Duration'"},
             {"type Map { width: Int }", "type 'Map'"},
+            {"type Set { pieces: Int }", "type 'Set'"},
             {"enum Json { Text }", "enum 'Json'"},
             # `http.get(url)!.a` would read a field that no response has
             {"type HttpResponse { a: Int }", "type 'HttpResponse'"},
@@ -242,10 +243,32 @@ defmodule Skein.GivenTwiceTest do
 
         assert error.fix_hint == "Choose another name"
       end
+    end
 
-      # Here the program means its own type
-      assert errors("module M { type Set { pieces: Int } fn f(s: Set) -> Int { s.pieces } }") ==
-               []
+    test "is the only error about such a type, whichever of the two a program means" do
+      names =
+        ~w(Int Float String Bool Uuid Instant Duration Email Url Json) ++
+          ~w(Option Result List Map Set HttpRequest LlmResponse ToolName HttpError StoreError)
+
+      for name <- names, declaration <- ["type #{name} { a: Int }", "enum #{name} { A B }"] do
+        use = "fn f(x: #{name}) -> #{name} { x }"
+        assert [%{code: "E0011"}] = errors("module M { #{declaration} #{use} }"), declaration
+      end
+
+      # These are right, and still are after the declaration has another name
+      for type <- [
+            "Option[Int]",
+            "Result[Int, String]",
+            "List[Int]",
+            "Map[String, Int]",
+            "Set[Int]"
+          ],
+          name = type |> String.split("[") |> hd(),
+          declaration <- ["type #{name} { a: Int }", "enum #{name} { A B }"] do
+        use = "fn f(x: #{type}) -> #{type} { x }"
+        assert errors("module M { #{use} }") == []
+        assert [%{code: "E0011"}] = errors("module M { #{declaration} #{use} }"), declaration
+      end
     end
   end
 

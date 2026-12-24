@@ -162,7 +162,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
-| E0011 | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs, because one above it answers its requests, and a type or an enum with a name that still means a type of the language. In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own |
+| E0011 | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs, because one above it answers its requests, and a type or an enum with the name of a type of the language. In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
@@ -208,11 +208,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
-| E0025 | error | Constraint annotation on wrong type, an annotation that does not exist, or any annotation on a field of `state` |
+| E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool |
 | E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract |
+| E0056 | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one |
 
 ### Agent Errors
 

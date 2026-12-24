@@ -202,4 +202,29 @@ defmodule Skein.SuggestedFixTest do
     assert error.fix_hint == "Change the field type to Int or Float, or remove @max"
     assert %{fix_code: "Int", fix_changes: :code} = error
   end
+
+  # ------------------------------------------------------------------
+  # E0043: the name of the record type of a table can be taken
+  # ------------------------------------------------------------------
+
+  describe "a store table for a type that is no record (E0043)" do
+    test "a declaration is only proposed for a name that is free" do
+      source = fn type ->
+        ~s|module M { capability store.table("t", #{type}) enum Stage { New } fn f() -> Int { 1 } }|
+      end
+
+      declaration = "type Order { id: Uuid @primary }"
+      assert %{fix_code: ^declaration, fix_changes: :code} = find(source.("Order"), "E0043")
+
+      for type <- ["List", "Int", "Stage"] do
+        assert %{fix_code: nil} = error = find(source.(type), "E0043")
+
+        assert error.message ==
+                 "'#{type}' is not a record type, so store table \"t\" cannot keep it"
+
+        assert error.fix_hint ==
+                 "Name a type that the program declares, with one '@primary' field"
+      end
+    end
+  end
 end

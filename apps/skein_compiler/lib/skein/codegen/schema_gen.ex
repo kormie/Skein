@@ -303,11 +303,9 @@ defmodule Skein.CodeGen.SchemaGen do
       {"Result", [ok, error]} ->
         declared_schema({:enum, result_decl(ok, error)}, scope)
 
+      # Nothing else gets here: the analyzer has counted the parameters (E0056)
       {user_type, []} ->
         named_schema(user_type, scope)
-
-      _ ->
-        %{"type" => "object"}
     end
   end
 
@@ -424,54 +422,60 @@ defmodule Skein.CodeGen.SchemaGen do
   # Annotation application
   # ------------------------------------------------------------------
 
+  # The keyword that holds the value of each annotation. The others are for the store.
+  @keywords %{
+    "min" => "minimum",
+    "max" => "maximum",
+    "one_of" => "enum",
+    "default" => "default",
+    "description" => "description"
+  }
+
   defp apply_annotations(schema, annotations) do
-    Enum.reduce(annotations, schema, &apply_annotation/2)
+    for %AST.Annotation{name: name, value: value} <- annotations,
+        keyword = @keywords[name],
+        into: schema do
+      # The analyzer has refused every value that is not one (E0025)
+      {:ok, json} = annotation_value(value)
+      {keyword, json}
+    end
   end
 
-  defp apply_annotation(%AST.Annotation{name: "min", value: value}, schema) do
-    Map.put(schema, "minimum", extract_number(value))
+  @doc """
+  The value of an annotation as JSON. `:error` if it is not written out: nothing runs to
+  work out a name, a calculation or `${...}`.
+  """
+  @spec annotation_value(AST.expr() | nil) :: {:ok, term()} | :error
+  def annotation_value(%type{value: value})
+      when type in [AST.IntLit, AST.FloatLit, AST.BoolLit],
+      do: {:ok, value}
+
+  def annotation_value(%AST.UnaryOp{op: :negate, operand: operand}) do
+    case annotation_value(operand) do
+      {:ok, number} when is_number(number) -> {:ok, -number}
+      _ -> :error
+    end
   end
 
-  defp apply_annotation(%AST.Annotation{name: "max", value: value}, schema) do
-    Map.put(schema, "maximum", extract_number(value))
+  def annotation_value(%AST.StringLit{segments: segments}) do
+    if List.keymember?(segments, :interpolation, 0),
+      do: :error,
+      else: {:ok, Enum.map_join(segments, fn {:literal, text} -> text end)}
   end
 
-  defp apply_annotation(%AST.Annotation{name: "one_of", value: value}, schema) do
-    Map.put(schema, "enum", extract_string_list(value))
+  def annotation_value(%AST.ListLit{elements: elements}) do
+    values = for element <- elements, {:ok, value} <- [annotation_value(element)], do: value
+    if length(values) == length(elements), do: {:ok, values}, else: :error
   end
 
-  defp apply_annotation(%AST.Annotation{name: "default", value: value}, schema) do
-    Map.put(schema, "default", extract_value(value))
+  def annotation_value(%AST.MapLit{entries: entries}) do
+    {names, elements} = Enum.unzip(entries)
+
+    with {:ok, values} <- annotation_value(%AST.ListLit{elements: elements}),
+         do: {:ok, names |> Enum.zip(values) |> Map.new()}
   end
 
-  defp apply_annotation(%AST.Annotation{name: "description", value: value}, schema) do
-    Map.put(schema, "description", extract_string(value))
-  end
-
-  defp apply_annotation(_annotation, schema), do: schema
-
-  # ------------------------------------------------------------------
-  # Value extraction from AST literals
-  # ------------------------------------------------------------------
-
-  defp extract_number(%AST.IntLit{value: v}), do: v
-  defp extract_number(%AST.FloatLit{value: v}), do: v
-  defp extract_number(_), do: 0
-
-  defp extract_string(%AST.StringLit{segments: [{:literal, text}]}), do: text
-  defp extract_string(_), do: ""
-
-  defp extract_string_list(%AST.ListLit{elements: elements}) do
-    Enum.map(elements, &extract_string/1)
-  end
-
-  defp extract_string_list(_), do: []
-
-  defp extract_value(%AST.IntLit{value: v}), do: v
-  defp extract_value(%AST.FloatLit{value: v}), do: v
-  defp extract_value(%AST.BoolLit{value: v}), do: v
-  defp extract_value(%AST.StringLit{segments: [{:literal, text}]}), do: text
-  defp extract_value(_), do: nil
+  def annotation_value(_not_written_out), do: :error
 
   # ------------------------------------------------------------------
   # Helpers

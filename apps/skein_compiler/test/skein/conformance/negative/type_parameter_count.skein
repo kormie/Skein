@@ -1,0 +1,11 @@
+-- expect: E0056
+-- A type has the number of parameters that it takes, and only `json` takes one in a call.
+module TypeParameterCount {
+  fn count(items: List) -> Int {
+    List.length[String](items)
+  }
+
+  fn first(pair: Map[Int]) -> Int[String] {
+    1
+  }
+}

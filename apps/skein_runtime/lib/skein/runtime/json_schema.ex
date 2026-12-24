@@ -41,6 +41,7 @@ defmodule Skein.Runtime.JsonSchema do
   end
 
   alias Skein.CodeGen.SchemaGen
+  alias Skein.CodeGen.TextFormat
   alias Skein.Runtime.Tool
 
   @type schema :: map()
@@ -273,8 +274,6 @@ defmodule Skein.Runtime.JsonSchema do
   defp scalar_type_violation(_value, "boolean", path), do: [at(path, "expected boolean")]
   defp scalar_type_violation(_value, _other, _path), do: []
 
-  @uuid_pattern ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
-
   defp constraint_violations(value, schema, path) do
     Enum.flat_map(schema, fn
       {"enum", allowed} when is_list(allowed) ->
@@ -299,54 +298,17 @@ defmodule Skein.Runtime.JsonSchema do
     end)
   end
 
-  defp format_violation(value, "uuid", path) do
-    if value =~ @uuid_pattern, do: [], else: [at(path, "expected a uuid")]
+  defp format_violation(value, format, path) do
+    if TextFormat.valid?(value, format), do: [], else: [at(path, expected_text(format))]
   end
 
-  defp format_violation(value, "date-time", path) do
-    case DateTime.from_iso8601(value) do
-      {:ok, _, _} -> []
-      _ -> [at(path, "expected a date-time (ISO 8601)")]
-    end
-  end
+  defp expected_text("uuid"), do: "expected a uuid"
+  defp expected_text("date-time"), do: "expected a date-time (ISO 8601)"
+  defp expected_text("email"), do: "expected an email address"
+  defp expected_text("uri"), do: "expected a URI"
 
-  defp format_violation(value, "duration", path) do
-    case duration_seconds(value) do
-      {:ok, _seconds} ->
-        []
-
-      :error ->
-        [at(path, "expected a duration in whole seconds, such as \"PT30S\" or \"P1DT2H\"")]
-    end
-  end
-
-  defp format_violation(value, "email", path) do
-    if value =~ ~r/\A[^@\s]+@[^@\s]+\.[^@\s]+\z/,
-      do: [],
-      else: [at(path, "expected an email address")]
-  end
-
-  defp format_violation(value, "uri", path) do
-    case URI.new(value) do
-      {:ok, %URI{scheme: scheme}} when is_binary(scheme) -> []
-      _ -> [at(path, "expected a URI")]
-    end
-  end
-
-  defp format_violation(_value, _other, _path), do: []
-
-  # Months and years have no fixed length, so they are not a Duration. Neither
-  # is a fraction of a second.
-  defp duration_seconds(text) do
-    case Duration.from_iso8601(text) do
-      {:ok, %Duration{year: 0, month: 0, microsecond: {0, _}} = duration} ->
-        days = duration.week * 7 + duration.day
-        {:ok, ((days * 24 + duration.hour) * 60 + duration.minute) * 60 + duration.second}
-
-      _ ->
-        :error
-    end
-  end
+  defp expected_text("duration"),
+    do: "expected a duration in whole seconds, such as \"PT30S\" or \"P1DT2H\""
 
   # ------------------------------------------------------------------
   # Converting to program form (the value has been checked)
@@ -416,7 +378,7 @@ defmodule Skein.Runtime.JsonSchema do
     do: Enum.map(value, &convert(&1, items, ctx))
 
   defp convert(value, %{"format" => "duration"}, _ctx) when is_binary(value) do
-    {:ok, seconds} = duration_seconds(value)
+    {:ok, seconds} = TextFormat.duration_seconds(value)
     seconds
   end
 

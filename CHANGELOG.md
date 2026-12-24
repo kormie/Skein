@@ -321,6 +321,26 @@
   The editor and `skein compile` still look at one file at a time, so they do not find this.
 - **Fixed: requests from `http.*` carry the version of Skein in their `User-Agent`.** It was always
   `skein/0.1.0`.
+- **Fixed: negative numbers work in annotations.** `latitude: Float @min(-90.0) @max(90.0)` now
+  limits the field to that range. Before, a negative limit became 0 and a negative default `null`.
+- **Changed: a value that an annotation cannot use is an error (E0025).** `@min(limit)`,
+  `@min("a")`, `@one_of("a")`, `@one_of([])`, `@description("${x}")` and `@default("a")` on an `Int`
+  compiled, and the value got lost. So are `@max` below `@min`, a `@default` that the other
+  annotations do not allow, a value on `@primary` or `@unique`, and either of these on a field of
+  a tool.
+- **A default is written as in JSON.** The default of an enum is the text of its name,
+  `@default("Packed")`, and a `Duration` is `"PT30S"`. `@default(Stage.Packed)` became `null`, and is
+  now an error that shows the right form. Lists and maps work too, such as `@default([])`.
+- A `Float` takes a whole number in an annotation (`@min(0)`). An `Int` takes no other number.
+- **Changed: the wrong number of type parameters is an error at the type (E0056)**, wherever you
+  write it: `Int[String]`, `Result[Int]`, a bare `List` or `Map`. So is a type parameter on a call that
+  takes none, such as `List.length[String](x)`. In a signature, write `Map[String, Json]` for `Map`.
+- **Changed: no type or enum can have the name of a built-in type (E0011),** also not `List`, `Set`,
+  `Option` or `Result`.
+- Unknown types in an agent are reported (E0024) in the parameters and results of its functions
+  and in `on start`. Nothing checked them before.
+- `String[]`, and an annotation without its closing `)`, are syntax errors. They were read as
+  `String`, and as no annotation.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

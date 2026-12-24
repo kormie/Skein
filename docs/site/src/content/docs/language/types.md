@@ -40,6 +40,8 @@ List[Int]
 Map[String, User]
 ```
 
+A type takes the number of parameters that the table shows, and every other type takes none. `List`, `Map[Int]` and `Int[String]` are errors (E0056). So is a type parameter on a call: only `req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
+
 These parse into `%AST.TypeRef{}` nodes with populated `params` lists.
 
 ## Type Annotations
@@ -103,6 +105,7 @@ When a type mismatch is detected, the analyzer produces a structured error:
 | E0021 | Non-exhaustive match on a boolean (error) |
 | E0024 | Unknown type name (error); non-exhaustive match on an enum, Result, or Option (error) |
 | E0025 | Invalid constraint annotation |
+| E0056 | Wrong number of type parameters |
 
 ### Match Exhaustiveness
 
@@ -133,7 +136,7 @@ type User {
 
 There is no short form for a copy with one field changed. Write the record out again, with the new value.
 
-No two fields of a type have the same name (E0011). A type or an enum cannot have a name that would still mean a type of the language either: `Map`, a built-in type without parameters such as `Duration`, or a type or an error of the effects such as `HttpResponse` or `HttpError`.
+No two fields of a type have the same name (E0011). A type or an enum cannot have the name of a type of the language either: a built-in type such as `Duration` or `List`, or a type or an error of the effects such as `HttpResponse` or `HttpError`.
 
 Enum types define variants with optional associated data:
 
@@ -169,10 +172,44 @@ type Config {
 | `@min(n)` | Int, Float | `"minimum": n` |
 | `@max(n)` | Int, Float | `"maximum": n` |
 | `@one_of([...])` | String | `"enum": [...]` |
-| `@default(v)` | Any | `"default": v` |
-| `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (a note for readers: the store does not reject duplicates) |
-| `@description(s)` | Field, Type | `"description": s` |
+| `@default(v)` | Any but a record, a `Result`, or an enum with data | `"default": v` (a note for readers: Skein does not fill in a missing field) |
+| `@primary` | Field of a type | — (storage: primary key) |
+| `@unique` | Field of a type | — (a note for readers: the store does not reject duplicates) |
+| `@description(s)` | Any | `"description": s` |
+
+### Values of Annotations
+
+A value is written out, in its [JSON form](#values-as-json). It is not a name, a calculation or a text with `${...}`:
+
+```skein
+module Weather {
+  enum Unit {
+    Celsius
+    Fahrenheit
+  }
+
+  type Reading {
+    latitude: Float @min(-90) @max(90.0)
+    unit: Unit @default("Celsius")
+    max_age: Duration @default("PT30S")
+    tags: List[String] @default([])
+  }
+}
+```
+
+A value that the annotation cannot use is an error (E0025), so the value of an annotation is always in the JSON Schema. This does not compile:
+
+```skein
+module Weather {
+  type Reading {
+    degrees: Int @min(0.5)             -- error E0025: an Int is a whole number
+    hours: Int @max(24) @default(48)   -- error E0025: '@default' is above '@max'
+    unit: String @one_of("C")          -- error E0025: '@one_of' needs a list
+  }
+}
+```
+
+A `Float` takes a whole number too, because JSON does not tell `1` from `1.0`.
 
 ## JSON Schema Derivation
 

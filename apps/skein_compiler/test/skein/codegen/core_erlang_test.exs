@@ -3260,15 +3260,15 @@ defmodule Skein.CodeGen.CoreErlangTest do
       mod =
         compile!("""
         module EnumNested {
-          enum Result {
+          enum Outcome {
             Ok(value: Int)
             Err(message: String)
           }
 
-          fn unwrap_or(r: Result, default: Int) -> Int {
+          fn unwrap_or(r: Outcome, default: Int) -> Int {
             match r {
-              Result.Ok(v) -> v
-              Result.Err(msg) -> default
+              Outcome.Ok(v) -> v
+              Outcome.Err(msg) -> default
             }
           }
         }
