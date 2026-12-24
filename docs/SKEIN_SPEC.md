@@ -770,9 +770,9 @@ pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
 emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
-transition_expr = "transition" "(" expr ")"
-lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
-              | "idempotent" "(" expr ")"      -- handlers only (§6.9)
+transition_expr = "transition" "(" ["phase" ":"] "Phase" "." UpperIdent ")"
+lifecycle_expr  = "stop" "(" ")" | "suspend" "(" ["reason" ":"] expr ")"
+              | "idempotent" "(" ["key" ":"] expr ")"   -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
 record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
 call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
@@ -833,7 +833,7 @@ parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
 module/agent, for calls from an agent to the functions of its module, and for
-effect calls with documented signatures (section 6). The value before a `|>` is
+the calls that have a signature in section 6. The value before a `|>` is
 the first argument, so `x |> f(b: 2)` leaves only the others to name.
 Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
