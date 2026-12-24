@@ -5,7 +5,6 @@
 -- the missing http.out must be a compile error, not an uncontrolled live call.
 module ScenarioEnvelopeIncomplete {
   capability tool.use(Billing.Refund)
-  capability uuid
 
   fn charge() -> Result[HttpResponse, HttpError] {
     http.get("https://api.stripe.com/v1/charges")
@@ -15,7 +14,6 @@ module ScenarioEnvelopeIncomplete {
     input { ticket_id: String }
     output { status: String }
     implement {
-      let _id = uuid.new()
       let r = charge()!
       Ok({ status: "ok" })
     }

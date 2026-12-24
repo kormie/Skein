@@ -499,7 +499,8 @@ A test would otherwise pass without the thing that its text says it depends on. 
 
 A call that does not name its host, model or tool itself, but gets it from a variable, may be for any of
 them. So may the calls of a tool of another module, which the compiler does not see. The error waits until
-the module has no other one, because a call with a mistake in its name looks as if it were not there.
+the module has none left but `E0028` and this one, because a call with a mistake in its name looks as if it
+were not there.
 
 A capability without an `implement` block gets the default of the test runner (below). A default never
 takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to

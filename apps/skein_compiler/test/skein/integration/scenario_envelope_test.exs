@@ -333,6 +333,7 @@ defmodule Skein.Integration.ScenarioEnvelopeTest do
       assert error.message =~ "for 'a.example'"
       assert error.message =~ "(reached via both -> b)"
       assert error.fix_code == ~s|capability http.out("b.example")|
+      assert error.fix_hint =~ "--allow-live http.out:b.example"
 
       for b <- [error.fix_code, "#{error.fix_code} { #{@http} }"] do
         assert own_calls("#{a} #{b} expect { assert both() == 400 }") == []
@@ -348,6 +349,7 @@ defmodule Skein.Integration.ScenarioEnvelopeTest do
 
       assert error.message =~ "calls model 'small'"
       assert error.fix_code == ~s|capability model("anthropic", "small")|
+      assert error.fix_hint =~ "built-in test model"
       assert own_calls(~s|#{large} expect { assert width() > 0 assert large() == "yes" }|) == []
     end
 

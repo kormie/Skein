@@ -501,6 +501,7 @@ defmodule Skein.Integration.ScenarioStandInTest do
 
       assert error.message =~ "api.other.com"
       assert error.message =~ "api.stripe.com"
+      assert error.message =~ "--allow-live http.out:api.other.com"
     end
   end
 

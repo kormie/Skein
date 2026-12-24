@@ -192,12 +192,7 @@ defmodule Skein.PermissionCheckTest do
     source = """
     module M {
       capability tool.use(A.B)
-      capability uuid
-      tool A.B {
-        input { x: Int }
-        output { y: Int }
-        implement { let _id = uuid.new() Ok({ y: 1 }) }
-      }
+      tool A.B { input { x: Int } output { y: Int } implement { Ok({ y: 1 }) } }
       scenario "s" {
         capability tool.use(A.B) { capability uuid { implement() -> Uuid { uuid.new() } } }
         expect { assert tool.call(A.B, { x: 1 })!.y == 1 }

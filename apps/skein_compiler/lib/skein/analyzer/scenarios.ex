@@ -294,6 +294,11 @@ defmodule Skein.Analyzer.Scenarios do
     {:written, called} = call.target
     word = word(kind)
 
+    without =
+      if kind == "model",
+        do: "for the built-in test model",
+        else: "to let it through with 'skein test --allow-live #{kind}:#{called}'"
+
     stand_ins =
       for %{kind: ^kind, capability: %{implement: %{}}, target: target} <- parts(level),
           do: "'#{target}'"
@@ -307,7 +312,7 @@ defmodule Skein.Analyzer.Scenarios do
       location: Analyzer.location_from_meta(level.meta, env.file),
       fix_hint:
         "Declare this #{word} in the scenario too, with an 'implement' block, or without " <>
-          "one for the default of the test runner",
+          "one #{without}",
       fix_code: declaration(call, env),
       fix_changes: :rules
     }

@@ -379,7 +379,7 @@ structured failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondetermini
 steps. Each hop is one request over a connection of its own (`Skein.Runtime.Http.Exchange`, on Mint),
 which is never sent again. The analyzer follows each scenario and each tool through the functions they
 use, and rejects a scenario that lacks a declaration it needs (E0028), or that declares something no
-call can use (E0052, only when the module has no other error). Both are in `Skein.Analyzer.Scenarios`.
+call can use (E0052, only when the other passes found no error). Both are in `Skein.Analyzer.Scenarios`.
 `implement` providers and `test` bodies must be pure (E0029). The earlier process-dictionary override
 (`Skein.Runtime.Dependencies`) is retired.
 

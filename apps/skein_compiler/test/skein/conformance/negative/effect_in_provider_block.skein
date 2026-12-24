@@ -4,12 +4,11 @@
 -- compile error; the provider must return a value directly.
 module EffectInProvider {
   capability tool.use(Ids.New)
-  capability uuid
 
   tool Ids.New {
     input { kind: String }
-    output { id: Uuid }
-    implement { Ok({ id: uuid.new() }) }
+    output { id: String }
+    implement { Ok({ id: "static" }) }
   }
 
   scenario "ids are controlled" {

@@ -48,16 +48,17 @@ defmodule Skein.Runtime.LiveEffectError do
   """
   @spec no_stand_in(String.t(), String.t(), [String.t()]) :: t()
   def no_stand_in(effect, target, others) do
-    capability =
+    {capability, without} =
       if effect == "model",
-        do: ~s|capability model("provider", "#{target}")|,
-        else: ~s|capability #{effect}("#{target}")|
+        do: {~s|capability model("provider", "#{target}")|, "for the built-in test model"},
+        else:
+          {~s|capability #{effect}("#{target}")|,
+           "to let it through with `--allow-live #{effect}:#{target}`"}
 
     message =
       "No stand-in answers #{describe(effect, target)}. The stand-ins " <>
         "#{CapabilityStack.place()} are for: #{Enum.join(others, ", ")}. " <>
-        "Write `#{capability}` there too, with an `implement` block, or without one for " <>
-        "the default of the test runner."
+        "Write `#{capability}` there too, with an `implement` block, or without one #{without}."
 
     %__MODULE__{effect: effect, scope: target, message: message}
   end
