@@ -418,6 +418,57 @@ defmodule Skein.TestWithoutCheckTest do
       assert {:ok, %{errors: [], warnings: []}} = Compiler.check_string(fixed)
     end
 
+    # The parser takes no `!` after the `}` of a match, unless the match is in brackets.
+    test "from a match gets the sign after the value of each arm" do
+      matched = fn arm -> "match n() { 1 -> #{arm.(1)} _ -> #{arm.(2)} }" end
+
+      for {code, test, arm} <- [
+            {"W0001", ~s|scenario "s" { given { a: VALUE } expect { assert n() == 1 } }|,
+             &~s|memory.put("k", "#{&1}")|},
+            {"E0020", ~s|test "t" { assert (VALUE) }|, &~s|parsed("#{&1}")|}
+          ] do
+        check = fn value ->
+          {:ok, %{errors: errors, warnings: warnings}} =
+            Compiler.check_string("""
+            module M {
+              capability memory.kv("n")
+              fn n() -> Int { 1 }
+              fn parsed(text: String) -> Result[Bool, String] { Ok(text == "1") }
+              #{String.replace(test, "VALUE", value)}
+              scenario "writes" { expect { memory.put("k", "v")! } }
+            }
+            """)
+
+          errors ++ warnings
+        end
+
+        assert [%{code: ^code, fix_code: nil, edit_kind: nil, fix_hint: hint}] =
+                 check.(matched.(arm))
+
+        assert hint =~ "Write '!' after the value of each arm, "
+        assert check.(matched.(&(arm.(&1) <> "!"))) == []
+      end
+    end
+
+    test "from a block gets the sign after its last value" do
+      source = """
+      module M {
+        capability memory.kv("n")
+        scenario "s" {
+          given { a: { let k = "k" memory.put(k, "v") } }
+          expect { assert memory.get("k")! == "v" }
+        }
+      }
+      """
+
+      assert {:ok, %{errors: [], warnings: [%{code: "W0001"} = warning]}} =
+               Compiler.check_string(source)
+
+      assert {:ok, fixed} = Edit.apply_fix(source, warning)
+      assert fixed == String.replace(source, ~s|"v") }|, ~s|"v")! }|)
+      assert {:ok, %{errors: [], warnings: []}} = Compiler.check_string(fixed)
+    end
+
     # An argument of `one` can hold brackets, strings with brackets, and calls.
     defp int do
       tree(member_of(["1", "n()", "p().x", ~s|String.length("a) (b")|]), fn int ->

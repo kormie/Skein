@@ -136,12 +136,9 @@ defmodule Skein.Analyzer.Warnings do
 
       match?({{:result, _ok, _err}, _errors}, Analyzer.infer_type(value, env)) ->
         Assertions.add_bang(
-          %{
-            warning
-            | message: "Nothing looks at the Result in '#{name}', which may be an Err",
-              fix_hint: "Write '!' after the value, and an Err fails the test"
-          },
+          %{warning | message: "Nothing looks at the Result in '#{name}', which may be an Err"},
           value,
+          "and an Err fails the test",
           env
         )
 

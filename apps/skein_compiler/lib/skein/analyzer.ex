@@ -4030,11 +4030,7 @@ defmodule Skein.Analyzer do
 
     case type do
       {:result, :bool, _err_type} ->
-        Assertions.add_bang(
-          %{error | fix_hint: "Write '!' after it, and 'assert' checks the Bool in the Ok"},
-          expr,
-          env
-        )
+        Assertions.add_bang(error, expr, "and 'assert' checks the Bool in the Ok", env)
 
       {:result, _ok_type, _err_type} ->
         %{

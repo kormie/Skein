@@ -2,11 +2,10 @@ defmodule Skein.Analyzer.Assertions do
   @moduledoc """
   E0053: a Bool or a Result in a test that nothing checks.
 
-  Only `assert` and `!` can make a test fail. A comparison without `assert` computes
-  `false`, throws it away, and the test passes. A call without `!` does the same with an
-  `Err`. So no statement of a test is a Bool or a Result, in the arms of a `match` either.
-  A call to a function that can only give `true` is accepted: that is how a function ends
-  that has asserts of its own.
+  A comparison without `assert` computes `false`, throws it away, and the test passes. A
+  call without `!` or `?` does the same with an `Err`. So no statement of a test is a Bool
+  or a Result, in the arms of a `match` either. A call to a function that can only give
+  `true` is accepted: that is how a function ends that has asserts of its own.
   """
 
   alias Skein.Analyzer
@@ -25,9 +24,9 @@ defmodule Skein.Analyzer.Assertions do
     |> Enum.map(fn {type, statement} -> unchecked_error(type, statement, env) end)
   end
 
-  # The Bools and Results in a piece of the test that nothing checks. `used?` is whether something
-  # uses the value of the piece. `in_test` gives the test up to another piece in the
-  # same place, whose type can then be inferred with the names it uses.
+  # The Bools and Results in a piece of the test that nothing checks. `used?` is whether
+  # something uses the value of the piece. `in_test` gives the test up to another piece in
+  # the same place, whose type can then be inferred with the names it uses.
   defp unchecked(%AST.Block{expressions: statements} = block, used?, in_test, context) do
     last = length(statements) - 1
 
@@ -91,12 +90,10 @@ defmodule Skein.Analyzer.Assertions do
         code: "E0053",
         severity: :error,
         message: "Nothing looks at this Result, so the test passes even if it is an Err",
-        location: Analyzer.location_from_meta(start_of(statement), env.file),
-        fix_hint:
-          "Write '!' after it, and an Err fails the test. If an Err is fine here, write " <>
-            "'let _ = ' in front of it"
+        location: Analyzer.location_from_meta(start_of(statement), env.file)
       },
       statement,
+      "and an Err fails the test. If an Err is fine here, write 'let _ = ' in front of it",
       env
     )
   end
@@ -118,15 +115,26 @@ defmodule Skein.Analyzer.Assertions do
     }
   end
 
-  @doc "Adds the fix to an error about a value that is a Result: a `!` after it."
-  @spec add_bang(Error.t(), struct(), map()) :: Error.t()
-  def add_bang(error, value, env) do
+  @doc """
+  Adds the fix to an error about a value that is a Result: a `!` after it. `result` goes on
+  with the sentence, and says what the `!` does.
+  """
+  @spec add_bang(Error.t(), struct(), String.t(), map()) :: Error.t()
+  def add_bang(error, %AST.Block{expressions: [_ | _] = expressions}, result, env),
+    do: add_bang(error, List.last(expressions), result, env)
+
+  # After its `}` the parser takes no `!`.
+  def add_bang(error, %AST.Match{}, result, _env),
+    do: %{error | fix_hint: "Write '!' after the value of each arm, #{result}"}
+
+  def add_bang(error, value, result, env) do
     span =
       with %{} = stop <- end_of(value, env), do: %{start: position(start_of(value)), end: stop}
 
     %{
       error
-      | fix_code: "!",
+      | fix_hint: "Write '!' after it, #{result}",
+        fix_code: "!",
         span: span,
         edit_kind: if(span, do: :insert_after),
         fix_changes: :code
