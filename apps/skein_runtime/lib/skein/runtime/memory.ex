@@ -165,25 +165,6 @@ defmodule Skein.Runtime.Memory do
     :ok
   end
 
-  @doc """
-  Works out from the event log what is in a namespace, as `%{key => value}`. The values are
-  in JSON form, as they are in the log.
-
-  Nothing in the runtime calls this. The log drops its oldest events, so after enough of
-  them the result lacks the keys that were written long ago.
-  """
-  @spec rebuild_from_events(String.t()) :: %{String.t() => any()}
-  def rebuild_from_events(namespace) when is_binary(namespace) do
-    EventStore.query(kind: :state_change, namespace: namespace)
-    |> Enum.reverse()
-    |> Enum.reduce(%{}, fn event, acc ->
-      case event.operation do
-        :put -> Map.put(acc, event.key, event.value)
-        :delete -> Map.delete(acc, event.key)
-      end
-    end)
-  end
-
   # ------------------------------------------------------------------
   # Internal
   # ------------------------------------------------------------------

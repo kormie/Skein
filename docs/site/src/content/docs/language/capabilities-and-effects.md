@@ -571,7 +571,7 @@ Every effect call is automatically traced. The runtime records:
 
 So the log holds prompts, answers and data as plain text. It does not hold the headers that a request sends, because they can hold a password, or the records of `store.*` and the messages of `queue.publish` and `topic.publish`.
 
-All events are kept in the event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. Memory state can be reconstructed from `:state_change` events via `Memory.rebuild_from_events/1`.
+All events are kept in the event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. A `memory.put` or `memory.delete` also leaves a `:state_change` event, which holds the key and what was put there.
 
 ## How Modules Compile (with Capabilities)
 
