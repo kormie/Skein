@@ -356,8 +356,8 @@ it is a name, and for `schedule` a cron expression.
 
 A cron expression has five fields with spaces between them: minute, hour, day of the month,
 month and weekday (0 and 7 are Sunday). Each is a list, with commas, of `*`, `n`, `a-b`,
-`*/n` or `a-b/n`. The time is UTC. If both the day of the month and the weekday are given,
-one of them is enough.
+`*/n` or `a-b/n`. A step has `*` or a range before it: `*/15`, not `0/15`. The time is UTC.
+If both the day of the month and the weekday are given, one of them is enough.
 
 A handler that can never run is an error (`E0057`). For `schedule` that is an expression
 that is wrong (`"99 * * * *"`) or names a day that never comes (`"0 0 31 2 *"`). For `http`

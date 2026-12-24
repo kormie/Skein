@@ -43,6 +43,10 @@ defmodule Skein.HandlerNeverRunsTest do
             {"0 0 * * MON", "Invalid cron field 'weekday': 'MON' is not a number"},
             {"*/0 * * * *", "Invalid cron field 'minute': invalid step '0'"},
             {"0 17-9 * * *", "Invalid cron field 'hour': range '17-9' is reversed"},
+            {"0/15 * * * *",
+             "Invalid cron field 'minute': '0/15' has a step without a range, write '0-59/15'"},
+            {"0 1,8/2 * * *",
+             "Invalid cron field 'hour': '8/2' has a step without a range, write '8-23/2'"},
             {"0 0 31 2 *", "Invalid cron expression: day '31' never comes in month '2'"},
             {"0 0 31 4,6 *", "Invalid cron expression: day '31' never comes in month '4,6'"}
           ] do

@@ -110,7 +110,8 @@ defmodule Skein.Cron do
       end
 
     with {:ok, step} <- parse_step(step),
-         {:ok, range_min, range_max} <- parse_base(base, min, max) do
+         {:ok, range_min, range_max} <- parse_base(base, min, max),
+         :ok <- check_step_has_range(term, base, max) do
       {:ok, MapSet.new(range_min..range_max//1, & &1) |> step_filter(range_min, step)}
     end
   end
@@ -147,6 +148,16 @@ defmodule Skein.Cron do
 
       _ ->
         {:error, "invalid range '#{base}'"}
+    end
+  end
+
+  # Some programs with cron read `5/10` as "from 5 on", and here it would be 5 alone.
+  defp check_step_has_range(term, base, max) do
+    if base in [term, "*"] or String.contains?(base, "-") do
+      :ok
+    else
+      range = String.replace(term, "/", "-#{max}/")
+      {:error, "'#{term}' has a step without a range, write '#{range}'"}
     end
   end
 

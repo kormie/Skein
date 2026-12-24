@@ -164,7 +164,7 @@ handler schedule "cron-expression" () -> {
 }
 ```
 
-- **cron-expression**: A standard 5-field cron expression (`minute hour day month weekday`). Each field is a list, with commas, of `*`, `n`, `a-b`, `*/n` or `a-b/n`
+- **cron-expression**: A standard 5-field cron expression (`minute hour day month weekday`). Each field is a list, with commas, of `*`, `n`, `a-b`, `*/n` or `a-b/n`. A step has `*` or a range before it: `*/15` or `0-59/15`, not `0/15`
 
 An expression that is wrong, such as `99 * * * *`, is a compile error (E0057). So is a day that never comes, such as `0 0 31 2 *`.
 
