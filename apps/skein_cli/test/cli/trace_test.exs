@@ -248,7 +248,9 @@ defmodule Skein.CLI.TraceTest do
         {%{kind: :user_event, event: "user.login", data: %{}}, "user.login"},
         {%{kind: :annotation, key: "user", value: "Bob"}, "user"},
         {%{kind: :supervisor, event: :child_started, supervisor: "Main", child: "Poller"},
-         "Poller"}
+         "Poller"},
+        {%{kind: :supervisor, event: :child_ended, child: "Mailer", reason: "no connection"},
+         "Mailer"}
       ]
 
       service_recorded(tmp, Enum.map(events, &elem(&1, 0)))
@@ -258,9 +260,10 @@ defmodule Skein.CLI.TraceTest do
 
       assert targets(CLI.trace([tmp, "--last", "1", "--kind", "handler"])) == ["/users/7"]
 
-      # Which child it was does not replace what happened to it.
+      # Which child it was does not replace what happened to it, and why.
       assert {:ok, result} = CLI.trace([tmp, "--kind", "supervisor"])
       assert Render.trace(result) =~ "[supervisor] child_started Poller"
+      assert Render.trace(result) =~ "[supervisor] child_ended Mailer no connection"
     end
   end
 end

@@ -220,6 +220,60 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert without_times(trace) == without_times(shown_trace)
   end
 
+  test "a service that loses its agents says in one line why, and ends", %{tmp_dir: tmp} do
+    File.write!(Path.join(tmp, "refunds.skein"), """
+    module Refunds {
+      supervisor Main {
+        child Payer { region: "eu" }
+        max_restarts: 2 per 10s
+      }
+
+      agent Payer {
+        state { region: String }
+        enum Phase { Paying -> [] }
+        on start(region: String) -> { transition(Phase.Paying) }
+        on phase(Phase.Paying) -> { Err("the card service of ${state.region} is closed") }
+      }
+    }
+    """)
+
+    run = ["run", "refunds.skein", "--port", "#{free_port()}"]
+    assert {printed, 1} = skein(tmp, tmp, run)
+
+    assert errors(printed) == [
+             "Error: the service has stopped. Supervisor 'Main' gave up: it had to restart its " <>
+               "agents more than 2 times in 10 seconds. The last error was in 'Payer': " <>
+               "the card service of eu is closed"
+           ]
+
+    # What led to it is there to read afterwards.
+    assert {trace, 0} = skein(tmp, tmp, ["trace", "--kind", "supervisor"])
+    assert [gave_up | before] = String.split(trace, "\n", trim: true) |> tl()
+    assert gave_up =~ "[supervisor] gave_up Payer Supervisor 'Main' gave up"
+    assert length(before) == 6
+    assert hd(before) =~ "[supervisor] child_ended Payer the card service of eu is closed"
+  end
+
+  test "a service whose agent cannot start does not start either", %{tmp_dir: tmp} do
+    File.write!(Path.join(tmp, "refunds.skein"), """
+    module Refunds {
+      supervisor Main { child Payer { region: "mars" } }
+      agent Payer { on start(region: String) -> { Err("no such region: ${region}") } }
+    }
+    """)
+
+    assert {printed, 1} = skein(tmp, tmp, ["run", "refunds.skein", "--port", "#{free_port()}"])
+
+    assert errors(printed) ==
+             ["Error: Supervisor 'Main' could not start 'Payer': no such region: mars"]
+
+    refute printed =~ "Bandit"
+  end
+
+  defp errors(printed) do
+    printed |> String.split("\n") |> Enum.filter(&String.starts_with?(&1, "Error"))
+  end
+
   defp without_times(trace), do: Regex.replace(~r/\S+Z |\(\S+ms\)/, trace, "")
 
   test "--help after any command prints its usage and does nothing else", %{tmp_dir: tmp} do
