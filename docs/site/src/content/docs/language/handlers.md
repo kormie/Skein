@@ -203,7 +203,7 @@ module OrderWorker {
 
 ### What a Message Is
 
-A message is the value that some program published, so the compiler cannot know its type. It lets a handler use `msg`, and every part of it, as any type. If the value is a different one when the program runs, the handler crashes.
+A message is the value that some program published, so the compiler cannot know its type. It lets a handler use `msg`, and every part of it, as any type. If the value is a different one when the program runs, the handler crashes or goes on with a wrong value.
 
 `msg.json[T]()` is the way to be sure. It checks the field `body` of the message against `T`, and gives a `Result` like [`req.json[T]()`](#request-body-validation). So publish a map with the data in `body`:
 
@@ -433,7 +433,7 @@ The log names the handler and the error, so the reason is not lost:
 Skein handler failed: GET /orders/9 ended in Err(:not_found)
 ```
 
-A crash is logged with its stack trace. For the first three kinds the trace records an error.
+A crash is logged with its stack trace. For the first three kinds the trace records an error. A 400 for a body that does not fit is the mistake of the caller: it is not in the log, and the trace says `ok`.
 
 **Nothing is tried again.** A message that a handler failed on is not delivered to it a second time. To answer with something better than a 500, `match` on the result:
 
@@ -502,7 +502,7 @@ A run that is skipped leaves an `[idempotent] skip` event with the key, so `skei
 The analyzer checks that each handler type has its required capability declared. Missing capabilities produce error `E0012`:
 
 ```
-Error E0012: Capability 'queue.consume' required but not declared.
-Queue handlers require this capability.
-Fix: capability queue.consume
+Error: src/orders.skein:2: Capability 'queue.consume' required but not declared. Queue handlers require this capability.
+  hint: Add a capability declaration to the module: capability queue.consume
+  note: `capability queue.consume` changes what the program is allowed to do, not the code. Get it approved first.
 ```

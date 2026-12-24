@@ -44,12 +44,13 @@ flag, a missing file, or an empty project — is reported as `ok: false` with a
 single human-readable string:
 
 ```json
-{ "schema": "skein.test/v1", "ok": false, "data": { "message": "No .skein files found in ./src/" } }
+{ "schema": "skein.test/v1", "ok": false, "data": { "message": "No .skein files found in /home/you/shop/src/ or /home/you/shop/test/" } }
 ```
 
 This is distinct from per-file or per-test failures (which appear inside the
 normal `data` shape, described below). Detect a top-level error by the presence
-of `data.message`.
+of `data.message`. `skein compile` is the exception: there, a missing file or
+argument is an entry in `data.errors` that has a `message` and no `code`.
 
 ## skein compile (the "check" command)
 
@@ -117,14 +118,14 @@ first). `ok` is `true` only when **no test failed and every file compiled**
     "compile_errors": 0,
     "compile_failed": [],
     "results": [
-      { "description": "greets through the tool", "status": "passed", "kind": "scenario", "file": "test/main_test.skein" },
+      { "description": "greets through the tool", "status": "passed", "kind": "scenario", "file": "/home/you/shop/test/main_test.skein" },
       {
         "description": "refund sends id header",
         "status": "failed",
         "kind": "scenario",
-        "file": "test/refund_test.skein",
-        "error": "expected status \"ok\", got \"error\"",
-        "location": "test/refund_test.skein:14"
+        "file": "/home/you/shop/test/refund_test.skein",
+        "error": "Assertion failed: status == \"ok\"\n        left:  \"error\"\n        right: \"ok\"",
+        "location": "/home/you/shop/test/refund_test.skein:14"
       }
     ]
   }
@@ -221,8 +222,8 @@ structured [`Skein.Error`](/Skein/compiler/errors/) — the same JSON the
 | `edit_kind` | string \| null | Machine-applicability discriminator (`replace`, `insert_before`, ...); `null` means `fix_code` is a template, not a literal edit. |
 | `fix_changes` | string \| null | What the fix changes: `"code"`, or `"rules"` for what the program is allowed to do. Apply `code` fixes freely; never apply a `rules` fix without a person's approval. Without a `fix_code` it is `"rules"` when the `fix_hint` tells you to change a rule, and `null` otherwise. |
 
-A top-level error reason that is not a structured diagnostic (a usage or
-filesystem message) is reported as a minimal `{ "message": "..." }` object in
+A reason of `skein compile` that is not a structured diagnostic (a usage or
+filesystem message) is a minimal `{ "message": "..." }` object in
 the same `errors` array, so `data.errors` is uniformly a list of objects.
 
 ## TUI / interactivity

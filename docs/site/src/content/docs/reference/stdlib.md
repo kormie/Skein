@@ -295,7 +295,7 @@ Instant.diff(later, now)       -- Duration (2 hours)
 
 ## Duration
 
-Time spans. Used with `Instant` for time arithmetic and with `timer.*` for scheduling.
+Time spans. Used with `Instant` for time arithmetic. `timer.*` takes a number of milliseconds instead.
 
 ```skein
 let d = Duration.minutes(30)

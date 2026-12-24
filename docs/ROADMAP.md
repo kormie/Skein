@@ -37,9 +37,25 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - Some permission arguments are only notes: the route in `http.in`, the names in `queue.consume`
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
-- The `errors { ... }` block of a tool and the `@unique` annotation have no effect.
-- `req.json[T]` and `llm.json[T]` check JSON against a type. The body of an HTTP response cannot be
-  checked that way.
+- Some things that you can write are only notes. `@unique` lets duplicates in, and `@default` fills
+  nothing in. The `errors { ... }` block of a tool gives names to use in its body, as in
+  `Err(NotThere.from(reason))`, and does not limit which errors come out. Data on a phase reaches
+  nobody.
+- `req.json[T]()` and `llm.json[T](...)` check JSON against a type, and `msg.json[T]()` checks the
+  field `body` of a message. The body of an HTTP response cannot be checked that way, and neither
+  can what `memory.get` returns. Such a value fits every type when the program compiles. But a JSON
+  object is no record, even with the right fields: `fn user(url: String) -> User { http.get(url)!.body }`
+  compiles, and `user(url).name` crashes. `http.get(url)!.body.name` works.
+- The compiler misses some wrong types. The program then crashes when it uses the value, or gives a
+  wrong answer: `5000 > limit` is false if the limit is the text `"100"`. The whole output of a tool
+  passes for every record type, also one with other fields. If the tool is in another file, neither
+  the names nor the types of the fields that come back are checked. A field that only some of the
+  possible values have is accepted. Two arms of a `match` that give lists or maps of different
+  contents are compared only where a function returns them.
+- A function is no data, but the compiler misses one that is mixed with a value of unknown type, or
+  is in the pairs of `List.zip` or `Map.entries`. Nobody can call it on the other side.
+- `"hello {x}"` without the `$` is plain text, and nothing warns.
+- A handler cannot read the query of an address, which is what comes after `?`.
 - There is no remainder operator, no module constant, no way to copy a record with one field
   changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
 - A program cannot call Erlang or Elixir code. There is no package manager.
@@ -58,20 +74,29 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - `llm.stream` waits for the whole answer before it hands on the pieces, so a program cannot show
   a text while the model writes it.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
-  topics or timers, and no test controls the order of messages.
+  topics or timers, and no test controls the order of messages. No test waits for the work of a
+  timer or fails with it. A function that calls itself forever in a test hangs `skein test`.
+- A program cannot set a header on a request, and cannot read a secret from the environment. A user
+  and a password in the URL are sent as basic authentication, and that is all there is.
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
 - Only the module that declares an agent can start or resume it. A program cannot ask which agents
   are suspended, so it has to keep their ids.
-- A supervisor starts only agents of its own module. It gives up on an agent that keeps failing fast,
-  but one that fails slowly is started again without end, and each try can be a paid model call.
-- Nothing limits how many agents run at once.
+- A supervisor starts only agents of its own module. If an agent keeps failing fast, the supervisor
+  gives up and the whole service stops, unless the agent has `restart: temporary`. One that fails
+  slowly is started again without end, and each try can be a paid model call.
+- Queue handlers run one after the other, whatever the queue, so a slow one holds up all of them.
+  The same goes for topics, and for schedules.
+- Nothing limits how many agents run at once. What an agent kept in its `memory` stays there after the
+  agent has ended, so a service that runs for months needs more and more of it.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
 ### Tooling
 
 - There are binaries for Linux and macOS only.
+- With several mistakes on one line, a fix that an editor can apply may still leave another error
+  there.
 - `skein build` can write `.beam` files, but not an OTP release or a container image.
 - CI tests the model backends against stand-ins, not against the real services.
 - The [benchmark](https://kormie.github.io/Skein/reference/writability-benchmark/), which asks a

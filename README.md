@@ -41,13 +41,13 @@ Error: refund_agent.skein:45: Invalid transition: Phase.Analyze cannot transitio
   note: `Analyze -> [Review, Denied, Refund]` changes what the program is allowed to do, not the code. Get it approved first.
 ```
 
-Look at the last line. There are two ways to make this program compile: change the code, or change the rule. For months Skein offered the second as if it were the first, so a coding agent that pasted the suggestion could remove the approval step and get a green check. Now every suggested fix says which kind it is, and no Skein tool changes a rule in your program by itself.
+Look at the last line. There are two ways to make this program compile: change the code, or change the rule. For months Skein offered the second as if it were the first, so a coding agent that pasted the suggestion could remove the approval step and get a green check. Now a fix that loosens a rule says so, and no Skein tool changes a rule in your program by itself.
 
 The whole agent, with its HTTP routes, is [`examples/refund_agent.skein`](examples/refund_agent.skein). Its `Refund` step only logs an event, where a real one would pay.
 
 ## Try it
 
-> The last release, 0.5.0, is too old for this page. Until there is a newer one, use a clone of this repository, with Elixir 1.19 and Erlang/OTP 28. After `mix deps.get`, run `mix skein.run examples/refund_agent.skein`, `mix skein.trace` and `mix skein.compile examples/refund_agent.skein` in place of the commands below. Or [build the binary](https://kormie.github.io/Skein/contributing/development/#building-a-standalone-binary).
+> The last release, 0.5.0, is too old for this page. Until there is a newer one, use a clone of this repository, with Elixir 1.19 and Erlang/OTP 28. After `mix deps.get`, run `mix skein.run examples/refund_agent.skein`, `mix skein.trace` and `mix skein.compile examples/refund_agent.skein` in place of the commands below. For a project of your own, stay in the clone: `mix skein.new my_service`, then `mix skein.test my_service`. Or [build the binary](https://kormie.github.io/Skein/contributing/development/#building-a-standalone-binary).
 
 There are binaries for Linux and macOS. You need nothing else, and no API key.
 
@@ -129,12 +129,12 @@ The two `capability` lines are all that this module may do: take HTTP requests a
 
 | You write down | The compiler refuses | The runtime |
 |---|---|---|
-| Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | refuses a `resume` without an arrow |
+| Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | checks every step again, also the one of a `resume` |
 | What the code may touch: `capability http.out("api.stripe.com")`, a table, a model, a tool | anything you did not declare, if the call itself names it | checks every call again, and every redirect |
 | Types, also those of requests, model answers and tool inputs | code where the types don't fit | checks the data against the JSON Schema made from the type |
-| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and stops the clock |
+| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and replaces the clock |
 
-What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must do the same.
+What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must make the same calls to HTTP, models and tools and take the same steps.
 
 A note for language people: what Skein calls a capability is a declared permission. You can't hold one, pass it on or give it up.
 
@@ -144,10 +144,11 @@ A note for language people: what Skein calls a capability is a declared permissi
 - **Steps have an order, and nothing more.** The wait in `Review` is ordinary code, and nobody checks that it's there. `on start` may jump straight to `Refund`. Any code in the module may call `resume`: Skein can't tell a person from a timer.
 - **It can't tell if your rules are right.** If one model writes both the rules and the code, a green check shows that the model agrees with itself.
 - **It follows neither data nor tools.** Code that may read a table and call a host may send one to the other. A module that calls a tool isn't told what the tool touches.
-- **It doesn't check HTTP answers.** Requests, model answers and tool inputs are checked against their types. The body that another service sends back is not.
+- **Some values have no type.** Requests, model answers and tool inputs are checked against their types. The body that another service sends back is not, and neither is what `memory.get` returns, what a queue hands over, or a field that a tool in another file gives back. Those fit every type, and a wrong one crashes when it is used, or gives a wrong answer.
 - **A crash forgets.** Agents, tables and queues live in memory on one machine. Nothing starts a refund agent again after a crash, and a restart loses the refunds that wait for a yes. Only the event log is saved, with prompts as plain text.
 - **Nothing is exactly once.** A crash halfway through a payment is still your problem.
 - **A model can't pick tools by itself.** Your code asks the model, then your code calls the tool.
+- **It can't log in to most services.** A program can't read a key from the environment or set a header on a request. A key can only go out in the URL or the body, and the event log keeps both as plain text.
 - **It isn't a sandbox,** and as far as I know nobody runs it for real.
 
 The [roadmap](docs/ROADMAP.md) lists more, and there will be others.

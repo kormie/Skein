@@ -109,7 +109,9 @@ The test runner:
 
 ```
 Tests: 4 passed, 1 failed (5 total)
-  FAIL: wrong assertion (src/math.skein:12) — Assertion failed: expected 5, got 4
+  FAIL: wrong assertion (/home/you/math/src/math.skein:12) — Assertion failed: add(2, 2) == 5
+            left:  4
+            right: 5
 ```
 
 Passing tests print no per-test lines; failures go to stderr with their
@@ -207,7 +209,7 @@ A stand-in answers for the host or model that it names. For several, write one f
 
 `HttpRequest` has the fields `method`, `url`, `headers` and `body`. `LlmRequest` has `model`, `system` and `prompt`, and `LlmResponse` has `text`. The variants of the errors are in [section 6 of the specification](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md#6-effects-api).
 
-Without a stand-in, `uuid` and `instant` have fixed answers in a test, one after the other, and an HTTP call fails the test. So does a model call if `skein.toml` names a backend, as it does in a new project. If it names none, the answer is a fixed text. `skein test --allow-live http.out:weather.example` or `--allow-live model` lets a call through.
+Without a stand-in, `uuid` and `instant` give the same values in every run: the ids count up, and each reading of the clock is one second after the last. An HTTP call without a stand-in fails the test. So does a model call if `skein.toml` names a backend, as it does in a new project. If it names none, the answer is a fixed text. `skein test --allow-live http.out:weather.example` or `--allow-live model` lets a call through.
 
 ### Testing a tool
 

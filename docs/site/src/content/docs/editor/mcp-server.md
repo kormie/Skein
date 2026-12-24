@@ -81,9 +81,8 @@ title with the matching lines:
 
 ### `skein_compile_check`
 
-Compiles a `.skein` file — or every file under a project's `src/` when given
-a directory (checking `src/` and `test/`, matching `skein test`'s
-discovery) — and returns the compiler's structured JSON diagnostics
+Compiles a `.skein` file, or all files in `src/` and `test/` of a project when given
+a directory, as `skein test` does, and returns the compiler's structured JSON diagnostics
 directly. For a directory these include what the files disagree about, such as two
 modules of one name. Warnings are included; `ok` reflects errors only:
 

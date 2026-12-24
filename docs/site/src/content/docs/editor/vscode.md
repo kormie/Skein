@@ -68,10 +68,10 @@ Real-time compiler errors and warnings appear as you type. The language server r
 
 ```skein
 module Hello {
-  fn greet() -> String {
+  fn greet() -> Result[HttpResponse, HttpError] {
     http.get("https://example.com")
-    -- ^^^^^ [E0012] Missing capability for effect call
-    -- Hint: Add 'capability http.out' to the module
+    -- ^^^^^ [E0012] Capability 'http.out' required but not declared.
+    -- Hint: Add a capability declaration to the module: capability http.out("example.com")
   }
 }
 ```
