@@ -67,10 +67,10 @@ invokes it and matches on `Ok`/`Err`, so a bare value is a compile error
 (`E0020`). `Ok({ ... })` payloads are checked field-by-field against the
 declared `output { ... }` shape.
 
-When the tool is called, the runtime checks the arguments against the `input`
+When the tool is called, the runtime checks the input against the `input`
 block, and the result against the `output` block. What does not fit is an
 `Err(ToolError.ValidationError(tool, violations))` for the caller. This catches
-what the compiler cannot see, such as a number below its `@min`.
+what the compiler [cannot see](#what-the-input-has-to-be), such as a number below its `@min`.
 
 ### Dotted Names
 
@@ -187,6 +187,27 @@ module AgentService {
 | `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
 
 `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
+
+### What the Input Has to Be
+
+The compiler compares the input with the `input` block of the tool, like the fields of a record. For the `CreateRefund` above these are errors (E0020):
+
+```skein
+tool.call(CreateRefund, { customer_id: "c1" })                          -- 'amount' is missing
+tool.call(CreateRefund, { customer_id: "c1", amount: 5, amout: 5 })     -- no field 'amout'
+tool.call(CreateRefund, { customer_id: "c1", amount: req.body })        -- 'amount' is an Int
+tool.call(CreateRefund, req)                                            -- a request is not the input
+```
+
+- A field with the type `Option[T]` can be left out. It takes a `T` or an `Option[T]`.
+- A record can be the input too, if it has the fields. It may have more of them.
+- For a field with a record type, a map literal with the right fields will do. For an `Email` or a `Url`, a `String` will do.
+- Text is not a number or an id: use `Int.parse(text)` or `Uuid.parse(text)` first.
+- If the tool is in another file, its types are compared by what is in them. A variant of an enum there can be given as a string with its name, `{ size: "Small" }`.
+
+`skein build`, `skein test` and `skein run` know the tools of all files of the project. `skein compile` and the editor look at one file, and know only the tools in it.
+
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
 
 ### Capability Required
 

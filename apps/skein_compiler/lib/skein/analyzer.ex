@@ -23,6 +23,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Requests
   alias Skein.Analyzer.SupervisorChecks
   alias Skein.Analyzer.Scenarios
+  alias Skein.Analyzer.ToolInputs
   alias Skein.Analyzer.Warnings
   alias Skein.CodeGen.Variant
 
@@ -124,6 +125,7 @@ defmodule Skein.Analyzer do
           variables: %{String.t() => skein_type},
           capabilities: [AST.Capability.t()],
           tool_error_names: [String.t()],
+          tool_inputs: %{String.t() => ToolInputs.tool()},
           tool_outputs: %{String.t() => skein_type},
           current_fn_return_type: skein_type | nil,
           file: String.t()
@@ -167,6 +169,10 @@ defmodule Skein.Analyzer do
   # No type or enum of a program can have one of these names.
   @taken_type_names @builtin_type_names ++ Map.keys(Skein.EffectABI.error_enums())
 
+  @doc """
+  Checks a program. `:source_text` is its text, which the errors quote. `:tools` are the tools
+  of other files (`tools/1`), if the program is part of a project.
+  """
   @spec analyze(AST.Module.t() | AST.Agent.t(), keyword()) ::
           {:ok, AST.Module.t() | AST.Agent.t()} | {:error, [Error.t()]}
   def analyze(ast, opts \\ [])
@@ -178,7 +184,7 @@ defmodule Skein.Analyzer do
     {ast, declaration_errors} = Capabilities.resolve_declarations(ast)
 
     start_type_notes()
-    env = build_initial_env(ast) |> put_source_text(opts)
+    env = ast |> build_initial_env() |> put_source_text(opts) |> put_tools(opts)
 
     # Pass 0a: Put named arguments in order. The later passes and the code generator
     # only see positional ones.
@@ -281,7 +287,7 @@ defmodule Skein.Analyzer do
     {ast, declaration_errors} = Capabilities.resolve_declarations(ast)
 
     start_type_notes()
-    env = build_agent_env(ast) |> put_source_text(opts)
+    env = ast |> build_agent_env() |> put_source_text(opts) |> put_tools(opts)
 
     # Pass 0a: Resolve named arguments into positional order (desugaring).
     {ast, errors} = resolve_named_args(ast, env)
@@ -384,6 +390,20 @@ defmodule Skein.Analyzer do
       text -> Map.put(env, :source_lines, String.split(text, "\n"))
     end
   end
+
+  # The tools of the program itself go first
+  defp put_tools(env, opts),
+    do: %{env | tool_inputs: opts |> Keyword.get(:tools, %{}) |> Map.merge(env.tool_inputs)}
+
+  @doc "The tools that a program declares, by name, for the programs that call them."
+  @spec tools(AST.Module.t() | AST.Agent.t()) :: %{String.t() => ToolInputs.tool()}
+  def tools(%AST.Module{} = program) do
+    for {name, tool} <- build_initial_env(program).tool_inputs,
+        into: %{},
+        do: {name, %{tool | foreign?: true}}
+  end
+
+  def tools(%AST.Agent{}), do: %{}
 
   defp enrich_error_context(%Error{location: %{line: line}} = error, source_lines)
        when is_list(source_lines) and line > 0 and line <= length(source_lines) do
@@ -1140,6 +1160,21 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # The input of a tool that the compiler knows
+  defp tool_input_errors("tool", "call", [tool, input], [_, {given, _errors}], meta, env) do
+    name = extract_tool_name_from_expr(tool)
+
+    case env.tool_inputs do
+      %{^name => tool} ->
+        ToolInputs.check(given, {name, tool}, Map.get(input, :meta) || meta, env)
+
+      _ ->
+        []
+    end
+  end
+
+  defp tool_input_errors(_namespace, _method, _args, _args_results, _meta, _env), do: []
+
   # Type-checks every handler of an agent, with its parameters in scope.
   defp check_agent_handler_inference(%AST.Agent{handlers: handlers}, env) do
     Enum.flat_map(handlers, fn %AST.AgentHandler{params: params, body: body} ->
@@ -1441,6 +1476,7 @@ defmodule Skein.Analyzer do
       variables: %{},
       capabilities: capabilities,
       tool_error_names: tool_error_names,
+      tool_inputs: ToolInputs.declared(declarations, types),
       tool_outputs: tool_outputs,
       current_fn_return_type: nil,
       file: file,
@@ -2691,7 +2727,8 @@ defmodule Skein.Analyzer do
              args_errors ++
                effect_call_arity_errors(mod_name, fn_name, args, meta, env) ++
                effect_type_errors(mod_name, fn_name, type_param, meta, env) ++
-               effect_call_type_errors(mod_name, fn_name, args_results, meta, env)}
+               effect_call_type_errors(mod_name, fn_name, args_results, meta, env) ++
+               tool_input_errors(mod_name, fn_name, args, args_results, meta, env)}
 
           effect_namespace?(mod_name) ->
             {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
@@ -3271,7 +3308,8 @@ defmodule Skein.Analyzer do
   # The hint for a value of another type than the one that is needed. `usual` is enough for
   # most. But a parameter of a route is a String, and a program often needs the Uuid or the
   # Int in it.
-  defp mismatch_hint(usual, actual, expected, env) do
+  @doc false
+  def mismatch_hint(usual, actual, expected, env) do
     whole = Requests.whole_value_hint(actual, env)
 
     cond do
@@ -4145,6 +4183,7 @@ defmodule Skein.Analyzer do
       variables: %{},
       capabilities: capabilities,
       tool_error_names: [],
+      tool_inputs: %{},
       tool_outputs: %{},
       current_fn_return_type: nil,
       file: file,
@@ -4174,6 +4213,7 @@ defmodule Skein.Analyzer do
         agents: module_env.agents,
         capabilities: merged_capabilities,
         tool_error_names: module_env.tool_error_names,
+        tool_inputs: module_env.tool_inputs,
         tool_outputs: module_env.tool_outputs,
         file: module_env.file
     }

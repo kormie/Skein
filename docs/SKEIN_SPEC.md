@@ -146,6 +146,9 @@ files:
   serves them.
 - a store table that holds other records in the earlier file (`E0043`, §6.2)
 
+A `tool.call` whose input does not have the fields of a tool in another file is an error in
+the file with the call (`E0020`, §6.5).
+
 The editor and `skein compile` look at one file at a time, so they do not find two files
 that disagree.
 
@@ -1403,7 +1406,16 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
+**The input of a call** has the fields that the `input` block of the tool declares. The compiler checks that if it knows the tool: `skein build`, `skein test` and `skein run` know the tools of all files of the project, and `skein compile` and the editor know those of the file. The rules are those of a record (§3.11): a field that the tool does not have, a missing field that is not an `Option`, and a value of the wrong type are `E0020`. Four things are different, because the input is data for another module:
+
+- A record, the `state` of an agent or the `params` of a request can be the input too, and can have more fields than the tool needs.
+- For a field with a record type, a map literal with the right fields will do.
+- For an `Email` or a `Url`, a `String` will do.
+- The types of another file are compared by what is in them. A variant of an enum there can be given as a string with its name.
+
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know.
+
+**Input validation:** When the program runs, `tool.call` checks every input against the `input` block before the tool runs. That finds the rest: what the compiler could not know, and what no type says, such as a number below its `@min`. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 
 **Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
 
@@ -1680,7 +1692,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

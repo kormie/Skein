@@ -35,8 +35,8 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 - A module that may call a tool is not told what the tool touches.
 - A model never picks a tool by itself. `llm.*` returns text or typed JSON, and your code calls
   the tools. The tool schemas are there. The loop is not.
-- A target in a variable (`let host = ...`) is checked only when the program runs. So are the
-  values that you pass to `tool.call`.
+- A target in a variable (`let host = ...`) is checked only when the program runs. So is what you
+  pass to `tool.call`, if the compiler does not know its type.
 - Some permission arguments are only notes: the route in `http.in`, the names in `queue.consume`
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
