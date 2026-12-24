@@ -186,6 +186,38 @@ defmodule Skein.UnterminatedStringTest do
        }
      }
      """},
+    {"the code after the string would be in it",
+     """
+     module M {
+       fn f(role: String, verified: Bool) -> Bool {
+         role == <<"admin && verified
+       }
+     }
+     """},
+    {"the pipe after the string would be in it",
+     """
+     module M {
+       fn f() -> String {
+         <<" hello |> String.trim
+       }
+     }
+     """},
+    {"a bracket and a field after the string would be in it",
+     """
+     module M {
+       type Order { id: String @description(<<"The number) note: String
+       }
+     }
+     """},
+    {"it can be the opening quote that is missing",
+     """
+     module M {
+       fn f(name: String) -> String {
+         let who = name<<"
+         who
+       }
+     }
+     """},
     {"it can be the other string of the line",
      """
      module M {
@@ -233,7 +265,24 @@ defmodule Skein.UnterminatedStringTest do
     refute unterminated("\"hello").fix_hint =~ "further down"
   end
 
-  test "another error is reported when one quote does not make the program parse" do
+  test "a missing quote is what is wrong, not the text of a later string" do
+    {source, {line, col}} =
+      marked("""
+      module M {
+        capability http.in
+        handler http GET "/orders/:id" (req) -> {
+          match req.params.id == <<"test {
+            true -> respond.json(200, "ok")
+            false -> respond.json(404, "Order ${req.params.id} not found")
+          }
+        }
+      }
+      """)
+
+    assert [%{code: "E0002", location: %{line: ^line, col: ^col}, fix_code: nil}] = errors(source)
+  end
+
+  test "another error is reported when one quote is not all that is wrong" do
     for source <- [
           # No quote is missing
           "module M {\n  # a remark\n}",
@@ -246,31 +295,35 @@ defmodule Skein.UnterminatedStringTest do
     end
   end
 
-  # Where the closing quotes of a program are, as offsets in bytes.
-  defp closing_quotes(source) do
-    ~r/--[^\n]*|"(?:[^"\\]|\\.)*(")/s
+  # Where the quotes of a program are, as offsets in bytes.
+  defp quotes(source) do
+    ~r/--[^\n]*|(")(?:[^"\\]|\\.)*(")/s
     |> Regex.scan(source, return: :index)
     |> Enum.flat_map(fn
-      [_string, {closing, 1}] -> [closing]
+      [_string, {opening, 1}, {closing, 1}] -> [opening, closing]
       [_comment] -> []
     end)
   end
 
-  test "a real program that lacks any one quote gets the right fix, or none" do
+  test "a real program that lacks any one quote has its error there, and the right fix or none" do
     results =
       for path <- Path.wildcard(Path.join(@root, "{examples,conformance}/**/*.skein")),
           source = File.read!(path),
-          at <- closing_quotes(source) do
+          at <- quotes(source) do
         <<before::binary-size(at), ?", rest::binary>> = source
         broken = before <> rest
+        line = length(String.split(before, "\n"))
 
-        with {:error, [%{message: "Unterminated string literal"} = error]} <-
-               Skein.Lexer.tokenize(broken),
-             {:ok, fixed} <- Edit.apply_fix(broken, error, allow: :rules) do
-          assert fixed == source, "#{path}, byte #{at}"
-          :repaired
-        else
-          _ -> :no_fix
+        assert [error | _] = errors(broken)
+        assert error.location.line == line, "#{path}:#{line} says line #{error.location.line}"
+
+        case Edit.apply_fix(broken, error, allow: :rules) do
+          {:ok, fixed} ->
+            assert fixed == source, "#{path}:#{line}"
+            :repaired
+
+          _ ->
+            :no_fix
         end
       end
 

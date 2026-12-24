@@ -336,18 +336,31 @@ defmodule Skein.Lexer do
   #
   # On the way to the end the text of the other strings is read as code, and something
   # in it may not be Skein, such as the `$` of `"${name}"`. That is not what is wrong
-  # if one quote makes the program parse.
+  # if the whole program can be read with one more quote.
   defp prefer_missing_quote(error, source) do
     case open_strings(source) do
       [] ->
         error
 
-      [first | more] ->
-        missing_quote = missing_quote_error(first, more, source)
+      [{line, before, text} | more] ->
+        missing_quote = missing_quote_error(line, before, text)
+        closed = tokenize_closed(missing_quote, source)
 
-        if error == :unterminated_string or missing_quote.fix_code != nil,
-          do: missing_quote,
-          else: error
+        cond do
+          error != :unterminated_string and closed == :error ->
+            error
+
+          # A string may go on over more lines, and then it is not known which one is broken
+          more != [] ->
+            hint = "#{missing_quote.fix_hint}, here or in a string further down"
+            %{missing_quote | fix_hint: hint}
+
+          text_ends_earlier?(before, text) ->
+            missing_quote
+
+          true ->
+            offer_quote(missing_quote, closed)
+        end
     end
   end
 
@@ -361,11 +374,11 @@ defmodule Skein.Lexer do
         do: {line, before, text}
   end
 
-  defp missing_quote_error({line, before, text}, more, source) do
+  defp missing_quote_error(line, before, text) do
     # In characters, as the lexer counts columns
     [col, width] = for part <- [before, "\"" <> text], do: length(String.codepoints(part))
 
-    error = %Skein.Error{
+    %Skein.Error{
       code: "E0002",
       severity: :error,
       message: "Unterminated string literal",
@@ -373,29 +386,31 @@ defmodule Skein.Lexer do
       fix_hint: "Add a closing double quote where the text ends",
       span: Skein.Error.span(line, col + 1, width)
     }
+  end
 
-    cond do
-      # A string may go on over more lines, and then it is not known which one is broken
-      more != [] ->
-        %{error | fix_hint: "#{error.fix_hint}, here or in a string further down"}
+  # Whether the text likely ends before its line does, so that a quote at the end of
+  # the line would take code into the string: an operator, a closing bracket, a comma or
+  # a comment. Without any text the quote may be a closing one, and with another string
+  # on the line that one may be broken.
+  defp text_ends_earlier?(before, text) do
+    before =~ "\"" or String.trim(text) == "" or
+      text =~ ~r/&&|\|\||\|>|->|[=!<>]=|\s[-+*\/<>=]\s|[)\]]|,\s*\z|--/
+  end
 
-      # With another string on the line it can be either. And a comma, a bracket or a
-      # comment at the end of the line is likely not a part of the text.
-      before =~ "\"" or text =~ ~r/--|[,)]\s*\z/ ->
-        error
-
-      true ->
-        close_at_end_of_line(error, source)
+  # The tokens of the program with the string closed at the end of its line.
+  defp tokenize_closed(error, source) do
+    with {:ok, fixed} <- Skein.Error.Edit.apply_fix(source, with_quote(error)),
+         {:ok, tokens} <- do_tokenize(fixed, 1, 1, []) do
+      {:ok, Enum.reverse(tokens)}
+    else
+      _ -> :error
     end
   end
 
   # Suggests the quote only if the program parses with it.
-  defp close_at_end_of_line(%{span: %{start: start}} = error, source) do
-    closed = %{error | fix_code: "\"", edit_kind: :insert_after, fix_changes: :code}
-
-    with {:ok, fixed} <- Skein.Error.Edit.apply_fix(source, closed),
-         {:ok, tokens} <- do_tokenize(fixed, 1, 1, []),
-         {:ok, program} <- Skein.Parser.parse(Enum.reverse(tokens)) do
+  defp offer_quote(%{span: %{start: start}} = error, closed) do
+    with {:ok, tokens} <- closed,
+         {:ok, program} <- Skein.Parser.parse(tokens) do
       in_capability? =
         Enum.any?(Skein.AST.walk(program), fn
           %Skein.AST.Capability{span: span} ->
@@ -405,11 +420,16 @@ defmodule Skein.Lexer do
             false
         end)
 
-      if in_capability?, do: %{closed | fix_changes: :rules}, else: closed
+      if in_capability?,
+        do: %{with_quote(error) | fix_changes: :rules},
+        else: with_quote(error)
     else
       _ -> error
     end
   end
+
+  defp with_quote(error),
+    do: %{error | fix_code: "\"", edit_kind: :insert_after, fix_changes: :code}
 
   defp position(%{line: line, col: col}), do: {line, col}
 

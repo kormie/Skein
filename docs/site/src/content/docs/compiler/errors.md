@@ -99,11 +99,15 @@ that keeps a rule out of the program: without the `#`, `# capability http.out` i
 real capability. Only a `;` at the end of a line has a fix that deletes it.
 
 A string that lacks its closing quote (E0002) is reported where it starts: at the first
-string that is still open at the end of its line. The fix puts the quote at the end of
-that line. There is no fix when that could be wrong: when the program does not parse with
-the quote there, when another string is on the line, when the line ends in a comma, a
-closing bracket or a comment, or when more than one string is open at the end of its line,
-because a string may go on over more lines.
+string that is still open at the end of its line. If one more quote does not make the rest
+of the file readable, something else is wrong too, and that may be reported first.
+
+The fix puts the quote at the end of that line. There is no fix when that is likely to be
+wrong: when the program does not parse with the quote there, when nothing follows the
+quote on its line, when another string is on the line, or when what follows looks like
+code: an operator, a closing bracket, a comma at the end, or a comment. There is also none
+when more than one string is open at the end of its line, because a string may go on over
+more lines.
 
 ## JSON Serialization
 

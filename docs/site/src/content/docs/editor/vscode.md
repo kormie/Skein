@@ -126,7 +126,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
-| `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing else on the line may be what is wrong |
+| `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing on the line looks like code that comes after the string |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
