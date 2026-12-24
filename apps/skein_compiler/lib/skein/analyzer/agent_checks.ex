@@ -1,17 +1,14 @@
 defmodule Skein.Analyzer.AgentChecks do
   @moduledoc """
-  Agent-specific analyzer passes, extracted verbatim from `Skein.Analyzer`
-  (#315).
+  The checks that are about agents.
 
-  - Phase transition validation (E0030) and unreachable phases (E0031).
-  - Phase handler coverage (E0032).
-  - `transition()` call validation against the declared Phase enum
-    (E0030/E0033).
-  - Agent-only lifecycle constructs outside agents: `transition()` E0033,
-    `suspend()` E0034, `stop()` E0036, `emit` E0039.
-
-  Shared helpers (error-location plumbing, name suggestions) stay in
-  `Skein.Analyzer` and are reached through its `@doc false` seams.
+  - The phase graph: arrows to phases that exist (E0030), a way to each phase
+    (E0031), and a handler for each phase (E0032).
+  - Each `transition(...)` follows an arrow of the graph (E0030, or E0033 in an
+    agent without phases).
+  - What only a handler of an agent can do: `transition()` (E0033), `suspend()`
+    (E0034), `stop()` (E0036) and `emit` (E0039).
+  - `start` and `resume` of an agent.
   """
 
   alias Skein.Analyzer
@@ -63,7 +60,6 @@ defmodule Skein.Analyzer.AgentChecks do
       ) do
     variant_names = MapSet.new(variants, & &1.name)
 
-    # Check that all transition targets exist as phase variants
     Enum.flat_map(variants, fn %AST.Variant{name: source, transitions: targets, meta: vmeta} ->
       Enum.flat_map(targets, fn target ->
         if MapSet.member?(variant_names, target) do
@@ -87,13 +83,12 @@ defmodule Skein.Analyzer.AgentChecks do
   end
 
   defp check_unreachable_phases(variants, meta, env) do
-    # Find all phases that are transition targets (reachable)
     all_targets =
       variants
       |> Enum.flat_map(& &1.transitions)
       |> MapSet.new()
 
-    # The first variant is implicitly reachable (it's the start phase)
+    # An agent usually starts in its first phase.
     first_variant =
       case variants do
         [first | _] -> first.name
@@ -133,14 +128,12 @@ defmodule Skein.Analyzer.AgentChecks do
         %AST.Agent{phases: %AST.EnumDecl{variants: variants}, handlers: handlers, meta: meta},
         env
       ) do
-    # Collect all phase handler references
     handled_phases =
       handlers
       |> Enum.filter(fn %AST.AgentHandler{kind: kind} -> kind == :phase end)
       |> Enum.map(fn %AST.AgentHandler{phase: phase} -> phase end)
       |> MapSet.new()
 
-    # Every phase variant needs a handler
     Enum.flat_map(variants, fn %AST.Variant{name: name} ->
       if MapSet.member?(handled_phases, name) do
         []
@@ -170,7 +163,6 @@ defmodule Skein.Analyzer.AgentChecks do
   """
   @spec validate_transition_calls(AST.Agent.t(), map()) :: [Error.t()]
   def validate_transition_calls(%AST.Agent{phases: nil, handlers: handlers}, env) do
-    # If there are no phases but there are transition calls, that's an error
     Enum.map(Enum.flat_map(handlers, &transitions/1), fn %AST.Transition{meta: tmeta} ->
       %Error{
         code: "E0033",
@@ -188,7 +180,6 @@ defmodule Skein.Analyzer.AgentChecks do
         %AST.Agent{phases: %AST.EnumDecl{variants: variants}, handlers: handlers},
         env
       ) do
-    # Build transition map: source_phase -> allowed_targets
     transition_map =
       Map.new(variants, fn %AST.Variant{name: name, transitions: targets} ->
         {name, targets}
@@ -196,7 +187,6 @@ defmodule Skein.Analyzer.AgentChecks do
 
     variant_names = MapSet.new(variants, & &1.name)
 
-    # Check each handler's transition calls
     Enum.flat_map(handlers, fn handler ->
       source_phase =
         case handler do

@@ -219,7 +219,7 @@ defmodule Skein.AnalyzerPropertyTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool capability properties (Phase 6c)
+  # Tool capability properties
   # ------------------------------------------------------------------
 
   @tool_methods ~w(call list schema)
@@ -424,8 +424,8 @@ defmodule Skein.AnalyzerPropertyTest do
               StreamData.uniq_list_of(http_method_gen(),
                 min_length: 1,
                 max_length: 3,
-                # drawing unique elements from only 5 methods trips the
-                # default max_tries: 10 on unlucky seeds (CI flake)
+                # With only 5 methods, the default of 10 tries is sometimes too
+                # few to find different ones
                 max_tries: 100
               )
           ) do
@@ -529,7 +529,7 @@ defmodule Skein.AnalyzerPropertyTest do
     end
   end
 
-  property "E0016 errors always carry a tool-seam fix_hint and fix_code and serialize to JSON" do
+  property "an E0016 suggests a tool, has a fix_code and can be written as JSON" do
     check all(
             mod_name <-
               StreamData.filter(

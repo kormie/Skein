@@ -202,6 +202,67 @@
 - `Skein.Runtime.Agent.resume/2` refuses a phase that the suspended phase has no arrow to.
 - `skein test` stops the agents that a test started when that test ends. `skein trace` shows starts and resumes as events of kind `agent`.
 - The refund example and section 8.4 of the spec now ask a person before a refund goes out. `examples/refund_agent.skein` is a service that you can run and try with `curl`.
+- **Stand-ins work in a scenario itself.** An `implement` block written directly in a scenario now answers the calls that the scenario makes in `given`, in `expect`, and in the functions they use, also in work started with `process.spawn` or `timer`. Before, it was ignored unless it was inside `capability tool.use(T) { ... }`. A tool still gets only what its own envelope declares.
+- **A stand-in answers for the host or model that it names, and for no other.** You can write one for each host. If a scenario has a stand-in for one host or model and calls another one, that is a compile error (E0028) with the declaration to add. Where the compiler cannot see the call, the test fails and says so.
+- **A scenario must declare every tool it reaches (E0028)**, also when the call is inside a function, and also when one envelope is for several tools that call each other. The error also compares hosts and models, and suggests the exact declaration that is missing.
+- **New error E0052: a part of a scenario has no effect.** A stand-in for a host that nothing calls, an envelope for a tool that never runs, a stand-in outside the envelope of the tool it was meant for, and two declarations for the same calls are now errors. When only one correction is possible, the error writes it. It is reported once the rest of the module has no errors, so a misspelled call does not lead to advice to remove a correct stand-in.
+- **New error E0053: nothing checks this Bool.** `n() == 1` in a test without `assert` did nothing, and the test passed. Every Bool that is a statement in a test is now an error, also in the arms of a `match` and when it comes from a function. The fix writes `assert`. Only a call to a function that can give nothing but `true` is accepted, which is how a function with its own asserts ends.
+- A second `expect` block in a scenario is an error. It used to replace the first one silently. A scenario without `expect` is an error and no longer crashes the compiler.
+- `${...}` in the name of a test is an error. The value was left out silently.
+- A value in a test or in `given` that nothing uses gets the warning W0001, as in functions.
+- **Commas between the variants of an enum are accepted**: `enum Urgency { Now, Soon }`. A comma between statements or between the arms of a `match` is still an error, which now says so and removes it.
+- **Fixed: `a` and `_a` were one variable in the compiled program**, and so were `aB` and `ab`. `let _a = 7` changed the value of `a`.
+- Two parameters with one name, one name twice in a pattern, two functions of one name in an agent, and one name twice in `given` are error E0011. Most of them printed the internals of the OTP compiler.
+- **New error E0054: reserved function name.** Names that start with `__`, `module_info`, and `start_link` where there is an agent belong to the compiled program.
+- The page about tests shows how to test with a stand-in.
+- **A new README.** It shows one program that the compiler refuses, how to run it, what is
+  checked and when, what is not, what the project taught its author, and five questions for
+  readers. A test takes the programs, the commands and the compiler output from the page and runs
+  them, so they stay true.
+- `docs/RELATED_WORK.md` lists about thirty-five projects and papers with the same ideas, and says
+  where each goes further.
+- The landing page and the overview of the docs site are rewritten. The menu has what you need to
+  write Skein first, and how Skein is made last.
+- The roadmap names more gaps: `on start` may enter any phase, any code may call `resume`, nothing
+  checks that a phase waits for a person, and there is no login.
+- **A supervisor starts what it declares.** A `child` must be an agent of the same module. Any
+  other name is a new compile error (E0047) that lists the agents the module has. Before, such a
+  child was skipped when the service started, and every supervisor in the examples started nothing.
+- **The options of a child are the arguments of its agent,** checked like a call to
+  `Writer.start(...)` (E0026, E0020). Text, booleans, floats, lists, maps, records and enum variants
+  now work. A value must be written out. `child AgentPool(X)` is gone: to start an agent for each
+  request, call `X.start(...)` in the handler.
+- **An agent that has finished is no longer started again.** The default restart policy of a child
+  is now `transient`. Write `restart: permanent` for an agent that should also start again after a
+  `stop()`, and `restart: temporary` for one that the service can do without.
+- **A service that loses its agents says why.** When a supervisor gives up, or an agent cannot
+  start, `skein run` prints one line with the supervisor, the agent and the reason, and exits with
+  status 1. `skein trace` shows which supervisor started an agent, and how each agent ended.
+- **The docs no longer say that memory survives a restart.** A restarted agent runs `on start` again
+  as a new instance, so a crash after a side effect repeats the side effect. `store` is empty after
+  the service itself restarts, and `max_restarts` does not stop an agent that takes long to fail.
+- `examples/supervisor.skein` replaces `supervisor_pool.skein`. `examples/market_research` is one
+  project that you can serve with `skein run examples/market_research`.
+- **The specification describes the language as it is.** Release plans, issue numbers, dates and
+  stories about earlier drafts are gone from it, from the compiler's comments and from most of the
+  docs. No rule changed.
+- **Fixed: a wrong word after `strategy:` in a `supervisor` is an E0040**, as the documentation always
+  said, with the three valid words and a fix that an editor can apply. It was a general syntax error.
+- The language server says that a `Duration` is in whole seconds. It said milliseconds.
+- **The log tells what an agent did.** `skein trace` has a line for the start of an agent, each change of phase, each `suspend` with its reason, each resume, the end, and a crash with its reason. Each line ends with the id that `resume` needs. `skein run` also prints a line when an agent starts to wait for a person.
+- **Record a golden test with one command.** `skein trace --golden traces/toronto.json` saves the newest run that did something a test can replay. A run is one request, message, tick or timer, with the agents and tasks that it started. A relative path is one in the project's directory, for `skein trace` and for `skein test`.
+- **`skein trace --run <what>`** shows only one run, or picks the one that `--golden` saves. `<what>` is the path of a request, also with its method (`POST /notes`), the name of a queue, topic, agent, or task of a timer or of `process.spawn`, a cron expression, or an id.
+- **Golden tests replay agents and spawned tasks.** `start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to do, and it gets its own recorded answers.
+- **Golden tests fail when the program does something else.** They compare the URL, the model, the system prompt, the input, the body of a request, the name and input of a tool call, the phases of an agent, the reason of a `suspend`, and how an agent or a task ends, with the error of a crash. A call that was not recorded, and a recorded call that the program does not make, fail the test too. The message shows the recorded and the new text. An `Err` arm in the program cannot hide a difference. Before, the program got an `Err` and could go on.
+- **Old recordings may have to be made again.** Prompts in them were cut after 200 characters and no longer match. Recorded calls that the test does not use must be deleted from the file.
+- **A streamed answer is recorded in its pieces**, and a golden test gives the program the same pieces. A tool that crashed in the recording crashes again.
+- **A mistake in a recording that a person wrote is named**, with the event that has it.
+- **`queue.publish` and `topic.publish` are in the event log**, without the message. A handler that `idempotent` skipped is there too, with the key.
+- **The event of a timer's work is written when the work ends**, so a crash is no longer logged as a success. Work given to `process.spawn` has such an event too.
+- **Crashes in the event log use the names of the program**, such as `ProviderError`, and no longer the internal form of the runtime.
+- **The event log holds whole prompts, inputs and request bodies as plain text.** Before, prompts were cut after 200 characters. The headers that a request sends are not recorded. A recording holds the same data, so read it before you commit it.
+- `skein trace --json` has new fields: `run`, `instance_id`, `supervisor`, `phase`, `to`, `reason` and `error`. `reason` and `error` can quote data of the program.
+- `skein test` writes warnings and crash reports to stderr, so standard output has only the result.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

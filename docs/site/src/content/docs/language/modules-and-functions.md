@@ -69,7 +69,7 @@ fn create_user(name: String, email: String, age: Int) -> String {
 }
 ```
 
-Each parameter compiles to a Core Erlang function variable. The parameter name is transformed from snake_case to CamelCase (e.g., `first_name` becomes `FirstName`).
+Each parameter compiles to a Core Erlang function variable. It keeps its name, with `V_` in front (`first_name` becomes `V_first_name`).
 
 ### Return Type
 
@@ -121,7 +121,7 @@ All functions are exported from the compiled BEAM module for Elixir interop and 
 
 ## Module Boundaries
 
-**Tools are the only cross-module seam.** A module's functions, types, and enums are private to that module. There is no `import`, no `use`, and no qualified cross-module function call — `OtherModule.fn_name(args)` is not Skein. To invoke code in another module, that module must expose a tool, and the caller must declare the grant:
+**Tools are the only way to call another module.** A module's functions, types, and enums are private to that module. There is no `import`, no `use`, and no qualified cross-module function call — `OtherModule.fn_name(args)` is not Skein. To invoke code in another module, that module must expose a tool, and the caller must declare the grant:
 
 ```skein
 -- Module A: declare the grant, then call
@@ -129,9 +129,9 @@ capability tool.use(Billing.CreateRefund)
 let result = tool.call(Billing.CreateRefund, { ticket_id: id })
 ```
 
-Dotted calls with an uppercase head (`String.upcase(s)`) are reserved for the standard library, which is ambient — available everywhere with no declaration.
+Dotted calls with an uppercase head (`String.upcase(s)`) are reserved for the standard library, which needs no declaration.
 
-This is a deliberate design decision: tool boundaries keep capability grants explicit at the call site, validate every cross-module payload against a schema, and produce a trace span for every call. The full rationale lives in the spec's [Module Boundaries section](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md#module-boundaries-tools-are-the-only-cross-module-seam).
+A call through a tool needs a capability that names it, is checked against a schema, and leaves a trace span. A plain function call would do none of that. The reasons are in the specification, under [Module Boundaries](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md#module-boundaries-tools-are-the-only-cross-module-seam).
 
 Unit tests are co-located in the module body (`test`, `scenario`, `golden` declarations), where the functions under test are in scope. Cross-module integration tests go through `tool.call`, exactly as production callers do.
 
@@ -148,13 +148,13 @@ fn add(a: Int, b: Int) -> Int {
 Compiles to a Core Erlang function definition:
 
 ```erlang
-'add'/2 = fun (A, B) ->
-  call 'erlang':'+'(A, B)
+'add'/2 = fun (V_a, V_b) ->
+  call 'erlang':'+'(V_a, V_b)
 ```
 
 The code generator:
 1. Creates a Core Erlang function name via `:cerl.c_fname(name_atom, arity)`
-2. Creates parameter variables with CamelCase names via `:cerl.c_var/1`
+2. Creates a variable for each parameter, with `V_` in front of its name, via `:cerl.c_var/1`
 3. Generates the body expression recursively
 4. Wraps it all in `:cerl.c_fun/2`
 5. Adds the function to the module's export list and definition list

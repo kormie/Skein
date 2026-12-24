@@ -108,10 +108,12 @@ defmodule Skein.CLI.Main do
   end
 
   defp dispatch_command(["run" | rest]) do
+    # The server is linked to this process, which has to outlive it to say why it ended.
+    Process.flag(:trap_exit, true)
+
     case Skein.CLI.run(rest) do
-      {:ok, _pid} ->
-        # Keep the process alive — the server runs in the supervision tree
-        Process.sleep(:infinity)
+      {:ok, server} ->
+        receive do: ({:EXIT, ^server, reason} -> service_ended(reason))
 
       {:error, {:compile_failed, failed}} ->
         print_diagnostics(failed)
@@ -253,6 +255,14 @@ defmodule Skein.CLI.Main do
 
   defp render_build({:error, reason}) do
     IO.puts(:stderr, "Error: #{format_error(reason)}")
+    System.halt(1)
+  end
+
+  # The log and the recorded events have the details, so they are written first.
+  defp service_ended(reason) do
+    Skein.Runtime.EventStore.Persistence.flush()
+    Logger.flush()
+    IO.puts(:stderr, "Error: the service has stopped. #{Skein.CLI.stop_reason(reason)}")
     System.halt(1)
   end
 

@@ -285,7 +285,7 @@ defmodule Skein.CodeGen.SchemaGen do
         %{"type" => "string", "format" => "uri"}
 
       {any, []} when any in ["Json", "dynamic"] ->
-        # An arbitrary JSON value: the empty schema permits anything (#274).
+        # Any JSON value. The empty schema permits everything.
         %{}
 
       {"List", [elem]} ->

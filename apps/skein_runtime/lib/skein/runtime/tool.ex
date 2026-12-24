@@ -113,9 +113,8 @@ defmodule Skein.Runtime.Tool do
     Trace.with_recorded_span(Map.put(call, :kind, :tool), fn ->
       case check_tool_capability(capabilities, name) do
         :ok ->
-          # Push the scenario capability envelope for this tool (if any) so the
-          # tool's effects resolve against its `implement` providers (#282). In
-          # production no envelope is registered, so this is a transparent no-op.
+          # In a scenario the tool runs with its own envelope, so its effects are
+          # answered by the stand-ins there. Outside one this only runs the tool.
           CapabilityStack.with_tool_envelope(name, fn -> dispatch_call(call, input) end)
 
         # `not_sent` tells replay that there is no recorded answer to serve.

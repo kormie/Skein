@@ -1,7 +1,6 @@
 -- expect: E0020
--- #292 (B3): higher-order stdlib slots expect a callable of the right shape.
--- List.map calls its callback with ONE element; a two-parameter fn reference
--- previously compiled and crashed with badarity at runtime.
+-- A callback must take what the function gives it. List.map calls its callback
+-- with one element.
 module CallbackArityMismatch {
   fn add(a: Int, b: Int) -> Int {
     a + b

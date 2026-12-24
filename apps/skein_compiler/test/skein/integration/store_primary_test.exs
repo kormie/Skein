@@ -1,13 +1,10 @@
 defmodule Skein.Integration.StorePrimaryTest do
-  # Compiled modules share the global ETS store — never async.
+  # Not async: all modules share one store
   use ExUnit.Case, async: false
 
   @moduledoc """
-  End-to-end contract for typed store tables with a non-`id` primary
-  (#340): the spec (§3.2/§6.2, E0043) allows any single `@primary` field,
-  so a compiled `put` must key the row by THAT field — the runtime key
-  extraction was hard-coded to `id`, making `sku: String @primary`
-  compile clean and fail at runtime.
+  A table is keyed by the `@primary` field of its record type, whatever its name is
+  (spec §3.2 and §6.2). Here it is `sku`, not `id`.
   """
 
   setup do

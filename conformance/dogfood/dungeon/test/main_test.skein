@@ -7,7 +7,7 @@
 module DungeonTest {
   capability tool.use(Dungeon.PlayTurn)
 
-  -- Resting heals; the canonical hostile action hurts more as turns climb.
+  -- Resting heals. A hostile action hurts more in later turns.
   scenario "resting restores HP through the tool" {
     capability tool.use(Dungeon.PlayTurn)
     expect {

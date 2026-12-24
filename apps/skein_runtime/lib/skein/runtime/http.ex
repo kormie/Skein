@@ -301,16 +301,19 @@ defmodule Skein.Runtime.Http do
     origin <> URI.encode(rest, &(&1 == ?% or (&1 not in ~c"[]" and URI.char_unescaped?(&1))))
   end
 
-  # Resolution order (#282): a scenario `implement` provider on the active
-  # capability stack wins; then an active replay context serves recorded
+  # Resolution order: a scenario `implement` provider for this host wins; then
+  # an active replay context serves recorded
   # responses; otherwise the live network. The recorded event must match the
   # live call's method and URL — divergence is a clear error. A provider sees the
   # URL as the program wrote it, so a scenario can compare it with that text.
   defp dispatch(%{method: method, written_url: url, body: body} = request) do
-    case CapabilityStack.resolve("http.out") do
+    case CapabilityStack.resolve("http.out", host(request.url)) do
       {:implement, provider} ->
         provider_request = %{method: method_string(method), url: url, headers: %{}, body: body}
         implemented_result(provider.(provider_request))
+
+      {:not_for, hosts} ->
+        raise LiveEffectError.no_stand_in("http.out", host(request.url), hosts)
 
       :no_provider ->
         dispatch_replay_or_live(request)

@@ -131,15 +131,14 @@ The `input_schema` and `output_schema` fields are proper JSON Schema objects sui
 
 ## How Tools Are Registered
 
-Tools are the one cross-module seam in Skein: a `tool.call` in one module
-resolves to a `tool` declaration in another through the runtime tool
-registry. When `skein build`, `skein test`, or `skein run` loads a compiled
+A tool is the only way to call another module. A `tool.call` finds the tool
+by its name in a table that the runtime keeps. When `skein build`, `skein test`, or `skein run` loads a compiled
 module, every tool it declares is registered automatically — the declared
 schemas are kept for input validation and the `implement` block becomes the
 tool's executable body. Registration is idempotent: reloading a module
 overwrites its previous entries.
 
-From Elixir, the same wiring is available directly:
+From Elixir, you can register the tools of a module yourself:
 
 ```elixir
 Skein.Runtime.Tool.register_module(mod)

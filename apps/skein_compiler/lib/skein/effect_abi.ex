@@ -1,55 +1,41 @@
 defmodule Skein.EffectABI do
   @moduledoc """
-  The **authoritative effect-ABI registry** (C1/#296): the single source of
-  truth for every effect method's capability, parameters, analyzer return
-  type, runtime dispatch target, and spec §6 signature.
+  The list of all effects: what each one is called, what it needs, what it takes and
+  gives, and which runtime function does it.
 
-  Everything that used to be a hand-maintained copy is now *derived* from
-  `entries/0`:
+  Nothing else in the compiler repeats this. The analyzer, the code generator and the
+  tests of the runtime all read it, so a new effect starts with an entry here. A test
+  (`effect_abi_test.exs`) compares it with section 6 of the specification in both
+  directions, and another (`effect_abi_matrix_test.exs` in the runtime) calls every
+  effect and looks at the shape of what it returns.
 
-  - the analyzer's `@effect_namespaces` / `@effect_methods` /
-    `@effect_return_types` / `@effect_param_names` / `@effect_param_types` /
-    `@effect_optional_params` / `@provider_contracts` tables,
-  - codegen's generic runtime-module map and scoped-capability-kind map,
-  - the spec §6 signature lines (drift-tested both directions by
-    `effect_abi_spec_test.exs` — editing §6 without editing this registry, or
-    vice versa, is a CI failure),
-  - the runtime ABI-matrix shape tests in `skein_runtime`
-    (`effect_abi_matrix_test.exs` — every method's live success/failure shape,
-    completeness enforced against this registry).
+  ## Fields of an entry
 
-  ## Field reference
+  - `:ns` and `:method`: how a program writes it, `ns.method(...)`.
+  - `:capability`: the capability that it needs, or nil if it needs none.
+  - `:scoped`: what the parameter of the capability is for. `:label`: the compiler puts
+    it into every call (process, timer, event, spec §3.2). `:namespace`: it goes in
+    front of the keys of memory. `:host`: the hosts that a call may go to.
+  - `:params`: the parameters (`%{name, type, optional}`). Only the last ones can be
+    optional.
+  - `:named_args`: if a call can give the parameters by name.
+  - `:return`: the type that it returns, or `:from_type_param` if the call says it
+    (`llm.json[T]`). A part that the spec leaves open is `:dynamic`.
+  - `:runtime`: `{module, function}` in the runtime. How many arguments that function
+    has is not here: a label or the list of capabilities can be added to them.
+  - `:dispatch`: `:generic` if one clause of the code generator serves it, and
+    `:special` for memory, llm and tool, which have clauses of their own.
+  - `:spec_lines`: its signature, letter for letter as in section 6 of the spec.
 
-  - `:ns` / `:method` — the Skein-source spelling `ns.method(...)`.
-  - `:capability` — required capability kind (`nil` = always available).
-  - `:scoped` — how the capability parameter scopes calls: `:label` (the
-    compiler threads the declared label into the call — process/timer/event,
-    spec §3.2), `:namespace` (memory key prefixing), `:host` (declared HTTP
-    host allow-list), or `nil`.
-  - `:params` — positional source parameters (`%{name, type, optional}`).
-    Only trailing params may be optional.
-  - `:named_args` — whether calls may pass these params by name (Pass 0a).
-  - `:return` — the analyzer's declared type, or `:from_type_param` when the
-    call form carries the type (`llm.json[T]`). `:dynamic` components are the
-    spec-sanctioned dynamic seams (payloads; error shapes are C2's).
-  - `:runtime` — `{module, function}` the compiled call dispatches to. The
-    generated arity varies with threading (scope labels, capability lists),
-    so the ABI-matrix test derives it per entry.
-  - `:dispatch` — `:generic` (codegen's shared effect clause uses the module
-    map) or `:special` (memory/llm/tool have dedicated codegen handlers).
-  - `:spec_lines` — the exact signature lines of SKEIN_SPEC.md §6.
+  ## Effects without a Result
 
-  ## Unit-returning effects
+  `-> ()` in the spec is `:ok` when the program runs, and `:dynamic` for the analyzer,
+  because Skein has no type for "nothing". Only `trace.annotate` is like that. It cannot
+  fail. `uuid.new()` and `instant.now()` cannot fail either, and return their value
+  without a `Result`.
 
-  `-> ()` in the spec lowers to the bare atom `:ok` at runtime and types as
-  `:dynamic` in the analyzer (there is no unit type in the surface language);
-  `trace.annotate` is the only remaining `()` effect and it cannot fail.
-  `uuid.new()`/`instant.now()` cannot fail either and return their value
-  bare (no `Result`).
-
-  Special forms that are not `ns.method(...)` calls — `emit` (§6.7), agent
-  lifecycle `transition`/`stop`/`suspend` (§6.8), `idempotent(key)` (§6.9),
-  `req.json[T]` and `respond.*` (handler-scoped) — are outside this registry.
+  Not in this list: `emit` (§6.7), `transition`, `stop` and `suspend` (§6.8),
+  `idempotent(key)` (§6.9), `req.json[T]` and `respond.*`.
   """
 
   @type param :: %{name: String.t(), type: term(), optional: boolean()}
@@ -263,8 +249,8 @@ defmodule Skein.EffectABI do
     },
 
     # ── 6.5 Tools ────────────────────────────────────────────────────────
-    # Tool calls take a tool NAME (an identifier, not a value) plus an args
-    # map — named-argument rewriting does not apply.
+    # The first argument is the name of a tool and not a value, so it cannot be given
+    # by name.
     %{
       ns: "tool",
       method: "call",
@@ -502,8 +488,8 @@ defmodule Skein.EffectABI do
     "topic" => "topic.consume"
   }
 
-  # Scenario provider contracts (spec §3.10, §4.3 rule 13). These are the
-  # only capabilities with a runtime provider resolution point
+  # What the `implement` block of a capability in a scenario takes and gives (spec
+  # §3.10, §4.3 rule 13). The runtime asks for a stand-in only for these four
   # (`Skein.Runtime.Nondeterminism`, `Http.dispatch/3`, `Llm.ProviderBackend`).
   @provider_contracts %{
     "uuid" => %{
@@ -528,21 +514,16 @@ defmodule Skein.EffectABI do
     }
   }
 
-  # ── Structured-error ABI (C2/#297) ──────────────────────────────────────
+  # ── The errors of the effects ──────────────────────────────────────────
   #
-  # The FROZEN matchable forms of every effect error enum. Variants lower
-  # exactly like user enum variants: a zero-field variant is the snake_case
-  # atom of its name (`Timeout` -> :timeout), a field-carrying variant is the
-  # tuple {snake_case_tag, field...} (`Status(code, body)` ->
-  # {:status, code, body}). The runtime converts its internal error structs /
-  # reason strings to these forms at each effect-module public boundary, so a
-  # Skein `Err(LlmError.RateLimit(ms))` pattern really matches.
+  # They compile like the variants of any enum: `Timeout` is the atom :timeout, and
+  # `Status(code, body)` is {:status, code, body}. The runtime turns its own errors into
+  # these before a program sees them, so `Err(LlmError.RateLimit(ms))` matches.
   #
-  # `Denied(reason)` is the uniform capability/scope-denial variant; `Failed`
-  # carries the residual reason string for store/memory write failures.
-  # The blocked-live `LiveEffectError` is deliberately NOT here: it is an
-  # uncatchable raise, outside `Result` handling by design (frozen decision,
-  # spec §3.10).
+  # `Denied(reason)` is always the answer to a call that no capability allows, and
+  # `Failed` holds the reason why a write to the store or to memory failed.
+  # The error of a real effect that `skein test` blocks (`LiveEffectError`) is not here:
+  # it is raised on purpose, so that no program can handle it (spec §3.10).
   @error_enums %{
     "HttpError" => [
       %{name: "Timeout", fields: []},
@@ -587,32 +568,28 @@ defmodule Skein.EffectABI do
       %{name: "Denied", fields: [{"reason", "String"}]},
       %{name: "Failed", fields: [{"reason", "String"}]}
     ],
-    # Standalone single-variant enum: `Result[T, NotFound]` stays a legal
-    # user-facing signature for pure code; the store/memory effects
-    # themselves type their misses as StoreError.NotFound / MemoryError.NotFound
-    # (all three lower to the same :not_found atom).
+    # For the functions of a program, as in `Result[T, NotFound]`. No effect returns it:
+    # the store has StoreError.NotFound and memory has MemoryError.NotFound. All three
+    # are the atom :not_found.
     "NotFound" => [%{name: "NotFound", fields: []}]
   }
 
   @doc """
-  The builtin effect error enums (C2/#297): enum name => variants, each
-  `%{name, fields}` with fields as `{field_name, type_name}` pairs
-  (`{"List", inner}` for list types). The analyzer materializes these into
-  real `AST.EnumDecl`s so variant construction and patterns are validated
-  exactly like user enums.
+  The errors of the effects: the name of the enum => its variants, `%{name, fields}`.
+  A field is `{field_name, type_name}`, and the type of a list is `{"List", inner}`.
   """
   @spec error_enums() :: %{String.t() => [map()]}
   def error_enums, do: @error_enums
 
-  @doc "Every effect-method registry entry."
+  @doc "Every effect, except those of the store."
   @spec entries() :: [entry()]
   def entries, do: @entries
 
-  @doc "The store-method sub-registry (`store.<table>.<method>`)."
+  @doc "The effects of the store (`store.<table>.<method>`)."
   @spec store_entries() :: [map()]
   def store_entries, do: @store_methods_registry
 
-  @doc "Scenario provider contracts, keyed by capability kind."
+  @doc "capability kind => what its `implement` block in a scenario takes and gives."
   @spec provider_contracts() :: map()
   def provider_contracts, do: @provider_contracts
 
@@ -628,7 +605,7 @@ defmodule Skein.EffectABI do
     Enum.sort(["store.table" | Map.values(@handler_capabilities)] ++ Enum.uniq(effect_kinds))
   end
 
-  # ── Derived views (the former hand-maintained copies) ──────────────────
+  # ── The same entries, by what a reader asks for ─────────────────────────
 
   @doc "namespace => required capability kind (nil = always available)."
   @spec effect_namespaces() :: %{String.t() => String.t() | nil}
@@ -644,9 +621,8 @@ defmodule Skein.EffectABI do
   end
 
   @doc """
-  {namespace, method} => analyzer return type. Methods whose type comes
-  from the call form (`llm.json[T]`) are omitted, matching the analyzer's
-  dedicated resolution path.
+  {namespace, method} => return type. `llm.json[T]` is not in it, because the call says
+  its type.
   """
   @spec effect_return_types() :: map()
   def effect_return_types do
@@ -655,7 +631,7 @@ defmodule Skein.EffectABI do
     end
   end
 
-  @doc "{namespace, method} => positional source param names (named-arg support)."
+  @doc "{namespace, method} => parameter names, for calls with named arguments."
   @spec effect_param_names() :: map()
   def effect_param_names do
     for e <- @entries, e.named_args, into: %{} do
@@ -663,7 +639,7 @@ defmodule Skein.EffectABI do
     end
   end
 
-  @doc "{namespace, method} => positional param types, aligned with the names."
+  @doc "{namespace, method} => parameter types, in the same order as the names."
   @spec effect_param_types() :: map()
   def effect_param_types do
     for e <- @entries, e.named_args, into: %{} do
@@ -671,7 +647,7 @@ defmodule Skein.EffectABI do
     end
   end
 
-  @doc "{namespace, method} => names of the trailing optional params."
+  @doc "{namespace, method} => names of the parameters that can be left out."
   @spec effect_optional_params() :: map()
   def effect_optional_params do
     for e <- @entries,
@@ -686,16 +662,15 @@ defmodule Skein.EffectABI do
   @spec store_methods() :: [String.t()]
   def store_methods, do: Enum.map(@store_methods_registry, & &1.method)
 
-  @doc "store method => analyzer return type."
+  @doc "store method => return type."
   @spec store_return_types() :: map()
   def store_return_types do
     Map.new(@store_methods_registry, fn e -> {e.method, e.return} end)
   end
 
   @doc """
-  namespace => runtime module for codegen's GENERIC effect dispatch.
-  Namespaces with dedicated codegen handlers (memory/llm/tool) are omitted,
-  matching the codegen clause structure.
+  namespace => runtime module, for the effects that one clause of the code generator
+  serves. Memory, llm and tool are not in it.
   """
   @spec generic_runtime_modules() :: %{String.t() => module()}
   def generic_runtime_modules do
@@ -705,9 +680,9 @@ defmodule Skein.EffectABI do
   end
 
   @doc """
-  namespace => capability kind for the namespaces whose capability parameter
-  is a scope LABEL the compiler threads into each call (spec §3.2).
-  Memory's namespace threading is handled by its dedicated codegen clause.
+  namespace => capability kind, for the effects whose capability names a label that the
+  compiler puts into every call (spec §3.2). Memory is not in it: its namespace has a
+  clause of its own in the code generator.
   """
   @spec scoped_label_capability_kinds() :: %{String.t() => String.t()}
   def scoped_label_capability_kinds do
@@ -716,7 +691,7 @@ defmodule Skein.EffectABI do
     end
   end
 
-  @doc "Every spec §6 signature line the registry pins (effects + store)."
+  @doc "Every signature in section 6 of the spec, those of the store included."
   @spec spec_lines() :: [String.t()]
   def spec_lines do
     effect_lines = Enum.flat_map(@entries, & &1.spec_lines)

@@ -191,16 +191,19 @@ defmodule Skein.AST do
   end
 
   defmodule Child do
-    @moduledoc "A child specification within a supervisor."
+    @moduledoc """
+    An agent that a supervisor starts. The options are the arguments of its
+    `on start`. `restart` is `nil` if the program does not say.
+    """
 
     @type t :: %__MODULE__{
-            target: Skein.AST.expr(),
-            args: [term()],
-            options: [term()],
+            target: String.t(),
+            options: [Skein.AST.NamedArg.t()] | nil,
+            restart: :permanent | :transient | :temporary | nil,
             meta: Skein.AST.meta()
           }
 
-    defstruct [:target, :args, :options, :meta]
+    defstruct [:target, :options, :restart, :meta]
   end
 
   defmodule Test do
@@ -526,12 +529,10 @@ defmodule Skein.AST do
             meta: Skein.AST.meta()
           }
 
-    # `some_fields`/`none_fields` are the analyzer's Option-field plan (#294):
-    # present Option-declared fields (codegen wraps their value in Some) and
-    # absent ones (codegen injects None so constructed records are total).
-    # The parser leaves them nil; the analyzer's annotation pass fills them.
-    # `field_types` is the inferred type of each value in `fields`, in order. The
-    # body of an `HttpResponse` is written as JSON.
+    # The analyzer fills these in. `some_fields` are the Option fields that are given,
+    # whose value is wrapped in Some, and `none_fields` the ones that are not, which
+    # become None. `field_types` is the inferred type of each value in `fields`, in
+    # order: the body of an `HttpResponse` is written as JSON.
     defstruct [:type_name, :fields, :some_fields, :none_fields, :field_types, :meta]
   end
 
@@ -641,10 +642,8 @@ defmodule Skein.AST do
     @moduledoc """
     A test assertion: `assert expr`.
 
-    Raises a structured `Skein.Runtime.AssertionError` at runtime when the
-    expression is falsy (issue #105). A first-class node (not a parser
-    desugaring to a synthetic call) per the no-desugaring-in-the-parser
-    convention (#315).
+    If the expression is not true, the compiled test raises a
+    `Skein.Runtime.AssertionError`. For a comparison it holds both values.
     """
 
     @type t :: %__MODULE__{
@@ -678,6 +677,25 @@ defmodule Skein.AST do
   def capability_param_to_string(%ToolRef{name: name}), do: name
   def capability_param_to_string(%Identifier{name: name}), do: name
   def capability_param_to_string(_no_fixed_text), do: ""
+
+  @doc """
+  What a capability names, as text: hosts, a model, tools, a table and so on.
+  Empty if it names nothing, which allows anything. For a model that is not the
+  provider, because a call names only the model.
+  """
+  @spec capability_targets(Capability.t()) :: [String.t()]
+  def capability_targets(%Capability{} = capability),
+    do: capability |> capability_target_params() |> Enum.map(&capability_param_to_string/1)
+
+  @doc "The parameters of a capability that `capability_targets/1` reads."
+  @spec capability_target_params(Capability.t()) :: [expr()]
+  def capability_target_params(%Capability{kind: kind}) when kind in ["uuid", "instant"], do: []
+
+  def capability_target_params(%Capability{kind: "model", params: [_provider, model | _]}),
+    do: [model]
+
+  def capability_target_params(%Capability{kind: "store.table", params: [table | _]}), do: [table]
+  def capability_target_params(%Capability{params: params}), do: params
 
   @doc """
   Reads an expression as the name of a tool: `Price` or `Shop.Price` becomes a
@@ -741,8 +759,7 @@ defmodule Skein.AST do
     do: nodes([input, output, implement])
 
   def children(%Supervisor{children: children}), do: nodes(children)
-  # A child names its target, arguments and options; none of them are nodes.
-  def children(%Child{}), do: []
+  def children(%Child{options: options}), do: nodes(options)
   def children(%Test{body: body}), do: nodes(body)
 
   def children(%Scenario{capabilities: capabilities, given_vars: given, expect_body: expect}),

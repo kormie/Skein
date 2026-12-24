@@ -38,7 +38,7 @@ code --install-extension skein-lang-<version>.vsix
 
 - VS Code 1.80+
 - For the language server, one of:
-  - the standalone `skein` binary (v0.1.3+) on your `PATH` — no Elixir needed
+  - the standalone `skein` binary on your `PATH` — no Elixir needed
     (see the [Quickstart](/Skein/getting-started/quickstart/)), or
   - an Elixir/OTP checkout of the Skein repo (the extension runs `mix skein.lsp`)
 
@@ -126,11 +126,14 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
+| `E0001` | Comma between statements or between the arms of a `match` | Removes the comma |
 | `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing on the line looks like code that comes after the string |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
+| `E0052` | Stand-in or envelope in a scenario that no call uses | Writes the host, model, or tool that is called, if only one can be meant |
+| `E0053` | Comparison in a test that nothing checks | Writes `assert` in front of it |
 | `W0002` | Unused capability | Deletes the unused declaration, with its lines when nothing else is on them |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 
@@ -220,7 +223,7 @@ The VS Code extension starts this automatically when a `.skein` file is opened.
 
 ### Language server not starting
 
-1. Ensure the `skein` binary is on your `PATH` (`skein version` should print v0.1.3+), or — when using mix mode — that Elixir is installed and `mix` is on your `PATH`
+1. Ensure the `skein` binary is on your `PATH` (`skein version` should print a version), or — when using mix mode — that Elixir is installed and `mix` is on your `PATH`
 2. Check the Output panel (**View > Output**, select "Skein Language Server"), or run **Skein: Show Language Server Output** from the command palette
 3. Set `skein.trace.server` to `"verbose"` for detailed protocol logs
 4. If VS Code was launched from the dock rather than a terminal, it may not see your shell's `PATH` — set `skein.lsp.skeinPath` to the binary's absolute path

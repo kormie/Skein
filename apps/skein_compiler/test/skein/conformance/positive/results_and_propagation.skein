@@ -1,5 +1,4 @@
--- Positive corpus (#293 / B4): Result construction, `!` unwrapping, `?`
--- early-return propagation, and match on Ok/Err must load and run.
+-- Making a Result, `!`, `?`, and a match on Ok and Err.
 module ResultsAndPropagation {
   fn half(n: Int) -> Result[Int, String] {
     match n {

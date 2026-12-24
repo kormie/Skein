@@ -65,10 +65,10 @@ let result = a + b
 String interpolation compiles to `erlang:iolist_to_binary/1` over an iolist. For example, `"Hello, ${name}!"` compiles to:
 
 ```erlang
-call 'erlang':'iolist_to_binary'([<<"Hello, ">>, Name, <<"!">>])
+call 'erlang':'iolist_to_binary'([<<"Hello, ">>, V_name, <<"!">>])
 ```
 
-This approach handles mixed literal and dynamic segments efficiently.
+In Core Erlang, a variable of the program has `V_` in front of its name. See [Variable Naming](/Skein/compiler/codegen/#variable-naming).
 
 ## Binary Operations
 
@@ -114,8 +114,8 @@ doubled * 3
 Becomes:
 
 ```erlang
-let <Doubled> = call 'erlang':'+'(X, X)
-in call 'erlang':'*'(Doubled, 3)
+let <V_doubled> = call 'erlang':'+'(V_x, V_x)
+in call 'erlang':'*'(V_doubled, 3)
 ```
 
 ## Match Expressions
@@ -132,7 +132,7 @@ match n > 0 {
 Becomes:
 
 ```erlang
-case call 'erlang':'>'(N, 0) of
+case call 'erlang':'>'(V_n, 0) of
   <'true'> when 'true' -> <<"positive">>
   <'false'> when 'true' -> <<"non-positive">>
 end
@@ -181,7 +181,7 @@ fn is_active(s: Status) -> Bool {
 }
 ```
 
-Variant patterns compile to Core Erlang tuple patterns. For example, `Result.Ok(v)` becomes a pattern matching the tuple `{:ok, V}`.
+Variant patterns compile to Core Erlang tuple patterns. For example, `Result.Ok(v)` becomes a pattern matching the tuple `{:ok, V_v}`.
 
 ### Guards
 
@@ -258,31 +258,3 @@ cost — codegen only ever sees positional arguments. These are compile errors
 
 Patterns never use named arguments — `Event.Charge(amount: 5)` in a `match`
 arm is a parse error.
-
-## Variable Naming Convention
-
-Skein uses `snake_case` for variable names. Core Erlang requires capitalized variable names. The compiler transforms variable names:
-
-| Skein | Core Erlang |
-|-------|-------------|
-| `x` | `X` |
-| `name` | `Name` |
-| `my_var` | `MyVar` |
-| `ticket_id` | `TicketId` |
-
-The transformation splits on underscores, capitalizes each segment, and joins them.
-
-## Unique Variables
-
-The code generator needs temporary variables for intermediate results (e.g., match subjects). These are generated using a process-local counter:
-
-```elixir
-# Generated names: _skein_0, _skein_1, _skein_2, ...
-defp gen_var do
-  counter = Process.get(:skein_var_counter, 0)
-  Process.put(:skein_var_counter, counter + 1)
-  String.to_atom("_skein_#{counter}")
-end
-```
-
-These variables are invisible to the Skein programmer.

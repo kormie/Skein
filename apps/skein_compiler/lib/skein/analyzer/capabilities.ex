@@ -20,9 +20,6 @@ defmodule Skein.Analyzer.Capabilities do
   The target rules are the runtime's (`Skein.Runtime.Capability` and the check
   in each effect module). A call the runtime would let through is never
   rejected here, and a target only the running program knows is left to it.
-
-  Shared helpers (tool-name extraction, error-location plumbing) stay in
-  `Skein.Analyzer` and are reached through its `@doc false` seams.
   """
 
   alias Skein.Analyzer
@@ -39,7 +36,7 @@ defmodule Skein.Analyzer.Capabilities do
                    |> Map.reject(fn {_namespace, kind} -> is_nil(kind) end)
                    |> Map.put("store", "store.table")
 
-  # Old names that existing programs may still use.
+  # Names that a program may have for these two kinds, and the right ones.
   @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
 
   # ------------------------------------------------------------------
@@ -289,9 +286,11 @@ defmodule Skein.Analyzer.Capabilities do
 
   # All of a declaration is checked, except for the parts another pass owns.
   # A nested agent has capabilities of its own and gets its own run of this
-  # pass. A scenario's `implement` providers may not call any effect (E0029),
-  # so asking for a capability there would be the wrong advice.
+  # pass. A scenario's `implement` providers (E0029) and the options of a
+  # supervisor's children (E0020) may not call any effect, so asking for a
+  # capability there would be the wrong advice.
   defp checked_here(%AST.Agent{}), do: []
+  defp checked_here(%AST.Supervisor{}), do: []
   defp checked_here(%AST.Scenario{} = scenario), do: [%{scenario | capabilities: []}]
   defp checked_here(declaration), do: [declaration]
 
@@ -424,10 +423,15 @@ defmodule Skein.Analyzer.Capabilities do
     "Use a declared #{word}, or, if this one is meant to be allowed, declare it: #{declaration}"
   end
 
-  defp declaration(capability, target), do: ~s|capability #{capability}("#{escape(target)}")|
+  @doc "The declaration of a capability of this kind for a target, or for several names."
+  @spec declaration(String.t(), String.t() | [String.t()]) :: String.t()
+  def declaration(capability, names) do
+    "capability #{capability}(#{names |> List.wrap() |> Enum.map_join(", ", &quoted/1)})"
+  end
 
-  # The text as it is written between quotes in Skein source.
-  defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))
+  @doc "A text as it is written in Skein source, with its quotes."
+  @spec quoted(String.t()) :: String.t()
+  def quoted(text), do: ~s|"#{String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))}"|
 
   # What the declarations of a kind allow, read the way the runtime reads them:
   # one with no parameters allows any target, and `model` names its model last.
@@ -484,7 +488,6 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  # Get the short (unqualified) name of a tool, e.g. "CreateRefund" from "Stripe.CreateRefund"
   defp tool_short_name(name) do
     case String.split(name, ".") do
       [short] -> short
@@ -492,7 +495,6 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  # Collect all declared tool names from tool.use capabilities in env
   defp collect_declared_tool_names(env) do
     "tool.use"
     |> declarations_of(env)
@@ -503,7 +505,6 @@ defmodule Skein.Analyzer.Capabilities do
     end)
   end
 
-  # Check that a tool.call/tool.schema references a tool declared in capability tool.use params
   defp check_tool_capability(tool_name, meta, env) do
     declared_names = collect_declared_tool_names(env)
 
@@ -515,7 +516,6 @@ defmodule Skein.Analyzer.Capabilities do
         []
 
       declared_names == [] ->
-        # No tool.use capability at all — produce E0012
         [
           %Error{
             code: "E0012",
@@ -534,11 +534,9 @@ defmodule Skein.Analyzer.Capabilities do
         ]
 
       tool_name in declared_names ->
-        # Exact match found
         []
 
       true ->
-        # Has tool.use but this specific tool is not listed — E0014
         [
           %Error{
             code: "E0014",
@@ -557,16 +555,13 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  # Check that no two tool.use params produce the same short name
   defp check_duplicate_tool_short_names(env) do
     declared_names = collect_declared_tool_names(env)
 
-    # Group by short name and find duplicates
     declared_names
     |> Enum.group_by(&tool_short_name/1)
     |> Enum.flat_map(fn {short_name, full_names} ->
       if length(full_names) > 1 do
-        # Find a capability meta to attach the error to
         cap_meta =
           env.capabilities
           |> Enum.filter(&match?(%AST.Capability{kind: "tool.use"}, &1))
@@ -595,17 +590,14 @@ defmodule Skein.Analyzer.Capabilities do
     end)
   end
 
-  # Scoped (single-label) capability kinds: the parameter names a scope
-  # label — a memory namespace, event stream, process pool, or timer group
-  # — that the compiler threads into every generated runtime call (spec
-  # §3.2). Two declarations of the same kind in one scope would make that
-  # label ambiguous, so each module or agent may declare at most one.
+  # Kinds whose parameter is a label: a memory namespace, an event stream, a process
+  # pool or a timer group. The code generator puts the label into every call (spec
+  # §3.2), so there can only be one in a module or an agent.
   @scoped_capability_kinds ["memory.kv", "event.log", "process.spawn", "timer"]
 
-  # Typed store tables (C5/#255, E0043): every `capability store.table(...)`
-  # must name BOTH the table and its record type — a declared `type` with
-  # exactly one `@primary` field (the get/delete key). Checked per scope's
-  # own declarations (nested agents check their own).
+  # Typed store tables (E0043): a `capability store.table(...)` names the table and a
+  # type with exactly one `@primary` field, which is the key. A nested agent checks its
+  # own.
   defp check_store_table_declarations(env) do
     env
     |> Map.get(:own_capabilities, env.capabilities)
@@ -688,9 +680,8 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp check_duplicate_scoped_capabilities(env) do
-    # A nested agent's env merges the enclosing module's capabilities;
-    # only the scope's own declarations count toward the duplicate rule
-    # (the agent's label overrides the module's for calls inside it).
+    # The env of a nested agent has the capabilities of the module too, and a label of
+    # the agent takes the place of the module's. So only the agent's own count here.
     env
     |> Map.get(:own_capabilities, env.capabilities)
     |> Enum.filter(fn %AST.Capability{kind: kind} -> kind in @scoped_capability_kinds end)

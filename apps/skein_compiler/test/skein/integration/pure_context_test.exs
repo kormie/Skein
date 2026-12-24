@@ -1,8 +1,6 @@
 defmodule Skein.Integration.PureContextTest do
   @moduledoc """
-  Purity of `test` bodies and scenario `implement` providers (#273): effects
-  belong in `scenario`, never `test`; provider `implement` blocks must be pure.
-  The diagnostic is E0029.
+  A `test` and an `implement` block perform no effects (E0029). A scenario may.
   """
   use ExUnit.Case, async: true
 

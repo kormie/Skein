@@ -1,9 +1,7 @@
 defmodule Skein.Integration.ScenarioEnvelopeExecTest do
   @moduledoc """
-  End-to-end execution of scenario capability environments (#282): a scenario's
-  `implement` provider controls the effect a tool exercises. Here a `uuid`
-  provider makes the tool's `uuid.new()` deterministic — proving codegen builds
-  the envelope, `tool.call` pushes it, and effect resolution serves the provider.
+  A scenario that runs: its `implement` block answers the effect that the tool performs.
+  Here a block for `uuid` decides which id `uuid.new()` gives.
   """
   use ExUnit.Case, async: false
 
@@ -58,12 +56,10 @@ defmodule Skein.Integration.ScenarioEnvelopeExecTest do
 
     Tool.register_module(mod)
 
-    # The scenario test fn registers the envelope, calls the tool, and asserts
-    # the minted uuid equals the provider's value. A live uuid would not match,
-    # so :ok proves the provider was used.
+    # The scenario asserts that the id is the one of the block, so a new one would fail
     assert mod.__test_0__() == :ok
 
-    # The envelope registration does not leak past the scenario body.
+    # Nothing of the envelope is left after the scenario
     assert CapabilityStack.depth() == 0
   end
 
@@ -144,8 +140,7 @@ defmodule Skein.Integration.ScenarioEnvelopeExecTest do
 
     Tool.register_module(mod)
 
-    # The tool's http.get resolves against the scenario's http.out provider
-    # (status 200), never the network. A live/blocked call would not yield 200.
+    # 200 can only come from the block, because nothing here answers the call
     assert mod.__test_0__() == :ok
     assert CapabilityStack.depth() == 0
   end
@@ -186,8 +181,7 @@ defmodule Skein.Integration.ScenarioEnvelopeExecTest do
 
     Tool.register_module(mod)
 
-    # The tool's llm.chat resolves against the scenario's model provider
-    # ("PROVIDED"), never a live backend.
+    # The scenario asserts the answer of the block, "PROVIDED"
     assert mod.__test_0__() == :ok
     assert CapabilityStack.depth() == 0
   end

@@ -1,16 +1,16 @@
 defmodule Skein.Integration.LineTerminationTest do
   @moduledoc """
-  A `(` that starts a new line never continues the previous expression as a
-  call (#311). Before this, `let x = "s"` followed by `(1 + 2)` on the next
-  line parsed as the call `"s"(1 + 2)` — a production that can only build
-  programs the analyzer must reject (expression calls are E0020), so it
-  existed solely to turn well-intentioned two-line programs into misleading
-  rejections. Same-line calls, multi-line argument lists, and the
-  `expr[T](args)` form are unaffected.
+  A `(` at the start of a line is not a call of what is on the line before. In
 
-  The Skein module name (`LineTermM`) must stay unique to this file:
-  this async suite runs compiled code, and a shared name gets purge-killed
-  by other suites' `:code.load_binary` reloads (#338).
+      let x = "s"
+      (1 + 2)
+
+  it is a new expression. A call on one line, arguments on more than one line, and
+  `expr[T](args)` are calls.
+
+  The module that these tests compile has a name that no other test file uses (`LineTermM`).
+  The tests run at the same time as others, and loading a module of the same name twice
+  kills a process that still runs the first version.
   """
   use ExUnit.Case, async: true
 
@@ -58,8 +58,8 @@ defmodule Skein.Integration.LineTerminationTest do
                }
                """)
 
-      # The right diagnosis: `g` is a bare fn name (E0020 with the &g fix) —
-      # not "this expression cannot be called" pointing at the paren group.
+      # What is wrong is `g`, the bare name of a fn, and not a call of something
+      # that cannot be called
       assert Enum.any?(errors, &(&1.fix_code == "&g"))
       refute Enum.any?(errors, &(&1.message =~ "cannot be called"))
     end

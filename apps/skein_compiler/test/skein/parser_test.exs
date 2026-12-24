@@ -485,7 +485,7 @@ defmodule Skein.ParserTest do
       assert %AST.Block{expressions: [%AST.UnaryOp{op: :propagate}]} = fn_decl.body
     end
 
-    test "method!(args) is a structured error pointing at the postfix form (#268)" do
+    test "method!(args) is a structured error pointing at the postfix form" do
       source = "module M { fn f(id: String) -> Int { store.users.get!(id) } }"
 
       assert {:error, [error]} = parse(source)
@@ -494,7 +494,7 @@ defmodule Skein.ParserTest do
       assert error.fix_hint =~ "after the closing"
     end
 
-    test "method?(args) is a structured error pointing at the postfix form (#268)" do
+    test "method?(args) is a structured error pointing at the postfix form" do
       source = "module M { fn f(k: String) -> Int { memory.get?(k) } }"
 
       assert {:error, [error]} = parse(source)
@@ -502,7 +502,7 @@ defmodule Skein.ParserTest do
       assert error.message =~ "get(...)?"
     end
 
-    test "chained postfix after a postfix-unwrapped call continues the chain (#268)" do
+    test "chained postfix after a postfix-unwrapped call continues the chain" do
       source = "module M { fn f(id: String) -> Int { store.users.get(id)!.name } }"
 
       assert {:ok, %AST.Module{declarations: [fn_decl]}} = parse(source)
@@ -529,7 +529,7 @@ defmodule Skein.ParserTest do
              } = fn_decl.body
     end
 
-    test "a second unwrap can follow a chained call (#268)" do
+    test "a second unwrap can follow a chained call" do
       source = "module M { fn f(k: String) -> Int { memory.get(k)!.load()!.value } }"
 
       assert {:ok, %AST.Module{declarations: [fn_decl]}} = parse(source)
@@ -798,7 +798,7 @@ defmodule Skein.ParserTest do
     end
   end
 
-  describe "parse/1 - the hello.skein Phase 1 acceptance example" do
+  describe "parse/1 - hello.skein" do
     test "parses the complete hello.skein example" do
       source = """
       module Hello {
@@ -824,19 +824,16 @@ defmodule Skein.ParserTest do
 
       [greet, add, classify] = decls
 
-      # greet function
       assert %AST.Fn{name: "greet"} = greet
       assert [%AST.Field{name: "name", type: %AST.TypeRef{name: "String"}}] = greet.params
       assert %AST.TypeRef{name: "String"} = greet.return_type
       assert %AST.Block{expressions: [%AST.StringLit{segments: segments}]} = greet.body
       assert [{:literal, "Hello, "}, {:interpolation, _}, {:literal, "!"}] = segments
 
-      # add function
       assert %AST.Fn{name: "add"} = add
       assert length(add.params) == 2
       assert %AST.Block{expressions: [%AST.BinaryOp{op: :+}]} = add.body
 
-      # classify function
       assert %AST.Fn{name: "classify"} = classify
       assert %AST.Block{expressions: [%AST.Match{} = match]} = classify.body
       assert %AST.BinaryOp{op: :>} = match.subject
@@ -1017,7 +1014,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Agent declarations (Phase 6a)
+  # Agent declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - agent declarations" do
@@ -1320,7 +1317,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool declarations (Phase 6c)
+  # Tool declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - tool declarations" do
@@ -1578,7 +1575,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # tool.call, tool.list, tool.schema expressions (Phase 6c)
+  # tool.call, tool.list, tool.schema expressions
   # ------------------------------------------------------------------
 
   describe "parse/1 - tool expressions" do
@@ -1661,7 +1658,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Type-parameterized calls: llm.json[T](...) (Phase 6c completion)
+  # Type-parameterized calls: llm.json[T](...)
   # ------------------------------------------------------------------
 
   describe "parse/1 - type-parameterized calls" do
@@ -1704,7 +1701,7 @@ defmodule Skein.ParserTest do
       assert %AST.Call{type_param: %AST.TypeRef{name: "Result", params: [_, _]}} = call
     end
 
-    test "parses llm.json without type parameter (backward compat)" do
+    test "parses llm.json without type parameter" do
       source = """
       module M {
         capability model("anthropic", "claude-sonnet-4-5")
@@ -1722,7 +1719,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Test declarations (Phase 7)
+  # Test declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - test declarations" do
@@ -1815,7 +1812,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario declarations (Phase 8a)
+  # Scenario declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - scenario declarations" do
@@ -1950,7 +1947,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario capability envelopes + implement blocks (#280, Wave 2)
+  # Scenario capability envelopes and implement blocks
   # ------------------------------------------------------------------
 
   describe "parse/1 - scenario capability envelopes" do
@@ -2007,7 +2004,6 @@ defmodule Skein.ParserTest do
       # The tool envelope itself has no implement block (only nested caps).
       assert tool_env.implement == nil
 
-      # expect body is preserved.
       assert %AST.Block{} = scenario.expect_body
     end
 
@@ -2108,7 +2104,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Golden declarations (Phase 8a)
+  # Golden declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - golden declarations" do
@@ -2177,7 +2173,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Queue handler declarations (Phase 8e)
+  # Queue handler declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - queue handler declarations" do
@@ -2261,7 +2257,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Schedule handler declarations (Phase 8e)
+  # Schedule handler declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - schedule handler declarations" do
@@ -2507,69 +2503,65 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
         }
       }
       """
 
       assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
       assert %AST.Supervisor{name: "Main"} = sup
-      assert length(sup.children) == 1
-      [child] = sup.children
-      assert %AST.Child{target: "HttpServer", args: [], options: %{}} = child
+      assert [%AST.Child{target: "Worker", options: [], restart: nil}] = sup.children
     end
 
     test "parses supervisor with child options" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer { restart: permanent }
+          child Worker { region: "eu", restart: permanent, limit: -5 }
+          child Watcher { urgent: true rate: 0.5 }
         }
       }
       """
 
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "HttpServer"
-      assert child.options == %{"restart" => "permanent"}
+      assert {:ok, %AST.Module{declarations: [%AST.Supervisor{children: children}]}} =
+               parse(source)
+
+      assert [
+               %AST.Child{
+                 target: "Worker",
+                 restart: :permanent,
+                 options: [
+                   %AST.NamedArg{
+                     name: "region",
+                     value: %AST.StringLit{},
+                     meta: %{line: 3, col: 20}
+                   },
+                   %AST.NamedArg{name: "limit", value: %AST.UnaryOp{op: :negate}}
+                 ]
+               },
+               %AST.Child{
+                 target: "Watcher",
+                 restart: nil,
+                 options: [
+                   %AST.NamedArg{name: "urgent", value: %AST.BoolLit{value: true}},
+                   %AST.NamedArg{name: "rate", value: %AST.FloatLit{value: 0.5}}
+                 ]
+               }
+             ] = children
     end
 
-    test "parses supervisor with child arguments" do
-      source = """
-      module M {
-        supervisor Main {
-          child AgentPool(RefundAgent)
-        }
-      }
-      """
+    test "names what it expects in the braces of a child" do
+      assert {:error, [error]} =
+               parse("module M { supervisor Main { child Worker { 5 } } }")
 
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-    end
-
-    test "parses supervisor with child arguments and options" do
-      source = """
-      module M {
-        supervisor Main {
-          child AgentPool(RefundAgent) { max: 5000, restart: transient }
-        }
-      }
-      """
-
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-      assert child.options == %{"max" => 5000, "restart" => "transient"}
+      assert error.message =~ "an option of the child (name: value)"
     end
 
     test "parses supervisor strategy" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: one_for_one
         }
       }
@@ -2583,7 +2575,7 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           max_restarts: 10 per 60s
         }
       }
@@ -2597,33 +2589,26 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer { restart: permanent }
-          child AgentPool(RefundAgent) { max: 5000, restart: transient }
+          child Watcher { restart: permanent }
           strategy: one_for_one
           max_restarts: 10 per 60s
+          child Worker
         }
       }
       """
 
       assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
       assert sup.name == "Main"
-      assert length(sup.children) == 2
+      assert Enum.map(sup.children, & &1.target) == ["Watcher", "Worker"]
       assert sup.strategy == :one_for_one
       assert sup.max_restarts == {10, 60}
-
-      [c1, c2] = sup.children
-      assert c1.target == "HttpServer"
-      assert c1.options == %{"restart" => "permanent"}
-      assert c2.target == "AgentPool"
-      assert c2.args == ["RefundAgent"]
-      assert c2.options == %{"max" => 5000, "restart" => "transient"}
     end
 
     test "parses supervisor with one_for_all strategy" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: one_for_all
         }
       }
@@ -2637,7 +2622,7 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: rest_for_one
         }
       }
@@ -3020,10 +3005,7 @@ defmodule Skein.ParserTest do
     end
   end
 
-  describe "structured error contract — fix_code" do
-    # CLAUDE.md design constraint #5: every compiler error carries fix_hint
-    # AND fix_code so agents can apply fixes mechanically.
-
+  describe "every error has a fix_hint and a fix_code" do
     test "expect/3 'expected token' errors include insertable fix_code" do
       # Missing closing brace on the module
       assert {:error, [error]} = parse("module M { fn f() -> Int { 1 }")
@@ -3075,8 +3057,8 @@ defmodule Skein.ParserTest do
   end
 
   describe "targeted missing-token errors" do
-    # Issue #83: a known section/entry name followed by the wrong token must
-    # name the actual problem (the missing token), not re-list alternatives.
+    # After the name of a section that exists, the error is the missing token, not a
+    # list of sections.
 
     test "tool description missing its colon gets a targeted error" do
       source = """
@@ -3177,19 +3159,52 @@ defmodule Skein.ParserTest do
       assert error.fix_code == ":"
     end
 
-    test "invalid supervisor strategy value names the valid strategies" do
-      source = """
-      module M {
-        supervisor Pool {
-          child Worker
-          strategy: round_robin
+    test "a word that is no supervisor strategy is an E0040 at that word" do
+      for word <- ["round_robin", "simple_one_for_one", "OneForOne"] do
+        source = """
+        module M {
+          supervisor Pool {
+            child Worker
+            strategy: #{word}
+          }
         }
-      }
-      """
+        """
 
-      assert {:error, [error]} = parse(source)
-      assert error.message =~ "one_for_one, one_for_all, rest_for_one"
-      assert error.fix_code == "one_for_one"
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0040"
+
+        assert error.message ==
+                 "Invalid supervisor strategy '#{word}', expected one_for_one, one_for_all, " <>
+                   "or rest_for_one"
+
+        assert error.fix_hint == "Use one of: one_for_one, one_for_all, rest_for_one"
+        assert error.fix_code == "one_for_one"
+        assert error.edit_kind == :replace
+        assert error.fix_changes == :code
+        assert %{line: 4, col: 15} = error.location
+        assert error.span == Skein.Error.span(4, 15, String.length(word))
+      end
+    end
+
+    test "a supervisor strategy that is missing or not a word is a syntax error" do
+      for rest <- ["}", ~s("one_for_one"\n  }), "5\n  }"] do
+        source = "module M {\n  supervisor Pool {\n    child Worker\n    strategy: #{rest}\n}"
+
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0001"
+        assert error.message =~ "one_for_one, one_for_all, rest_for_one"
+        assert error.fix_code == "one_for_one"
+      end
+    end
+
+    test "a supervisor strategy is missing if the next entry follows" do
+      for next <- ["child Worker", "max_restarts: 3 per 60s", "strategy: one_for_all"] do
+        source = "module M {\n  supervisor Pool {\n    strategy:\n    #{next}\n  }\n}"
+
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0001"
+        assert error.message =~ "Expected a supervisor strategy"
+      end
     end
 
     test "supervisor max_restarts missing its colon gets a targeted error" do

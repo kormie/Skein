@@ -1,8 +1,9 @@
 # SKEIN_SPEC.md — Complete Language Specification
 
-**Version 1.0 — release candidate (FROZEN at the v1.0.0-rc.5 gate, Wave F/#332, 2026-07-02).** v1.0.0 has not been released yet, but every surface this spec describes — the grammar and keyword inventory (§2–§3), the scenario-testing surface (§3.10), the effect/error ABI (§6, including the store contract §6.2), the error registry (§7), derived schemas, CLI/config, and persisted EventStore shapes — is now declared frozen and guarded by executable drift gates (the registry drift tests plus the frozen vectors under `conformance/freeze/`). Between rc.5 and GA these surfaces change only for release-blocking defects; the semver promises in `docs/STABILITY.md` bind when v1.0.0 tags.
-
-This document is the single-file specification for Skein. It is designed to fit within an LLM context window alongside task-specific code and instructions.
+This is the whole language: its syntax, types, standard library, effects and compiler errors. It
+describes the code on the `main` branch, and it is short enough to give to a coding agent together
+with the task. Skein is an experiment, so anything here can change
+([status](https://github.com/kormie/Skein/blob/main/docs/STABILITY.md)).
 
 ---
 
@@ -33,10 +34,9 @@ lower_ident  = [a-z_][a-zA-Z0-9_]*   -- variables, functions, fields
 UpperIdent   = [A-Z][a-zA-Z0-9_]*    -- types, modules, agents, enum variants
 ```
 
-Snake_case is the convention for `lower_ident` (the formatter and all
-documentation use it), but the lexer accepts any continuation characters
-from the set above, including a leading underscore (used for
-deliberately-unused bindings, §7 W0001).
+Snake_case is the convention for `lower_ident`, but the lexer accepts any
+characters from the set above, including a leading underscore (used for a
+binding that is not used on purpose, §7 W0001).
 
 ### 2.3 Keywords
 
@@ -54,24 +54,22 @@ true  false  implement  idempotent
 
 **Contextual keywords.** The following words have meaning only inside their
 construct and are ordinary identifiers everywhere else (`let input = 1` is
-valid Skein). This is the complete frozen inventory (#332; drift-tested
-against `conformance/freeze/keywords.json`):
+valid Skein). This is the complete list:
 
 ```
 input  output  errors  description  state  strategy  child
-given  expect  assert  start  phase  from  trace  per  max_restarts  if
+restart  given  expect  assert  start  phase  from  trace  per  max_restarts  if
 ```
 
 Positions: `input`/`output`/`errors`/`description` head tool sections (§3.8);
 `state` heads the agent state block and `start`/`phase` head `on` handlers
-(§3.7); `strategy`/`child`/`max_restarts`/`per` appear in supervisor
+(§3.7); `strategy`/`child`/`restart`/`max_restarts`/`per` appear in supervisor
 bodies (§3.9), whose strategy *values* (`one_for_one`, `one_for_all`,
-`rest_for_one`) are likewise positional identifiers; `given`/`expect` head
+`rest_for_one`) and restart policies (`permanent`, `transient`, `temporary`)
+are likewise positional identifiers; `given`/`expect` head
 scenario blocks and `assert` introduces assertions (§3.10); `from`/`trace`
 join a `golden` declaration to its trace (§3.10); `if` introduces a guard in
-match arms (§3.11). (`replay`, listed here in earlier drafts, is not a
-contextual keyword — no construct recognizes it; it is an ordinary
-identifier.)
+match arms (§3.11).
 
 ### 2.4 Operators
 
@@ -87,6 +85,9 @@ identifier.)
 ```
 {  }  (  )  [  ]
 ```
+
+A comma may stand between the names or values of any list, such as fields, variants, arguments, or
+elements. Between pieces of code (statements, the arms of a `match`, declarations) there is none.
 
 ### 2.6 Literals
 
@@ -106,13 +107,12 @@ Raw newlines inside a string literal are allowed and kept verbatim.
 Number literals are unsigned; negative numbers use the prefix `-` operator
 (`-3`, `-1.5`), which is part of the expression grammar (§3.11), not the token.
 
-**Interpolation is typed.** `${...}` renders exactly the scalar types with one
-canonical text rendering: `String`, `Int`, `Float`, `Bool`, `Uuid`, and
-`Instant`. Any other segment type — a record, map, list, `&fn` reference,
-`Option`, `Result`, enum (its runtime atom would leak the lowered variant
-name), or `Duration` (its runtime value is a bare number; use
-`Duration.to_string`) — is a compile error (`E0020`) with a conversion hint.
-Match or convert the value first.
+**Interpolation is typed.** `${...}` takes the types that have one obvious
+form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, and `Instant`. Any
+other type is a compile error (`E0020`) with a hint: a record, map, list,
+`&fn` reference, `Option`, `Result`, enum (it would show the name that the
+variant has in the compiled program), or `Duration` (it is a bare number when
+the program runs; use `Duration.to_string`). Match or convert the value first.
 
 ---
 
@@ -146,13 +146,12 @@ tool Billing.CreateRefund { input { ... } output { ... } implement { ... } }
 ```
 
 Dotted calls with an uppercase head (`String.upcase(s)`) are reserved for the
-standard library (§5), which is ambient — available in every module with no
-declaration and no capability. The stdlib is part of the language, not a
-cross-module mechanism; user modules cannot define functions in stdlib
-namespaces or expose their own.
+standard library (§5), which is available in every module with no declaration
+and no capability. It is part of the language, not a way to reach another
+module: user modules cannot define functions in its namespaces or expose their
+own.
 
-**Why tools-only.** This is a deliberate design decision, not an implementation
-gap:
+**Why only tools.**
 
 1. **Capability propagation stays explicit.** If module A could call
    `B.fetch_data()` and that function performs `http.out`, either A must
@@ -166,21 +165,17 @@ gap:
    JSON Schema; every cross-module payload is validated.
 3. **Everything is traceable.** Every tool call produces a trace span, so
    cross-module behavior is auditable from the event store.
-4. **One way to do things.** A second seam — even one restricted to pure
-   functions — would mean two cross-module mechanisms and a purity check in the
-   analyzer.
+4. **One way to do things.** Calls between modules for pure functions only would
+   still be a second way.
 
-**The trade-off, acknowledged.** Wrapping a pure helper (a string formatter, a
-validator) in a tool is heavyweight: schema, registry, `Result`, trace span.
-Skein accepts this cost. Pure-function sharing is served by the standard
-library and by keeping a module and its helpers in one file — a module is
-intended to fit in one context window: code, capabilities, tools, and tests
-together. If field experience shows this failing for the agent-service domain,
-the decision can be revisited; until then no import surface will be added.
+**What it costs.** Wrapping a pure helper (a string formatter, a validator) in a
+tool is heavy: schema, registry, `Result`, trace span. Skein accepts this cost.
+Pure functions are shared through the standard library, and by keeping a module
+and its helpers in one file. A module is meant to fit in one context window:
+code, capabilities, tools, and tests together.
 
-**Compiler behavior.** A qualified call whose head is not a stdlib module is a
-compile-time error (`E0016`) with a fix hint pointing at the tool seam — never
-a silent unknown-symbol fallthrough.
+**In the compiler.** A qualified call whose head is not a stdlib module is a
+compile-time error (`E0016`) with a hint to use a tool.
 
 **Testing.** Unit tests are co-located: `test`, `scenario`, and `golden` are
 module-body declarations that live next to the code they exercise (§3.10,
@@ -188,9 +183,8 @@ module-body declarations that live next to the code they exercise (§3.10,
 as production callers do, with `capability tool.use(...)` declared on the test
 module.
 
-**Packages (future).** A package will distribute modules whose public surface
-is its tool declarations plus the JSON Schemas their types derive. The stdlib
-remains the only ambient dependency.
+**Packages.** There are none. A program has its own files and the standard
+library.
 
 ### 3.2 Capabilities
 
@@ -265,9 +259,8 @@ reader. Nothing compares them with the program.
 **Scoped capability labels.** For `memory.kv`, `event.log`, `process.spawn`,
 and `timer`, the capability parameter names a *scope label* — a memory
 namespace, event stream, process pool, or timer group. Call sites never
-repeat the label: the compiler threads the declared label into every
-generated runtime call, where it is enforced and recorded on the trace
-span (the same model as `memory.kv`, which has always worked this way).
+repeat the label: the compiler puts the declared label into every call that
+it generates, and the runtime enforces it and records it on the trace span.
 Because the label comes from the declaration, at most one capability of
 each of these kinds may be declared per module or agent — a second
 declaration is a compile error (E0017). A nested agent's declaration
@@ -302,6 +295,10 @@ params      = (param ("," param)*)?
 param       = lower_ident ":" type_expr
 ```
 
+No two parameters have the same name (`E0011`). A function cannot have a name that the compiled module
+uses itself (`E0054`): one that starts with `__`, `module_info`, and `start_link` in an agent or in a
+module with an agent, which gets the functions of the module.
+
 ### 3.4 Types
 
 ```
@@ -316,7 +313,7 @@ type_expr   = UpperIdent                              -- simple type: String, In
 ### 3.5 Enums
 
 ```
-enum_decl   = "enum" UpperIdent "{" variant* "}"
+enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
 variant     = UpperIdent [transition_decl] ["(" field* ")"]
 transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
 ```
@@ -395,59 +392,128 @@ errors_block  = "errors" "{" UpperIdent* "}"
 implement_block = "implement" block
 ```
 
-> Tool `policy` blocks were removed from the language before the freeze
-> (#319): nothing consumed them, and a silently-inert declared surface
-> teaches agents a false model. Parsing one is a structured error.
+A tool has no `policy` block for approval or rate limits. Writing one is an
+error (`E0001`), because nothing would enforce it.
 
 ### 3.9 Supervisors
 
 ```
-supervisor  = "supervisor" UpperIdent "{" sup_body "}"
-sup_body    = (child_decl | strategy_decl | max_restarts_decl)*
-child_decl  = "child" expr ["{" named_arg* "}"]
+supervisor   = "supervisor" UpperIdent "{" sup_body "}"
+sup_body     = (child_decl | strategy_decl | max_restarts_decl)*
+child_decl   = "child" UpperIdent ["{" (child_option [","])* "}"]
+child_option = "restart:" ("transient" | "permanent" | "temporary")
+             | lower_ident ":" expr
 strategy_decl = "strategy:" ("one_for_one" | "one_for_all" | "rest_for_one")
 max_restarts_decl = "max_restarts:" integer "per" integer "s"
 ```
 
-**This declaration surface is the frozen contract** (surface review #319,
-2026-07-02 — supervision is core to the agent thesis and stays in the
-language):
+A supervisor starts agents together with the service, and starts them again when
+they crash. It is an OTP supervisor. Nothing else needs one: the HTTP server and the
+handlers start by themselves, and an agent for each request is started with
+`<Agent>.start(...)` (§6.8).
 
-- A `child` target is an expression naming what to start — an agent
-  reference (`child Worker { ... }`) with optional named start arguments
-  in its brace block.
-- `strategy:` takes exactly the three OTP strategies shown; anything else
-  is E0040. It may be omitted; the runtime default is `one_for_one`
-  (#325).
-- `max_restarts: N per M s` is OTP restart intensity/period; both must be
-  positive integers (E0041). A supervisor with no children warns (E0042).
+```skein
+module HelpPages {
+  capability store.table("pages", Page)
 
-**Semantics: real OTP supervision (#325, landed 2026-07-02).**
-Declarations compile to a `__supervisors__/0` metadata function, and
-`skein run` boots one OTP supervisor per declaration for as long as the
-service runs. Each `child` target resolves to the module's compiled
-nested agent; children are started `permanent` unless the child's brace
-block declares `restart: transient` or `restart: temporary`, and the
-remaining brace-block entries are the agent's `on start(...)` arguments.
-The runtime default strategy is `one_for_one`; a declared `max_restarts:
-N per M s` is enforced as OTP restart intensity (exceeding it shuts the
-supervisor down). Every child start — including every restart — appends
-a `:supervisor`/`:child_started` event to the event log, so restarts are
-visible in the trace, and `memory.kv` data survives child restarts (the
-store outlives agent processes).
+  type Page {
+    topic: String @primary
+    text: String
+  }
+
+  supervisor Writers {
+    child Writer { topic: "refunds" }
+    child Writer { topic: "shipping" }
+    child Writer { topic: "history", restart: temporary }
+    strategy: one_for_one
+    max_restarts: 5 per 60s
+  }
+
+  agent Writer {
+    capability model("anthropic", "claude-opus-4-8")
+
+    state { topic: String }
+    enum Phase { Writing -> [] }
+
+    on start(topic: String) -> {
+      transition(Phase.Writing)
+    }
+
+    on phase(Phase.Writing) -> {
+      let text = llm.chat("claude-opus-4-8", "Write a help page.", state.topic)!
+      store.pages.put(Page { topic: state.topic, text: text })!
+      stop()
+    }
+  }
+}
+```
+
+**Children.** A child is an agent of the same module. Any other name is an error
+(`E0047`). The options are the parameters of its `on start`, checked like a call to
+`<Agent>.start(...)`: one that is unknown, missing or given twice is an `E0026`, a
+value of the wrong type an `E0020`. A value is written out: a literal, a list, map,
+record or enum variant, or a standard library call such as `Duration.minutes(5)`. A
+variable, a function of the module or an effect is an `E0020`, because the agents
+start before anything else runs. The only other option is `restart`. The declaration
+itself is the permission to start the agent, so it needs no
+`capability process.spawn`.
+
+**Start.** Under `skein run` the children start in the order of the source, each after
+`on start` of the one before has ended, and the HTTP server starts after them. If an
+`on start` fails, the service does not start, and the error says which agent failed
+and why. Only an agent with `restart: temporary` is left out instead, with a warning.
+`skein test` starts no supervisors.
+
+**Restart.** An agent crashes when a `!` meets an `Err`, when a handler ends with an
+`Err`, or on any other failure at runtime (§6.8).
+
+| `restart` | After a crash | After `stop()` |
+|-----------|---------------|----------------|
+| `transient` (default) | started again | not started again |
+| `permanent` | started again | started again |
+| `temporary` | not started again | not started again |
+
+`strategy` says what happens to the others: nothing (`one_for_one`, the default), all
+are started again (`one_for_all`), or those declared after it are
+(`rest_for_one`). This includes agents that had already finished their work, but not a
+`temporary` one, which is stopped with the others and does not come back.
+
+**A restarted agent begins from the beginning.** It is a new instance: `on start` runs
+again with the same arguments, and the instance id is a new one. The phase of the old
+instance is not saved. What the old one had in `memory` is still in the table, but
+under the old id (§6.3), so the new one cannot see it. What it has to know goes into
+`store`, which the agents of a module share. `store` is in memory: it outlives an agent,
+but not the service.
+
+So a crash after a side effect repeats the side effect. An agent that asks a payment
+service for a refund and then crashes asks for it again, unless the request has an
+idempotency key that the service checks. Such a key has to be the same at the next
+attempt: made from the arguments of `on start`, not from `uuid.new()`. A note in `store`
+that the work is done helps against a restart of the agent only. When the service itself
+starts again, `store` is empty and every child does its work again.
+
+**Giving up.** Restarts come at once, without a pause, and `max_restarts: N per M s` is
+the limit for all agents of the supervisor together (3 in 5 seconds when it is left
+out). After more than that the supervisor gives up, and the service ends with it, as in
+OTP, where a supervisor that gives up is a failure for the level above. `skein run`
+prints one line that names the supervisor, the agent and the reason, and exits with
+status 1, so that whatever started it can start it afresh. For an agent that the service
+can do without, use `restart: temporary`.
+
+The limit catches only agents that fail fast. One that alone takes longer than M / N
+seconds to fail never reaches it, and is started again without end. Each attempt repeats
+its model calls. So a failure to expect, such as an outage of another service, is better
+handled with a `match` in the agent than with a crash.
+
+A count or a period that is not a positive number is an `E0041`, and a supervisor
+without children a warning (`E0042`). The event log has each start and each end of an agent,
+with the name of its supervisor, and an event when a supervisor gives up.
 
 ### 3.10 Tests
 
-> **Status: landed (reconciled 2026-07-02, #279).** The 1.0 testing surface is
-> **scenario-scoped capability environments** — a `scenario` declares the complete capability
-> environment a tool may exercise as a nested
-> `capability tool.use(T) { capability <effect>(...) { implement(...) } }` tree, with `test` reserved
-> for pure unit tests (no effects). Everything below is implemented: parser/AST (#280), envelope
-> coverage of each tool's transitive effect summary (E0028, #281), the runtime resolution stack
-> (#282), transitive provider/test purity (E0029, #295), provider contracts (E0038, #295), and the
-> test-runner default policy + live-effect blocking (#283). The superseded `via` design is **not**
-> the 1.0 surface (and is a structured parse error). Design record:
-> `docs/design/scenario-capability-environments.md`.
+A `test` is a unit test of pure code and has no effects (`E0029`). A `scenario` tests code that
+has them, and declares what stands in for the outside world. A `golden` test replays a recorded
+trace.
 
 ```
 test_decl     = "test" string block
@@ -462,27 +528,88 @@ expect_block  = "expect" "{" assertion* "}"
 assertion     = "assert" expr
 ```
 
+A scenario has one `expect` block, and its items can be in any order.
+
+Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
+`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
+that is a statement follow the same rule. A call to a function of the module that can only give `true`
+is accepted, because that is how a function with asserts of its own ends.
+
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
-scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Because
-`store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
-above), `given` is the home for **seeding stateful fixtures** — e.g.
-`given { seeded: store.games.put(Game { ... })! }` pre-populates the scenario-local store the tool
-under test will read. Plain value bindings inside `expect` use ordinary `let`; `given` earns its
-place by making fixture-seeding declarative and visually separate from the assertions.
+scope (an `expect` body can reference them), and a `?` in `given` fails the test like one in
+`expect`. Each has a name of its own (`E0011`). `store`, `memory` and `event.log` belong to the
+scenario under `skein test` (they are empty before each test, see the table below), so `given` is the
+place to **fill them**: `given { seeded: store.games.put(Game { ... })! }` puts the record there that
+the tool under test will read. A plain value in `expect` can use an ordinary `let`.
 
-A nested capability with an `implement` block uses that controlled (test-only, pure) provider; one
-with no `implement` block falls through to the test-runner default policy. A capability envelope holds
-at most one `implement` block. `implement` reuses the keyword tool bodies already use. There is no
-`via` form — a `via` after a capability is rejected with a fix pointing at the envelope form.
+**Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
+the calls that need the capability, in place of the real service. Where it is written says whose
+calls it answers:
 
-A provider replaces a specific effect, so its signature is fixed by the capability it controls and is
-checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers are `implement() -> Uuid`, `instant`
-providers `implement() -> Instant`, `http.out` providers
+- Directly in the scenario: the calls that the scenario makes itself, in `given`, in `expect`, in
+  the functions they use, and in the agents they start.
+- Inside `capability tool.use(T) { ... }`, the *envelope* of the tool `T`: the calls that `T` makes.
+
+```
+scenario "each part has its own ids" {
+  capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000aa")! } }
+  capability tool.use(Ids.New) {
+    capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000bb")! } }
+  }
+  expect { ... }                 -- uuid.new() here gives ...aa, and inside Ids.New ...bb
+}
+```
+
+A tool gets what its own envelope declares and nothing else. It does not get a stand-in that is
+written outside the envelope, because the scenario then would not show what the tool runs with. A tool
+that calls another one has the envelope of that one inside its own, and a tool that calls itself keeps
+its envelope. Work that is started with `process.spawn` or `timer` keeps the stand-ins of the code that
+started it.
+
+A stand-in answers for the target that its capability names, and for no other:
+`capability http.out("api.stripe.com") { ... }` answers for that host. Without a target it answers every
+call of its kind. For several hosts or models, write a capability for each. No two capabilities in one
+place can be for the same call: one for a host next to one for every host is an error (`E0052`), so
+which of them answers is never a question.
+
+**What must be declared (`E0028`).** Every tool that a scenario calls has an envelope. The envelope
+declares each host and model that the tool uses, each tool that it calls, and `uuid` and `instant`.
+A call counts wherever it is written, also in the functions of the module that the scenario or the tool
+uses, and in every phase of an agent that it starts. The effects that a scenario has itself need no declaration, with one exception: if it has a
+stand-in for a host or a model, it declares each other host or model that it calls. Only `llm.embed`
+needs none, because it does not ask a stand-in.
+
+**What is declared must count (`E0052`).** A capability or an envelope that no call can use is an error.
+A test would otherwise pass without the thing that its text says it depends on. It is an error when:
+
+- no call in its place is for it: the host or the model is another one, the tool is never called, or
+  the call is made in a tool and the stand-in is outside the envelope of that tool;
+- another one in the same place is for the same calls;
+- it is a stand-in for a model that is only used by `llm.embed`, which does not ask a stand-in;
+- it is an envelope that does not name its tool;
+- it is inside a capability that is not `tool.use`.
+
+A call that does not name its host, model or tool itself, but gets it from a variable, may be for any of
+them. So may the calls of a tool of another module, which the compiler does not see. The error waits until
+the module has none left but `E0028` and this one, because a call with a mistake in its name looks as if it
+were not there.
+
+A capability without an `implement` block gets the default of the test runner (below). A default never
+takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
+one that is not declared next to them fails the test. A tool without an envelope does too. Where the
+compiler sees the call, it has already refused it (`E0028`). It does not see the calls of a tool of
+another module, or which host, model or tool a variable names.
+
+A capability cannot name its stand-in with `via`: that is an error, and the fix shows the block.
+
+A stand-in is also called a *provider*. It replaces a specific effect, so its signature is fixed by
+the capability it controls and is checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers
+are `implement() -> Uuid`, `instant` providers `implement() -> Instant`, `http.out` providers
 `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, and `model` providers
-`implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`. These four are the only capabilities
-with a provider resolution point — an `implement` under any other capability kind would be silently
-dead at runtime and is rejected. Provider bodies are typed like fn bodies and must be pure,
-transitively: an effect reached through a local helper fn is the same `E0029` as a direct call.
+`implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`. An `implement` under any other
+capability is an error, because nothing would ever call it. Provider bodies are typed like fn bodies
+and must be pure, transitively: an effect reached through a local helper fn is the same `E0029` as a
+direct call.
 
 **Test-runner default policy.** `skein test` runs every `scenario`/`golden` under a conservative
 effect policy so offline tests are deterministic and never reach the network by accident. For an
@@ -499,7 +626,7 @@ effect with no `implement` provider and no recorded trace, the resolution order 
 
 A blocked live effect (`http.out`, or a live `model` backend) raises a structured error
 (`Skein.Runtime.LiveEffectError`) that fails the test — it is never returned as an `Err` a program
-could swallow. **This uncatchability is a frozen decision (C2/#297):** blocked-live failures are
+could swallow. Blocked-live failures are
 deliberately outside `Result` handling, so no error-handling code path can turn "this test tried to
 reach the network" into a value the program tolerates. Live effects are opt-in via the
 repeatable CLI flag `skein test --allow-live <effect>[:<scope>]`: `--allow-live http.out:api.stripe.com`
@@ -602,6 +729,10 @@ unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
 
+A pattern gives each value a name of its own. The same name twice in one pattern
+is an error (`E0011`). It does not compare the two values. A guard does that:
+`Move(a, b) if a == b -> ...`.
+
 Match arms may carry a guard: `pattern if expr -> body`. The arm is selected
 only when the pattern matches **and** the guard evaluates to `true`; a failing
 guard falls through to the later arms. Guard expressions see the pattern's
@@ -639,7 +770,7 @@ else. So check for it first: `k if k == "sale" && r.body.amount > 5 -> ...`.
 
 Skein has no statement terminator; a block is a sequence of expressions
 and newlines are ordinarily insignificant. The rules for when an
-expression *continues* across a newline are fixed per production (#318):
+expression *continues* across a newline depend on the token:
 
 **These continue across a newline, on either side of the operator:**
 
@@ -659,15 +790,13 @@ line-initial meaning:
 
 | Token | Line-initial meaning |
 |---|---|
-| Call `(` | grouping paren of the next expression (#311) |
+| Call `(` | grouping paren of the next expression |
 | Type-argument `[` | list literal of the next expression |
 | Unwrap `!` | prefix `not` of the next expression |
 | Propagate `?` | nothing — a line-initial `?` is a parse error |
 
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
-expressions: the un-unwrapped call, then `not flag`. The compiler's
-parser property suite pins every rule in this table; changing one is a
-spec change.
+expressions: the call with its `Result`, then `not flag`.
 
 ---
 
@@ -690,7 +819,7 @@ spec change.
 | `Result[T, E]` | Ok(T) or Err(E) | as an enum with data (§4.4) |
 | `List[T]` | Ordered list | `{"type": "array", "items": {...}}` |
 | `Map[K, V]` | Key-value map | `{"type": "object"}` |
-| `Json` | Arbitrary JSON value (boundary seam; decode with `req.json[T]`/`llm.json[T]` before typed use) | `{}` (permits anything) |
+| `Json` | Any JSON value; decode it with `req.json[T]`/`llm.json[T]` before typed use | `{}` (permits anything) |
 | `Set[T]` | Unique set | `{"type": "array", "uniqueItems": true}` |
 
 ### 4.2 Constraint Annotations
@@ -714,13 +843,13 @@ spec change.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
-8. Pipe `|>` threads the left expression as the first argument to the right function call.
+8. Pipe `|>` passes the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The invariant this preserves: **a program the analyzer accepts always generates valid Core Erlang that BEAM-compiles and loads** — no accepted program reaches an unbound Core variable.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
 ### 4.4 Values as JSON
 
@@ -1032,7 +1161,7 @@ store.<table>.query(filters: Map) -> Result[List[T], StoreError]
 enum StoreError { NotFound Failed(reason: String) Denied(reason: String) }
 ```
 
-**Store tables are typed** (C5, #255): the capability names both the table and
+**Store tables are typed**: the capability names both the table and
 its record type — `capability store.table("games", Game)` — where the record
 type is a declared `type` with exactly one `@primary` field (any scalar key
 type; `Uuid` and `String` are the common choices). `T` in the signatures above
@@ -1044,7 +1173,7 @@ field, is `E0043`. At runtime every `put` is additionally schema-checked
 against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
 
-There are no separate `get!`/`put!` methods (#268): the postfix `!`/`?`
+There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
 crashes on miss, `store.users.put(r)?` propagates the error.
 
@@ -1055,7 +1184,7 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 -- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
 -- This provides per-instance isolation — concurrent agent instances never collide.
 -- memory.list() returns unscoped key names (prefix stripped).
--- Outside agent context: no scoping applied (backward compatible).
+-- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1105,7 +1234,7 @@ resolve to the envelope's `implement` provider. `llm.embed` has **no provider
 form** — `LlmResponse` is text-only — so it resolves *past* the provider
 through the normal order (replay → deterministic test backend → live, with
 live blocked under `skein test` unless `--allow-live model`), staying
-deterministic offline (#279).
+deterministic offline.
 
 ### 6.5 Tools
 
@@ -1123,11 +1252,9 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` validates input arguments against the tool's declared input schema before execution. Two schema formats are supported:
-- Simple: `%{input: %{field_name => type}}` where type is `:int`, `:string`, `:float`, `:bool`
-- JSON Schema: `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`
+**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 
-Invalid input returns a `ToolError` with `:validation_error` kind and a list of human-readable violation messages. Tools with no input schema skip validation. Extra fields beyond the schema are allowed; only declared fields are type-checked.
+Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. Without an input schema nothing is checked.
 
 ### 6.6 Topics and Queues
 
@@ -1193,8 +1320,8 @@ ends without any of the three has forgotten what comes next:
 (§6.3) have the same id. `on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
 answer before the agent has asked a model anything. The agent is not linked to the
-code that started it, and it is never started again. An agent that must always be
-there belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
+code that started it, and it is never started again. An agent that starts with the
+service belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
 handler is an error (`E0046`).
 
 **Resuming.** `resume` sends the suspended agent with this id on, in the given
@@ -1295,7 +1422,7 @@ still succeeds, and `Ok` carries the ref back. `Err` is a scope-label
 denial, exactly as for `timer.after`/`timer.interval`.
 
 The pool/group capability parameter is a scoped capability label (§3.2):
-the compiler threads it into each call and it appears on the trace span.
+the compiler puts it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
 take down the caller. A task whose function returns an `Err` crashes with it
 (§3.6). Starting or resuming an agent needs `process.spawn` too (§6.8).
@@ -1318,8 +1445,8 @@ uuid.new() -> Uuid
 instant.now() -> Instant
 ```
 
-Generating a UUID and reading the wall clock are the two pieces of ambient
-nondeterminism Skein controls. They are **effects, not stdlib functions**: each
+A new UUID and the time differ between two runs of the same program. So
+`uuid.new()` and `instant.now()` are **effects, not stdlib functions**: each
 requires a capability, so a program's dependence on randomness or the clock is
 explicit, and each is **controllable** — live in production, deterministic under
 test overrides, and recorded/replayed under `Replay` so a trace that minted an
@@ -1327,7 +1454,8 @@ id or timestamp reproduces exactly. (The clock capability is named `instant`,
 not `clock`; the `timer` effect (§6.11) is Skein's sleeping/scheduling clock.)
 Unlike most effects these return their value directly rather than a `Result` —
 neither can fail — so no `!`/`?` is needed. The pure operations (`Uuid.parse`,
-`Instant.add`, `Instant.diff`, …) remain ambient stdlib (§5).
+`Instant.add`, `Instant.diff`, …) are part of the standard library (§5) and need
+no capability.
 
 ---
 
@@ -1390,22 +1518,22 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
 | E0025 | Type | error | Constraint annotation on wrong type |
-| E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
+| E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
-| E0028 | Capability | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary (§3.10) |
+| E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition |
 | E0031 | Agent | warning | Unreachable phase |
@@ -1417,15 +1545,19 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
 | E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`) |
-| E0040 | Supervisor | error | Invalid supervisor strategy |
+| E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | Invalid `max_restarts` value |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
-| E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
+| E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
-| E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8) |
+| E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
+| E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
-| W0001 | Warning | warning | Unused binding |
+| E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
+| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
+| W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
@@ -1713,15 +1845,10 @@ module RefundService {
 }
 ```
 
-Cross-module (integration) tests use the same seam as production code: declare
+Tests across modules do what production code does: declare
 `capability tool.use(Other.Tool)` on the test's module and exercise the tool
 with `tool.call` — there is no cross-module function access to test against.
 
 ---
 
-*End of Skein Language Specification — v1.0 release candidate (frozen at the v1.0.0-rc.5 gate, Wave F/#332, 2026-07-02).*
-
-> The surfaces this spec describes are frozen with executable drift gates (the registry drift
-> tests plus the frozen vectors under `conformance/freeze/`); between rc.5 and GA they change
-> only for release-blocking defects. The semver promises bind when v1.0.0 tags — see
-> `docs/STABILITY.md` and `docs/ROADMAP.md`.
+*End of the Skein language specification.*

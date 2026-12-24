@@ -3,8 +3,7 @@ import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
 import { readFileSync } from 'node:fs';
 
-// Canonical Skein grammar lives in editors/vscode/ — single source of truth
-// for the VS Code extension, docs site, and any future editor integrations.
+// The site and the VS Code extension use the same grammar, so it is kept in one place.
 const skeinGrammarRaw = JSON.parse(
   readFileSync(new URL('../../editors/vscode/skein.tmLanguage.json', import.meta.url), 'utf-8')
 );
@@ -30,12 +29,15 @@ export default defineConfig({
       plugins: [
         starlightLlmsTxt({ projectName: 'Skein' }),
       ],
+      social: [
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/kormie/Skein' },
+      ],
+      // First what you need to write Skein, then how Skein itself is made.
       sidebar: [
         {
           label: 'Getting Started',
           items: [
             { label: 'Overview', slug: 'getting-started/overview' },
-            { label: 'Project Structure', slug: 'getting-started/project-structure' },
             { label: 'Quickstart', slug: 'getting-started/quickstart' },
           ],
         },
@@ -55,29 +57,13 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Compiler',
+          label: 'Reference',
           items: [
-            { label: 'Pipeline', slug: 'compiler/pipeline' },
-            { label: 'Lexer', slug: 'compiler/lexer' },
-            { label: 'Parser', slug: 'compiler/parser' },
-            { label: 'Code Generation', slug: 'compiler/codegen' },
-            { label: 'Error Handling', slug: 'compiler/errors' },
-          ],
-        },
-        {
-          label: 'Runtime',
-          items: [
-            { label: 'Overview', slug: 'runtime/overview' },
-            { label: 'Agents', slug: 'runtime/agents' },
-            { label: 'Storage', slug: 'runtime/storage' },
+            { label: 'Agent Primer', slug: 'reference/agent-primer' },
+            { label: 'Standard Library', slug: 'reference/stdlib' },
+            { label: 'Errors', slug: 'compiler/errors' },
             { label: 'Local Models for Dev', slug: 'runtime/local-models' },
-          ],
-        },
-        {
-          label: 'Testing',
-          items: [
-            { label: 'Unit Tests', slug: 'testing/unit-tests' },
-            { label: 'Property Tests', slug: 'testing/property-tests' },
+            { label: 'JSON Output (--json)', slug: 'reference/json-output' },
           ],
         },
         {
@@ -89,27 +75,29 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Contributing',
-          items: [
-            { label: 'Development', slug: 'contributing/development' },
-          ],
-        },
-        {
           label: 'Status',
           items: [
             { label: 'Stability and Versions', slug: 'reference/stability' },
             { label: 'Roadmap', slug: 'roadmap/overview' },
+            { label: 'Writability Benchmark', slug: 'reference/writability-benchmark' },
           ],
         },
         {
-          label: 'Reference',
+          label: 'How Skein Is Made',
           items: [
-            { label: 'Standard Library', slug: 'reference/stdlib' },
-            { label: 'JSON Output (--json)', slug: 'reference/json-output' },
+            { label: 'Development', slug: 'contributing/development' },
+            { label: 'Project Structure', slug: 'getting-started/project-structure' },
+            { label: 'Compiler Pipeline', slug: 'compiler/pipeline' },
+            { label: 'Lexer', slug: 'compiler/lexer' },
+            { label: 'Parser', slug: 'compiler/parser' },
+            { label: 'Code Generation', slug: 'compiler/codegen' },
+            { label: 'Runtime', slug: 'runtime/overview' },
+            { label: 'Agents at Run Time', slug: 'runtime/agents' },
+            { label: 'Storage', slug: 'runtime/storage' },
+            { label: 'Unit Tests', slug: 'testing/unit-tests' },
+            { label: 'Property Tests', slug: 'testing/property-tests' },
+            { label: 'Quick Reference for Agents', slug: 'reference/agent-quick-reference' },
             { label: 'API Reference (ExDoc)', link: '/api/' },
-            { label: 'Agent Quick Reference', slug: 'reference/agent-quick-reference' },
-            { label: 'Agent Primer', slug: 'reference/agent-primer' },
-            { label: 'Writability Benchmark', slug: 'reference/writability-benchmark' },
           ],
         },
       ],

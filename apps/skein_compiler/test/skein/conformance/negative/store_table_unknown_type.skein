@@ -1,5 +1,5 @@
 -- expect: E0043
--- C5/#255: the store.table record type must be a declared type.
+-- The record type of a table must be declared.
 module StoreTableUnknownType {
   capability store.table("games", Ghost)
 

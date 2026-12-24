@@ -11,8 +11,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
     end
   end
 
-  # Polls until the fun returns a truthy value or the deadline passes
-  # (background tasks land asynchronously).
+  # Calls the fun until it gives a value or the time is over.
   defp await(fun, timeout_ms \\ 2_000) do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
     do_await(fun, deadline)
@@ -31,12 +30,11 @@ defmodule Skein.CodeGen.CoreErlangTest do
     end
   end
 
-  # Helper: same as compile! but for modules with capabilities and effect calls
   defp compile_with_caps!(source) do
     compile!(source)
   end
 
-  describe "Phase 1 acceptance - hello.skein" do
+  describe "hello.skein" do
     test "greet/1 returns interpolated greeting" do
       mod =
         compile!("""
@@ -778,7 +776,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 3: Capability metadata and effect call codegen
+  # Capability metadata and effect call codegen
   # ------------------------------------------------------------------
 
   describe "__capabilities__/0" do
@@ -858,7 +856,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      # The function should exist and be callable
       fns = mod.__info__(:functions)
       assert {:fetch, 1} in fns
     end
@@ -967,7 +964,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 4: Handler codegen
+  # Handler codegen
   # ------------------------------------------------------------------
 
   describe "__handlers__/0" do
@@ -1219,7 +1216,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 5: Store operation codegen
+  # Store operation codegen
   # ------------------------------------------------------------------
 
   describe "store capability metadata" do
@@ -1285,7 +1282,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       fns = mod.__info__(:functions)
       assert {:find, 1} in fns
 
-      # Store is empty — should return not_found
       Skein.Runtime.Store.clear("users")
       result = mod.find("some-id")
       assert {:error, :not_found} = result
@@ -1308,7 +1304,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      # Insert a record directly via the runtime
       Skein.Runtime.Store.clear("users")
       caps = [%{kind: "store.table", params: ["users"]}]
       {:ok, _} = Skein.Runtime.Store.put("users", %{id: "u1", name: "Alice"}, caps)
@@ -1388,7 +1383,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       result = mod.save(%{id: "i1", name: "Widget"})
       assert {:ok, %{id: "i1", name: "Widget"}} = result
 
-      # Verify the record is actually stored
       caps = [%{kind: "store.table", params: ["items"]}]
       assert {:ok, %{id: "i1", name: "Widget"}} = Skein.Runtime.Store.get("items", "i1", caps)
     end
@@ -1419,12 +1413,11 @@ defmodule Skein.CodeGen.CoreErlangTest do
       result = mod.remove("i1")
       assert {:ok, "i1"} = result
 
-      # Verify the record is gone
       assert {:error, :not_found} = Skein.Runtime.Store.get("items", "i1", caps)
     end
   end
 
-  describe "nondeterminism effects (#261)" do
+  describe "nondeterminism effects" do
     test "uuid.new() compiles and generates a valid UUID; instant.now() reads the clock" do
       mod =
         compile!("""
@@ -1517,8 +1510,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
       Skein.Runtime.Store.clear("items")
       caps = [%{kind: "store.table", params: ["items"]}]
 
-      # A miss must route through the Err(NotFound) arm (skein-testing#3): the
-      # spec's Result[T, NotFound] contract requires {:error, :not_found}.
+      # A record that is not there is Err(NotFound)
       assert "missing" = mod.lookup("absent")
 
       {:ok, _} = Skein.Runtime.Store.put("items", %{id: "i1", name: "Widget"}, caps)
@@ -1611,7 +1603,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      # The module has "orders" capability but let's verify it works
       Skein.Runtime.Store.clear("orders")
       result = mod.find("o1")
       assert {:error, :not_found} = result
@@ -1646,7 +1637,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 6a: Agent codegen
+  # Agent codegen
   # ------------------------------------------------------------------
 
   describe "agent codegen - basic compilation" do
@@ -1738,8 +1729,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       assert {:ok, pid} = mod.start_link(%{})
-      # The agent should transition through all phases and stop
-      # Give it a moment to process
+      # It goes through its phases in the background, and stops
       Process.sleep(50)
       refute Process.alive?(pid)
     end
@@ -1870,10 +1860,10 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 6a acceptance: end-to-end agent lifecycle
+  # An agent from start to stop
   # ------------------------------------------------------------------
 
-  describe "Phase 6a acceptance - agent compiles to gen_statem" do
+  describe "a whole agent" do
     test "complete agent lifecycle: start -> phases -> transitions -> stop" do
       mod =
         compile!("""
@@ -1914,10 +1904,8 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      # Agent compiles to BEAM
       assert mod.__info__(:module) == mod
 
-      # Phase metadata is accessible
       phases = mod.__phases__()
       assert length(phases) == 4
 
@@ -1928,7 +1916,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       done = Enum.find(phases, &(&1.name == :done))
       assert done.transitions == []
 
-      # Agent starts, runs through all phases, and stops
       {:ok, pid} = mod.start_link(%{ticket_id: "T-123"})
       Process.sleep(50)
       refute Process.alive?(pid)
@@ -1995,7 +1982,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 6b: Memory codegen
+  # Memory codegen
   # ------------------------------------------------------------------
 
   describe "memory capability metadata" do
@@ -2166,7 +2153,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Phase 6b: LLM codegen
+  # LLM codegen
   # ------------------------------------------------------------------
 
   describe "llm capability metadata" do
@@ -2225,8 +2212,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
     end
 
     test "llm.chat without model capability at runtime returns error" do
-      # This tests the runtime capability check layer.
-      # Since the analyzer also blocks this, we test the runtime module directly.
+      # The analyzer refuses such a program, so this calls the runtime directly.
       Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
 
       result = Skein.Runtime.Llm.chat("claude-sonnet-4-5", "Be helpful.", "Hello", [])
@@ -2300,7 +2286,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # llm.stream codegen (Phase 8f)
+  # llm.stream codegen
   # ------------------------------------------------------------------
 
   describe "llm.stream codegen" do
@@ -2367,7 +2353,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool declarations and tool.call (Phase 6c)
+  # Tool declarations and tool.call
   # ------------------------------------------------------------------
 
   describe "tool declarations" do
@@ -2500,7 +2486,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       Skein.Runtime.Tool.clear_registry()
       Skein.Runtime.Trace.clear()
 
-      # Register a tool that the compiled code can call
       Skein.Runtime.Tool.register("MyTool", %{}, fn input ->
         data =
           cond do
@@ -2592,7 +2577,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Queue handler codegen (Phase 8e)
+  # Queue handler codegen
   # ------------------------------------------------------------------
 
   describe "queue handler codegen" do
@@ -2676,7 +2661,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Schedule handler codegen (Phase 8e)
+  # Schedule handler codegen
   # ------------------------------------------------------------------
 
   describe "schedule handler codegen" do
@@ -2735,7 +2720,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Mixed handler types codegen (Phase 8e)
+  # Mixed handler types codegen
   # ------------------------------------------------------------------
 
   describe "mixed handler types codegen" do
@@ -2902,9 +2887,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
     end
 
     test "queue.publish / store.query / topic.publish return Results that ! can unwrap" do
-      # Regression for skein-testing #17 and #24: these effects used to
-      # return a bare `:ok` / bare list, so `!`-unwrapping them crashed
-      # with an opaque `Erlang error: :if_clause` instead of yielding a value.
       mod =
         compile!("""
         module ResultShapes {
@@ -3160,7 +3142,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Enum variant matching codegen (distribution prerequisite)
+  # Enum variant matching codegen
   # ------------------------------------------------------------------
 
   describe "enum variant matching" do
@@ -3276,41 +3258,28 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       assert mod.unwrap_or({:ok, 42}, 0) == 42
-      # Err variants lower to :error, matching the runtime's {:ok, _} | {:error, _}
-      # Result convention and what Err(...) constructs in expression position.
       assert mod.unwrap_or({:error, "oops"}, 0) == 0
     end
   end
 
   # ------------------------------------------------------------------
-  # Supervisor codegen (distribution prerequisite)
+  # Supervisor codegen
   # ------------------------------------------------------------------
 
   describe "supervisor codegen" do
-    test "module with supervisor compiles successfully" do
-      mod =
-        compile!("""
-        module SupBasic {
-          supervisor Main {
-            child HttpServer
-            strategy: one_for_one
-          }
-        }
-        """)
-
-      assert is_atom(mod)
-    end
-
     test "module with supervisor exposes __supervisors__/0 metadata" do
       mod =
         compile!("""
         module SupMeta {
           supervisor AppSup {
-            child HttpServer { restart: permanent }
+            child Watcher { restart: permanent }
             child Worker
             strategy: one_for_one
             max_restarts: 10 per 60s
           }
+
+          agent Watcher { on start() -> { stop() } }
+          agent Worker { on start() -> { stop() } }
         }
         """)
 
@@ -3329,7 +3298,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         compile!("""
         module SupMulti {
           supervisor Primary {
-            child HttpServer
+            child Watcher
             strategy: one_for_one
           }
 
@@ -3337,6 +3306,9 @@ defmodule Skein.CodeGen.CoreErlangTest do
             child Worker
             strategy: one_for_all
           }
+
+          agent Watcher { on start() -> { stop() } }
+          agent Worker { on start() -> { stop() } }
         }
         """)
 
@@ -3345,25 +3317,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       names = Enum.map(sups, & &1.name)
       assert "Primary" in names
       assert "Secondary" in names
-    end
-
-    test "supervisor child metadata includes target and options" do
-      mod =
-        compile!("""
-        module SupChildren {
-          supervisor Main {
-            child AgentPool(RefundAgent) { max: 5000, restart: transient }
-            strategy: one_for_one
-          }
-        }
-        """)
-
-      [sup] = mod.__supervisors__()
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-      assert child.options.max == 5000
-      assert child.options.restart == "transient"
     end
   end
 
@@ -3582,7 +3535,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       result = mod.tag("user_id", "u-123")
       assert result == "done"
 
-      # Verify the annotation was recorded
       spans = Skein.Runtime.Trace.recent_spans(10)
       annotations = Enum.filter(spans, &(&1.kind == :annotation))
       assert length(annotations) >= 1
@@ -3662,7 +3614,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
     end
 
     test "trace.annotate does not require any capability" do
-      # Should compile without any capability declaration
       mod =
         compile!("""
         module TraceAnnotateNoCap {
@@ -3703,7 +3654,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
   end
 
   # ------------------------------------------------------------------
-  # Priority 9: process.spawn, timer, event.log codegen
+  # process.spawn, timer, event.log codegen
   # ------------------------------------------------------------------
 
   describe "process.spawn codegen" do

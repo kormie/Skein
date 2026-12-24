@@ -88,9 +88,11 @@ defmodule Skein.CLI.Render do
 
   defp trace_line(span) do
     what =
-      if to_text(field(span, :kind)) == "agent",
-        do: [Agent.describe_event(span)],
-        else: call(span)
+      case to_text(field(span, :kind)) do
+        "agent" -> [Agent.describe_event(span)]
+        "supervisor" -> [to_text(field(span, :reason))]
+        _an_effect -> call(span)
+      end
 
     parts = [to_text(field(span, :time)), bracket(field(span, :kind)) | what]
     "  " <> (parts |> Enum.reject(&(&1 == nil)) |> Enum.join(" "))

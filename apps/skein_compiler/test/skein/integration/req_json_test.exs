@@ -78,7 +78,7 @@ defmodule Skein.Integration.ReqJsonTest do
         }
         """)
 
-      # Malformed JSON -> 400 (skein-testing#25), not a 500 leak.
+      # A body that is no JSON is the mistake of the client, so 400 and not 500
       conn = call_router(mod, :post, "/users", "not json")
       assert conn.status == 400
 
@@ -88,7 +88,7 @@ defmodule Skein.Integration.ReqJsonTest do
       assert Jason.decode!(conn_missing.resp_body)["error"] == "validation_failed"
     end
 
-    test "enforces @one_of / @min / @max with a 400 (skein-testing#25)" do
+    test "enforces @one_of / @min / @max with a 400" do
       mod =
         compile_module!("""
         module ReqJsonConstraints {
@@ -111,7 +111,7 @@ defmodule Skein.Integration.ReqJsonTest do
       assert call_router(mod, :post, "/orders", ~s({"status":"new","qty":9999})).status == 400
     end
 
-    test "coerces Option fields to Some/None so match works (skein-testing#32)" do
+    test "coerces Option fields to Some/None so match works" do
       mod =
         compile_module!("""
         module ReqJsonOption {
@@ -166,10 +166,8 @@ defmodule Skein.Integration.ReqJsonTest do
     end
 
     test "coerces nested object-typed fields recursively (atom keys)" do
-      # Regression: req.json[T] previously only atomized top-level keys, so a
-      # declared nested object field came back string-keyed and crashed on
-      # `body.address.city` (KeyError on :city). Nested record-typed fields
-      # must coerce recursively so they read like any other field.
+      # `body.address.city` is only there if the record inside the record was
+      # converted too
       mod =
         compile_module!("""
         module ReqJsonNested {

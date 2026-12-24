@@ -28,7 +28,7 @@ skein/
 │   ├── skein_runtime/           # OTP behaviours and runtime support
 │   ├── skein_cli/               # CLI tooling
 │   └── skein_lsp/               # Language Server Protocol implementation
-└── examples/                    # Canonical .skein programs
+└── examples/                    # Example .skein programs
 ```
 
 ## Technology Stack
@@ -120,8 +120,8 @@ Every compiler error is a `%Skein.Error{}` struct with fields: `code`, `severity
 
 ## Terminology
 
-| Canonical Term | Do Not Use |
-|---------------|------------|
+| Term | Do Not Use |
+|------|------------|
 | agent | bot, assistant |
 | module | class, package |
 | handler | endpoint, route |

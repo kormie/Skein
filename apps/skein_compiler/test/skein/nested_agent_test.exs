@@ -9,10 +9,7 @@ defmodule Skein.NestedAgentTest do
   """
   use ExUnit.Case, async: false
 
-  # These agent modules are generated and loaded at test runtime by the
-  # Skein compiler — they don't exist when this file is compiled. The
-  # directive scopes the undefined-module warning exception to exactly
-  # these names; any other undefined reference still warns.
+  # The Skein compiler makes these modules when the tests run
   @compile {:no_warn_undefined, Skein.Agent.Orders.OrderAgent}
   @compile {:no_warn_undefined, Skein.Agent.Refunds.RefundAgent}
   @compile {:no_warn_undefined, Skein.Agent.M.A}
@@ -306,17 +303,13 @@ defmodule Skein.NestedAgentTest do
 
       agent_mod = Skein.Agent.Refunds.RefundAgent
 
-      # The ! unwrap would crash this handler if llm.json failed — reaching
-      # the transition proves the schema-typed call executed end-to-end.
+      # A failed llm.json would raise at the `!`, before the transition
       assert {{:transition, :done}, _events} =
                agent_mod.__phase_handler__(:analyze, %{}, [])
     end
 
-    test "an agent phase handler can call a module-level fn (#8)" do
-      # Regression for skein-testing#8: a module-level fn called from a
-      # nested agent's phase handler used to lower to an unbound variable
-      # and crash core_lint. Module fns are now inherited as local
-      # functions of the agent's compiled module.
+    test "an agent phase handler can call a module-level fn" do
+      # The module of the agent has a copy of the fns of the module it is in
       mod =
         compile!("""
         module M {
@@ -338,15 +331,12 @@ defmodule Skein.NestedAgentTest do
 
       agent_mod = Skein.Agent.M.A
 
-      # The inherited fn is callable directly on the agent module...
       assert agent_mod.double(21) == 42
 
-      # ...and resolves inside the phase handler (which used to crash
-      # core_lint with an unbound variable for the call).
       assert {:stop, _events} = agent_mod.__phase_handler__(:go, %{}, [])
     end
 
-    test "top-level agents still compile unchanged" do
+    test "an agent outside a module compiles too" do
       mod =
         compile!("""
         agent Standalone {

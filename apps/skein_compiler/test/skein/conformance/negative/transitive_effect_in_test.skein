@@ -1,8 +1,5 @@
 -- expect: E0029
--- #295 (B6): purity is transitive — an effect reached through a local helper
--- fn poisons a `test` body exactly like a direct call. Before B6 the purity
--- walk stopped at the call boundary, so this compiled and minted a live UUID
--- inside a "pure" test.
+-- A `test` performs no effects, also not through a fn that it calls.
 module TransitiveEffectInTest {
   capability uuid
 

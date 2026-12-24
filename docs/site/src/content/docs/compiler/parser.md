@@ -7,7 +7,7 @@ description: How the Skein parser builds ASTs from token streams.
 
 The parser (`Skein.Parser`) is a hand-written recursive descent parser that converts a token stream into an Abstract Syntax Tree (AST). It uses Pratt-style precedence climbing for expression parsing.
 
-**Location:** `apps/skein_compiler/lib/skein/parser.ex` — the largest compiler stage alongside the code generator
+**Location:** `apps/skein_compiler/lib/skein/parser.ex`
 
 ## Entry Point
 
@@ -223,7 +223,7 @@ This is used for error reporting and debugging. The parser extracts position fro
 
 ## Error Handling
 
-Parse errors produce structured `%Skein.Error{}` values:
+The parser stops at the first mistake and returns one `%Skein.Error{}`:
 
 ```elixir
 Skein.Parser.parse([{:ident, {1, 1}, "x"}, {:eof, {1, 2}}])

@@ -1,11 +1,7 @@
 defmodule Skein.AnalyzerNominalRecordTest do
   @moduledoc """
-  Nominal record soundness (#294 / B5).
-
-  Records are nominal: a plain map literal is a `Map`, never a record, and
-  `TypeName { ... }` is the one construction form. Before B5, `map ~
-  user_type` was universally true, so ANY map passed as ANY record with no
-  field checking — the untagged-map hole the 2026-06-19 audit flagged.
+  A record has a name. `TypeName { ... }` is the one way to make one, and it checks every
+  field. A map literal is a `Map`, never a record, even when its keys fit.
   """
   use ExUnit.Case, async: true
 
@@ -102,8 +98,8 @@ defmodule Skein.AnalyzerNominalRecordTest do
     end
   end
 
-  describe "nominal construction and sanctioned seams still flow" do
-    test "TypeName { ... } passes at every boundary a map now fails" do
+  describe "what is accepted as a record" do
+    test "TypeName { ... } passes wherever a map fails" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -128,7 +124,7 @@ defmodule Skein.AnalyzerNominalRecordTest do
                """)
     end
 
-    test "the dynamic seam (untyped memory payloads) still crosses record boundaries" do
+    test "a value from memory, whose type is known only at runtime" do
       assert {:ok, _} =
                analyze("""
                module M {

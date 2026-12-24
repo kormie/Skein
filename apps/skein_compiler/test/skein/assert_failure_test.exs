@@ -1,9 +1,7 @@
 defmodule Skein.AssertFailureTest do
   @moduledoc """
-  Structured assertion failures (issue #105): a failing `assert` raises
-  `Skein.Runtime.AssertionError` carrying the operands, the rendered
-  expression, and the assert's file:line — instead of a bare
-  "Assertion failed" RuntimeError.
+  An `assert` that fails raises `Skein.Runtime.AssertionError` with the two values, the
+  text of the expression, and the file and line of the assert.
   """
   use ExUnit.Case, async: false
 

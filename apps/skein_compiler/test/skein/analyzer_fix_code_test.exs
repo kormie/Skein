@@ -1,13 +1,10 @@
 defmodule Skein.AnalyzerFixCodeTest do
   @moduledoc """
-  Structured-error contract sweep for the analyzer.
+  Every error of the analyzer has a `fix_hint`. Its `fix_code` is Skein that can be
+  added or put in place of something, or nil when there is no such text. It is never a
+  remark that looks like a comment.
 
-  CLAUDE.md design constraint #5: every compiler error must carry a
-  `fix_hint`. `fix_code` is "Exact code to add or change" (spec §7) — it is
-  present when a concrete snippet or template can be derived and `nil`
-  otherwise (#313); it is never a prose placeholder dressed as a comment.
-  Each bad program below triggers a different analyzer error path; the
-  sweep asserts the contract holds for every error and warning produced.
+  Each bad program below gets a different error.
   """
   use ExUnit.Case, async: true
 
@@ -26,8 +23,7 @@ defmodule Skein.AnalyzerFixCodeTest do
     end
   end
 
-  # Each entry: {description, source} — every error the source produces
-  # must carry fix_hint and fix_code.
+  # {description, source}. Every error that the source gets is checked.
   @bad_programs [
     {"E0024 unknown type",
      """
@@ -184,6 +180,18 @@ defmodule Skein.AnalyzerFixCodeTest do
        supervisor Pool {
          strategy: one_for_one
        }
+
+       agent Worker { on start() -> { stop() } }
+     }
+     """},
+    {"E0047 child that is no agent",
+     """
+     module M {
+       supervisor Pool {
+         child Wroker
+       }
+
+       agent Worker { on start() -> { stop() } }
      }
      """},
     {"E0035 idempotent outside handler",
@@ -258,32 +266,6 @@ defmodule Skein.AnalyzerFixCodeTest do
      }
      """}
   ]
-
-  # The parser whitelists strategy names, so an invalid strategy can only
-  # reach the analyzer through a constructed AST.
-  test "E0040 invalid supervisor strategy: error carries fix_hint and fix_code" do
-    meta = %{line: 1, col: 1, file: "test"}
-
-    supervisor = %Skein.AST.Supervisor{
-      name: "Pool",
-      children: [%Skein.AST.Child{target: "Worker", args: [], options: [], meta: meta}],
-      strategy: :round_robin,
-      max_restarts: nil,
-      meta: meta
-    }
-
-    module = %Skein.AST.Module{
-      name: "M",
-      capabilities: [],
-      declarations: [supervisor],
-      meta: meta
-    }
-
-    assert {:error, errors} = Analyzer.analyze(module)
-    assert [%{code: "E0040"} = error] = errors
-    assert error.fix_hint != nil
-    assert error.fix_code == "strategy: one_for_one"
-  end
 
   for {description, source} <- @bad_programs ++ @agent_programs do
     test "#{description}: every error carries fix_hint and a non-placeholder fix_code" do

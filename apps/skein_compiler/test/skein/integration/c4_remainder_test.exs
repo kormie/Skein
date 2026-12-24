@@ -1,16 +1,12 @@
-defmodule Skein.Integration.C4RemainderTest do
+defmodule Skein.Integration.EmbedAndGivenTest do
   @moduledoc """
-  The two verified remainders of #279 (C4), end to end:
+  Two things about scenarios, from the source to the result:
 
-  1. **`llm.embed` under a scenario `model` envelope** resolves PAST the
-     chat-shaped `implement` provider — `LlmResponse` is text-only, so there
-     is no embed provider form — landing on the deterministic test backend
-     instead of erroring (spec §6.4).
+  1. `llm.embed` in a scenario with an `implement` block for the model does not use that
+     block, because its LlmResponse is text. It uses the test backend (spec §6.4).
 
-  2. **`given` as the home for stateful fixtures** (spec §3.10): its
-     bindings evaluate in order before `expect`, in the same scope, so a
-     `store.put` in `given` pre-populates the scenario-local store the tool
-     under test reads.
+  2. `given` is evaluated in order before `expect`, in the same scope, so a `store.put`
+     in it is there for the tool that the scenario calls (spec §3.10).
   """
   use ExUnit.Case, async: false
 
@@ -46,18 +42,20 @@ defmodule Skein.Integration.C4RemainderTest do
     mod =
       compile!("""
       module Embedder {
-        capability model("anthropic", "claude-opus-4-8")
         capability model("voyage", "voyage-3-large")
         capability tool.use(Embed.Text)
 
         tool Embed.Text {
           description: "embed a text and report the vector width"
           input { text: String }
-          output { dims: Int }
+          output { dims: Int, said: String }
           errors { EmbedError }
           implement {
             match llm.embed("voyage-3-large", text) {
-              Ok(vector) -> Ok({ dims: List.length(vector) })
+              Ok(vector) -> {
+                let said = llm.chat("voyage-3-large", "sys", text)!
+                Ok({ dims: List.length(vector), said: said })
+              }
               Err(e) -> Err(EmbedError.from(e))
             }
           }
@@ -65,15 +63,16 @@ defmodule Skein.Integration.C4RemainderTest do
 
         scenario "embed works under a chat-shaped model provider" {
           capability tool.use(Embed.Text) {
-            capability model("anthropic", "claude-opus-4-8") {
+            capability model("voyage", "voyage-3-large") {
               implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
-                Ok(LlmResponse { text: "never used by embed" })
+                Ok(LlmResponse { text: "stood in" })
               }
             }
           }
           expect {
             let r = tool.call(Embed.Text, { text: "hello world" })!
             assert r.dims > 0
+            assert r.said == "stood in"
           }
         }
       }
@@ -81,9 +80,7 @@ defmodule Skein.Integration.C4RemainderTest do
 
     Tool.register_module(mod)
 
-    # Before #279 this errored ("llm.embed has no implement provider");
-    # now embed resolves past the provider to the test backend's
-    # deterministic vector.
+    # The vector of the test backend, which is always the same for one text
     assert mod.__test_0__() == :ok
     assert CapabilityStack.depth() == 0
   end

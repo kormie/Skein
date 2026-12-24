@@ -19,18 +19,18 @@ skein/
 │   ├── design/                      # The original design and later design notes
 │   ├── history/                     # Old audits, designs and plans, kept for the record
 │   └── site/                        # This documentation site (Astro + Starlight)
-├── examples/                        # Canonical .skein programs (all compile-tested)
+├── examples/                        # Example .skein programs (all compile-tested)
 │   ├── hello.skein
 │   ├── hello_http.skein
 │   ├── hello_llm.skein
 │   ├── refund_agent.skein
 │   ├── incident_triage.skein
 │   ├── queue_worker.skein
-│   ├── supervisor_pool.skein
+│   ├── supervisor.skein
 │   ├── pubsub_notifications.skein
 │   ├── semantic_search.skein
 │   ├── ...
-│   └── market_research/             # Multi-file example (agent + service)
+│   └── market_research/             # Multi-file example (service with an agent + tools)
 ├── editors/
 │   └── vscode/                      # VS Code extension
 │       ├── package.json             # Extension manifest

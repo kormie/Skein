@@ -5,9 +5,7 @@ description: How the Skein compiler reports errors in a machine-readable format.
 
 ## Error Design
 
-Skein compiler errors are structured data, not just human-readable strings. Every error can serialize to JSON and includes fields designed for LLM consumption.
-
-This is a core feature of the language -- when an AI agent generates Skein code that fails to compile, the structured error gives it enough information to understand and fix the issue automatically.
+A compiler error in Skein is data with fields, not only a text. It can be written as JSON, so that a coding agent whose program does not compile can read what is wrong and often how to fix it.
 
 ## Error Structure
 
@@ -60,8 +58,7 @@ different question, see [Code or Rules](#code-or-rules).
 | `:insert_line` | Insert `fix_code` as a new line at `span.start.line`, indented to `span.start.col` |
 | `:delete_line` | Delete the line(s) from `span.start.line` through `span.end.line` |
 
-`Skein.Error.Edit.apply_fix/3` is the reference implementation of these
-semantics. A `nil` `edit_kind` means the `fix_code` (if any) is a template
+`Skein.Error.Edit.apply_fix/3` does exactly this. A `nil` `edit_kind` means the `fix_code` (if any) is a template
 like `"fn name() -> Type { ... }"` — useful as a hint, not a verbatim edit.
 
 ## Code or Rules
@@ -165,8 +162,9 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
-| E0011 | error | Duplicate definition |
+| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
+| E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
 ### Capability Errors
 
@@ -177,10 +175,11 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0028 | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary |
+| E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
-| E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
+| E0044 | error | Unknown capability kind. For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
 | E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
+| E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
 
@@ -204,13 +203,13 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
-| E0021 | error | Non-exhaustive match |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
+| E0021 | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
 | E0025 | error | Constraint annotation on wrong type |
-| E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
+| E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract |
@@ -228,22 +227,29 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
-| E0046 | error | Starting an agent that has no `on start` handler |
+| E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
 
 ### Supervisor Errors
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0040 | error | Invalid supervisor strategy |
+| E0040 | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` |
 | E0041 | error | Invalid `max_restarts` value |
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
+| E0047 | error | A child of a supervisor is not an agent of this module |
+
+### Test Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
 
 ### Warnings
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| W0001 | warning | Unused binding |
+| W0001 | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

@@ -1,15 +1,13 @@
 defmodule Skein.Error.Edit do
   @moduledoc """
-  Reference implementation for applying a machine-applicable fix
-  (`span` + `edit_kind` + `fix_code`) to source text.
+  Applies the fix of an error (`span`, `edit_kind` and `fix_code`) to source text.
 
-  This is the canonical semantics of `Skein.Error.edit_kind/0`; the LSP
-  builds editor `TextEdit`s with the same meaning, and agents consuming
-  `skein mcp` compile_check output can apply fixes the same way.
+  This is what each `Skein.Error.edit_kind/0` means. The language server makes the edits
+  of an editor with the same meaning, and an agent that reads the output of `skein mcp`
+  can do the same.
 
-  It is also the canonical answer to which fixes a tool may apply by itself:
-  those that change the code, and not those that change the rules (see
-  `Skein.Error`).
+  It also says which fixes a tool may apply by itself: those that change the code, and
+  not those that change the rules (see `Skein.Error`).
   """
 
   alias Skein.Error

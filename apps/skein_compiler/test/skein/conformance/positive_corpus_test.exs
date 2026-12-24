@@ -1,23 +1,19 @@
 defmodule Skein.Conformance.PositiveCorpusTest do
   @moduledoc """
-  The **positive-fixture corpus** for the B4 soundness bridge (#293): every
-  `*.skein` file under `conformance/positive/` is a program the analyzer MUST
-  accept — and acceptance must carry all the way through Core Erlang
-  generation, `:compile.forms/2`, and module load. A fixture that exports a
-  pure `main/0` is also executed.
+  Every `*.skein` file under `conformance/positive/` is a program that must compile
+  and load, not only pass the analyzer. If it has a `main/0`, that must run too.
 
-  This is the table-driven half of the gate; the generated half lives in
-  `codegen_soundness_property_test.exs`. Adding a fixture file automatically
-  adds a test — no code change required.
+  A new file is a new test. `codegen_soundness_property_test.exs` checks the same
+  thing for generated programs.
   """
   use ExUnit.Case, async: true
 
   @fixtures_dir Path.join(__DIR__, "positive")
   @fixtures Path.wildcard(Path.join(@fixtures_dir, "*.skein"))
 
-  test "the corpus is non-empty (guards against a glob/path regression)" do
+  test "the programs are found" do
     assert length(@fixtures) >= 6,
-           "expected the positive corpus to hold the B4 accepted-program fixtures"
+           "no programs in #{@fixtures_dir}"
   end
 
   for fixture <- @fixtures do

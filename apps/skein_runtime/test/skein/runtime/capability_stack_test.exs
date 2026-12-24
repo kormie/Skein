@@ -1,7 +1,7 @@
 defmodule Skein.Runtime.CapabilityStackTest do
   @moduledoc """
-  Tests for the dynamic scenario capability-context stack (#282 foundation),
-  including a PropCheck stateful model of the push/pop discipline.
+  Tests for the stack of what a scenario declares, including a PropCheck stateful
+  model of the push/pop discipline.
   """
   use ExUnit.Case, async: false
   use PropCheck
@@ -79,7 +79,7 @@ defmodule Skein.Runtime.CapabilityStackTest do
     end
   end
 
-  describe "resolve / nested_envelope" do
+  describe "resolve" do
     test "resolve returns the installed provider for an effect key" do
       provider = fn -> "id-1" end
       Stack.push(%{tool: "T", providers: %{"uuid" => provider}})
@@ -95,11 +95,31 @@ defmodule Skein.Runtime.CapabilityStackTest do
       assert Stack.resolve("uuid") == :no_provider
     end
 
-    test "nested_envelope reads the active envelope's nested map" do
-      nested = %{tool: "Other"}
-      Stack.push(%{tool: "T", nested: %{"Other" => nested}})
-      assert Stack.nested_envelope("Other") == nested
-      assert Stack.nested_envelope("Missing") == nil
+    test "a provider for one target answers for that target alone" do
+      [a, b] = [fn _ -> :a end, fn _ -> :b end]
+      Stack.push(%{providers: %{{"http.out", "a.example"} => a, {"http.out", "b.example"} => b}})
+
+      assert Stack.resolve("http.out", "a.example") == {:implement, a}
+      assert Stack.resolve("http.out", "B.example") == {:implement, b}
+      assert Stack.resolve("http.out", "c.example") == {:not_for, ["a.example", "b.example"]}
+      assert Stack.resolve("model", "a.example") == :no_provider
+    end
+
+    test "a target that is declared without a provider gets the default" do
+      provider = fn _ -> :a end
+      Stack.push(%{providers: %{{"model", "a"} => provider, {"model", "b"} => :test_default}})
+
+      assert Stack.resolve("model", "b") == :no_provider
+      assert Stack.resolve("model", "c") == {:not_for, ["a"]}
+    end
+
+    test "a target that was allowed to go live does" do
+      Stack.push(%{providers: %{{"model", "a"} => fn _ -> :a end}})
+
+      Skein.Runtime.TestPolicy.with_policy([allow_live: [{"model", "b"}]], fn ->
+        assert Stack.resolve("model", "b") == :no_provider
+        assert Stack.resolve("model", "c") == {:not_for, ["a"]}
+      end)
     end
   end
 

@@ -378,7 +378,7 @@ defmodule Skein.CLI.RunTest do
     end
   end
 
-  describe "supervisor wiring (#325)" do
+  describe "supervisors" do
     defp write_pool(src_dir, module_name) do
       File.write!(Path.join(src_dir, "#{String.downcase(module_name)}.skein"), """
       module #{module_name} {
@@ -418,12 +418,16 @@ defmodule Skein.CLI.RunTest do
       port = get_free_port()
       assert {:ok, pid} = CLI.run([tmp, "--no-persist", "--port", "#{port}"])
 
-      events = Skein.Runtime.EventStore.query(kind: :supervisor, event: :child_started)
-      assert [event] = events
+      assert [event] = Skein.Runtime.EventStore.query(kind: :agent, method: :start)
       assert event.supervisor == "Main"
-      assert event.child == "Worker"
+      assert event.agent == "Worker"
 
       GenServer.stop(pid)
+    end
+
+    test "an exit that the service does not explain is still put in words" do
+      assert CLI.stop_reason({:shutdown, {:supervisor_gave_up, "Main gave up"}}) == "Main gave up"
+      assert CLI.stop_reason(:killed) == "killed"
     end
   end
 

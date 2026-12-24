@@ -145,7 +145,7 @@ defmodule Skein.Runtime.Agent do
       started_at = now()
       recorded = recorded_start(module)
       # In a golden test an agent has the id that it had in the recording.
-      instance_id = recorded["instance_id"] || generate_instance_id()
+      instance_id = recorded["instance_id"] || new_instance_id()
       reply_to = {self(), make_ref()}
 
       init = %{
@@ -178,7 +178,8 @@ defmodule Skein.Runtime.Agent do
         # There was no process, or it was killed, so nobody else can log it.
         {:error, reason} ->
           reason = describe_reason(reason)
-          log_start(module, instance_id, pool, Run.context(), started_at, reason)
+          about = %{agent: agent_name(module), instance_id: instance_id, pool: pool}
+          log_start(about, Run.context(), started_at, reason)
           {:error, "#{agent_name(module)} did not start: #{reason}"}
       end
     end
@@ -297,19 +298,17 @@ defmodule Skein.Runtime.Agent do
 
   # The start of an agent is something that its starter did, so it is part of the run of
   # the starter. An agent that nobody in a run started is the start of a run.
-  defp log_start(module, instance_id, pool, starter, started_at, error) do
-    event = %{
-      kind: :agent,
-      method: :start,
-      agent: agent_name(module),
-      instance_id: instance_id,
-      pool: pool,
-      duration_us: now() - started_at,
-      outcome: if(error, do: :error, else: :ok)
-    }
+  defp log_start(about, starter, started_at, error) do
+    event =
+      Map.merge(about, %{
+        kind: :agent,
+        method: :start,
+        duration_us: now() - started_at,
+        outcome: if(error, do: :error, else: :ok)
+      })
 
     starter
-    |> Map.put_new(:run, instance_id)
+    |> Map.put_new(:run, about.instance_id)
     |> Run.within(fn ->
       EventStore.append(if(error, do: Map.put(event, :error, error), else: event))
     end)
@@ -317,19 +316,17 @@ defmodule Skein.Runtime.Agent do
 
   # Everything after the start.
   defp log(data, method, fields) do
-    event =
-      Map.merge(fields, %{
-        kind: :agent,
-        method: method,
-        agent: data.agent_name,
-        instance_id: data.instance_id
-      })
-
+    event = data |> about() |> Map.merge(fields) |> Map.merge(%{kind: :agent, method: method})
     EventStore.append(event)
     event
   end
 
-  # The same, for what a golden test compares with its recording.
+  # Which agent an event is about.
+  defp about(data) do
+    Map.merge(data.supervised, %{agent: data.agent_name, instance_id: data.instance_id})
+  end
+
+  # The same as `log/3`, for what a golden test compares with its recording.
   defp log_step(data, method, fields) do
     event = log(data, method, fields)
     Replay.next_event(:agent, event)
@@ -364,6 +361,9 @@ defmodule Skein.Runtime.Agent do
 
   defp sentence("start", %{"outcome" => failed} = event) when failed in [:error, "error"],
     do: "#{event["agent"]} did not start#{because(event["error"])}"
+
+  defp sentence("start", %{"supervisor" => supervisor} = event) when supervisor != nil,
+    do: "#{event["agent"]} started by supervisor '#{supervisor}'"
 
   defp sentence("start", event), do: "#{event["agent"]} started"
   defp sentence("transition", event), do: "#{event["agent"]} went#{from(event)}#{to(event)}"
@@ -430,9 +430,15 @@ defmodule Skein.Runtime.Agent do
     :gen_statem.start(__MODULE__, {module, args, %{}}, [])
   end
 
-  @spec start_link(module(), map()) :: {:ok, pid()} | {:error, term()}
-  def start_link(module, args) do
-    :gen_statem.start_link(__MODULE__, {module, args, %{}}, [])
+  @doc """
+  Starts an agent process that is linked to the caller.
+
+  `supervised` is what a supervisor wants to find in the events that the agent logs
+  about itself.
+  """
+  @spec start_link(module(), map(), map()) :: {:ok, pid()} | {:error, term()}
+  def start_link(module, args, supervised \\ %{}) do
+    :gen_statem.start_link(__MODULE__, {module, args, %{supervised: supervised}}, [])
   end
 
   @doc """
@@ -510,7 +516,7 @@ defmodule Skein.Runtime.Agent do
 
   @impl true
   def init({module, args, init}) do
-    instance_id = Map.get_lazy(init, :instance_id, &generate_instance_id/0)
+    instance_id = Map.get_lazy(init, :instance_id, &new_instance_id/0)
 
     # Store in process dictionary so Memory module can scope keys transparently
     Process.put(:skein_agent_instance_id, instance_id)
@@ -527,7 +533,8 @@ defmodule Skein.Runtime.Agent do
       agent_name: agent_name(module),
       recorded_start: init[:recorded_start],
       starter: Map.get_lazy(init, :starter, &Run.context/0),
-      pool: init[:pool]
+      pool: init[:pool],
+      supervised: init[:supervised] || %{}
     }
 
     case init do
@@ -623,8 +630,8 @@ defmodule Skein.Runtime.Agent do
     {:keep_state, data}
   end
 
-  # A failed `on start` has been logged as such.
   @impl true
+  # A failed `on start` has been logged as such.
   def terminate(_reason, :__starting__, _data), do: :ok
 
   def terminate(:normal, _phase, data) do
@@ -674,7 +681,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   defp log_start(data, started_at, error) do
-    log_start(data.module, data.instance_id, data.pool, data.starter, started_at, error)
+    data |> about() |> Map.put(:pool, data.pool) |> log_start(data.starter, started_at, error)
     outcome = if error, do: :error, else: :ok
     Replay.compare(data.recorded_start, %{outcome: outcome, error: error})
   end
@@ -773,11 +780,9 @@ defmodule Skein.Runtime.Agent do
 
   defp agent_name(module), do: module |> Atom.to_string() |> String.split(".") |> List.last()
 
-  # Generates a unique instance ID for memory scoping.
-  # Uses 16 cryptographically random bytes, hex-encoded (32 chars).
-  # Stored in the process dictionary as :skein_agent_instance_id so that
-  # Skein.Runtime.Memory can transparently scope keys per agent instance.
-  defp generate_instance_id do
+  # 16 random bytes in hexadecimal. `Skein.Runtime.Memory` uses it to keep the memory of
+  # each agent apart, and the event log to say which agent it was.
+  defp new_instance_id do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
   end
 end

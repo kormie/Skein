@@ -1,16 +1,10 @@
 defmodule Skein.ParserTerminationTest do
   @moduledoc """
-  Pins the expression-termination rules of spec §3.12 (#318).
+  Where an expression ends (spec §3.12).
 
-  The parser is newline-blind except for four postfix continuations that
-  terminate at a newline: a call `(` (#311), a type-argument `[`, and the
-  postfix unwrap operators `!`/`?` never continue the previous expression
-  when they start a new line. Everything else — field access `.`, pipe
-  `|>`, and the binary operators — continues across newlines on either
-  side of the operator.
-
-  Each rule here is a CI tripwire: a parser change that flips one of these
-  is a spec change and must fail loudly.
+  A new line ends an expression only before four signs: the `(` of a call, the `[` of a
+  type argument, and the `!` and `?` after an expression. Everything else goes on: `.`,
+  `|>` and the binary operators, on either side of the new line.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -118,7 +112,7 @@ defmodule Skein.ParserTerminationTest do
   end
 
   describe "terminations at newlines (a line-initial token never continues)" do
-    test "a line-initial ( is the grouping paren of the next statement (#311)" do
+    test "a line-initial ( is the grouping paren of the next statement" do
       exprs =
         fn_body!("""
         module M {
@@ -163,7 +157,7 @@ defmodule Skein.ParserTerminationTest do
              ] = exprs
     end
 
-    test "a line-initial ! before a paren is prefix not of the group, not the removed !( form" do
+    test "a line-initial ! before a paren negates the group" do
       exprs =
         fn_body!("""
         module M {
@@ -191,9 +185,7 @@ defmodule Skein.ParserTerminationTest do
 
       {:ok, tokens} = Skein.Lexer.tokenize(source)
 
-      # Before #318 this parsed as `g()?`. Now the `?` belongs to the next
-      # statement, where it cannot start an expression: a parse error, never
-      # a silent propagate.
+      # The `?` is on the next statement, and no statement starts with one
       assert {:error, [error | _]} = Skein.Parser.parse(tokens)
       assert error.code == "E0001"
     end

@@ -785,10 +785,10 @@ defmodule Skein.CLI do
 
   The service starts only if every file compiles.
 
-  Declared `supervisor` trees boot as real OTP supervisors under the
-  server (#325): each module's `__supervisors__/0` metadata is realized
-  by `Skein.Runtime.SupervisorHost`, with agent children restarted per
-  the declared strategy and intensity for as long as the service runs.
+  The agents that a `supervisor` declares start before the HTTP server does (see
+  `Skein.Runtime.SupervisorHost`). If one of them cannot start, neither does the
+  service, unless that agent is `temporary`. If a supervisor gives up later, the service
+  ends too, and `stop_reason/1` says why.
 
   Event persistence is enabled by default (#299): every EventStore append
   is also written to SQLite at `<project>/.skein/events.db`, and previously
@@ -808,9 +808,20 @@ defmodule Skein.CLI do
          :ok <- check_port(config.port),
          :ok <- maybe_enable_persistence(config) do
       Enum.each(config.notices, &IO.puts/1)
-      Skein.Runtime.Server.start_link(modules: config.modules, port: config.port)
+
+      with {:error, {:shutdown, {:supervisor_failed, message}}} <-
+             Skein.Runtime.Server.start_link(modules: config.modules, port: config.port),
+           do: {:error, message}
     end
   end
+
+  @doc """
+  Says why a service that was running has ended, given the exit reason of the process
+  that `run/1` returned.
+  """
+  @spec stop_reason(term()) :: String.t()
+  def stop_reason({:shutdown, {:supervisor_gave_up, message}}), do: message
+  def stop_reason(reason), do: Exception.format_exit(reason)
 
   # Asked before anything starts, so that the answer is one sentence and not the
   # crash report of a half-started service.
@@ -1159,11 +1170,7 @@ defmodule Skein.CLI do
   end
 
   # What was called, under the name each kind of event has for it.
-  @target_keys ~w(url path model table name namespace queue topic cron task event key agent)
-
-  defp put_target(%{"child" => child, kind: :supervisor, event: what} = event) do
-    Map.merge(event, %{method: what, target: child})
-  end
+  @target_keys ~w(url path model table name namespace queue topic cron task event key agent supervisor)
 
   defp put_target(event) do
     # Events read back from the database have atom keys only for the fields the

@@ -1,5 +1,4 @@
--- Positive corpus (#293 / B4): a scenario capability environment with a
--- canonical uuid provider (B6 contract) must compile and load.
+-- A scenario with an `implement` block for uuid.
 module ScenarioProviders {
   capability tool.use(Ids.New)
   capability uuid
@@ -17,7 +16,7 @@ module ScenarioProviders {
       }
     }
     expect {
-      let r = tool.call(Ids.New, { kind: "x" })!
+      let _r = tool.call(Ids.New, { kind: "x" })!
       assert true
     }
   }

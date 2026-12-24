@@ -1,5 +1,5 @@
 -- expect: E0020
--- C5/#255: store.put's argument is checked against the table's record type.
+-- store.put takes the record type of the table.
 module StorePutWrongRecord {
   capability store.table("games", Game)
 

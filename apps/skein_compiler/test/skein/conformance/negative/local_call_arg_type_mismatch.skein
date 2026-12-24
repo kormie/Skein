@@ -1,7 +1,5 @@
 -- expect: E0020
--- #292 (B3): local calls type-check every argument against the declared
--- parameter. Before B3 only arity was checked, so this compiled and crashed
--- at runtime inside `+` with a String where an Int was promised.
+-- The arguments of a local call are checked against the declared parameters.
 module LocalCallArgTypeMismatch {
   fn add(a: Int, b: Int) -> Int {
     a + b

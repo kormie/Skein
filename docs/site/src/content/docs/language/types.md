@@ -17,7 +17,7 @@ Skein has a set of built-in primitive and parameterized types. Type annotations 
 | `Bool` | `true` / `false` | Erlang atoms `true` / `false` |
 | `Uuid` | UUID strings | Erlang binary |
 | `Instant` | Timestamps | Erlang binary |
-| `Duration` | Time durations | Erlang binary |
+| `Duration` | Time durations | Erlang integer, in seconds |
 | `Email` | Email addresses | Erlang binary |
 | `Url` | URL strings | Erlang binary |
 
@@ -68,7 +68,7 @@ These annotations are stored in the AST as `%AST.TypeRef{}` nodes:
 
 ## Type Checking
 
-The analyzer's type checking pass (Pass 2) validates types across function boundaries and expressions.
+The type checking pass of the analyzer validates types across function boundaries and expressions.
 
 ### What Gets Checked
 

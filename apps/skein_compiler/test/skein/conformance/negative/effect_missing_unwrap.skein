@@ -1,7 +1,6 @@
 -- expect: E0020
--- skein-testing#1: an effect result used as its bare success type must be a
--- compile error, not a runtime crash. llm.chat returns Result[String, LlmError];
--- passing it (un-unwrapped) to String.length is a type mismatch.
+-- llm.chat returns Result[String, LlmError]. Its result is no String until it is
+-- unwrapped.
 module EffectMissingUnwrap {
   capability model("anthropic", "claude-opus-4-8")
 

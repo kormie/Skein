@@ -1,6 +1,5 @@
 -- expect: E0043
--- C5/#255: store tables are TYPED — the capability must also name the
--- record type the table stores.
+-- The capability of a table names the record type that the table stores.
 module StoreTableUntyped {
   capability store.table("games")
 

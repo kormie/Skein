@@ -134,7 +134,7 @@ defmodule Skein.Lsp.HoverProvider do
       "Bool" => "Built-in boolean type (true | false)",
       "Uuid" => "Built-in UUID type (RFC 4122)",
       "Instant" => "Built-in UTC timestamp type",
-      "Duration" => "Built-in duration type (milliseconds)",
+      "Duration" => "Built-in duration type (whole seconds)",
       "Email" => "Built-in email address type (validated format)",
       "Url" => "Built-in URL type (validated format)",
       "Option" => "Container type: Option[T] is Some(value) | None",

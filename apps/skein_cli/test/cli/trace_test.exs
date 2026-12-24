@@ -248,8 +248,9 @@ defmodule Skein.CLI.TraceTest do
         {%{kind: :user_event, event: "user.login", data: %{}}, "user.login"},
         {%{kind: :annotation, key: "user", value: "Bob"}, "user"},
         {%{kind: :idempotent, method: :skip, key: "n-1"}, "n-1"},
-        {%{kind: :supervisor, event: :child_started, supervisor: "Main", child: "Poller"},
-         "Poller"}
+        {%{kind: :agent, method: :start, agent: "Poller", supervisor: "Main"}, "Poller"},
+        {%{kind: :supervisor, method: :gave_up, supervisor: "Main", reason: "Main gave up"},
+         "Main"}
       ]
 
       service_recorded(tmp, Enum.map(events, &elem(&1, 0)))
@@ -259,9 +260,9 @@ defmodule Skein.CLI.TraceTest do
 
       assert targets(CLI.trace([tmp, "--last", "1", "--kind", "handler"])) == ["/users/7"]
 
-      # Which child it was does not replace what happened to it.
-      assert {:ok, result} = CLI.trace([tmp, "--kind", "supervisor"])
-      assert Render.trace(result) =~ "[supervisor] child_started Poller"
+      assert {:ok, result} = CLI.trace([tmp, "--last", "2"])
+      assert Render.trace(result) =~ "[agent] Poller started by supervisor 'Main'\n"
+      assert Render.trace(result) =~ "[supervisor] Main gave up\n"
     end
   end
 

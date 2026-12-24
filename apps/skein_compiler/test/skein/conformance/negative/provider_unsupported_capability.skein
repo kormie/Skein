@@ -1,8 +1,6 @@
 -- expect: E0038
--- #295 (B6): only capabilities with a runtime provider resolution point
--- (uuid, instant, http.out, model) accept an `implement` provider. A provider
--- under any other capability kind would be silently dead at runtime — that is
--- a contract error, not a no-op.
+-- Only `uuid`, `instant`, `http.out` and `model` can have an `implement` block.
+-- Under any other capability nothing would ever call it.
 module ProviderUnsupportedCapability {
   capability tool.use(Ids.New)
   capability uuid

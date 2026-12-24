@@ -1,20 +1,13 @@
 defmodule Skein.AnalyzerCallTypingTest do
   @moduledoc """
-  Argument typing for local and effect calls, and the callable type carried
-  by `&fn` references (#292 / B3).
+  The arguments of a call have the declared types:
 
-  Before B3, local calls checked arity only, effect calls checked arity
-  bounds only, and a `&fn` reference inferred `:unknown` — so a wrong-typed
-  argument compiled and crashed (or silently misbehaved) at runtime. Now:
+    * in a call of a fn of the module
+    * in an effect call (the signatures of spec §6)
+    * in a callback. `&fn` has the type of the fn, and `List.map`, `List.filter`,
+      `List.reduce` and the others want a fn with the right parameters and result.
 
-    * local calls type-check every argument against the declared parameter
-    * effect calls type-check documented source arguments (spec §6)
-    * `&fn` carries `{:fn, params, ret}` from the referenced signature
-    * higher-order stdlib slots (`List.map`/`filter`/`reduce`, ...) expect a
-      callable of the right shape and reject wrong-arity / wrong-return /
-      non-function callbacks
-    * named arguments desugar to positional form first, so they route
-      through the very same checks
+  A named argument is put in its place first, so the same checks apply to it.
   """
   use ExUnit.Case, async: true
 
@@ -125,7 +118,7 @@ defmodule Skein.AnalyzerCallTypingTest do
              end)
     end
 
-    test "the sanctioned dynamic seam still flows into typed parameters" do
+    test "a value whose type is known only at runtime is accepted" do
       assert {:ok, _} =
                analyze("""
                module M {

@@ -1,5 +1,5 @@
 -- expect: E0021
--- #261: a non-exhaustive Bool match (missing an arm, no wildcard) is an error.
+-- A match on a Bool must have an arm for true and for false, or a wildcard.
 module NonExhaustiveBool {
   fn run(b: Bool) -> String {
     match b {

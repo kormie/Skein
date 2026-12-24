@@ -1,136 +1,44 @@
 ---
 title: Overview
-description: What Skein is, what it can do today, and where it's headed.
+description: The idea behind Skein, the parts of a program, and where to read next.
 ---
 
-## What is Skein?
+Skein is a small language for services that have AI agents in them. A program says what it may touch, and in which order an agent may act. The compiler refuses code that goes outside those lists, and the runtime checks again.
 
-Skein is a new programming language that compiles to BEAM bytecode and runs on the Erlang VM. It ships as a standalone binary for Linux and macOS — no Erlang or Elixir install required. Install it with one command — `curl -fsSL https://kormie.github.io/Skein/install.sh | sh` — or grab a binary from the [Releases page](https://github.com/kormie/Skein/releases), and you're ready to go. See the [Quickstart](/Skein/getting-started/quickstart/) to get running in under 5 minutes.
+It compiles to bytecode for the Erlang VM and comes as one binary, so you don't need Erlang or Elixir to use it.
 
-Skein is designed around six ranked principles:
+**Skein is an experiment.** Nothing in it is frozen, and it is not for production. This site describes the `main` branch, which is usually newer than the last release. [Stability and versions](/Skein/reference/stability/) says more, and the [roadmap](/Skein/roadmap/overview/) lists what is missing.
 
-| Priority | Principle | Summary |
-|----------|-----------|---------|
-| P1 | One Obvious Way | One idiomatic way to express each task -- no synonyms, no sugar |
-| P2 | Spec Fits in Context | The complete language spec fits in 128K tokens (an LLM context window) |
-| P3 | Types Are Contracts | Types serve the compiler, generate schemas, and constrain agent code |
-| P4 | Effects Are Visible | Every side effect is declared, traced, and replayable |
-| P5 | Crash Gracefully | OTP's "let it crash" philosophy is the default for agent workloads |
-| P6 | Humans Read, Agents Write | Syntax favors regularity and unambiguous parsing over cleverness |
+## The parts of a program
 
-**Skein is an experiment.** Nothing in it is frozen or promised, and it is not for production. This site describes the `main` branch, which is usually newer than the last release. [Stability and versions](/Skein/reference/stability/) says more.
+| Part | What it does |
+|---|---|
+| [`module`](/Skein/language/modules-and-functions/) | Holds the rest, though an agent can stand alone. Its `capability` lines say what the code inside may touch. |
+| [`capability`](/Skein/language/capabilities-and-effects/) | Permits one kind of effect, such as `capability http.out("api.stripe.com")`. |
+| [`type` and `enum`](/Skein/language/types/) | Describe data. The JSON Schema for requests, model answers and tools comes from them. |
+| [`fn`](/Skein/language/modules-and-functions/) | A function. `match` is the only way to choose between cases. |
+| [`handler`](/Skein/language/handlers/) | Runs for an HTTP request, a queue or topic message, or a schedule. |
+| [`tool`](/Skein/language/tools/) | A function with a typed input and output, which other modules may call if they declare it. |
+| [`agent`](/Skein/language/agents/) | A state machine. Its phases say which phase may follow which. |
+| [`supervisor`](/Skein/language/supervisors/) | Starts agents with the program, and restarts them after a crash. |
+| [`test`, `scenario`, `golden`](/Skein/language/testing/) | Check a function, a run with stand-ins for the outside world, or a recorded run. |
 
-## What Works Today
+## Six ideas behind it
 
-The compilation pipeline is fully operational. You can write `.skein` files with modules, functions, types, tools, supervisors, HTTP/queue/schedule handlers, store operations, and agents — compile them to BEAM bytecode, and run them on a Bandit + Plug HTTP server. Store tables are typed — `capability store.table("users", User)` names the record type, operations are type-checked at compile time, and writes are schema-checked at runtime — backed by the in-memory ETS runtime store. The CLI tooling provides project scaffolding, building, testing, running, and trace inspection. Test constructs include `test`, `scenario` (with `given`/`expect`), and `golden` trace tests with a deterministic replay engine.
+1. **One way to do a thing.** There is no `if` next to `match`, for example. The bet is that this is easier to read, and easier for a model to write.
+2. **The whole language fits in a prompt.** The specification must stay under 128,000 tokens.
+3. **Types are contracts.** The compiler checks code against them. The runtime checks requests, model answers and tool inputs against the schema that is made from them, but not what another service sends back.
+4. **Effects are visible.** Anything that reaches outside the program is declared and recorded, the clock and random ids too. A test can replace the model, HTTP, the clock and ids.
+5. **Let it crash.** Agents are Erlang processes, and a crash takes down only one. A `supervisor` can start its agents again from the beginning. That is a way to recover, not a way to remember.
+6. **People read it, models write it.** Errors come as text or as JSON, with a hint. A suggested fix says if it changes the code or the rules.
 
-**Language constructs:**
+## From source to a running program
 
-- `module Name { ... }` -- module declarations
-- `fn name(arg: Type) -> ReturnType { ... }` -- function declarations
-- `let x = expr` -- immutable bindings
-- `match expr { pattern -> expr }` -- pattern matching (the only conditional)
-- `expr |> fn(args)` -- pipe operator
-- `"string ${interpolation}"` -- string interpolation
-- `type Name { fields }` -- record type declarations
-- `enum Name { variants }` -- enum type declarations with transitions
-- `capability namespace.kind(params)` / `capability model(provider, model)` -- capability declarations
-- `handler http METHOD "/path" (req) -> { ... }` -- HTTP handler declarations
-- `handler queue "queue-name" (msg) -> { ... }` -- queue handler declarations
-- `handler schedule "cron-expr" () -> { ... }` -- schedule handler declarations
-- `test "description" { ... }` -- inline test declarations
-- `scenario "description" { given { ... } expect { ... } }` -- scenario tests
-- `golden "description" from trace "file" { ... }` -- tests against the recording of an earlier run
-- `agent Name { ... }` -- agent state machines with phases and handlers
-- `tool Name.Action { ... }` -- typed tool declarations with `input`/`output` schemas, the cross-module call seam
-- `supervisor Name { ... }` -- supervision trees with `child` entries, restart policies, strategy, and `max_restarts`
-- All arithmetic operators: `+`, `-`, `*`, `/`
-- All comparison operators: `==`, `!=`, `<`, `>`, `<=`, `>=`
-- Logical operators: `&&`, `||`
-- Unary operators: `!` (prefix not), `!` and `?` (postfix)
-- Function calls: `f(x, y)`
-- Field access: `x.field`
-- Function references: `&function_name`
+The [compiler](/Skein/compiler/pipeline/) reads the source, checks types, permissions and phase changes, and writes Core Erlang, which Erlang's own compiler turns into bytecode. `skein run` loads that, starts an HTTP server for the handlers, and records every effect in an [event log](/Skein/runtime/overview/). Both the compiler and the runtime are written in Elixir.
 
-**Type system:**
+## Where to go next
 
-- Built-in types: `String`, `Int`, `Float`, `Bool`, `Uuid`, `Instant`, `Duration`, `Email`, `Url`
-- Parameterized types: `Option[T]`, `Result[T, E]`, `List[T]`, `Map[K, V]`, `Set[T]`
-- Type checking at function boundaries and operator validation
-- Type inference — field access resolves types through record definitions
-- JSON schema derivation from type declarations
-- Constraint annotations: `@min`, `@max`, `@one_of`, `@default`, `@primary`, `@unique`, `@description`
-
-**Capabilities and effects:**
-
-- Compile-time capability checking (a missing capability, or a call that names an undeclared host, model, topic, queue, or tool = structured error with `fix_code`)
-- HTTP effect calls: `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`
-- Store effect calls: `store.<table>.get`, `store.<table>.put`, `store.<table>.delete`, `store.<table>.query`
-- Memory effect calls: `memory.put`, `memory.get`, `memory.delete`, `memory.list`
-- LLM effect calls: `llm.chat`, `llm.json`, `llm.stream`, `llm.embed`
-- Runtime capability enforcement across all subsystems (HTTP, store, memory, LLM)
-- Automatic trace recording for every effect call with timing, outcome, and token usage
-
-**Agents:**
-
-- `agent` declarations with `Phase` enums and `->` transitions
-- `on start(params)` and `on phase(Phase)` handlers
-- Compile-time phase transition validation
-- `transition(Phase)`, `stop()`, `suspend(reason)`, `emit(event)`, `state.field` access
-- Starting an agent from a handler, a function, a tool or another agent: `RefundAgent.start(ticket_id: "t-1")`
-- `suspend(reason)` for a person to decide, and `RefundAgent.resume(id, Phase.Refund)` to go on
-- `gen_statem`-based runtime with automatic phase handler dispatch
-
-**Runtime:**
-
-- HTTP client with capability enforcement and tracing
-- Handler dispatch with route matching and path parameters
-- Queue dispatch with subscribe/publish for event-driven handlers
-- Schedule dispatch with cron expression parsing for time-triggered handlers
-- ETS-backed store with capability-gated CRUD operations and schema-checked typed-table writes
-- Scoped KV memory with namespace isolation and capability enforcement
-- LLM client with pluggable backends — Anthropic (production default), OpenAI-compatible (local model servers + embeddings), and AWS Bedrock — and schema-validated JSON responses
-- Agent runtime wrapping `:gen_statem` for phase-based state machines
-- Real OTP supervision from `supervisor` declarations — `skein run` boots them via `Skein.Runtime.SupervisorHost` with restart policies and `max_restarts` intensity
-- Opt-in SQLite persistence for the event log — `skein run` writes events to `.skein/events.db` by default (`--no-persist` opts out) and reloads history on restart
-- Bandit + Plug HTTP server with `req.json[T]` body validation
-- Trace recording with timing, outcome, and token usage metadata
-- Token counts (input and output) on every model call in the trace
-- Golden tests: `skein trace --golden` saves what a run did, and the test does it again with the recorded answers
-
-**CLI tooling:**
-
-- `skein new <dir>` -- scaffold a new project with `skein.toml`, `src/`, `test/`, `AGENTS.md`, `CLAUDE.md`, `README.md`, and `.gitignore` (git-inits by default)
-- `skein compile <file.skein>` -- check a single `.skein` file (writes nothing)
-- `skein build [dir]` -- compile all `.skein` files in a project's `src/` tree, and write `.beam` files with `--output <dir>`
-- `skein test [dir|file.skein]` -- discover and run all tests across `src/` and `test/` directories, or those of one file
-- `skein run [dir|file.skein]` -- compile and start a server for the handlers of a project or of one file
-- `skein trace [dir]` -- show the newest events that `skein run` stored, with `--last`, `--kind` and `--run` filters, or save one run for a golden test with `--golden`
-- `skein agents [dir]` -- create or refresh `AGENTS.md` in an existing project
-- `skein mcp` -- MCP server over stdio, so coding agents can check a program and look things up in the spec and the docs
-- `skein lsp` -- language server over stdio, for editor integrations
-- `skein completions zsh` -- print the zsh shell completion script
-- `skein version` / `skein help` -- version and usage info; `skein <command> --help` explains one command
-
-**Editor tooling:**
-
-- VS Code extension with syntax highlighting, 30+ snippets, and full LSP integration
-- Language Server Protocol (LSP) providing diagnostics, document symbols, hover, go-to-definition, code completion, and semantic tokens
-- LSP server built with [GenLSP](https://github.com/elixir-tools/gen_lsp), using the Skein compiler for analysis
-
-See the [Editor Support](/Skein/editor/vscode/) docs for setup instructions.
-
-## What Is Missing
-
-The [roadmap](/Skein/roadmap/overview/) lists the known gaps, the open questions, and what was cut and why.
-
-## Technology Stack
-
-| Component | Choice | Rationale |
-|-----------|--------|-----------|
-| Compiler language | Elixir | Team familiarity, excellent BEAM tooling |
-| Lexer | Hand-written (binary pattern matching) | Fast, dependency-free tokenizing with precise error positions |
-| Parser | Hand-written recursive descent | Better error messages than parser generators |
-| IR target | Core Erlang | Standard BEAM compilation target (used by Elixir, Gleam, LFE) |
-| Language server | GenLSP | OTP behaviour for LSP implementations |
-| Testing | ExUnit + StreamData + PropCheck | Unit + property-based + stateful testing |
+- **Try it.** The [quickstart](/Skein/getting-started/quickstart/) takes about ten minutes.
+- **Look something up.** [Agent primer](/Skein/reference/agent-primer/) is the language on one page, for people too. The [standard library](/Skein/reference/stdlib/) has its own.
+- **Point a model at it.** Give it [llms.txt](/Skein/llms.txt), or run `skein agents` in your project.
+- **Use an editor.** There is a [VS Code extension](/Skein/editor/vscode/) and a [language server](/Skein/editor/language-server/).

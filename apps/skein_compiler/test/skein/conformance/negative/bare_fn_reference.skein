@@ -1,7 +1,5 @@
 -- expect: E0020
--- #293 (B4): a bare fn name is not a value — `&name` is the one reference
--- form. Before B4 this inferred :unknown and codegen emitted an unbound Core
--- variable for the name.
+-- The bare name of a fn is not a value. `&name` is the reference to it.
 module BareFnReference {
   fn a() -> Int { 1 }
 

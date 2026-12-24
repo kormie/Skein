@@ -263,7 +263,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
   end
 
   describe "llm.json" do
-    # The audit found this one: the model answers "Approve", and no arm matched.
+    # The model answers "Approve", and the arm for that variant must match.
     test "a variant in a model's answer matches its arm, in a scenario" do
       mod =
         compile!("""

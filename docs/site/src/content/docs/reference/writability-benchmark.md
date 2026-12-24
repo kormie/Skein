@@ -4,8 +4,8 @@ description: How Skein measures its central pitch — an LLM agent writing new S
 ---
 
 Skein's central pitch is that the language is co-optimized for humans to read
-and LLM agents to write (design principle P6). The agent-writability benchmark
-measures that instead of asserting it.
+and LLM agents to write. The agent-writability benchmark measures that instead of
+asserting it.
 
 ## The measured trend
 
@@ -52,12 +52,9 @@ generate-compile-fix loop:
 4. Feed the remaining diagnostics (JSON) back to the model and iterate to
    green, up to a cap.
 
-The report carries the P6 quality metrics: **first-try compile rate**, **mean
-iterations to green**, how much work the machine-applicable fixes did, and
-which diagnostics failed to converge. A non-converging diagnostic is treated
-as a compiler bug — the first live run surfaced several
-([#336](https://github.com/kormie/Skein/issues/336)), and fixing them took the
-suite from 10/12 to 12/12 green.
+The report gives the **first-try compile rate**, the **mean iterations to green**,
+how much work the machine-applicable fixes did, and which diagnostics the model
+could not get past. Each of those is treated as a compiler bug.
 
 ## Deterministic by default
 
@@ -65,8 +62,7 @@ Every live run records the raw generations to
 `conformance/writability/recordings.json`. CI and release-readiness run in
 **replay mode**: the recorded generations re-run through the *current*
 compiler with no LLM calls, so the metrics are deterministic and a recorded
-solution that stops compiling is a caught regression, exactly like the
-dogfood corpus.
+solution that stops compiling fails the build.
 
 ```bash
 # Replay the recordings (deterministic, no network):

@@ -51,8 +51,8 @@ defmodule Skein.Compiler do
     end
   end
 
-  # Load every generated module (primary first, then nested agents) and
-  # return the primary in the classic {:module, name} shape.
+  # Loads every module and returns the name of the first, which is the module
+  # that the file declares. Its agents follow.
   defp load_modules([{primary_name, _} | _] = modules, source_id) do
     Enum.reduce_while(modules, {:module, primary_name}, fn {name, binary}, acc ->
       case :code.load_binary(name, source_id, binary) do
@@ -64,10 +64,10 @@ defmodule Skein.Compiler do
 
   @doc """
   Checks a .skein file through the full pipeline (without loading it)
-  and returns BOTH hard errors and warnings, split by severity.
+  and returns both errors and warnings, split by severity.
 
-  This is the diagnostics-fidelity API: `skein test` prints warnings, so
-  consumers like the MCP `skein_compile_check` tool must see them too.
+  `compile_file/1` drops the warnings. The MCP `skein_compile_check` tool
+  needs them, because `skein test` prints them too.
 
   Returns `{:ok, %{errors: [...], warnings: [...]}}` for anything the
   pipeline could parse far enough to diagnose, or `{:error, message}`
@@ -84,9 +84,8 @@ defmodule Skein.Compiler do
 
   @doc """
   Checks a Skein source string through the full pipeline (without loading
-  it) and returns BOTH hard errors and warnings, split by severity — the
-  string counterpart of `check_file/1`. Diagnostics carry `path` (default
-  `"nofile"`) as their file.
+  it) and returns both errors and warnings, like `check_file/1`.
+  Diagnostics have `path` as their file.
   """
   @spec check_string(String.t(), String.t()) ::
           {:ok, %{errors: [Skein.Error.t()], warnings: [Skein.Error.t()]}}
@@ -115,8 +114,8 @@ defmodule Skein.Compiler do
           end
       end
     else
-      # Lexer/parser failures carry structured error lists — surface them
-      # as check results; file-system problems stay {:error, message}.
+      # The lexer and the parser return a list of errors, which is the result
+      # of the check. A file that cannot be read stays {:error, message}.
       {:error, errors} when is_list(errors) ->
         {hard_errors, warnings} = Enum.split_with(errors, &(&1.severity == :error))
         {:ok, %{errors: hard_errors, warnings: warnings}}
@@ -126,7 +125,6 @@ defmodule Skein.Compiler do
     end
   end
 
-  # Normalize analyzer results: {:ok, ast, warnings} -> {:ok, ast}
   defp normalize_analyze({:ok, ast, _warnings}), do: {:ok, ast}
   defp normalize_analyze(other), do: other
 

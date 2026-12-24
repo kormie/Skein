@@ -29,7 +29,7 @@ jobs:
       - run: bunx astro build
         working-directory: docs/site
       # Serve the installer at https://kormie.github.io/Skein/install.sh
-      # (single source: /install.sh in the repo root)
+      # (the file is install.sh in the root of the repository)
       - run: cp install.sh docs/site/dist/install.sh
       - uses: actions/upload-pages-artifact@v5
         with:

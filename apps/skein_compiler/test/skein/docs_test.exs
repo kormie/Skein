@@ -7,8 +7,8 @@ defmodule Skein.DocsTest do
     not checked.
   - A page that `mix docs` copies into the API reference works there too.
   - A page that is in `docs/` and on the site says the same in both places.
-  - No page in `docs/` shows what `skein version` prints, so a release does not touch
-    the docs.
+  - The README and the pages in `docs/` do not show what `skein version` prints, so a
+    release does not touch them.
   """
 
   use ExUnit.Case, async: true
@@ -72,9 +72,9 @@ defmodule Skein.DocsTest do
     |> String.replace(~r/\]\([^)]*\)/, "]")
   end
 
-  test "no page in docs/ shows the version that `skein version` prints" do
+  test "the README and the docs do not show the version that `skein version` prints" do
     showing =
-      for file <- files(Path.join(@root, "docs"), ~w(.md .mdx)),
+      for file <- [Path.join(@root, "README.md") | files(Path.join(@root, "docs"), ~w(.md .mdx))],
           not String.starts_with?(file, Path.join(@root, "docs/history")),
           {line, number} <- lines(File.read!(file)),
           line =~ ~r/\bskein v?\d+\.\d+\.\d+/i,

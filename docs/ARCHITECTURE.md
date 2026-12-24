@@ -121,6 +121,7 @@ defmodule Skein.AST do
   defmodule Agent,      do: defstruct [:name, :capabilities, :state, :phases, :handlers, :fns, :meta]
   defmodule ToolDecl,   do: defstruct [:name, :description, :input, :output, :errors, :implement, :meta]
   defmodule Supervisor, do: defstruct [:name, :children, :strategy, :max_restarts, :meta]
+  defmodule Child,      do: defstruct [:target, :options, :restart, :meta]
   defmodule Test,       do: defstruct [:description, :body, :meta]
 
   # Type nodes
@@ -188,6 +189,7 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - Check `match` exhaustiveness (all enum variants covered; guarded arms don't count as coverage)
 - Validate `!` and `?` operators are used on `Result` types
 - Validate constraint annotations against field types (`@min` only on numeric, etc.)
+- Reject a Bool that is a statement of its own in a test, where nothing checks it (E0053, `Skein.Analyzer.Assertions`)
 
 **Pass 3: Capability checking**
 - Find every effect call in every declaration (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, and the rest of the registry)
@@ -200,12 +202,13 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - For each `transition(Phase.X)` call in an `on phase(Phase.Y)` handler, wherever it is, verify `X` is in `Y`'s transition list
 - Warn on unreachable phases
 
-**Finding effects.** Four checks need to know where a program calls effects: capability
+**Finding effects.** Five checks need to know where a program calls effects: capability
 checking, the unused-capability warning (W0002), the purity of `test` bodies and providers
-(E0029), and scenario envelopes (E0028). All four ask `Skein.Analyzer.Effects`, which walks
-the tree with `Skein.AST.children/1`. That function has one clause per AST struct and no
-fallback, so a new struct without a clause raises instead of hiding the effects inside it.
-A test lists every struct in `Skein.AST` and checks each one.
+(E0029), what a scenario declares (E0028, E0052), and the warning about an unused value in
+`given` (W0001). All five ask `Skein.Analyzer.Effects`, which walks the tree with
+`Skein.AST.children/1`. That function has one clause per AST struct and no fallback, so a new
+struct without a clause raises instead of hiding the effects inside it. A test lists every
+struct in `Skein.AST` and checks each one.
 
 **Nested agents.** Agents declared inside a module are analyzed with the
 full agent pass suite using an env enriched with the module's types, enums,
@@ -340,7 +343,7 @@ A handler returns `{outcome, events}`. The outcome tells the state machine what 
 
 **Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so a resume of a busy agent is refused without asking the agent. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. When two people resume it at the same moment, the second is refused within a fraction of a second, and does not wait for the phase that the first one started. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
 
-**Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); a restarted agent process starts fresh from its `on start` handler — there is no automatic state checkpoint/resume.
+**Durability:** agent state lives only in the gen_statem process. An agent that a supervisor starts again is a new instance: it begins with `on start`, has a new instance id, and so cannot see what the old one wrote with `memory.put`. There is no automatic state checkpoint/resume. What a new instance has to know goes into `store`, which is in memory and lasts as long as the service. Only the event log, which also has the events that agents `emit`, can be saved to disk.
 
 **Instance ID:** Each agent instance gets a unique 16-byte hex ID (via `:crypto.strong_rand_bytes/16`) stored in the process dictionary as `:skein_agent_instance_id`. The `Memory` module reads this transparently to prefix keys with `{agent_name}:{instance_id}:`, providing automatic isolation between concurrent instances. The `list` operation filters and unscopes keys so callers see only their own unprefixed key names.
 
@@ -365,24 +368,26 @@ end
 
 Every runtime effect wrapper (HTTP, store, memory, LLM, tool) calls `Capability.check!/3` before executing.
 
-**Scenario-scoped capability environments (`Skein.Runtime.CapabilityStack`, #282).** A `scenario`
-that tests a tool declares the complete capability environment the tool may exercise, as a nested
-`capability tool.use(T) { capability <effect>(...) { implement(...) -> T { ... } } }` tree (replacing
-the superseded `via` design). The compiler lowers each `implement` provider block to a closure and
-the scenario test fn registers a per-tool envelope map (`CapabilityStack.register_envelopes/1`)
-before running its body. `Tool.call` then pushes the matching envelope (the nested envelope under the
-active tool, else the registered top-level one) for the duration of the tool's execution and pops it
-on return. Each nondeterministic/external effect resolves in order: **(1)** a scenario `implement`
-provider on the active stack → **(2)** replay (golden trace) → **(3)** the deterministic
-test-runner default (Wave 3) → **(4)** live (only if explicitly allowed) → **(5)** a structured
-failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
-`Skein.Runtime.Http`, both consulting the stack first; production callers (no registered envelope)
-are unaffected. `Skein.Runtime.Http` follows redirects itself, so every hop passes the capability
-check and these same steps. Each hop is one request over a connection of its own
-(`Skein.Runtime.Http.Exchange`, on Mint), which is never sent again. The analyzer
-computes each tool's transitive effect summary and rejects a scenario
-whose envelope does not cover it (E0028); `implement` providers and `test` bodies must be pure
-(E0029). The earlier process-dictionary override (`Skein.Runtime.Dependencies`) is retired.
+**What a scenario declares (`Skein.Runtime.CapabilityStack`).** A `scenario` declares the
+capabilities of its own code, and inside `capability tool.use(T) { ... }` those of each tool it calls.
+Each can have a stand-in, `implement(...) -> T { ... }`. The compiler turns the scenario into one
+envelope: a map with a closure for each stand-in, keyed by capability kind and target, and the
+envelopes of the tools inside it. The test function runs the whole body in
+`CapabilityStack.with_envelope/2`. `Tool.call` pushes the envelope that the active one has for the
+tool while the tool runs. Only the top of the stack counts, so a tool never uses a stand-in from
+outside its envelope. A tool without an envelope is refused, and so is a call to a host or model that
+has no stand-in while others have one. Each nondeterministic/external effect resolves in order:
+**(1)** a scenario `implement` provider in the active envelope → **(2)** replay (golden trace) →
+**(3)** the deterministic test-runner default → **(4)** live (only if explicitly allowed) → **(5)** a
+structured failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
+`Skein.Runtime.Http`, both consulting the stack first; in production the stack is empty.
+`Skein.Runtime.Http` follows redirects itself, so every hop passes the capability check and these same
+steps. Each hop is one request over a connection of its own (`Skein.Runtime.Http.Exchange`, on Mint),
+which is never sent again. The analyzer follows each scenario and each tool through the functions they
+use, and rejects a scenario that lacks a declaration it needs (E0028), or that declares something no
+call can use (E0052, only when the other passes found no error). Both are in `Skein.Analyzer.Scenarios`.
+`implement` providers and `test` bodies must be pure (E0029). The earlier process-dictionary override
+(`Skein.Runtime.Dependencies`) is retired.
 
 **Test-runner default policy (`Skein.Runtime.TestPolicy`, #283).** The `skein test` runner installs a
 process-scoped policy around each scenario/golden, supplying resolution step **(3)** above. With no
@@ -396,13 +401,12 @@ host-scoped for `http.out`; parsed by `TestPolicy.parse_allow_live/1`). Scenario
 never leaks. Outside the runner (production `skein run`) the policy is inactive and effects resolve
 straight to live.
 
-**Context propagation to spawned work (`Skein.Runtime.SpawnContext`, #282).** The capability stack,
-the registered scenario envelopes, and the test policy all live in the process dictionary, which does
-not cross a process boundary — so `process.spawn` and `timer` task bodies would otherwise lose the
-context and silently fall back to live/default resolution. `SpawnContext.bind/1` captures all three in
-the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
-the spawned body before it runs. `Skein.Runtime.Timer` binds every work body with it. In production the
-captured context is empty, so the wrapper is a no-op.
+**Context propagation to spawned work (`Skein.Runtime.SpawnContext`).** The capability stack and
+the test policy live in the process dictionary, which does not cross a process boundary, so
+`process.spawn` and `timer` task bodies would otherwise lose them and silently use the live effects.
+`SpawnContext.bind/1` captures both in the process that starts the work (for a timer, the one that
+sets it) and returns a wrapper that installs them in the new process before the work runs.
+`Skein.Runtime.Timer` binds every work body with it. In production both are empty.
 
 `Skein.Runtime.Process` and `Skein.Runtime.Agent` use `SpawnContext.bind_part/2`, because a task or an
 agent is part of the run that starts it. It also takes the run (`Skein.Runtime.Run`, section 2.3) and the
@@ -695,10 +699,14 @@ Outside this tree:
 
 - **Agents** that Elixir code starts with the compiled module's `start_link/1`,
   or that are children of a declared supervision tree (below).
-- **Declared supervisors** (`supervisor` blocks, #325) are realized by
-  `Skein.Runtime.SupervisorHost`: one real OTP `Supervisor` per
-  `__supervisors__/0` entry, with the module's compiled nested agents as
-  children, started by (and linked to) `Skein.Runtime.Server`.
+- **Declared supervisors** (`supervisor` blocks): `Skein.Runtime.Server` starts
+  them before the HTTP server and is linked to them. For each entry of
+  `__supervisors__/0`, `Skein.Runtime.SupervisorHost` starts one OTP `Supervisor`
+  with the agents that the entry names. The compiler has checked these, so there is
+  no child that could be left out. When a supervisor gives up, the server ends with
+  `{:shutdown, {:supervisor_gave_up, message}}`, and `skein run` prints the message
+  and exits with status 1. An agent whose `on start` fails keeps the server from
+  starting, unless it is `temporary`.
 - **HTTP serving** is started by `skein run` via `Skein.Runtime.Server`
   (Bandit + the Plug router built from `__handlers__/0` metadata).
 
@@ -768,7 +776,8 @@ Variables from the `given` block are in scope during the `expect` block. Kind: `
 > ```
 >
 > A scenario declares the **complete** capability environment a tool may exercise; nested
-> capabilities are scoped to that tool's execution; `implement` blocks are local, typed, and pure;
+> capabilities are scoped to that tool's execution, and those written directly in the scenario to its
+> own calls; `implement` blocks are local, typed, and pure;
 > production callers still declare only `capability tool.use(T)`. The analyzer computes a tool
 > **effect summary** (transitive) and rejects incomplete envelopes; the runtime maintains a
 > **dynamic capability stack** resolving each effect `implement → replay → test-default → live →

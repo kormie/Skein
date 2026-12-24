@@ -190,6 +190,8 @@ defmodule Skein.Runtime.Trace do
   @spec error_text(term()) :: String.t()
   def error_text(error) do
     case JsonSchema.encode_for_log(error) do
+      # A variant that more than one enum has, such as NotFound.
+      ":" <> name when is_atom(error) -> Macro.camelize(name)
       text when is_binary(text) -> text
       value -> encode(value)
     end

@@ -1,8 +1,6 @@
 -- expect: E0020
--- #295 (B6): a tool `implement` body must evaluate to Result[output, error] —
--- the runtime invokes it and matches on Ok/Err, so a bare value that passed
--- analysis would crash at call time. Returning the output map without Ok(...)
--- is a compile error.
+-- The body of a tool must be a Result, because the caller gets Ok or Err. This
+-- one gives the output without Ok(...).
 module ToolImplementNotResult {
   capability tool.use(Ping)
 

@@ -1,24 +1,15 @@
 defmodule Skein.AnalyzerInterpolationTest do
   @moduledoc """
-  Interpolation segment typing (#310): `${...}` renders exactly the scalar
-  types with one canonical text rendering — String, Int, Float, Bool, Uuid,
-  Instant (plus the sanctioned `:dynamic` seam). Everything else is E0020 at
-  the segment with a conversion hint. Before this, any record/map/list/
-  fn-ref/Option/Result segment compiled, loaded, and crashed at runtime with
-  `{:unsupported_interpolation, value}` — and a Duration or enum segment
-  silently rendered its leaked runtime representation.
+  `${...}` takes a value with one obvious text: a String, Int, Float, Bool, Uuid or
+  Instant, or a value whose type is known only at runtime. Anything else is an E0020
+  at that place, with a hint how to convert it.
 
-  The "allowed" tests double as the drift pin against codegen's coercion
-  whitelist: they compile AND RUN, so an allowed type that stops coercing
-  fails here, not in production.
+  The programs that are allowed also run, so a type that the analyzer accepts and the
+  code generator cannot turn into text fails here.
 
-  The Skein module name here (`InterpSegM`) must stay UNIQUE to this file
-  (#338): `compile_string` loads via `:code.load_binary`, and loading the
-  same module name a third time purge-kills any process still executing
-  the first version's code. This suite is async and RUNS compiled code,
-  so sharing a module name (the old `module M`) with the ~20 other suites
-  that compile one meant a rare mid-call `** (EXIT) killed`. Any async
-  suite that executes compiled Skein code must use a file-unique name.
+  The module that these tests compile has a name that no other test file uses (`InterpSegM`).
+  The tests run at the same time as others, and loading a module of the same name twice
+  kills a process that still runs the first version.
   """
   use ExUnit.Case, async: true
 
@@ -51,7 +42,7 @@ defmodule Skein.AnalyzerInterpolationTest do
       assert [_ | _] = errs
     end
 
-    test "a bare fn name (previously a codegen invariant crash)" do
+    test "a bare fn name" do
       errs =
         errors("""
         module InterpSegM {
@@ -169,7 +160,7 @@ defmodule Skein.AnalyzerInterpolationTest do
     end
   end
 
-  describe "allowed segment types compile AND run (codegen whitelist drift pin)" do
+  describe "allowed types compile and run" do
     test "String, Int, Float, and Bool segments render" do
       assert {:module, mod} =
                Compiler.compile_string("""
@@ -183,7 +174,7 @@ defmodule Skein.AnalyzerInterpolationTest do
       assert mod.f("a", 1, 1.5, true) == "a 1 1.5 true"
     end
 
-    test "Uuid and Instant segments render their canonical strings" do
+    test "a Uuid and an Instant become their usual text" do
       assert {:module, mod} =
                Compiler.compile_string("""
                module InterpSegM {
@@ -200,7 +191,7 @@ defmodule Skein.AnalyzerInterpolationTest do
       assert rendered =~ "2026-01-01T00:00:00Z"
     end
 
-    test "a dynamic-typed segment stays allowed (sanctioned seam)" do
+    test "a value whose type is known only at runtime is accepted" do
       assert {:module, _} =
                Compiler.compile_string("""
                module InterpSegM {
@@ -213,7 +204,7 @@ defmodule Skein.AnalyzerInterpolationTest do
                """)
     end
 
-    test "field access on a record still type-checks the segment" do
+    test "a field of a record is checked by its type" do
       assert {:module, mod} =
                Compiler.compile_string("""
                module InterpSegM {

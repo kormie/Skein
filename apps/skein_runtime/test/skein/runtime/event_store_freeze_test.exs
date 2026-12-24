@@ -104,8 +104,14 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
      }},
     {:annotation, %{kind: :annotation, key: "label", value: "checkout"},
      %{kind: :annotation, key: "label", value: "checkout"}},
-    {:supervisor, %{kind: :supervisor, event: "child_started", data: %{"target" => "Worker"}},
-     %{kind: :supervisor, event: "child_started", data: %{"target" => "Worker"}}},
+    {:supervisor,
+     %{kind: :supervisor, method: :gave_up, supervisor: "Main", reason: "It is over"},
+     %{
+       "supervisor" => "Main",
+       "reason" => "It is over",
+       kind: :supervisor,
+       method: :gave_up
+     }},
     {:nil_and_bool,
      %{kind: :user_event, event: "toggled", stream: "audit", data: nil, enabled: true},
      %{

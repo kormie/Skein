@@ -46,8 +46,7 @@ defmodule Skein.Lsp.CompletionsTest do
 
       labels = items |> Enum.map(& &1.label) |> Enum.sort()
 
-      # Spec section 4.2 — the implemented constraint annotations. Nothing
-      # unimplemented (@pattern/@optional/@deprecated) may be offered.
+      # The annotations of spec section 4.2, and no others
       assert labels ==
                Enum.sort([
                  "@min",
@@ -144,6 +143,7 @@ defmodule Skein.Lsp.CompletionsTest do
       items = Completions.complete(nil, "", %Position{line: 0, character: 0})
       details = Map.new(items, &{&1.label, &1.detail})
 
+      assert details["Duration"] =~ "whole seconds"
       assert details["List"] =~ "List[T]"
       assert details["Map"] =~ "Map[K, V]"
       assert details["Set"] =~ "Set[T]"

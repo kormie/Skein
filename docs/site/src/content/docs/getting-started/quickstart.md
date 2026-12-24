@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Build and run your first Skein program in under 5 minutes.
+description: Build and run your first Skein program in about ten minutes.
 ---
 
 ## Install

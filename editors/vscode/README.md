@@ -43,7 +43,7 @@ Full Language Server Protocol support powered by the Skein compiler:
 
 - VS Code 1.80+
 - For the language server, one of:
-  - the standalone `skein` binary (v0.1.3+) on your `PATH` — no Elixir needed
+  - the standalone `skein` binary on your `PATH` — no Elixir needed
     ([install instructions](https://github.com/kormie/Skein#getting-started)), or
   - an Elixir/OTP checkout of the Skein repo (the extension runs `mix skein.lsp`)
 
@@ -98,7 +98,7 @@ npm run package
 ### Installing from VSIX
 
 ```
-code --install-extension skein-lang-0.1.2.vsix
+code --install-extension skein-lang-*.vsix
 ```
 
 ## Architecture

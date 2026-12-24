@@ -27,7 +27,7 @@ defmodule Skein.CLI.Json do
   alias Skein.Error
 
   @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us] ++
-                       [:run, :instance_id, :phase, :to, :reason, :error]
+                       [:run, :instance_id, :supervisor, :phase, :to, :reason, :error]
 
   @doc """
   Renders an envelope map (from `compile/1`, `build/1`, `test/1`, `trace/1`) to

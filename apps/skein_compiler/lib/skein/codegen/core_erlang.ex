@@ -5,11 +5,9 @@ defmodule Skein.CodeGen.CoreErlang do
   Uses the `:cerl` module to build Core Erlang AST nodes programmatically,
   then calls `:compile.forms/2` to produce `.beam` bytecode.
 
-  ## Variable Naming
+  ## Variable naming
 
-  Skein uses snake_case identifiers. Core Erlang requires capitalized variable
-  names. We convert by capitalizing the first letter and each letter after an
-  underscore, then removing underscores: `my_var` -> `MyVar`.
+  A variable of the program gets the prefix `V_`: `my_var` becomes `V_my_var`.
 
   ## String Interpolation
 
@@ -24,8 +22,8 @@ defmodule Skein.CodeGen.CoreErlang do
   alias Skein.CodeGen.SchemaGen
   alias Skein.CodeGen.Variant
 
-  # Marker thrown by `expr?` on Err and caught at the enclosing user-body
-  # boundary (#290). Namespaced so no user value can collide with it.
+  # A `?` throws this when it meets an Err, and the body around it catches it, see
+  # `wrap_propagate/3`. No value of a program can be this atom.
   @propagate_tag :"$skein_propagate"
 
   # The parameters of a generated agent handler. A name in a program never gives
@@ -33,18 +31,15 @@ defmodule Skein.CodeGen.CoreErlang do
   @agent_args_var :_skein_args
   @agent_state_var :_skein_state
 
-  # Known effect namespaces and their runtime modules — derived from the
-  # authoritative effect-ABI registry (C1/#296). Namespaces with dedicated
-  # codegen handlers below (memory/llm/tool) are absent by construction.
+  # Effect namespace => runtime module, from `Skein.EffectABI`. The effects of memory,
+  # llm and tool have clauses of their own below.
   @effect_runtime_modules Skein.EffectABI.generic_runtime_modules()
 
-  # Scoped capability labels (spec §3.2): for these namespaces the declared
-  # capability parameter names a scope label (pool/group/stream) that is
-  # threaded into every generated runtime call as the first argument,
-  # mirroring the memory.kv namespace threading. Registry-derived (C1/#296).
+  # Namespace => capability, for the effects whose capability names a label: a pool, a
+  # timer group or an event stream (spec §3.2). The label is the first argument of each
+  # call to the runtime.
   @scoped_effect_capability_kinds Skein.EffectABI.scoped_label_capability_kinds()
 
-  # Standard library module mapping: Skein module name -> Elixir runtime module
   @stdlib_modules %{
     "String" => :"Elixir.Skein.Runtime.Stdlib.String",
     "Int" => :"Elixir.Skein.Runtime.Stdlib.Int",
@@ -76,7 +71,6 @@ defmodule Skein.CodeGen.CoreErlang do
     reset_var_counter()
     module_atom = String.to_atom("Elixir.Skein.User.#{ast.name}")
 
-    # Extract capabilities for embedding in the module
     capabilities =
       ast.declarations
       |> Enum.filter(&match?(%AST.Capability{}, &1))
@@ -84,35 +78,29 @@ defmodule Skein.CodeGen.CoreErlang do
     # Every type in scope, for deriving JSON Schemas.
     type_decls = type_decls(ast.declarations)
 
-    # Collect function declarations
     fns =
       ast.declarations
       |> Enum.filter(&match?(%AST.Fn{}, &1))
 
-    # Build function name -> arity map for local call resolution
     fn_arities =
       fns
       |> Map.new(fn f -> {f.name, length(f.params)} end)
 
-    # Collect handler declarations
     handlers =
       ast.declarations
       |> Enum.filter(&match?(%AST.Handler{}, &1))
       |> Enum.with_index()
 
-    # Collect tool declarations. Each tool keeps its index so implement
-    # entry points (__tool_impl_N__/1) line up with __tools__/0 metadata.
+    # Each tool keeps its index, which is the N of its `__tool_impl_N__/1`.
     tools =
       ast.declarations
       |> Enum.filter(&match?(%AST.ToolDecl{}, &1))
       |> Enum.with_index()
 
-    # Collect supervisor declarations
     supervisors =
       ast.declarations
       |> Enum.filter(&match?(%AST.Supervisor{}, &1))
 
-    # Collect test declarations (test, scenario, golden)
     tests =
       ast.declarations
       |> Enum.filter(fn
@@ -123,7 +111,6 @@ defmodule Skein.CodeGen.CoreErlang do
       end)
       |> Enum.with_index()
 
-    # Build exports and function definitions for regular functions
     fn_exports =
       Enum.map(fns, fn f -> :cerl.c_fname(String.to_atom(f.name), length(f.params)) end)
 
@@ -134,7 +121,6 @@ defmodule Skein.CodeGen.CoreErlang do
         {fname, fun}
       end)
 
-    # Build handler exports and definitions
     handler_exports =
       Enum.map(handlers, fn {_handler, index} ->
         :cerl.c_fname(handler_fn_name(index), 1)
@@ -147,8 +133,6 @@ defmodule Skein.CodeGen.CoreErlang do
         {fname, fun}
       end)
 
-    # Build tool implement entry points (__tool_impl_N__/1) for tools
-    # declaring an implement block
     implemented_tools =
       Enum.filter(tools, fn {tool, _index} -> tool.implement != nil end)
 
@@ -164,7 +148,6 @@ defmodule Skein.CodeGen.CoreErlang do
         {fname, fun}
       end)
 
-    # Build test exports and definitions
     test_exports =
       Enum.map(tests, fn {_test, index} ->
         :cerl.c_fname(test_fn_name(index), 0)
@@ -177,36 +160,30 @@ defmodule Skein.CodeGen.CoreErlang do
         {fname, fun}
       end)
 
-    # Add __info__/1 for Elixir module compatibility
+    # Elixir asks a module for this.
     info_fname = :cerl.c_fname(:__info__, 1)
     info_fun = generate_info_fn(module_atom, fns)
 
-    # Add __capabilities__/0 for runtime capability access
     caps_fname = :cerl.c_fname(:__capabilities__, 0)
     caps_fun = generate_capabilities_fn(capabilities)
 
-    # Add __handlers__/0 for handler metadata
     handlers_fname = :cerl.c_fname(:__handlers__, 0)
     handlers_fun = generate_handlers_meta_fn(handlers)
 
-    # Add __tools__/0 for tool metadata
     tools_fname = :cerl.c_fname(:__tools__, 0)
     tools_fun = generate_tools_meta_fn(tools, type_decls)
 
-    # Add __enums__/0, which the runtime uses to write a variant as JSON when
-    # its type is not known
+    # The runtime needs these to write a variant as JSON when its type is not known.
     enums_fname = :cerl.c_fname(:__enums__, 0)
 
     enums_fun =
       generate_enums_fn(ast.declarations |> declared_types() |> Map.values(), type_decls)
 
-    # Add __tests__/0 for test metadata
     tests_fname = :cerl.c_fname(:__tests__, 0)
     tests_fun = generate_tests_meta_fn(tests)
 
-    # Add __supervisors__/0 for supervisor metadata
     supervisors_fname = :cerl.c_fname(:__supervisors__, 0)
-    supervisors_fun = generate_supervisors_meta_fn(supervisors)
+    supervisors_fun = generate_supervisors_meta_fn(supervisors, ast.name, type_decls)
 
     all_exports =
       [
@@ -284,20 +261,15 @@ defmodule Skein.CodeGen.CoreErlang do
     %AST.EnumDecl{name: name, variants: [variant], transitions: [], meta: %{}}
   end
 
-  # Agents nested inside a module compile to their own BEAM modules,
-  # namespaced under the parent (Skein.Agent.<Module>.<Agent>). They see
-  # the module's type declarations (for llm.json[T] schema resolution)
-  # and its capabilities in addition to their own.
+  # An agent inside a module becomes a BEAM module of its own,
+  # Skein.Agent.<Module>.<Agent>. It has the types and the capabilities of the module,
+  # and its own.
   defp generate_nested_agents(
          %AST.Module{name: module_name, declarations: declarations},
          module_capabilities,
          type_decls
        ) do
-    # Module-level fns are inherited into each nested agent so an agent
-    # phase handler (or helper fn) can call them as local functions
-    # (skein-testing #8). They were previously invisible to the agent's
-    # codegen, so the call lowered to an unbound variable and crashed
-    # core_lint.
+    # The agent can call the functions of the module, so it gets a copy of them.
     module_fns = Enum.filter(declarations, &match?(%AST.Fn{}, &1))
 
     declarations
@@ -347,8 +319,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_agent(%AST.Agent{} = ast, opts \\ []) do
     module_atom = agent_module(Keyword.get(opts, :namespace), ast.name)
 
-    # Nested agents see the enclosing module's capabilities and type
-    # declarations in addition to their own.
+    # An agent inside a module has the capabilities and types of the module too.
     capabilities = Keyword.get(opts, :capabilities, ast.capabilities)
     type_decls = Keyword.get_lazy(opts, :type_decls, fn -> type_decls([]) end)
 
@@ -356,9 +327,7 @@ defmodule Skein.CodeGen.CoreErlang do
     phases = List.wrap(ast.phases)
     type_decls = Map.merge(type_decls, Map.new(phases, &{&1.name, &1}))
 
-    # The enclosing module's fns are inherited as local functions of the
-    # agent module so phase handlers and helper fns can call them. The
-    # agent's own fns win on a name clash.
+    # It has the functions of the module too. If both have a function, the agent's wins.
     agent_fn_names = MapSet.new(ast.fns, & &1.name)
 
     inherited_fns =
@@ -368,36 +337,29 @@ defmodule Skein.CodeGen.CoreErlang do
 
     agent_fns = ast.fns ++ inherited_fns
 
-    # Build function name -> arity map for local call resolution
     fn_arities =
       agent_fns
       |> Map.new(fn f -> {f.name, length(f.params)} end)
 
-    # Find the start handler
     start_handler =
       Enum.find(ast.handlers, fn h -> h.kind == :start end)
 
-    # Find phase handlers
     phase_handlers =
       Enum.filter(ast.handlers, fn h -> h.kind == :phase end)
 
-    # Generate __info__/1
     info_fname = :cerl.c_fname(:__info__, 1)
     info_fun = generate_agent_info_fn(module_atom, agent_fns)
 
-    # Generate __phases__/0 — returns phase metadata
     phases_fname = :cerl.c_fname(:__phases__, 0)
     phases_fun = generate_phases_fn(ast.phases)
 
-    # Generate __enums__/0. The enclosing module has the other enums in its own.
+    # The module around the agent has the other enums in its own.
     enums_fname = :cerl.c_fname(:__enums__, 0)
     enums_fun = generate_enums_fn(phases, type_decls)
 
-    # Generate start_link/1 — calls Skein.Runtime.Agent.start_link
     start_link_fname = :cerl.c_fname(:start_link, 1)
     start_link_fun = generate_start_link_fn(module_atom)
 
-    # Generate __start_handler__/2 — the on start(...) handler
     start_handler_fname = :cerl.c_fname(:__start_handler__, 2)
 
     # In a handler, `state` is a record.
@@ -412,17 +374,15 @@ defmodule Skein.CodeGen.CoreErlang do
 
     start_handler_fun = generate_start_handler_fn(start_handler, handler_scope)
 
-    # Generate __phase_handler__/3 — dispatches to phase-specific handlers
     phase_handler_fname = :cerl.c_fname(:__phase_handler__, 3)
 
     phase_handler_fun = generate_phase_handler_fn(phase_handlers, handler_scope)
 
-    # Generate __state_fields__/0: what the runtime keeps of the start parameters
+    # What the runtime keeps of the start parameters.
     state_fields_fname = :cerl.c_fname(:__state_fields__, 0)
     state_fields = Enum.map(state.fields, &String.to_atom(&1.name))
     state_fields_fun = :cerl.c_fun([], :cerl.abstract(state_fields))
 
-    # Generate user functions (the agent's own plus inherited module fns)
     fn_exports =
       Enum.map(agent_fns, fn f -> :cerl.c_fname(String.to_atom(f.name), length(f.params)) end)
 
@@ -565,7 +525,6 @@ defmodule Skein.CodeGen.CoreErlang do
     param_scope = Map.new(params, fn %AST.Field{name: name} -> {name, var_name(name)} end)
     handler = generate_agent_handler(body, Map.merge(scope, param_scope))
 
-    # Wrap with let bindings to extract params from the args map
     wrapped =
       Enum.reduce(Enum.reverse(params), handler, fn %AST.Field{name: name}, acc ->
         extract =
@@ -584,7 +543,6 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_phase_handler_fn(phase_handlers, scope) do
     phase_var = :cerl.c_var(gen_var())
 
-    # Build a case statement that dispatches on the phase atom
     clauses =
       Enum.map(phase_handlers, fn %AST.AgentHandler{phase: phase_name, body: body} ->
         :cerl.c_clause(
@@ -633,7 +591,6 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_call(:cerl.c_atom(:"Elixir.Skein.Runtime.Agent"), :cerl.c_atom(function), args)
   end
 
-  # erlang comparison function names for Skein comparison operators
   defp comparison_erlang_op(:==), do: :==
   defp comparison_erlang_op(:!=), do: :"/="
   defp comparison_erlang_op(:<), do: :<
@@ -641,8 +598,8 @@ defmodule Skein.CodeGen.CoreErlang do
   defp comparison_erlang_op(:<=), do: :"=<"
   defp comparison_erlang_op(:>=), do: :>=
 
-  # Builds erlang:error(%Skein.Runtime.AssertionError{...}) with the
-  # operand VARS spliced in at runtime and the static context as literals.
+  # The values of the operands are known when the test runs, and the rest when it is
+  # compiled.
   defp raise_assertion_error(op, left_expr, right_expr, expr_ast, meta) do
     error_map =
       :cerl.c_map([
@@ -662,9 +619,8 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:error), [error_map])
   end
 
-  # Best-effort source rendering of an assert expression for failure
-  # messages. Display-only — falls back to a placeholder for shapes it
-  # doesn't know.
+  # An expression as text, for the message of a failed assert. An expression that is not
+  # listed here becomes a placeholder.
   defp render_source(%AST.BinaryOp{op: op, left: left, right: right}) do
     "#{render_source(left)} #{op} #{render_source(right)}"
   end
@@ -712,20 +668,17 @@ defmodule Skein.CodeGen.CoreErlang do
   # ------------------------------------------------------------------
 
   # ------------------------------------------------------------------
-  # `?` early-return boundary (#290)
+  # Leaving a body early with `?`
   # ------------------------------------------------------------------
 
-  # Wraps a generated user body in the try/catch that gives `expr?` its
-  # early-return semantics: a @propagate_tag throw from anywhere inside the
-  # body exits it immediately. `mode` decides what the boundary does with the
-  # propagated Err tuple:
-  #   :return — the body evaluates to the Err (fns, handlers, tool implements,
-  #             agent handlers, scenario providers)
-  #   :raise  — re-raise as an error so the test runner reports a FAILED test
-  #             (test/scenario/golden bodies return :ok on success and only
-  #             fail by raising — a returned Err would be a silent pass)
-  # Anything else that was thrown/raised inside the body is re-raised
-  # unchanged. Bodies without a `?` are left untouched.
+  # Wraps a body, so that a `?` anywhere in it can leave it at once: the `?` throws
+  # @propagate_tag, and this catches it. `mode` says what happens with the Err:
+  #
+  #   :return   it is the value of the body
+  #   :raise    it is an error. A test returns :ok, and only an error makes it fail.
+  #
+  # Anything else that is thrown or raised goes on as it was. A body without a `?` is
+  # left alone.
   defp wrap_propagate(ast_body, body_expr, mode \\ :return) do
     if contains_propagate?(ast_body) do
       val_var = :cerl.c_var(gen_var())
@@ -760,9 +713,9 @@ defmodule Skein.CodeGen.CoreErlang do
             ),
             :cerl.c_clause(
               [:cerl.c_var(gen_var())],
-              # `raw_raise`, not `erlang:raise/3`: the third `try` variable is
-              # the VM's raw stack trace, which `erlang:raise/3` rejects by
-              # RETURNING `badarg`. That made a failed assertion a pass.
+              # `raw_raise`, not `erlang:raise/3`. The third variable of a `try` is the
+              # stack trace as the VM has it. `erlang:raise/3` does not accept that, and
+              # returns `badarg` instead of raising, so a failed assertion would pass.
               :cerl.c_primop(:cerl.c_atom(:raw_raise), [class_var, reason_var, stack_var])
             )
           ]
@@ -793,10 +746,8 @@ defmodule Skein.CodeGen.CoreErlang do
   defp contains_propagate?(_other), do: false
 
   defp generate_fn(%AST.Fn{params: params, body: body}, capabilities, fn_arities, type_decls) do
-    # Create variable bindings for params
     param_vars = Enum.map(params, fn %AST.Field{name: name} -> :cerl.c_var(var_name(name)) end)
 
-    # Build initial scope from params
     scope =
       params
       |> Enum.map(fn %AST.Field{name: name} -> {name, var_name(name)} end)
@@ -823,8 +774,7 @@ defmodule Skein.CodeGen.CoreErlang do
          fn_arities,
          type_decls
        ) do
-    # Handler takes a single argument (request/message map)
-    # For schedule handlers with no param, use a discard variable
+    # A schedule handler may have no parameter.
     {req_var, scope} =
       case param do
         nil ->
@@ -870,7 +820,6 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Generate __handlers__/0 function that returns handler metadata
   defp generate_handlers_meta_fn(handlers) do
     handlers_list =
       handlers
@@ -906,14 +855,12 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], handlers_list)
   end
 
-  # Generate __capabilities__/0 function that returns capability metadata as a list of maps
   defp generate_capabilities_fn(capabilities) do
     caps_list =
       capabilities
       |> Enum.map(fn %AST.Capability{kind: kind, params: params} ->
         param_strings = Enum.map(params, &AST.capability_param_to_string/1)
 
-        # Build a map: %{kind: kind, params: [param_strings]}
         kind_pair =
           :cerl.c_map_pair(
             :cerl.c_atom(:kind),
@@ -933,10 +880,8 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], caps_list)
   end
 
-  # Extracts the scope label from the first declared capability of a scoped
-  # kind (spec §3.2). Parameterless declarations leave the label nil
-  # (unscoped — runtime checks presence only). The analyzer's E0017 check
-  # guarantees at most one declaration per kind per module/agent scope.
+  # The label that the first capability of this kind names, or nil if it names none. The
+  # analyzer allows only one per module and agent (E0017).
   defp declared_scope_label(capabilities, kind) do
     capabilities
     |> Enum.find(fn %AST.Capability{kind: k} -> k == kind end)
@@ -999,9 +944,8 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp arg_type(%AST.Call{arg_types: types}, index), do: Enum.at(types || [], index, :unknown)
 
-  # Generate __tools__/0 function that returns tool metadata with JSON Schema.
-  # Takes {tool, index} pairs; tools with an implement block carry the name
-  # of their compiled __tool_impl_N__/1 entry point under :impl (nil otherwise).
+  # `:impl` is the name of the function with the code of the tool, or nil if it has
+  # none.
   defp generate_tools_meta_fn(tools, type_decls) do
     env = schema_env(type_decls)
 
@@ -1029,7 +973,7 @@ defmodule Skein.CodeGen.CoreErlang do
             :cerl.abstract(desc)
           )
 
-        # Basic field metadata (backward compatible)
+        # The fields as the program declares them.
         input_fields =
           (input || [])
           |> Enum.map(fn %AST.Field{name: field_name, type: type} ->
@@ -1046,7 +990,6 @@ defmodule Skein.CodeGen.CoreErlang do
             input_fields
           )
 
-        # JSON Schema for input fields
         input_schema = SchemaGen.fields_to_schema(input || [], env)
 
         input_schema_pair =
@@ -1055,7 +998,6 @@ defmodule Skein.CodeGen.CoreErlang do
             :cerl.abstract(input_schema)
           )
 
-        # JSON Schema for output fields
         output_schema = SchemaGen.fields_to_schema(output || [], env)
 
         output_schema_pair =
@@ -1097,10 +1039,8 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp tool_impl_fn_name(index), do: String.to_atom("__tool_impl_#{index}__")
 
-  # Generate a tool's implement block as a 1-arity function taking the
-  # input map. Each declared input field is bound from the map (atom keys, like
-  # a record: the runtime converts the input first) before the body runs, so the
-  # implement body references inputs as plain identifiers.
+  # A tool becomes a function that takes the input as a map. The code of the tool uses
+  # the fields by their names, so each is bound to a variable first.
   defp generate_tool_impl_fn(
          %AST.ToolDecl{input: input, implement: body},
          capabilities,
@@ -1134,7 +1074,6 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([input_var], wrapped)
   end
 
-  # Generate __tests__/0 function that returns test metadata
   defp generate_tests_meta_fn(tests) do
     tests_list =
       tests
@@ -1167,8 +1106,9 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], tests_list)
   end
 
-  # Generate __supervisors__/0 function that returns supervisor metadata
-  defp generate_supervisors_meta_fn(supervisors) do
+  defp generate_supervisors_meta_fn(supervisors, module_name, type_decls) do
+    scope = %{:__capabilities__ => [], :__fn_arities__ => %{}, :__type_decls__ => type_decls}
+
     sups_list =
       supervisors
       |> Enum.map(fn %AST.Supervisor{
@@ -1200,26 +1140,22 @@ defmodule Skein.CodeGen.CoreErlang do
 
         children_list =
           children
-          |> Enum.map(fn %AST.Child{target: target, args: args, options: options} ->
-            target_pair =
-              :cerl.c_map_pair(:cerl.c_atom(:target), :cerl.abstract(target))
-
-            args_pair =
-              :cerl.c_map_pair(:cerl.c_atom(:args), :cerl.abstract(args || []))
-
-            opts_pairs =
-              (options || %{})
-              |> Enum.map(fn {k, v} ->
-                :cerl.c_map_pair(:cerl.c_atom(String.to_atom(k)), :cerl.abstract(v))
+          |> Enum.map(fn %AST.Child{target: target, options: options, restart: restart} ->
+            args =
+              Enum.map(options, fn %AST.NamedArg{name: name, value: value} ->
+                :cerl.c_map_pair(:cerl.c_atom(String.to_atom(name)), generate_expr(value, scope))
               end)
 
-            options_pair =
-              :cerl.c_map_pair(
-                :cerl.c_atom(:options),
-                :cerl.c_map(opts_pairs)
-              )
-
-            :cerl.c_map([target_pair, args_pair, options_pair])
+            # An agent that stops has finished its work, so by default only a crash
+            # starts it again.
+            [
+              target: :cerl.abstract(target),
+              agent: :cerl.c_atom(agent_module(module_name, target)),
+              args: :cerl.c_map(args),
+              restart: :cerl.c_atom(restart || :transient)
+            ]
+            |> Enum.map(fn {key, value} -> :cerl.c_map_pair(:cerl.c_atom(key), value) end)
+            |> :cerl.c_map()
           end)
           |> :cerl.make_list()
 
@@ -1248,7 +1184,6 @@ defmodule Skein.CodeGen.CoreErlang do
     String.to_atom("__test_#{index}__")
   end
 
-  # Generate a __test_N__/0 function for a test declaration
   defp generate_test_fn(%AST.Test{body: body}, capabilities, fn_arities, type_decls) do
     scope =
       %{}
@@ -1258,14 +1193,12 @@ defmodule Skein.CodeGen.CoreErlang do
 
     body_expr = wrap_propagate(body, generate_expr(body, scope), :raise)
 
-    # Wrap: run body, then return :ok (body raises on assertion failure)
+    # A failed assert raises, so a test that gets to its end has passed.
     discard_var = :cerl.c_var(gen_var())
     wrapped = :cerl.c_let([discard_var], body_expr, :cerl.c_atom(:ok))
     :cerl.c_fun([], wrapped)
   end
 
-  # Generate a __test_N__/0 function for a scenario declaration
-  # Scenario tests bind given vars, then execute expect body assertions
   defp generate_test_fn(
          %AST.Scenario{
            capabilities: envelope_caps,
@@ -1282,7 +1215,7 @@ defmodule Skein.CodeGen.CoreErlang do
       |> Map.put(:__fn_arities__, fn_arities)
       |> Map.put(:__type_decls__, type_decls)
 
-    # Each given binding is in scope for the ones after it and for expect
+    # Each value in `given` is in scope for the ones after it and for expect.
     {lets, scope_with_given} =
       Enum.map_reduce(given_vars, base_scope, fn {name, value}, scope ->
         variable = var_name(name)
@@ -1296,28 +1229,24 @@ defmodule Skein.CodeGen.CoreErlang do
         :cerl.c_let([:cerl.c_var(variable)], value, body)
       end)
 
-    # A `?` Err anywhere in the expect body OR a given binding fails the
-    # scenario — the wrapper encloses the given lets too, so a propagate
-    # throw from a given value cannot escape uncaught.
+    # This includes `given`: a `?` there fails the scenario too.
     wrapped = wrap_propagate([given_vars, expect_body], lets_and_body, :raise)
 
-    # Discard the expect-body result, return :ok.
     discard_var = :cerl.c_var(gen_var())
     body = :cerl.c_let([discard_var], wrapped, :cerl.c_atom(:ok))
 
-    # Register the scenario capability envelopes (#282) BEFORE the body runs, so
-    # tool.call pushes them and effects resolve against their `implement`
-    # providers. Always registers (an empty map when there are no envelopes) so
-    # one scenario's envelopes never leak into the next.
-    register = scenario_envelope_registration(envelope_caps || [], base_scope)
-    reg_discard = :cerl.c_var(gen_var())
-    final = :cerl.c_let([reg_discard], register, body)
+    # The whole scenario runs inside its capabilities, `given` included, and they
+    # are gone when it ends, however it ends.
+    in_scenario =
+      :cerl.c_call(
+        :cerl.c_atom(:"Elixir.Skein.Runtime.CapabilityStack"),
+        :cerl.c_atom(:with_envelope),
+        [build_envelope(envelope_caps || [], base_scope), :cerl.c_fun([], body)]
+      )
 
-    :cerl.c_fun([], final)
+    :cerl.c_fun([], in_scenario)
   end
 
-  # Generate a __test_N__/0 function for a golden declaration
-  # Golden tests load a trace file, make it available, then run assertions
   defp generate_test_fn(
          %AST.Golden{trace_file: trace_file, body: body},
          capabilities,
@@ -1330,8 +1259,7 @@ defmodule Skein.CodeGen.CoreErlang do
       |> Map.put(:__fn_arities__, fn_arities)
       |> Map.put(:__type_decls__, type_decls)
 
-    # Load the trace file at test execution time
-    # Call: Skein.Runtime.Replay.load_trace(trace_file)
+    # The trace file is read when the test runs, not when it is compiled.
     trace_var = :cerl.c_var(gen_var())
 
     load_trace =
@@ -1343,9 +1271,7 @@ defmodule Skein.CodeGen.CoreErlang do
 
     body_expr = wrap_propagate(body, generate_expr(body, scope), :raise)
 
-    # Run the body INSIDE a replay context so its effect calls intercept the
-    # loaded trace instead of hitting live services (Wave 1 golden replay
-    # activation): Replay.with_replay(Trace, fn -> Body; :ok end).
+    # In here the effects take their results from the trace and call no service.
     body_discard = :cerl.c_var(gen_var())
     body_fun = :cerl.c_fun([], :cerl.c_let([body_discard], body_expr, :cerl.c_atom(:ok)))
 
@@ -1356,7 +1282,6 @@ defmodule Skein.CodeGen.CoreErlang do
         [trace_var, body_fun]
       )
 
-    # Wrap: load trace, run body under replay, return :ok
     discard_var = :cerl.c_var(gen_var())
 
     inner = :cerl.c_let([discard_var], with_replay, :cerl.c_atom(:ok))
@@ -1364,54 +1289,52 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], wrapped)
   end
 
-  # Build `Skein.Runtime.CapabilityStack.register_envelopes(%{tool => envelope})`
-  # from a scenario's tool.use envelopes (#282).
-  defp scenario_envelope_registration(capabilities, base_scope) do
-    pairs =
-      capabilities
-      |> Enum.filter(&match?(%AST.Capability{kind: "tool.use"}, &1))
-      |> Enum.map(fn cap ->
-        :cerl.c_map_pair(
-          :cerl.abstract(tool_use_cap_name(cap)),
-          build_tool_envelope(cap, base_scope)
-        )
-      end)
+  # What a scenario, or one tool in it, declares: an envelope as described in
+  # `Skein.Runtime.CapabilityStack`.
+  defp build_envelope(capabilities, base_scope, tool \\ []) do
+    {tools, effects} = Enum.split_with(capabilities, &(&1.kind == "tool.use"))
 
-    :cerl.c_call(
-      :cerl.c_atom(:"Elixir.Skein.Runtime.CapabilityStack"),
-      :cerl.c_atom(:register_envelopes),
-      [:cerl.c_map(pairs)]
+    providers =
+      for capability <- effects, key <- provider_keys(capability) do
+        provider =
+          if capability.implement,
+            do: build_provider_closure(capability.implement, base_scope),
+            else: :cerl.c_atom(:test_default)
+
+        :cerl.c_map_pair(:cerl.abstract(key), provider)
+      end
+
+    nested =
+      for capability <- tools, name <- AST.capability_targets(capability) do
+        tool = [:cerl.c_map_pair(:cerl.c_atom(:tool), :cerl.abstract(name))]
+
+        :cerl.c_map_pair(
+          :cerl.abstract(name),
+          build_envelope(capability.nested || [], base_scope, tool)
+        )
+      end
+
+    :cerl.c_map(
+      tool ++
+        [
+          :cerl.c_map_pair(:cerl.c_atom(:providers), :cerl.c_map(providers)),
+          :cerl.c_map_pair(:cerl.c_atom(:nested), :cerl.c_map(nested))
+        ]
     )
   end
 
-  # A runtime envelope map: %{tool: name, providers: %{kind => fun}, nested: %{tool => envelope}}.
-  defp build_tool_envelope(%AST.Capability{nested: nested} = cap, base_scope) do
-    nested = nested || []
-
-    provider_pairs =
-      nested
-      |> Enum.filter(fn c -> c.kind != "tool.use" and c.implement != nil end)
-      |> Enum.map(fn c ->
-        :cerl.c_map_pair(:cerl.abstract(c.kind), build_provider_closure(c.implement, base_scope))
-      end)
-
-    nested_pairs =
-      nested
-      |> Enum.filter(fn c -> c.kind == "tool.use" end)
-      |> Enum.map(fn c ->
-        :cerl.c_map_pair(:cerl.abstract(tool_use_cap_name(c)), build_tool_envelope(c, base_scope))
-      end)
-
-    :cerl.c_map([
-      :cerl.c_map_pair(:cerl.c_atom(:tool), :cerl.abstract(tool_use_cap_name(cap))),
-      :cerl.c_map_pair(:cerl.c_atom(:providers), :cerl.c_map(provider_pairs)),
-      :cerl.c_map_pair(:cerl.c_atom(:nested), :cerl.c_map(nested_pairs))
-    ])
+  # The calls that a capability in a scenario is for: those to each target it
+  # names, or all of its kind. The runtime looks a host up in lower case.
+  defp provider_keys(%AST.Capability{kind: kind} = capability) do
+    case AST.capability_targets(capability) do
+      [] -> [kind]
+      hosts when kind == "http.out" -> Enum.map(hosts, &{kind, String.downcase(&1, :ascii)})
+      targets -> Enum.map(targets, &{kind, &1})
+    end
   end
 
-  # An `implement(params) -> T { body }` provider compiles to a closure over its
-  # params; the runtime invokes it (0-arity for uuid/instant, 1-arity for
-  # http.out/model) when resolving the effect.
+  # A stand-in becomes a closure, which the runtime calls in place of the effect:
+  # without arguments for uuid and instant, and with the request for http.out and model.
   defp build_provider_closure(%AST.CapabilityImplement{params: params, body: body}, base_scope) do
     param_vars = Enum.map(params, fn %AST.Field{name: name} -> :cerl.c_var(var_name(name)) end)
 
@@ -1424,9 +1347,9 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun(param_vars, wrap_propagate(body, generate_expr(body, scope)))
   end
 
-  # An analyzer-accepted program must never reach these paths (#293 / B4) —
-  # reaching one is a compiler bug, and a loud, located crash beats an
-  # unbound Core variable failing core_lint far from the cause.
+  # The analyzer has refused every program that could get here, so this is a mistake in
+  # the compiler. Without this error the module would fail to compile, far from the
+  # cause.
   defp codegen_invariant_error(description, node) do
     meta = Map.get(node, :meta) || %{}
 
@@ -1438,14 +1361,6 @@ defmodule Skein.CodeGen.CoreErlang do
     }
   end
 
-  defp tool_use_cap_name(%AST.Capability{params: params}) do
-    case params do
-      [%AST.ToolRef{name: name} | _] -> name
-      [%AST.StringLit{segments: [{:literal, name}]} | _] -> name
-      _ -> nil
-    end
-  end
-
   defp type_ref_to_string(%AST.TypeRef{name: name, params: []}) do
     name
   end
@@ -1455,7 +1370,6 @@ defmodule Skein.CodeGen.CoreErlang do
     "#{name}[#{Enum.join(param_strs, ", ")}]"
   end
 
-  # Generate a minimal __info__/1 function for Elixir interop
   defp generate_info_fn(module_atom, fns) do
     arg = :cerl.c_var(:Info)
 
@@ -1495,7 +1409,6 @@ defmodule Skein.CodeGen.CoreErlang do
   # Expression generation
   # ------------------------------------------------------------------
 
-  # Block: sequence of expressions using nested let bindings
   defp generate_expr(%AST.Block{expressions: []}, _scope) do
     :cerl.c_atom(:ok)
   end
@@ -1508,14 +1421,11 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_sequence(exprs, scope)
   end
 
-  # Let binding
   defp generate_expr(%AST.Let{name: _name, value: value}, scope) do
-    # The Let node generates a value; the sequencing in generate_sequence
-    # handles binding it with c_let
+    # `generate_sequence/2` binds it.
     generate_expr(value, scope)
   end
 
-  # Match expression
   defp generate_expr(%AST.Match{subject: subject, arms: arms}, scope) do
     generate_match(generate_expr(subject, scope), arms, scope)
   end
@@ -1561,8 +1471,8 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_agent_call(:emit, [:cerl.abstract(name), :cerl.c_map(field_pairs)])
   end
 
-  # Binary operations
-  # Division: use runtime dispatch to pick integer div vs float /
+  # Int and Float have different divisions, and only the running program knows which it
+  # is.
   defp generate_expr(%AST.BinaryOp{op: :/, left: left, right: right}, scope) do
     left_expr = generate_expr(left, scope)
     right_expr = generate_expr(right, scope)
@@ -1593,7 +1503,6 @@ defmodule Skein.CodeGen.CoreErlang do
         :cerl.c_clause([:cerl.c_atom(false)], int_div)
       ])
 
-    # let L = left_expr in let R = right_expr in case ...
     :cerl.c_let([right_var], right_expr, case_expr)
     |> then(fn inner -> :cerl.c_let([left_var], left_expr, inner) end)
   end
@@ -1615,7 +1524,6 @@ defmodule Skein.CodeGen.CoreErlang do
     ])
   end
 
-  # Unary operations
   defp generate_expr(%AST.UnaryOp{op: :not, operand: operand}, scope) do
     generate_operator_call(:not, [generate_expr(operand, scope)])
   end
@@ -1629,7 +1537,6 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp generate_expr(%AST.UnaryOp{op: :unwrap, operand: operand}, scope) do
-    # Unwrap Result: pattern match, crash on error
     result_var = :cerl.c_var(gen_var())
     result_expr = generate_expr(operand, scope)
 
@@ -1661,12 +1568,7 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp generate_expr(%AST.UnaryOp{op: :propagate, operand: operand}, scope) do
-    # Propagate Result (#290): on Ok the value flows on; on Err the whole
-    # ENCLOSING body exits immediately, returning the Err tuple. The Err
-    # branch throws the @propagate_tag marker, caught by the try wrapper
-    # every user-body boundary installs (wrap_propagate/2) — previously the
-    # Err tuple was merely the value of this local case and execution
-    # continued with `{:error, e}` bound where a success value was expected.
+    # An Err leaves the whole body, see `wrap_propagate/3`.
     result_var = :cerl.c_var(gen_var())
     result_expr = generate_expr(operand, scope)
 
@@ -1698,15 +1600,12 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Pipe expression: left |> right
-  # The piped value becomes the first argument of the right-hand call, so
-  # the desugared Call hits the regular stdlib/local/effect call clauses.
+  # Pipe: the value on the left is the first argument of the call on the right.
   defp generate_expr(%AST.Pipe{left: left, right: %AST.Call{args: args} = call}, scope) do
     generate_expr(%{call | args: [left | args]}, scope)
   end
 
   defp generate_expr(%AST.Pipe{left: left, right: right}, scope) do
-    # The right side is a function reference; apply it
     left_expr = generate_expr(left, scope)
     right_expr = generate_expr(right, scope)
     :cerl.c_apply(right_expr, [left_expr])
@@ -1759,7 +1658,6 @@ defmodule Skein.CodeGen.CoreErlang do
 
     case args_exprs do
       [status_expr, body_expr] ->
-        # Return {:respond_json, status, body}, with the body in JSON form
         :cerl.c_tuple([
           :cerl.c_atom(:respond_json),
           status_expr,
@@ -1767,7 +1665,6 @@ defmodule Skein.CodeGen.CoreErlang do
         ])
 
       _ ->
-        # Fallback: return the args as a tuple
         :cerl.c_tuple([:cerl.c_atom(:respond_json) | args_exprs])
     end
   end
@@ -1846,12 +1743,8 @@ defmodule Skein.CodeGen.CoreErlang do
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
 
-    # Typed tables (C5/#255): `put` carries the table's derived JSON Schema
-    # so the runtime schema-checks every write (defense in depth behind the
-    # analyzer's record typing; also guards dynamic data that reached the
-    # record through Json seams) — and the record type's @primary field
-    # name (#340), so rows are keyed by the declared primary rather than a
-    # hard-coded `id`.
+    # A typed table passes two more things: the schema of its records, against which the
+    # runtime checks each write, and the name of the @primary field, which is the key.
     extra_args =
       case method do
         "put" ->
@@ -1904,7 +1797,6 @@ defmodule Skein.CodeGen.CoreErlang do
           {args_exprs, &Function.identity/1}
       end
 
-    # Extract namespace from the first memory.kv capability
     namespace =
       capabilities
       |> Enum.find(fn %AST.Capability{kind: kind} -> kind == "memory.kv" end)
@@ -1939,7 +1831,6 @@ defmodule Skein.CodeGen.CoreErlang do
     handler_param = Map.get(scope, :__handler_req_param__)
 
     if handler_param == subject_name do
-      # This is req.json[T] — generate call to Skein.Runtime.Request.json(req, schema)
       req_var = :cerl.c_var(Map.get(scope, subject_name))
 
       schema_expr = :cerl.abstract(json_schema_for(type_param, scope))
@@ -1950,7 +1841,6 @@ defmodule Skein.CodeGen.CoreErlang do
         [req_var, schema_expr]
       )
     else
-      # Not the handler request param — fall through to generic field access
       subject_expr = generate_expr(%AST.Identifier{name: subject_name, meta: %{}}, scope)
 
       :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:map_get), [
@@ -1977,7 +1867,6 @@ defmodule Skein.CodeGen.CoreErlang do
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
 
-    # Generate schema from type parameter if present, otherwise empty map
     schema =
       case type_param do
         %AST.TypeRef{} ->
@@ -2021,9 +1910,8 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # LLM effect: llm.stream(model, system, input[, on_chunk]) — the optional
-  # fourth argument fills the runtime callback slot; without it a no-op
-  # callback keeps the stream/5 arity.
+  # llm.stream(model, system, input[, on_chunk]). The runtime always wants a function
+  # for the chunks, so without one it gets a function that does nothing.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2043,7 +1931,6 @@ defmodule Skein.CodeGen.CoreErlang do
       if length(args) >= 4 do
         []
       else
-        # Build a no-op callback: fun (Chunk) -> ok
         chunk_var = :cerl.c_var(:_StreamChunk)
         [:cerl.c_fun([chunk_var], :cerl.c_atom(:ok))]
       end
@@ -2080,10 +1967,8 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Tool effect: tool.call(name, args), tool.list(), tool.schema(name)
-  # For tool.call and tool.schema, the first arg may be an identifier-based
-  # tool reference (e.g., MyTool or Stripe.CreateRefund) that must be lowered
-  # to a runtime string. tool.list() has no tool name arg.
+  # tool.call(name, args), tool.list(), tool.schema(name). The runtime wants the name of
+  # the tool as a string.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2100,7 +1985,6 @@ defmodule Skein.CodeGen.CoreErlang do
     args_exprs =
       case {method, args} do
         {m, [first_arg | rest_args]} when m in ["call", "schema"] ->
-          # Lower tool identifier references to string literals for the runtime
           first_expr = lower_tool_ref_arg(first_arg, scope)
           rest_exprs = Enum.map(rest_args, &generate_expr(&1, scope))
           [first_expr | rest_exprs]
@@ -2120,11 +2004,9 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Scoped effect call: process.spawn(...), timer.after(...), event.log(...).
-  # The declared capability label (pool/group/stream) is threaded into the
-  # runtime call as the first argument (spec §3.2). The first capability of
-  # the kind wins; nested agents list their own capabilities before the
-  # module's, so an agent-level label overrides the module's.
+  # An effect with a label: process.spawn(...), timer.after(...), event.log(...). The
+  # label goes first. A nested agent lists its own capabilities before those of the
+  # module, so its own label is the one that is found.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2154,7 +2036,7 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Effect call: http.get(...), http.post(...), etc.
+  # Any other effect: http.get(...), queue.publish(...) and so on.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2170,7 +2052,6 @@ defmodule Skein.CodeGen.CoreErlang do
     method_atom = String.to_atom(method)
     args_exprs = generate_effect_args(call, args, scope)
 
-    # Build capabilities literal from scope
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
 
@@ -2182,10 +2063,8 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Assert expression: `assert expr` — raises a structured
-  # Skein.Runtime.AssertionError on falsy (issue #105). Comparison asserts
-  # bind both operands so the failure reports expected vs actual; every
-  # assert carries the rendered expression and its source location.
+  # `assert expr`. A failure shows the text of the expression and its place. For a
+  # comparison it shows both values too, so each side is bound to a variable first.
   @comparison_ops [:==, :!=, :<, :>, :<=, :>=]
 
   defp generate_expr(
@@ -2249,11 +2128,9 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Result/enum variant construction in expression position: Ok(x), Err(e),
-  # ChargeSucceeded(id, amount). Mirrors generate_pattern's variant handling
-  # so constructed values match their patterns: {:variant_atom, Arg1, ...}.
-  # Skein function names are lowercase, so an uppercase call target is
-  # always a variant constructor.
+  # A variant with data: Ok(x), Err(e), ChargeSucceeded(id, amount). The value must look
+  # like the pattern in `generate_pattern/2`: {:variant_atom, Arg1, ...}. A name in
+  # upper case is always a variant, because functions are in lower case.
   defp generate_expr(%AST.Call{target: %AST.Identifier{name: name}, args: args}, scope)
        when binary_part(name, 0, 1) >= "A" and binary_part(name, 0, 1) <= "Z" do
     case Enum.map(args, &generate_expr(&1, scope)) do
@@ -2263,9 +2140,7 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # Error conversion: ErrName.from(cause) wraps a cause in a declared error
-  # variant, e.g. SearchError.from(e) -> {:search_error, E}. This is the
-  # spec section 8.4 pattern for implement-block error handling.
+  # A tool error around its cause: SearchError.from(e) is {:search_error, E}.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2283,10 +2158,8 @@ defmodule Skein.CodeGen.CoreErlang do
     ])
   end
 
-  # Dotted enum variant construction: Event.Charge(amount) -> {:charge, Amount}.
-  # Stdlib modules (String.upcase, Result.ok, ...) and effect namespaces are
-  # matched by earlier clauses, so an Upper.Upper(...) call here is always a
-  # variant constructor.
+  # A variant with its enum: Event.Charge(amount) is {:charge, Amount}. The clauses
+  # above have taken the standard library and the effects, so nothing else is left.
   defp generate_expr(
          %AST.Call{
            target: %AST.FieldAccess{
@@ -2306,7 +2179,6 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # Function call
   defp generate_expr(%AST.Call{target: %AST.Identifier{name: name}, args: args}, scope) do
     args_exprs = Enum.map(args, &generate_expr(&1, scope))
     fn_arities = Map.get(scope, :__fn_arities__, %{})
@@ -2317,7 +2189,6 @@ defmodule Skein.CodeGen.CoreErlang do
         generate_call(target_expr, args_exprs)
 
       _arity ->
-        # Known local function: use c_fname for proper Core Erlang local call
         fname = :cerl.c_fname(String.to_atom(name), length(args_exprs))
         :cerl.c_apply(fname, args_exprs)
     end
@@ -2329,9 +2200,8 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_call(target_expr, args_exprs)
   end
 
-  # Zero-field enum variant reference: Status.Active -> :active. Stdlib
-  # and effect namespaces only have lowercase fields, so Upper.Upper here
-  # is always a variant reference (the analyzer has already validated it).
+  # A variant without data, with its enum: Status.Active is :active. The analyzer has
+  # checked that it exists.
   defp generate_expr(
          %AST.FieldAccess{subject: %AST.Identifier{name: enum_name}, field: variant_name},
          _scope
@@ -2341,9 +2211,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_atom(Variant.atom(variant_name))
   end
 
-  # Unreachable for analyzer-accepted programs: a bare Module.field
-  # value that is not an enum variant (handled above) is a structured analyzer
-  # error, never an unbound Core variable.
+  # The analyzer reports a name like this that is no variant.
   defp generate_expr(
          %AST.FieldAccess{subject: %AST.Identifier{name: <<c, _::binary>> = name}, field: field} =
            node,
@@ -2370,7 +2238,6 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # Literals
   defp generate_expr(%AST.IntLit{value: value}, _scope) do
     :cerl.c_int(value)
   end
@@ -2392,9 +2259,6 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp generate_expr(%AST.StringLit{segments: segments}, scope) do
-    # String with interpolation: build iolist and call erlang:iolist_to_binary/1.
-    # Interpolation segments are ordinary AST nodes (Identifier/FieldAccess),
-    # so the regular expression generator handles them.
     parts =
       Enum.map(segments, fn
         {:literal, text} ->
@@ -2413,7 +2277,6 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # List literal
   defp generate_expr(%AST.ListLit{elements: elements}, scope) do
     elements
     |> Enum.map(&generate_expr(&1, scope))
@@ -2431,14 +2294,10 @@ defmodule Skein.CodeGen.CoreErlang do
     |> :cerl.c_map()
   end
 
-  # Record literal: same atom-keyed map representation as user-type values, so
-  # field access (map_get) reads it back. The type name is analyzer-only.
-  # Constructed records are TOTAL (#294): the analyzer's Option-field plan
-  # (some_fields/none_fields) makes present Option fields `{:some, v}` and
-  # injects `:none` for absent ones — the identical representation JSON
-  # decode, the store read path, and tool outputs produce.
-  # The body of an `HttpResponse` is what a server would have sent, so it is put
-  # in JSON form here, where the type of the value is known.
+  # A record is a map with atoms as keys. All Option fields are in it: one that is given
+  # is `{:some, v}`, and one that is not is `:none`. JSON, the store and the tools give
+  # records of the same form. The body of an `HttpResponse` is what a server would have
+  # sent, so it is put in JSON form here, where the type of the value is known.
   defp generate_expr(
          %AST.RecordLit{fields: fields, some_fields: some_fields, none_fields: none_fields} = lit,
          scope
@@ -2469,12 +2328,10 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_map(pairs ++ none_pairs)
   end
 
-  # Identifier
   defp generate_expr(%AST.Identifier{name: name}, scope)
        when binary_part(name, 0, 1) >= "A" and binary_part(name, 0, 1) <= "Z" do
     case Map.get(scope, name) do
-      # Bindings are lowercase by grammar, so an unbound uppercase
-      # identifier is a zero-field variant reference (analyzer-validated)
+      # A variable is in lower case, so this is a variant without data.
       nil -> :cerl.c_atom(Variant.atom(name))
       var -> :cerl.c_var(var)
     end
@@ -2483,10 +2340,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_expr(%AST.Identifier{name: name} = node, scope) do
     case Map.get(scope, name) do
       nil ->
-        # Unreachable for analyzer-accepted programs (#293 / B4): every
-        # unresolved identifier is a structured analyzer error. Emitting a
-        # variable here would be an unbound Core var that fails BEAM
-        # compilation far from the cause — fail loudly at the source instead.
+        # The analyzer reports a name that does not exist.
         raise codegen_invariant_error("identifier '#{name}' is not bound in scope", node)
 
       var ->
@@ -2494,21 +2348,19 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # FnRef — generate a proper function reference (lambda wrapper around local function)
+  # A function that is passed on becomes a lambda around the local function.
   defp generate_expr(%AST.FnRef{name: name}, scope) do
     fn_arities = Map.get(scope, :__fn_arities__, %{})
 
     case Map.get(fn_arities, name) do
       nil ->
-        # Unreachable for analyzer-accepted programs (#293 / B4): an
-        # unresolved `&fn` reference is a structured E0010.
+        # The analyzer reports a function that does not exist (E0010).
         raise codegen_invariant_error(
                 "function reference '&#{name}' has no local fn",
                 %AST.FnRef{name: name}
               )
 
       arity ->
-        # Known local function — wrap in a lambda so it's a passable function value
         args =
           for i <- 0..max(arity - 1, 0)//1,
               arity > 0,
@@ -2523,8 +2375,6 @@ defmodule Skein.CodeGen.CoreErlang do
   # Tool reference lowering helpers
   # ------------------------------------------------------------------
 
-  # Lower a tool reference argument to a runtime string.
-  # ToolRef nodes (produced by the parser) carry the full dotted name directly.
   defp lower_tool_ref_arg(%AST.ToolRef{name: name}, _scope) do
     :cerl.abstract(name)
   end
@@ -2652,9 +2502,8 @@ defmodule Skein.CodeGen.CoreErlang do
     {:cerl.c_int(value), scope}
   end
 
-  # String literals in pattern position must be Core Erlang binary patterns
-  # (one 8-bit segment per byte) — a plain binary c_literal in a clause
-  # pattern crashes the BEAM compiler's core_to_ssa pass.
+  # In a pattern, a string must be written byte by byte. A plain literal crashes the
+  # Erlang compiler (core_to_ssa).
   defp generate_pattern(%AST.StringLit{segments: []}, scope) do
     {:cerl.c_binary([]), scope}
   end
@@ -2678,12 +2527,9 @@ defmodule Skein.CodeGen.CoreErlang do
     first_char = String.at(name, 0)
 
     if first_char == String.upcase(first_char) and first_char != "_" do
-      # Uppercase identifier in pattern position: enum variant atom match
-      # "Active" -> :active, "ChargeSucceeded" -> :charge_succeeded
       atom = Variant.atom(name)
       {:cerl.c_atom(atom), scope}
     else
-      # Lowercase identifier: variable binding
       vname = var_name(name)
       {:cerl.c_var(vname), Map.put(scope, name, vname)}
     end
@@ -2712,10 +2558,8 @@ defmodule Skein.CodeGen.CoreErlang do
   # Interpolation
   # ------------------------------------------------------------------
 
-  # Interpolated expressions reach codegen without a static type (scope maps
-  # names to Core Erlang vars only), so the to-string coercion dispatches on
-  # the runtime type: binaries pass through; Int/Float/Bool render their
-  # canonical text forms (Float via :short, matching Stdlib Float.to_string/1).
+  # Only the running program knows the type of the value. Float is written as by
+  # Float.to_string (:short).
   defp interpolation_to_binary(value_expr) do
     var = :cerl.c_var(gen_var())
 
@@ -2795,11 +2639,8 @@ defmodule Skein.CodeGen.CoreErlang do
   # JSON Schema resolution for json[T]
   # ------------------------------------------------------------------
 
-  # The JSON Schema for a typed store table (C5/#255): resolve the
-  # capability's record-type param against the module's type declarations.
-  # nil when unresolvable — the analyzer (E0043) rejects such programs, so
-  # this is unreachable for accepted code; nil makes the runtime skip
-  # validation rather than crash if it ever regresses.
+  # The JSON Schema for the records of a table. It is nil if the type does not exist,
+  # which the analyzer has reported (E0043).
   defp store_table_schema(table_name, scope) do
     capabilities = Map.get(scope, :__capabilities__, [])
     type_decls = Map.get(scope, :__type_decls__, %{})
@@ -2822,9 +2663,8 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # The record type's @primary field name for a typed table (#340). The
-  # analyzer (E0043) guarantees exactly one; "id" is the safe fallback if
-  # this ever regresses (matching put/3-4's direct-caller default).
+  # The name of the @primary field of the records. The analyzer has checked that there
+  # is one (E0043).
   defp store_table_primary(table_name, scope) do
     capabilities = Map.get(scope, :__capabilities__, [])
     type_decls = Map.get(scope, :__type_decls__, %{})
@@ -2851,11 +2691,9 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # Build the JSON Schema for a `json[T]` type parameter. The full
-  # declaration map is threaded as the resolution env so SchemaGen can
-  # inline nested record/enum-typed fields (rather than emitting a bare
-  # `{"type": "object"}`); this is what lets the runtime coerce nested
-  # objects to atom keys recursively for both req.json[T] and llm.json[T].
+  # The JSON Schema for the `T` in `json[T]`. SchemaGen gets all declarations, so the
+  # types inside `T` are in the schema too, and the runtime can build the records inside
+  # a record.
   defp json_schema_for(%AST.TypeRef{} = type_ref, scope) do
     SchemaGen.type_to_schema(type_ref, schema_env(Map.get(scope, :__type_decls__, %{})))
   end
@@ -2869,8 +2707,7 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # Convert the collected declarations into the tagged env shape SchemaGen
-  # expects (`%{name => {:type, decl} | {:enum, decl}}`).
+  # The declarations in the form that SchemaGen takes.
   defp schema_env(type_decls) do
     Map.new(type_decls, fn
       {name, %AST.TypeDecl{} = decl} -> {name, {:type, decl}}
@@ -2882,9 +2719,7 @@ defmodule Skein.CodeGen.CoreErlang do
   # Call resolution
   # ------------------------------------------------------------------
 
-  # Resolve a call: if the target looks like a module function, use c_call
   defp generate_call(target_expr, args) do
-    # For local function calls (within the same module), use c_apply
     :cerl.c_apply(target_expr, args)
   end
 
@@ -2913,25 +2748,17 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   # ------------------------------------------------------------------
-  # Variable naming: snake_case -> CamelCase
+  # Variable naming
   # ------------------------------------------------------------------
 
-  defp var_name(name) when is_binary(name) do
-    name
-    |> String.split("_")
-    |> Enum.map(&String.capitalize/1)
-    |> Enum.join()
-    |> String.to_atom()
-  end
+  # Two names must never become one variable, neither two of the program (`a` and
+  # `_a`) nor one of the program and one of this generator (`:Events`).
+  defp var_name(name) when is_binary(name), do: String.to_atom("V_" <> name)
 
-  # Generate a unique variable name to avoid conflicts.
-  #
-  # The counter lives in the process dictionary because threading it through
-  # every generate_* function would touch dozens of signatures. It is reset
-  # at each generate/1 entry point so state never leaks between compilations
-  # and generated names stay deterministic per module. Uniqueness only needs
-  # to hold within a single compilation, and a process runs one compilation
-  # at a time.
+  # A variable name that is not used yet. The counter is in the process dictionary,
+  # because nearly every function here would have to pass it on. `generate/1` starts it
+  # again, so the names are the same every time. One process compiles one module at a
+  # time.
   defp gen_var do
     counter = Process.get(:skein_var_counter, 0)
     Process.put(:skein_var_counter, counter + 1)

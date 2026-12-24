@@ -187,15 +187,16 @@ carry are omitted, so every span kind renders without a fixed key set; only
 | `time` | string | When the event happened, in UTC (ISO 8601, milliseconds). Omitted for events that an older version stored without it. |
 | `kind` | string | Span kind: `handler`, `http`, `llm`, `tool`, `agent`, `memory`, `store`, `uuid`, `instant`, ... |
 | `method` | string | e.g. `get`/`post` for http, `chat`/`json` for llm. For an agent: `start`, `transition`, `suspend`, `resume`, `idle`, `stop` or `crash`. Omitted when absent. |
-| `target` | string | What the event was about: a URL, a request path, a model, a table, a tool, an agent or a queue name. Omitted when absent. |
+| `target` | string | What the event was about: a URL, a request path, a model, a table, a tool, an agent, a supervisor or a queue name. Omitted when absent. |
 | `url` | string | Request URL. Omitted when absent. |
 | `status` | integer | HTTP status code. Omitted when absent. |
 | `outcome` | string | `ok` / `error`. Omitted when absent. |
 | `duration_us` | integer | Span duration in **microseconds**. Omitted when absent. |
 | `run` | string | The id of the run that the event is part of: everything that one request, message, tick of a schedule or timer caused. |
 | `instance_id` | string | The id of the agent or task that the event is about. |
+| `supervisor` | string | The supervisor that started the agent. |
 | `phase` / `to` | string | **Agents.** The phase that the agent was in, and the one it went to. |
-| `reason` | string | **Agents.** What the agent waits for. |
+| `reason` | string | What a suspended agent waits for, or why a supervisor gave up. |
 | `error` | string | Why it failed, as text. Omitted for a model or a tool that answered with an error, because that is data. |
 
 With `--golden <file>`, `spans` has the whole run, newest first, and `data.golden` is the
@@ -226,7 +227,7 @@ the same `errors` array, so `data.errors` is uniformly a list of objects.
 
 ## TUI / interactivity
 
-`--json` is mutually independent from the interactive seam. `trace` also accepts
+`--json` has nothing to do with the interactive view. `trace` also accepts
 `--interactive` (opt into a TTY front-end where one exists) and `--no-tui` /
 `SKEIN_NO_TUI` (force plain). None of these change `--json` output: a JSON
 request always produces the byte-for-byte envelope above, never a TUI. MCP, LSP,

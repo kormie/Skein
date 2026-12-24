@@ -132,7 +132,7 @@ capability. `idempotent(key)` (handlers only) skips the handler if a run with
 that key already succeeded. A run that failed can be tried again. Keys are shared
 by all handlers and live in memory, so this is not exactly-once processing.
 
-## Modules Are Sealed: Tools Are the Only Cross-Module Seam
+## Modules Are Sealed: Only Tools Can Be Called From Outside
 
 Functions, types, and handlers are private to their module. There is no
 `import` and no `OtherModule.fn_name(...)` — that is a compile error (E0016).

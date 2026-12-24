@@ -1,6 +1,6 @@
 ---
 title: Handlers
-description: HTTP, queue, and schedule handler syntax for building services in Skein.
+description: HTTP, queue, topic, and schedule handler syntax for building services in Skein.
 ---
 
 ## Overview

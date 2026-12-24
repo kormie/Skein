@@ -1,6 +1,6 @@
 -- expect: E0012
--- #261: an effect nested inside a record literal is still capability-checked —
--- store.put(User { id: uuid.new() }) requires `capability uuid`.
+-- An effect inside a record literal needs its capability like any other:
+-- uuid.new() needs `capability uuid`.
 module NondeterminismInRecord {
   capability store.table("users", User)
 
