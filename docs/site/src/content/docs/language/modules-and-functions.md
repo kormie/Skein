@@ -69,7 +69,7 @@ fn create_user(name: String, email: String, age: Int) -> String {
 }
 ```
 
-Each parameter compiles to a Core Erlang function variable. The parameter name is transformed from snake_case to CamelCase (e.g., `first_name` becomes `FirstName`).
+Each parameter compiles to a Core Erlang function variable. It keeps its name, with `V_` in front (`first_name` becomes `V_first_name`).
 
 ### Return Type
 

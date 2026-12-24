@@ -144,10 +144,10 @@ The generator:
 `"Hello, ${name}!"` compiles to an iolist passed to `erlang:iolist_to_binary/1`:
 
 ```elixir
-# Build the iolist: ["Hello, ", Name, "!"]
+# Build the iolist: ["Hello, ", V_name, "!"]
 parts = [
   :cerl.abstract("Hello, "),
-  :cerl.c_var(:Name),
+  :cerl.c_var(:V_name),
   :cerl.abstract("!")
 ]
 iolist = :cerl.make_list(parts)
@@ -204,7 +204,7 @@ Compiles to:
 
 ```elixir
 :cerl.c_let(
-  [:cerl.c_var(:X)],        # bound variable
+  [:cerl.c_var(:V_x)],        # bound variable
   generate_expr(value),       # value expression
   generate_expr(body)         # body where variable is in scope
 )

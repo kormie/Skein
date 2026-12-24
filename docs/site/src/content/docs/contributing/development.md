@@ -192,10 +192,10 @@ Use `:cerl` module functions, not text generation:
 ```
 
 ### Variable Naming
-Skein `snake_case` becomes Core Erlang `CamelCase`:
+A Skein variable keeps its name, with `V_` in front:
 ```elixir
-"my_var" -> :MyVar
-"x" -> :X
+"my_var" -> :V_my_var
+"x" -> :V_x
 ```
 
 ### Temporary Variables
