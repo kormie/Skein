@@ -465,9 +465,13 @@ there (`E0025`).
 
 An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
 handler for each phase (`E0011`). A handler for a phase that is not in `enum Phase` would
-never run, so it is an error too (`E0030`).
+never run, so it is an error too (`E0030`). A phase also never runs if `on start` does not
+go to it and no arrows lead to it from a phase that `on start` goes to. That is a warning
+(`E0031`). If `on start` suspends, a resume can go to any phase (§6.8), so none gets it.
 
-An agent is started and resumed with calls on its name (§6.8).
+An agent is started and resumed with calls on its name (§6.8), in the module that
+declares it. Another module can call a tool of that module which does it. An agent at
+the top level has no such module, so only Elixir code can start it, or the agent itself.
 
 ### 3.8 Tools
 
@@ -768,9 +772,9 @@ pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
 emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
-transition_expr = "transition" "(" expr ")"
-lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
-              | "idempotent" "(" expr ")"      -- handlers only (§6.9)
+transition_expr = "transition" "(" ["phase" ":"] "Phase" "." UpperIdent ")"
+lifecycle_expr  = "stop" "(" ")" | "suspend" "(" ["reason" ":"] expr ")"
+              | "idempotent" "(" ["key" ":"] expr ")"   -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
 record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
 call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
@@ -831,8 +835,9 @@ parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
 module/agent, for calls from an agent to the functions of its module, and for
-effect calls with documented signatures (section 6). The value before a `|>` is
-the first argument, so `x |> f(b: 2)` leaves only the others to name.
+the calls that have a signature in section 6, except `store.*`, `tool.call` and
+`tool.schema`. The value before a `|>` is the first argument, so `x |> f(b: 2)`
+leaves only the others to name.
 Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
@@ -1315,10 +1320,6 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 
 ```
 -- Requires: capability memory.kv(namespace)
--- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
--- This provides per-instance isolation — concurrent agent instances never collide.
--- memory.list() returns unscoped key names (prefix stripped).
--- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1328,6 +1329,18 @@ enum MemoryError { NotFound Failed(reason: String) Denied(reason: String) }
 ```
 
 As everywhere, unwrap with the postfix operator: `memory.get("k")!`.
+
+**Whose memory.** Each running agent has a memory of its own, which no other code can read
+or list. All other code with the same namespace shares one: handlers, the functions that
+they call, and tools. In the event log, the name and the id of the agent are in front of
+its keys.
+
+- Work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent,
+  also after the agent has ended.
+- The `implement` block of a tool uses the shared memory, also when an agent calls the
+  tool. So a tool finds the same keys whoever calls it. What it has to know about its
+  caller goes into its input.
+- An agent that is started by another agent, a task, a timer or a tool has its own memory.
 
 ### 6.4 LLM
 
@@ -1451,9 +1464,13 @@ ends without any of the three has forgotten what comes next:
 - If it ends with any other value, the agent stays in its phase and does nothing
   more. The log gets a warning that names the agent and the phase.
 
+The compiler checks that each `transition` in a phase follows an arrow of the phase graph
+(`E0030`), and the runtime checks it again. A step without an arrow would be a mistake of
+the compiler. It crashes the agent, and the log names the step.
+
 **Starting.** `start` takes the parameters of `on start`, by position or by name.
-`Ok` holds the instance id: the event log and the keys of the agent's memory
-(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+`Ok` holds the instance id, which is also on every event of the agent.
+`on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
 answer before the agent has asked a model anything. The agent is not linked to the
 code that started it, and it is never started again. An agent that starts with the
@@ -1484,6 +1501,10 @@ id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 ```
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
+
+It belongs in the body of a handler of a module (§3.6). Anywhere else it is an error
+(`E0035`): in a function, a tool, an agent or a test. To start one agent for each key,
+put it in the handler that starts the agent.
 
 At most one run per key succeeds, on one node, until the key expires (after an
 hour, unless configured) or the VM restarts:
@@ -1674,11 +1695,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | Agent | warning | Unreachable phase |
+| E0031 | Agent | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes (§3.7) |
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | Agent | error | `suspend()` outside agent handlers |
-| E0035 | Agent | error | `idempotent()` outside handler bodies |
+| E0035 | Agent | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler (§6.9) |
 | E0036 | Agent | error | `stop()` outside agent handlers |
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |

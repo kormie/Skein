@@ -113,7 +113,7 @@ With `one_for_all` and `rest_for_one` that includes agents that had already fini
 A supervisor does not repair an agent. It starts a new one in its place:
 
 - `on start` runs again, with the same arguments.
-- The new agent has a new instance id. The keys of its [memory](/Skein/language/agents/#memory) contain that id, so the new agent cannot see what the old one put there. The old values stay in the table, but no agent reads them.
+- The new agent has a new instance id and a new [memory](/Skein/language/agents/#memory), so it cannot see what the old one put there. The old values stay in the table, but no code can read them.
 - The phase is not saved. The new agent goes through all phases from the first one.
 
 **So a crash after a side effect repeats the side effect.** An agent that asks a payment service for a refund, and crashes before it has written that down, asks for the refund again. Three things help:

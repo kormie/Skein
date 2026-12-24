@@ -133,7 +133,7 @@ A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 50
 
 An agent is a `:gen_statem` (`Skein.Runtime.Agent`). The state is the phase, and the data is what `state { ... }` declares.
 
-- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason.
+- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason. So does a `transition` from one phase to another without an arrow in the phase graph. The compiler refuses one too, so this check is for its mistakes.
 - **A phase runs as an internal event.** The process answers nobody while a handler runs. A resume therefore looks in the registry first, and is refused at once if the agent is not suspended.
 - **`Refund.start(...)` starts it under `AgentSupervisor`**, as `:temporary` and not linked to the caller. The caller waits for `on start`, and not for the phases after it. An agent that crashes is not started again, because only the program can know if its work may be done twice.
 - **`supervisor` starts it under a real OTP supervisor**, which does start it again. The new process is a new agent: it has another id, begins with `on start`, and does not see what the old one wrote with `memory.put`.
@@ -156,6 +156,8 @@ Each call of an effect goes through the same steps, in the process of the caller
 
 Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test.
 
+Which agent the code works for is in the process dictionary as well, and `memory` keeps the keys of the agents apart by it. `Memory.bind/1` hands it on to a task or timer of the agent. `tool.call` takes it away while the `implement` block runs, so a tool finds the same memory whoever calls it.
+
 Some effects have rules of their own:
 
 - **`http`** sends each request once, over a new connection, and follows redirects itself. Each hop goes through all the steps above.
@@ -177,7 +179,7 @@ An event belongs to a **run** (`Skein.Runtime.Run`): everything that one request
 |---|---|---|
 | State of an agent | lost | lost |
 | What an agent wrote to `memory` | kept under the id of that agent, so another agent does not find it | lost |
-| What a handler wrote to `memory` | kept | lost |
+| What a handler or tool wrote to `memory` | kept | lost |
 | `store` | kept | lost |
 | Messages sent, timers set | kept | lost |
 | Event log | kept | in the SQLite file, unless `--no-persist` |
