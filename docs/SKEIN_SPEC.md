@@ -1,8 +1,9 @@
 # SKEIN_SPEC.md — Complete Language Specification
 
-**Version 1.0 — release candidate (FROZEN at the v1.0.0-rc.5 gate, Wave F/#332, 2026-07-02).** v1.0.0 has not been released yet, but every surface this spec describes — the grammar and keyword inventory (§2–§3), the scenario-testing surface (§3.10), the effect/error ABI (§6, including the store contract §6.2), the error registry (§7), derived schemas, CLI/config, and persisted EventStore shapes — is now declared frozen and guarded by executable drift gates (the registry drift tests plus the frozen vectors under `conformance/freeze/`). Between rc.5 and GA these surfaces change only for release-blocking defects; the semver promises in `docs/STABILITY.md` bind when v1.0.0 tags.
-
-This document is the single-file specification for Skein. It is designed to fit within an LLM context window alongside task-specific code and instructions.
+This is the whole language: its syntax, types, standard library, effects and compiler errors. It
+describes the code on the `main` branch, and it is short enough to give to a coding agent together
+with the task. Skein is an experiment, so anything here can change
+([status](https://github.com/kormie/Skein/blob/main/docs/STABILITY.md)).
 
 ---
 
@@ -33,10 +34,9 @@ lower_ident  = [a-z_][a-zA-Z0-9_]*   -- variables, functions, fields
 UpperIdent   = [A-Z][a-zA-Z0-9_]*    -- types, modules, agents, enum variants
 ```
 
-Snake_case is the convention for `lower_ident` (the formatter and all
-documentation use it), but the lexer accepts any continuation characters
-from the set above, including a leading underscore (used for
-deliberately-unused bindings, §7 W0001).
+Snake_case is the convention for `lower_ident`, but the lexer accepts any
+characters from the set above, including a leading underscore (used for a
+binding that is not used on purpose, §7 W0001).
 
 ### 2.3 Keywords
 
@@ -54,8 +54,7 @@ true  false  implement  idempotent
 
 **Contextual keywords.** The following words have meaning only inside their
 construct and are ordinary identifiers everywhere else (`let input = 1` is
-valid Skein). This is the complete frozen inventory (#332; drift-tested
-against `conformance/freeze/keywords.json`):
+valid Skein). This is the complete list:
 
 ```
 input  output  errors  description  state  strategy  child
@@ -70,9 +69,7 @@ bodies (§3.9), whose strategy *values* (`one_for_one`, `one_for_all`,
 are likewise positional identifiers; `given`/`expect` head
 scenario blocks and `assert` introduces assertions (§3.10); `from`/`trace`
 join a `golden` declaration to its trace (§3.10); `if` introduces a guard in
-match arms (§3.11). (`replay`, listed here in earlier drafts, is not a
-contextual keyword — no construct recognizes it; it is an ordinary
-identifier.)
+match arms (§3.11).
 
 ### 2.4 Operators
 
@@ -110,13 +107,12 @@ Raw newlines inside a string literal are allowed and kept verbatim.
 Number literals are unsigned; negative numbers use the prefix `-` operator
 (`-3`, `-1.5`), which is part of the expression grammar (§3.11), not the token.
 
-**Interpolation is typed.** `${...}` renders exactly the scalar types with one
-canonical text rendering: `String`, `Int`, `Float`, `Bool`, `Uuid`, and
-`Instant`. Any other segment type — a record, map, list, `&fn` reference,
-`Option`, `Result`, enum (its runtime atom would leak the lowered variant
-name), or `Duration` (its runtime value is a bare number; use
-`Duration.to_string`) — is a compile error (`E0020`) with a conversion hint.
-Match or convert the value first.
+**Interpolation is typed.** `${...}` takes the types that have one obvious
+form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, and `Instant`. Any
+other type is a compile error (`E0020`) with a hint: a record, map, list,
+`&fn` reference, `Option`, `Result`, enum (it would show the name that the
+variant has in the compiled program), or `Duration` (it is a bare number when
+the program runs; use `Duration.to_string`). Match or convert the value first.
 
 ---
 
@@ -150,13 +146,12 @@ tool Billing.CreateRefund { input { ... } output { ... } implement { ... } }
 ```
 
 Dotted calls with an uppercase head (`String.upcase(s)`) are reserved for the
-standard library (§5), which is ambient — available in every module with no
-declaration and no capability. The stdlib is part of the language, not a
-cross-module mechanism; user modules cannot define functions in stdlib
-namespaces or expose their own.
+standard library (§5), which is available in every module with no declaration
+and no capability. It is part of the language, not a way to reach another
+module: user modules cannot define functions in its namespaces or expose their
+own.
 
-**Why tools-only.** This is a deliberate design decision, not an implementation
-gap:
+**Why only tools.**
 
 1. **Capability propagation stays explicit.** If module A could call
    `B.fetch_data()` and that function performs `http.out`, either A must
@@ -170,21 +165,17 @@ gap:
    JSON Schema; every cross-module payload is validated.
 3. **Everything is traceable.** Every tool call produces a trace span, so
    cross-module behavior is auditable from the event store.
-4. **One way to do things.** A second seam — even one restricted to pure
-   functions — would mean two cross-module mechanisms and a purity check in the
-   analyzer.
+4. **One way to do things.** Calls between modules for pure functions only would
+   still be a second way.
 
-**The trade-off, acknowledged.** Wrapping a pure helper (a string formatter, a
-validator) in a tool is heavyweight: schema, registry, `Result`, trace span.
-Skein accepts this cost. Pure-function sharing is served by the standard
-library and by keeping a module and its helpers in one file — a module is
-intended to fit in one context window: code, capabilities, tools, and tests
-together. If field experience shows this failing for the agent-service domain,
-the decision can be revisited; until then no import surface will be added.
+**What it costs.** Wrapping a pure helper (a string formatter, a validator) in a
+tool is heavy: schema, registry, `Result`, trace span. Skein accepts this cost.
+Pure functions are shared through the standard library, and by keeping a module
+and its helpers in one file. A module is meant to fit in one context window:
+code, capabilities, tools, and tests together.
 
-**Compiler behavior.** A qualified call whose head is not a stdlib module is a
-compile-time error (`E0016`) with a fix hint pointing at the tool seam — never
-a silent unknown-symbol fallthrough.
+**In the compiler.** A qualified call whose head is not a stdlib module is a
+compile-time error (`E0016`) with a hint to use a tool.
 
 **Testing.** Unit tests are co-located: `test`, `scenario`, and `golden` are
 module-body declarations that live next to the code they exercise (§3.10,
@@ -192,9 +183,8 @@ module-body declarations that live next to the code they exercise (§3.10,
 as production callers do, with `capability tool.use(...)` declared on the test
 module.
 
-**Packages (future).** A package will distribute modules whose public surface
-is its tool declarations plus the JSON Schemas their types derive. The stdlib
-remains the only ambient dependency.
+**Packages.** There are none. A program has its own files and the standard
+library.
 
 ### 3.2 Capabilities
 
@@ -269,9 +259,8 @@ reader. Nothing compares them with the program.
 **Scoped capability labels.** For `memory.kv`, `event.log`, `process.spawn`,
 and `timer`, the capability parameter names a *scope label* — a memory
 namespace, event stream, process pool, or timer group. Call sites never
-repeat the label: the compiler threads the declared label into every
-generated runtime call, where it is enforced and recorded on the trace
-span (the same model as `memory.kv`, which has always worked this way).
+repeat the label: the compiler puts the declared label into every call that
+it generates, and the runtime enforces it and records it on the trace span.
 Because the label comes from the declaration, at most one capability of
 each of these kinds may be declared per module or agent — a second
 declaration is a compile error (E0017). A nested agent's declaration
@@ -403,9 +392,8 @@ errors_block  = "errors" "{" UpperIdent* "}"
 implement_block = "implement" block
 ```
 
-> Tool `policy` blocks were removed from the language before the freeze
-> (#319): nothing consumed them, and a silently-inert declared surface
-> teaches agents a false model. Parsing one is a structured error.
+A tool has no `policy` block for approval or rate limits. Writing one is an
+error (`E0001`), because nothing would enforce it.
 
 ### 3.9 Supervisors
 
@@ -548,13 +536,11 @@ that is a statement follow the same rule. A call to a function of the module tha
 is accepted, because that is how a function with asserts of its own ends.
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
-scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Each has a name
-of its own (`E0011`). Because
-`store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
-above), `given` is the home for **seeding stateful fixtures** — e.g.
-`given { seeded: store.games.put(Game { ... })! }` pre-populates the scenario-local store the tool
-under test will read. Plain value bindings inside `expect` use ordinary `let`; `given` earns its
-place by making fixture-seeding declarative and visually separate from the assertions.
+scope (an `expect` body can reference them), and a `?` in `given` fails the test like one in
+`expect`. Each has a name of its own (`E0011`). `store`, `memory` and `event.log` belong to the
+scenario under `skein test` (they are empty before each test, see the table below), so `given` is the
+place to **fill them**: `given { seeded: store.games.put(Game { ... })! }` puts the record there that
+the tool under test will read. A plain value in `expect` can use an ordinary `let`.
 
 **Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
 the calls that need the capability, in place of the real service. Where it is written says whose
@@ -614,17 +600,16 @@ one that is not declared next to them fails the test. A tool without an envelope
 compiler sees the call, it has already refused it (`E0028`). It does not see the calls of a tool of
 another module, or which host, model or tool a variable names.
 
-There is no `via` form: a `via` after a capability is rejected with a fix that points at the
-envelope.
+A capability cannot name its stand-in with `via`: that is an error, and the fix shows the block.
 
-A provider replaces a specific effect, so its signature is fixed by the capability it controls and is
-checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers are `implement() -> Uuid`, `instant`
-providers `implement() -> Instant`, `http.out` providers
+A stand-in is also called a *provider*. It replaces a specific effect, so its signature is fixed by
+the capability it controls and is checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers
+are `implement() -> Uuid`, `instant` providers `implement() -> Instant`, `http.out` providers
 `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, and `model` providers
-`implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`. These four are the only capabilities
-with a provider resolution point — an `implement` under any other capability kind would be silently
-dead at runtime and is rejected. Provider bodies are typed like fn bodies and must be pure,
-transitively: an effect reached through a local helper fn is the same `E0029` as a direct call.
+`implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`. An `implement` under any other
+capability is an error, because nothing would ever call it. Provider bodies are typed like fn bodies
+and must be pure, transitively: an effect reached through a local helper fn is the same `E0029` as a
+direct call.
 
 **Test-runner default policy.** `skein test` runs every `scenario`/`golden` under a conservative
 effect policy so offline tests are deterministic and never reach the network by accident. For an
@@ -641,7 +626,7 @@ effect with no `implement` provider and no recorded trace, the resolution order 
 
 A blocked live effect (`http.out`, or a live `model` backend) raises a structured error
 (`Skein.Runtime.LiveEffectError`) that fails the test — it is never returned as an `Err` a program
-could swallow. **This uncatchability is a frozen decision (C2/#297):** blocked-live failures are
+could swallow. Blocked-live failures are
 deliberately outside `Result` handling, so no error-handling code path can turn "this test tried to
 reach the network" into a value the program tolerates. Live effects are opt-in via the
 repeatable CLI flag `skein test --allow-live <effect>[:<scope>]`: `--allow-live http.out:api.stripe.com`
@@ -760,7 +745,7 @@ else. So check for it first: `k if k == "sale" && r.body.amount > 5 -> ...`.
 
 Skein has no statement terminator; a block is a sequence of expressions
 and newlines are ordinarily insignificant. The rules for when an
-expression *continues* across a newline are fixed per production (#318):
+expression *continues* across a newline depend on the token:
 
 **These continue across a newline, on either side of the operator:**
 
@@ -780,15 +765,13 @@ line-initial meaning:
 
 | Token | Line-initial meaning |
 |---|---|
-| Call `(` | grouping paren of the next expression (#311) |
+| Call `(` | grouping paren of the next expression |
 | Type-argument `[` | list literal of the next expression |
 | Unwrap `!` | prefix `not` of the next expression |
 | Propagate `?` | nothing — a line-initial `?` is a parse error |
 
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
-expressions: the un-unwrapped call, then `not flag`. The compiler's
-parser property suite pins every rule in this table; changing one is a
-spec change.
+expressions: the call with its `Result`, then `not flag`.
 
 ---
 
@@ -811,7 +794,7 @@ spec change.
 | `Result[T, E]` | Ok(T) or Err(E) | as an enum with data (§4.4) |
 | `List[T]` | Ordered list | `{"type": "array", "items": {...}}` |
 | `Map[K, V]` | Key-value map | `{"type": "object"}` |
-| `Json` | Arbitrary JSON value (boundary seam; decode with `req.json[T]`/`llm.json[T]` before typed use) | `{}` (permits anything) |
+| `Json` | Any JSON value; decode it with `req.json[T]`/`llm.json[T]` before typed use | `{}` (permits anything) |
 | `Set[T]` | Unique set | `{"type": "array", "uniqueItems": true}` |
 
 ### 4.2 Constraint Annotations
@@ -841,7 +824,7 @@ spec change.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The invariant this preserves: **a program the analyzer accepts always generates valid Core Erlang that BEAM-compiles and loads** — no accepted program reaches an unbound Core variable.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
 ### 4.4 Values as JSON
 
@@ -1153,7 +1136,7 @@ store.<table>.query(filters: Map) -> Result[List[T], StoreError]
 enum StoreError { NotFound Failed(reason: String) Denied(reason: String) }
 ```
 
-**Store tables are typed** (C5, #255): the capability names both the table and
+**Store tables are typed**: the capability names both the table and
 its record type — `capability store.table("games", Game)` — where the record
 type is a declared `type` with exactly one `@primary` field (any scalar key
 type; `Uuid` and `String` are the common choices). `T` in the signatures above
@@ -1165,7 +1148,7 @@ field, is `E0043`. At runtime every `put` is additionally schema-checked
 against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
 
-There are no separate `get!`/`put!` methods (#268): the postfix `!`/`?`
+There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
 crashes on miss, `store.users.put(r)?` propagates the error.
 
@@ -1176,7 +1159,7 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 -- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
 -- This provides per-instance isolation — concurrent agent instances never collide.
 -- memory.list() returns unscoped key names (prefix stripped).
--- Outside agent context: no scoping applied (backward compatible).
+-- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1226,7 +1209,7 @@ resolve to the envelope's `implement` provider. `llm.embed` has **no provider
 form** — `LlmResponse` is text-only — so it resolves *past* the provider
 through the normal order (replay → deterministic test backend → live, with
 live blocked under `skein test` unless `--allow-live model`), staying
-deterministic offline (#279).
+deterministic offline.
 
 ### 6.5 Tools
 
@@ -1244,11 +1227,9 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` validates input arguments against the tool's declared input schema before execution. Two schema formats are supported:
-- Simple: `%{input: %{field_name => type}}` where type is `:int`, `:string`, `:float`, `:bool`
-- JSON Schema: `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`
+**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 
-Invalid input returns a `ToolError` with `:validation_error` kind and a list of human-readable violation messages. Tools with no input schema skip validation. Extra fields beyond the schema are allowed; only declared fields are type-checked.
+Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. Without an input schema nothing is checked.
 
 ### 6.6 Topics and Queues
 
@@ -1520,11 +1501,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
 | E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`) |
-| E0040 | Supervisor | error | Invalid supervisor strategy |
+| E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | Invalid `max_restarts` value |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
-| E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
+| E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
@@ -1820,15 +1801,10 @@ module RefundService {
 }
 ```
 
-Cross-module (integration) tests use the same seam as production code: declare
+Tests across modules do what production code does: declare
 `capability tool.use(Other.Tool)` on the test's module and exercise the tool
 with `tool.call` — there is no cross-module function access to test against.
 
 ---
 
-*End of Skein Language Specification — v1.0 release candidate (frozen at the v1.0.0-rc.5 gate, Wave F/#332, 2026-07-02).*
-
-> The surfaces this spec describes are frozen with executable drift gates (the registry drift
-> tests plus the frozen vectors under `conformance/freeze/`); between rc.5 and GA they change
-> only for release-blocking defects. The semver promises bind when v1.0.0 tags — see
-> `docs/STABILITY.md` and `docs/ROADMAP.md`.
+*End of the Skein language specification.*
