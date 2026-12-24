@@ -65,6 +65,10 @@ defmodule Skein.Runtime.Agent do
   @emitted :skein_agent_emitted
   @phase :skein_agent_phase
 
+  # Stands for `on start` where the name of a phase could be too. No phase can be called
+  # this, because its name has no space.
+  @on_start :"on start"
+
   @typedoc "How a handler ended."
   @type outcome ::
           {:transition, phase :: atom()}
@@ -650,7 +654,7 @@ defmodule Skein.Runtime.Agent do
   # ------------------------------------------------------------------
 
   defp run_start(data) do
-    Process.put(@phase, :start)
+    Process.put(@phase, @on_start)
     started_at = now()
 
     {outcome, _events} =
@@ -667,7 +671,7 @@ defmodule Skein.Runtime.Agent do
       with {:value, {:error, error}} <- outcome, do: Trace.error_text(error), else: (_ -> nil)
 
     log_start(data, started_at, error)
-    after_handler(ended, :on_start, data)
+    after_handler(ended, @on_start, data)
   end
 
   defp log_start(data, started_at, error) do
@@ -702,7 +706,7 @@ defmodule Skein.Runtime.Agent do
         {:next_state, :suspended, %{data | suspension: suspension}, []}
 
       # A process cannot end as part of a start that works.
-      :stop when handler == :on_start ->
+      :stop when handler == @on_start ->
         {:next_state, :__finished__, data, [{:next_event, :internal, :finish}]}
 
       :stop ->
@@ -719,7 +723,7 @@ defmodule Skein.Runtime.Agent do
 
         log_step(data, :idle, %{phase: handler_phase(handler, data)})
 
-        stay = if handler == :on_start, do: :__idle__, else: handler
+        stay = if handler == @on_start, do: :__idle__, else: handler
         {:next_state, stay, data, []}
     end
   end
@@ -734,7 +738,7 @@ defmodule Skein.Runtime.Agent do
     phases = module.__phases__()
 
     allowed =
-      if handler == :on_start,
+      if handler == @on_start,
         do: Enum.map(phases, & &1.name),
         else: Enum.find_value(phases, [], &(&1.name == handler && &1.transitions))
 
@@ -743,21 +747,16 @@ defmodule Skein.Runtime.Agent do
       else: {:error, {:invalid_transition, handler, next_phase, allowed}}
   end
 
-  defp describe_handler(:on_start, _module), do: "'on start'"
+  defp describe_handler(@on_start, _module), do: "'on start'"
 
   defp describe_handler(phase, module),
     do: "the handler of phase '#{phase_name(module, phase)}'"
 
-  defp handler_phase(:on_start, _data), do: nil
+  defp handler_phase(@on_start, _data), do: nil
   defp handler_phase(phase, data), do: phase_name(data.module, phase)
 
   # The phase of the last handler that ran.
-  defp current_phase(data) do
-    case Process.get(@phase) do
-      :start -> nil
-      phase -> phase_name(data.module, phase)
-    end
-  end
+  defp current_phase(data), do: handler_phase(Process.get(@phase), data)
 
   # A phase as the program writes it. The state machine has it in lower case.
   defp phase_name(module, phase) do

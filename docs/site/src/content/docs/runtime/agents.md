@@ -192,7 +192,8 @@ Skein.Runtime.Agent.instance_id(pid)
 RefundBot above is different: it runs straight through to `Phase.Done`, whose
 handler calls `stop()`, so the process ends on its own, and
 `get_phase/1` on it exits with `:noproc`. What it did is in the EventStore: every
-`emit` is a `:user_event` with the agent name, instance id, and phase:
+`emit` is a `:user_event` with the agent name, instance id, and phase (`:"on start"`
+for one in `on start`):
 
 ```elixir
 {:ok, _pid} = Skein.Agent.RefundBot.start_link(%{request_id: "abc", amount: 100})
@@ -211,7 +212,7 @@ A compiled handler returns `{outcome, events}`. The events are the ones that it 
 | `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler |
 | `{:suspend, reason}` | `suspend(reason)` | Wait for a resume |
 | `:stop` | `stop()` | End the process normally |
-| `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, or `:on_start` in place of the phase |
+| `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, with `:"on start"` in place of the phase if it was `on start` |
 | `{:value, value}` | A handler that ends with any other value | Do nothing more, and log one warning |
 
 `transition`, `stop` and `suspend` leave the handler by a throw that only the runtime catches, so they work in any expression. What a handler returns as its last value is always inside `{:value, ...}`, so no value of the program can be taken for a transition.
