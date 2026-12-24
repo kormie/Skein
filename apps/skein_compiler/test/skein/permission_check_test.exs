@@ -452,8 +452,8 @@ defmodule Skein.PermissionCheckTest do
   end
 
   # The parameters of one to three declarations of a kind, some of them bare.
-  defp declared(names) do
-    params = list_of(member_of(names), min_length: 1, max_length: 3)
+  defp declared(names, most \\ 3) do
+    params = list_of(member_of(names), min_length: 1, max_length: most)
     list_of(frequency([{1, constant([])}, {4, params}]), min_length: 1, max_length: 3)
   end
 
@@ -484,8 +484,10 @@ defmodule Skein.PermissionCheckTest do
     end
   end
 
-  defp params_and_target(_kind) do
-    {declared(@names), member_of(@names)}
+  # A model has a provider and a name, and a third parameter is an error.
+  defp params_and_target(kind) do
+    most = if match?({"model", _, _, _}, @kinds[kind]), do: 2, else: 3
+    {declared(@names, most), member_of(@names)}
   end
 
   property "for a target in the source, the compiler and the runtime give the same answer" do

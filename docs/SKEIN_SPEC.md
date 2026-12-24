@@ -199,11 +199,10 @@ cap_kind    = "http.out" | "http.in" | "store.table" | "memory.kv"
             | "queue.publish" | "queue.consume" | "schedule.trigger"
             | "model" | "tool.use" | "process.spawn" | "timer"
             | "uuid" | "instant"
-cap_params  = (string | identifier | named_arg) ("," (string | identifier | named_arg))*
+cap_params  = (string | identifier) ("," (string | identifier))*
               -- tool.use params are dotted identifiers: tool.use(Stripe.CreateRefund)
               -- store.table takes the table name AND its record type: store.table("users", User)
               -- other capabilities use strings: model("anthropic", "claude-opus-4-8")
-named_arg   = lower_ident ":" expr
 identifier  = dotted_name
 ```
 
@@ -291,6 +290,10 @@ A parameter that is not a string, or one with `${...}` in it, is an `E0048` in e
 capability: nobody could read from the source what it allows. So is an empty namespace,
 `memory.kv("")`. The two exceptions are `tool.use`, which has the names of tools
 (anything else is an `E0048` as well), and `store.table` (`E0043`).
+
+A parameter that nothing would use is an `E0048` too. `uuid` and `instant` take none, a
+kind with a scope label takes at most one, and `model` and `store.table` take at most
+two. Every other kind takes any number of targets or notes.
 
 ### 3.3 Functions
 
@@ -729,6 +732,7 @@ block         = "{" expr* "}"
 
 args          = (arg ("," arg)*)?               -- positional args first, then named
 arg           = named_arg | expr
+named_arg     = lower_ident ":" expr
 pattern       = ident | pattern_literal | UpperIdent ["(" pattern* ")"]
              | "_"                               -- wildcard
 pattern_literal = int_literal | string_literal | "true" | "false"
@@ -1599,7 +1603,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
-| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` (§3.2) |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |

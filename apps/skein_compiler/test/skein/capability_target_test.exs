@@ -184,7 +184,8 @@ defmodule Skein.CapabilityTargetTest do
   # `memory.kv("cache-${id}")` was read as a namespace without a name, and then every call
   # was refused when the program ran.
   test "every other parameter is a fixed text too" do
-    for kind <- Skein.EffectABI.capability_kinds() -- ~w(store.table tool.use),
+    # `uuid` and `instant` take no parameter at all
+    for kind <- Skein.EffectABI.capability_kinds() -- ~w(store.table tool.use uuid instant),
         parameter <- [~s|"a-${id}"|, "users", "users.main", "5"],
         kind not in ~w(http.out topic.publish queue.publish model) do
       for source <- [
@@ -240,6 +241,125 @@ defmodule Skein.CapabilityTargetTest do
 
       assert error.fix_hint ==
                "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+    end
+  end
+
+  describe "a parameter that nothing would use" do
+    # The most parameters of each kind. Any number is fine where each is one more target
+    # or a note for the reader.
+    @most %{
+      "uuid" => 0,
+      "instant" => 0,
+      "memory.kv" => 1,
+      "event.log" => 1,
+      "process.spawn" => 1,
+      "timer" => 1,
+      "model" => 2,
+      "store.table" => 2,
+      "http.out" => :any,
+      "topic.publish" => :any,
+      "queue.publish" => :any,
+      "tool.use" => :any,
+      "http.in" => :any,
+      "topic.consume" => :any,
+      "queue.consume" => :any,
+      "schedule.trigger" => :any
+    }
+
+    defp parameters("store.table", count), do: Enum.take([~s|"t"|, "T", "T", ~s|"u"|], count)
+    defp parameters("tool.use", count), do: Enum.take(~w(A.B C.D E.F G.H), count)
+
+    defp parameters(_kind, count),
+      do: Enum.take([~s|"a.example"|, ~s|"b"|, ~s|"c"|, ~s|"d"|], count)
+
+    test "is an error at the first one, in every capability and every place" do
+      assert @most |> Map.keys() |> Enum.sort() == Skein.EffectABI.capability_kinds()
+
+      for {kind, most} <- @most,
+          count <- 0..4,
+          kind != "store.table" or count >= 2,
+          {place, before, rest} <- [
+            {:module, "module M { type T { id: Int @primary } ", "}"},
+            {:agent, "module M { type T { id: Int @primary } agent A { ",
+             " on start() -> { stop() } } }"},
+            {:envelope,
+             "module M { type T { id: Int @primary } capability tool.use(A.B) " <>
+               "scenario \"s\" { capability tool.use(A.B) { ", "} expect { assert true } } }"}
+          ] do
+        declaration = "capability #{kind}(#{kind |> parameters(count) |> Enum.join(", ")})"
+        source = before <> declaration <> rest
+        found = Enum.filter(diagnostics(source), &(&1.code == "E0048"))
+
+        if most == :any or count <= most do
+          assert found == [], "#{place}: #{source}"
+        else
+          assert [error] = found, "#{place}: #{source}"
+          assert error.message =~ "Capability '#{kind}' takes "
+          assert error.message =~ ", got #{count}"
+
+          extra = kind |> parameters(count) |> Enum.at(most)
+          assert source |> String.slice((error.location.col - 1)..-1//1) =~ ~r/^#{extra}/
+        end
+      end
+    end
+
+    test "is the only error, whatever is wrong with it" do
+      for declaration <- [
+            ~s|memory.kv("a", "b")|,
+            ~S|memory.kv("a", "b-${id}", c)|,
+            ~s|store.table("t", T, U)|,
+            ~s|model("anthropic", "large", 5)|,
+            ~s|uuid(x, y)|
+          ] do
+        source = """
+        module M {
+          type T { id: Int @primary }
+          capability #{declaration}
+          fn f() -> Int { 1 }
+        }
+        """
+
+        assert [%{code: "E0048"}] = Enum.filter(diagnostics(source), &(&1.severity == :error)),
+               declaration
+      end
+    end
+
+    test "says what to write instead" do
+      hint = fn declaration ->
+        [error] =
+          "module M { type T { id: Int @primary } capability #{declaration} }"
+          |> diagnostics()
+          |> Enum.filter(&(&1.severity == :error))
+
+        error.fix_hint
+      end
+
+      assert hint.(~s|memory.kv("a", "b")|) ==
+               "All calls of a module or an agent use one label, so keep the one that they should " <>
+                 "use. An agent in the module can declare another one for itself"
+
+      assert hint.(~s|model("anthropic", "small", "large")|) ==
+               "Write one declaration for each model: the provider, then the model"
+
+      assert hint.(~s|store.table("t", T, "u", T)|) ==
+               "Write one declaration for each table: its name, then the type of its records"
+    end
+
+    test "is taken out of 'uuid' and 'instant' by the fix" do
+      for {kind, call} <- [{"uuid", "uuid.new()"}, {"instant", "instant.now()"}] do
+        source = """
+        module M {
+          capability #{kind}("a", "b") -- the reason
+          fn f() -> Int { let _x = #{call} 1 }
+        }
+        """
+
+        assert [%{code: "E0048", fix_code: "capability " <> ^kind} = error] = diagnostics(source)
+        assert error.message == "Capability '#{kind}' takes no parameter, got 2"
+        assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
+        assert fixed == String.replace(source, ~s|("a", "b")|, "")
+        assert diagnostics(fixed) == []
+      end
     end
   end
 
