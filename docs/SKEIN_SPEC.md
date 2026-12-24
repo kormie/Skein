@@ -317,8 +317,9 @@ type_expr   = UpperIdent                              -- simple type: String, In
 
 No two fields of a type have the same name, and a field has an annotation at most once
 (`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
-cannot be called `Map`, or have the name of a built-in type without parameters, such as
-`Duration` (§4.1): the name would still mean the built-in type (`E0011`).
+cannot have a name that would still mean a type of the language (`E0011`). These names are
+`Map`, the built-in types without parameters, such as `Duration` (§4.1), and the types
+and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
 
 ### 3.5 Enums
 
@@ -1556,7 +1557,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type with the name of a built-in type |
+| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with a name that still means a type of the language (§3.4) |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |

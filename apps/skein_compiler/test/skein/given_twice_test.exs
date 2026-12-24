@@ -229,7 +229,11 @@ defmodule Skein.GivenTwiceTest do
       for {declaration, name} <- [
             {"type Duration { hours: Int }", "type 'Duration'"},
             {"type Map { width: Int }", "type 'Map'"},
-            {"enum Json { Text }", "enum 'Json'"}
+            {"enum Json { Text }", "enum 'Json'"},
+            # `http.get(url)!.a` would read a field that no response has
+            {"type HttpResponse { a: Int }", "type 'HttpResponse'"},
+            # A match on `Err(HttpError.Mine)` alone would look complete, and then crash
+            {"enum HttpError { Mine }", "enum 'HttpError'"}
           ] do
         assert [%{code: "E0011"} = error] = errors("module M { #{declaration} }")
 

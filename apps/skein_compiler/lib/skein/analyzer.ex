@@ -317,6 +317,8 @@ defmodule Skein.Analyzer do
 
   @builtin_type_names Map.keys(@builtin_types) ++ @effect_type_names
 
+  @types_of_effects @effect_type_names ++ Map.keys(Skein.EffectABI.error_enums())
+
   # The annotations of a field (spec section 4.2)
   @annotations ~w(min max one_of default primary unique description)
 
@@ -1673,7 +1675,8 @@ defmodule Skein.Analyzer do
         _, acc -> acc
       end)
 
-    # An enum of the program wins over an error enum with the same name.
+    # If the program has an enum with the name of an error enum (E0011), it goes first
+    # here, so the enum itself gets no other errors.
     enums =
       declarations
       |> Enum.filter(&match?(%AST.EnumDecl{}, &1))
@@ -4983,12 +4986,13 @@ defmodule Skein.Analyzer do
 
   # `Duration` means the type of the language, also if the program declares one: that
   # declaration would do nothing. `Set` needs a parameter to mean the one of the language.
+  # And if a program had its own `HttpError`, its errors would be taken for those of `http`.
   defp check_type_name(%struct{name: name, meta: meta}, env)
        when struct in [AST.TypeDecl, AST.EnumDecl] do
     kind = if struct == AST.EnumDecl, do: "enum", else: "type"
 
     case resolve_type(%AST.TypeRef{name: name, params: []}, env.types) do
-      {own, ^name} when own in [:user_type, :enum] ->
+      {own, ^name} when own in [:user_type, :enum] and name not in @types_of_effects ->
         []
 
       _the_language_has_it ->
