@@ -377,7 +377,7 @@ defmodule Skein.Lsp.Completions do
 
   defp signature("respond", method), do: "respond.#{method}(status, body)"
 
-  # The registry has the signatures that the compiler checks calls against
+  # The signatures that the compiler checks calls against
   defp signature(namespace, method) do
     entries =
       if namespace == "store.<table>",
@@ -392,8 +392,7 @@ defmodule Skein.Lsp.Completions do
   # -- Annotation completions --
 
   defp annotation_completions do
-    # Exactly the implemented constraint annotations (spec section 4.2) —
-    # the LSP must not offer surface the compiler doesn't accept.
+    # The annotations that the compiler accepts (spec section 4.2)
     annotations = [
       {"@description", "Add a description to a field or tool"},
       {"@min", "Minimum value constraint"},

@@ -9,9 +9,6 @@ defmodule Skein.Analyzer.SupervisorChecks do
     (E0020).
   - The values are written out (E0020). A supervisor starts its agents before
     anything else of the program runs, so nothing could work a value out.
-
-  Shared helpers stay in `Skein.Analyzer` and are reached through its `@doc false`
-  seams.
   """
 
   alias Skein.Analyzer

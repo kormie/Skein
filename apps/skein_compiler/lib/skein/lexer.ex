@@ -28,20 +28,17 @@ defmodule Skein.Lexer do
     true false implement idempotent
   )a
 
-  # Contextual keywords (input, output, errors, description, state,
-  # strategy, child, given, expect, assert, start, phase, from, trace,
-  # per, max_restarts, if) are NOT in @keywords. They are emitted as
-  # :ident tokens and recognised contextually by the parser. See
-  # expect_ident_value/3 and direct {:ident, _, "word"} matches in parser.
-  # The frozen inventory lives in conformance/freeze/keywords.json (#332).
+  # Words such as `input` and `state` are not in this list. They mean something in one
+  # place only, so they are identifiers here, and the parser knows them by where they
+  # stand. `conformance/freeze/keywords.json` has both lists.
 
   @keyword_strings Enum.map(@keywords, &Atom.to_string/1)
 
   @doc """
-  The reserved-keyword inventory, sorted.
+  The reserved words, sorted.
 
-  Frozen at the Wave F gate (#332): reserving a new word is a breaking
-  change (it steals an identifier); additions prefer contextual keywords.
+  Every word that is added takes a name away from programs that use it. A word that only
+  means something in one place can stay an identifier.
   """
   @spec keywords() :: [String.t()]
   def keywords, do: Enum.sort(@keyword_strings)
@@ -54,12 +51,10 @@ defmodule Skein.Lexer do
     end
   end
 
-  # Main tokenization loop
   defp do_tokenize(<<>>, line, col, acc) do
     {:ok, [{:eof, {line, col}} | acc]}
   end
 
-  # Newlines
   defp do_tokenize(<<"\r\n", rest::binary>>, line, _col, acc) do
     do_tokenize(rest, line + 1, 1, acc)
   end
@@ -72,7 +67,6 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line + 1, 1, acc)
   end
 
-  # Whitespace (space, tab)
   defp do_tokenize(<<c, rest::binary>>, line, col, acc) when c in [?\s, ?\t] do
     do_tokenize(rest, line, col + 1, acc)
   end
@@ -85,7 +79,6 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 2 + skipped, acc)
   end
 
-  # String literals
   defp do_tokenize(<<"\"", rest::binary>>, line, col, acc) do
     case lex_string(rest, line, col + 1, []) do
       {:ok, segments, rest, end_line, end_col} ->
@@ -97,7 +90,6 @@ defmodule Skein.Lexer do
     end
   end
 
-  # Numbers
   defp do_tokenize(<<c, _::binary>> = source, line, col, acc) when c in ?0..?9 do
     case lex_number(source, line, col) do
       {:error, error} ->
@@ -108,7 +100,7 @@ defmodule Skein.Lexer do
     end
   end
 
-  # Two-character operators (must come before single-character)
+  # These come first, because `->` would also be read as `-` and `>`.
   defp do_tokenize(<<"->", rest::binary>>, line, col, acc) do
     do_tokenize(rest, line, col + 2, [{:arrow, {line, col}} | acc])
   end
@@ -202,7 +194,6 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 1, [{:pipe_single, {line, col}} | acc])
   end
 
-  # Arithmetic operators
   defp do_tokenize(<<"+", rest::binary>>, line, col, acc) do
     do_tokenize(rest, line, col + 1, [{:plus, {line, col}} | acc])
   end
@@ -219,7 +210,6 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 1, [{:slash, {line, col}} | acc])
   end
 
-  # Comparison operators (single char, after two-char checks)
   defp do_tokenize(<<"<", rest::binary>>, line, col, acc) do
     do_tokenize(rest, line, col + 1, [{:lt, {line, col}} | acc])
   end
@@ -228,7 +218,6 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 1, [{:gt, {line, col}} | acc])
   end
 
-  # Identifiers and keywords
   defp do_tokenize(<<c, _::binary>> = source, line, col, acc) when c in ?a..?z or c == ?_ do
     {name, rest, new_col} = lex_lower_ident(source, col)
 
@@ -441,8 +430,7 @@ defmodule Skein.Lexer do
     [{:literal, char} | segments]
   end
 
-  # Lex a string interpolation expression: everything between ${ and }
-  # For Phase 1, supports simple identifiers and dotted access (e.g., name, req.params.id)
+  # What is between ${ and }: a name, or fields of one, such as req.params.id.
   defp lex_interpolation(source, line, col) do
     case lex_interpolation_expr(source, line, col) do
       {:ok, nil, <<"}", _::binary>>, end_line, end_col} ->
@@ -506,7 +494,6 @@ defmodule Skein.Lexer do
   defp closing_brace_ahead?(<<_, rest::binary>>), do: closing_brace_ahead?(rest)
   defp closing_brace_ahead?(<<>>), do: false
 
-  # Simple interpolation: just an identifier, possibly with dot access
   defp lex_interpolation_expr(<<c, _::binary>> = source, line, col) when c in ?a..?z or c == ?_ do
     {name, rest, new_col} = lex_lower_ident(source, col)
     token = {:ident, {line, col}, name}
@@ -539,8 +526,6 @@ defmodule Skein.Lexer do
     {:ok, token, rest, line, col}
   end
 
-  # Normalize string segments: if there's only a single literal with no interpolation,
-  # represent it simply. Otherwise, return the segment list.
   defp normalize_string_segments([{:literal, text}]), do: [{:literal, text}]
   defp normalize_string_segments(segments), do: segments
 

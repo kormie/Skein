@@ -529,12 +529,10 @@ defmodule Skein.AST do
             meta: Skein.AST.meta()
           }
 
-    # `some_fields`/`none_fields` are the analyzer's Option-field plan (#294):
-    # present Option-declared fields (codegen wraps their value in Some) and
-    # absent ones (codegen injects None so constructed records are total).
-    # The parser leaves them nil; the analyzer's annotation pass fills them.
-    # `field_types` is the inferred type of each value in `fields`, in order. The
-    # body of an `HttpResponse` is written as JSON.
+    # The analyzer fills these in. `some_fields` are the Option fields that are given,
+    # whose value is wrapped in Some, and `none_fields` the ones that are not, which
+    # become None. `field_types` is the inferred type of each value in `fields`, in
+    # order: the body of an `HttpResponse` is written as JSON.
     defstruct [:type_name, :fields, :some_fields, :none_fields, :field_types, :meta]
   end
 
@@ -644,10 +642,8 @@ defmodule Skein.AST do
     @moduledoc """
     A test assertion: `assert expr`.
 
-    Raises a structured `Skein.Runtime.AssertionError` at runtime when the
-    expression is falsy (issue #105). A first-class node (not a parser
-    desugaring to a synthetic call) per the no-desugaring-in-the-parser
-    convention (#315).
+    If the expression is not true, the compiled test raises a
+    `Skein.Runtime.AssertionError`. For a comparison it holds both values.
     """
 
     @type t :: %__MODULE__{
