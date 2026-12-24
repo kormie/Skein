@@ -307,6 +307,20 @@
   Before, they answered with fixed texts, and the endpoint that cancels a timer cancelled nothing.
 - The pages about local models and tests say when a test reaches a model: only with
   `--allow-live model`. The file that `skein new` writes said otherwise.
+- **Changed: the files of a project are compared with each other.** `skein build`, `skein test`,
+  `skein run` and the compile check for coding agents refuse the later of two files that disagree.
+  Before, one of the two won without a word. These are errors now:
+  - Two modules with one name, or two agents with one name that each have a file of their own (E0011).
+  - Two tools with one name, also in different modules (E0011). A name that starts with the module,
+    such as `Billing.CreateRefund`, avoids this.
+  - An HTTP handler that never runs, because one in an earlier file of `src/` answers all its
+    requests (E0011).
+  - A store table that holds other records in another file (E0043). The names of the two record
+    types do not matter. Their fields, limits and key do.
+- A file that is refused for this reason is left out as a whole, like a file that does not compile.
+  The editor and `skein compile` still look at one file at a time, so they do not find this.
+- **Fixed: requests from `http.*` carry the version of Skein in their `User-Agent`.** It was always
+  `skein/0.1.0`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
