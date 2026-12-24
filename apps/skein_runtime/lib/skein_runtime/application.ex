@@ -15,6 +15,7 @@ defmodule SkeinRuntime.Application do
       # Owns the opt-in EventStore SQLite persistence lifecycle (#299).
       Skein.Runtime.EventStore.Persistence,
       Skein.Runtime.Process,
+      Skein.Runtime.AgentSupervisor,
       Skein.Runtime.Queue,
       Skein.Runtime.Topic,
       Skein.Runtime.Schedule,

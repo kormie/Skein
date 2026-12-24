@@ -64,6 +64,22 @@ defmodule Skein.Analyzer.Effects do
 
   defp reached_inside(node), do: node |> AST.children() |> Enum.flat_map(&reached/1)
 
+  # An agent runs in a process of its own, so it needs what `process.spawn` needs.
+  defp called(%AST.Call{agent: %{name: name, action: action}, args: args, meta: meta}) do
+    [
+      {:effect,
+       %{
+         name: "#{name}.#{action}",
+         namespace: name,
+         method: "#{action}",
+         table: nil,
+         capability: "process.spawn",
+         args: args,
+         meta: meta
+       }}
+    ]
+  end
+
   defp called(%AST.Call{target: %AST.Identifier{name: name}, meta: meta}),
     do: [{:local_fn, name, meta}]
 

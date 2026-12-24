@@ -314,7 +314,7 @@ defmodule Skein.DottedCallTest do
 
   # What may be known in some place without being in the list above
   @other_names ~w(input trace memory queue topic schedule timer uuid instant) ++
-                 ~w(Int Float Map Set Option Result Uuid Url Bool A B M)
+                 ~w(Int Float Map Set Option Result Ok Err Uuid Url Bool A B M)
 
   defp head do
     one_of([

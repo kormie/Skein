@@ -328,7 +328,7 @@ defmodule Skein.Integration.MemoryLlmTest do
       # the Refund branch deterministically.
       Skein.Runtime.Llm.set_backend(Skein.Integration.MemoryLlmTest.RefundDecisionBackend)
 
-      assert {:transition, :refund, _state, _events} =
+      assert {{:transition, :refund}, _events} =
                agent_mod.__phase_handler__(:analyze, %{}, [])
 
       # The module atom for the nested agent is returned alongside the

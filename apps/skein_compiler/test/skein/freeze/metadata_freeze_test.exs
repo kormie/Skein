@@ -105,7 +105,8 @@ defmodule Skein.Freeze.MetadataFreezeTest do
              __enums__: 0,
              __phase_handler__: 3,
              __phases__: 0,
-             __start_handler__: 2
+             __start_handler__: 2,
+             __state_fields__: 0
            ]
 
     assert function_exported?(agent_module, :start_link, 1)

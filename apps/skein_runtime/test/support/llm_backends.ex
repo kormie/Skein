@@ -96,3 +96,24 @@ defmodule Skein.Runtime.Llm.DynamicStreamBackend do
     {:ok, chunks}
   end
 end
+
+defmodule Skein.Runtime.Llm.AskingBackend do
+  @moduledoc """
+  Test backend that asks a test process for every answer, and waits for it. Set it
+  with `Llm.set_backend({AskingBackend, self()})`. The test gets
+  `{:model_asked, pid, input}`, and answers with `answer/2`.
+  """
+
+  def answer(pid, answer), do: send(pid, {:model_answer, answer})
+
+  def chat(_model, _system, input, owner), do: ask(owner, input)
+  def json(_model, _system, input, _schema, owner), do: ask(owner, input)
+
+  defp ask(owner, input) do
+    send(owner, {:model_asked, self(), input})
+
+    receive do
+      {:model_answer, answer} -> {:ok, answer}
+    end
+  end
+end

@@ -22,6 +22,31 @@ defmodule Skein.Analyzer.AgentChecks do
                   "value for the handler to match on"
 
   # ------------------------------------------------------------------
+  # State
+  # ------------------------------------------------------------------
+
+  @doc "The parameters of `on start`. An agent may have no such handler."
+  @spec start_params(AST.Agent.t()) :: [AST.Field.t()]
+  def start_params(%AST.Agent{handlers: handlers}) do
+    case Enum.find(handlers, &(&1.kind == :start)) do
+      %AST.AgentHandler{params: params} -> params || []
+      nil -> []
+    end
+  end
+
+  @doc """
+  The `state` of an agent as a record. It has the declared fields that `on start`
+  fills: the ones with a parameter of the same name. No other field ever gets a
+  value. The record is called "state", which no type in a program can be called.
+  """
+  @spec state_record(AST.Agent.t()) :: AST.TypeDecl.t()
+  def state_record(%AST.Agent{state: state, meta: meta} = agent) do
+    params = MapSet.new(start_params(agent), & &1.name)
+    filled = Enum.filter(state || [], &(&1.name in params))
+    %AST.TypeDecl{name: "state", fields: filled, constraints: [], meta: meta}
+  end
+
+  # ------------------------------------------------------------------
   # Phase transition validation
   # ------------------------------------------------------------------
 
@@ -146,9 +171,7 @@ defmodule Skein.Analyzer.AgentChecks do
   @spec validate_transition_calls(AST.Agent.t(), map()) :: [Error.t()]
   def validate_transition_calls(%AST.Agent{phases: nil, handlers: handlers}, env) do
     # If there are no phases but there are transition calls, that's an error
-    transitions = collect_transitions_from_handlers(handlers)
-
-    Enum.map(transitions, fn {_phase, tmeta} ->
+    Enum.map(Enum.flat_map(handlers, &transitions/1), fn %AST.Transition{meta: tmeta} ->
       %Error{
         code: "E0033",
         severity: :error,
@@ -181,9 +204,7 @@ defmodule Skein.Analyzer.AgentChecks do
           %AST.AgentHandler{kind: :phase, phase: phase} -> phase
         end
 
-      transitions = collect_transitions_from_body(handler.body)
-
-      Enum.flat_map(transitions, fn {target_phase, tmeta} ->
+      Enum.flat_map(transitions(handler), fn %AST.Transition{phase: target_phase, meta: tmeta} ->
         cond do
           not MapSet.member?(variant_names, target_phase) ->
             [
@@ -252,35 +273,137 @@ defmodule Skein.Analyzer.AgentChecks do
     end
   end
 
-  defp collect_transitions_from_handlers(handlers) do
-    Enum.flat_map(handlers, fn handler ->
-      collect_transitions_from_body(handler.body)
-    end)
+  # Every transition of a handler, wherever it is.
+  defp transitions(%AST.AgentHandler{} = handler),
+    do: for(%AST.Transition{} = transition <- AST.walk(handler), do: transition)
+
+  # ------------------------------------------------------------------
+  # Where an emit may be
+  # ------------------------------------------------------------------
+
+  @doc """
+  Reject an `emit` where a value is needed (E0020), because it has none. That leaves
+  a line of its own, and the end of an arm or a handler whose value nobody uses.
+  """
+  @spec check_emit_positions([AST.AgentHandler.t()], map()) :: [Error.t()]
+  def check_emit_positions(handlers, env) do
+    for handler <- handlers, %AST.Emit{meta: meta} <- emits_as_value(handler.body, false) do
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message: "emit has no value, but a value is needed here",
+        location: Analyzer.location_from_meta(meta, env.file),
+        fix_hint:
+          "Put the emit on a line of its own. In an arm of a match, follow it with the value " <>
+            "of the arm, or with transition, stop or suspend",
+        fix_code: nil
+      }
+    end
   end
 
-  defp collect_transitions_from_body(%AST.Block{expressions: exprs}) do
-    Enum.flat_map(exprs, &collect_transitions_from_body/1)
+  # `used?` says if something needs the value of the node.
+  defp emits_as_value(%AST.Emit{} = emit, true), do: [emit | emits_below(emit)]
+
+  defp emits_as_value(%AST.Block{expressions: expressions}, used?) do
+    {last, before} = List.pop_at(expressions, -1)
+    Enum.flat_map(before, &emits_as_value(&1, false)) ++ emits_as_value(last, used?)
   end
 
-  defp collect_transitions_from_body(%AST.Transition{phase: phase, meta: meta}) do
-    [{phase, meta}]
+  defp emits_as_value(%AST.Match{subject: subject, arms: arms}, used?) do
+    emits_as_value(subject, true) ++ Enum.flat_map(arms, &emits_as_value(&1.body, used?))
   end
 
-  defp collect_transitions_from_body(%AST.Match{arms: arms}) do
-    Enum.flat_map(arms, fn %AST.MatchArm{body: body} ->
-      collect_transitions_from_body(body)
-    end)
+  defp emits_as_value(nil, _used?), do: []
+  defp emits_as_value(node, _used?), do: emits_below(node)
+
+  defp emits_below(node), do: node |> AST.children() |> Enum.flat_map(&emits_as_value(&1, true))
+
+  # ------------------------------------------------------------------
+  # Starting and resuming
+  # ------------------------------------------------------------------
+
+  @doc """
+  Check what is special about the call of an agent: `start` needs an `on start`
+  handler (E0046), and `resume` names one of the phases of the agent (E0030). The
+  arguments are checked like those of any call.
+  """
+  @spec check_agent_call(AST.Call.t(), AST.Agent.t(), map()) :: [Error.t()]
+  def check_agent_call(%AST.Call{agent: %{action: :start}, meta: meta}, agent, env) do
+    if Enum.any?(agent.handlers, &(&1.kind == :start)) do
+      []
+    else
+      [
+        %Error{
+          code: "E0046",
+          severity: :error,
+          message: "Agent '#{agent.name}' cannot be started: it has no 'on start' handler",
+          location: Analyzer.location_from_meta(meta, env.file),
+          fix_hint:
+            "Add 'on start() -> { ... }' to the agent, with a transition to its first phase",
+          fix_code:
+            "on start() -> { transition(Phase.#{List.first(phase_names(agent), "Name")}) }",
+          fix_changes: :code
+        }
+      ]
+    end
   end
 
-  defp collect_transitions_from_body(%AST.Let{value: value}) do
-    collect_transitions_from_body(value)
+  def check_agent_call(%AST.Call{agent: %{action: :resume}, args: [_id, phase]}, agent, env) do
+    phases = phase_names(agent)
+    location = Analyzer.location_from_meta(phase.meta, env.file)
+
+    case phase do
+      _any when phases == [] ->
+        [
+          %Error{
+            code: "E0030",
+            severity: :error,
+            message: "Agent '#{agent.name}' cannot be resumed: it has no phases",
+            location: location,
+            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'"
+          }
+        ]
+
+      %AST.FieldAccess{subject: %AST.Identifier{name: "Phase"}, field: name} ->
+        if name in phases do
+          []
+        else
+          [
+            %Error{
+              code: "E0030",
+              severity: :error,
+              message: "Agent '#{agent.name}' has no phase '#{name}' to resume in",
+              location: location,
+              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}",
+              fix_code: "Phase.#{Analyzer.closest_name(name, phases)}",
+              fix_changes: :code
+            }
+          ]
+        end
+
+      _other ->
+        [
+          %Error{
+            code: "E0020",
+            severity: :error,
+            message: "The phase to resume in must be written out, like Phase.Name",
+            location: location,
+            fix_hint: "Name one of the phases of '#{agent.name}': #{Enum.join(phases, ", ")}",
+            fix_code: "Phase.#{List.first(phases)}",
+            fix_changes: :code
+          }
+        ]
+    end
   end
 
-  defp collect_transitions_from_body(%AST.BinaryOp{left: left, right: right}) do
-    collect_transitions_from_body(left) ++ collect_transitions_from_body(right)
-  end
+  # The wrong number of arguments is reported for every kind of call.
+  def check_agent_call(_call, _agent, _env), do: []
 
-  defp collect_transitions_from_body(_), do: []
+  defp phase_names(%AST.Agent{phases: nil}), do: []
+
+  defp phase_names(%AST.Agent{phases: %AST.EnumDecl{variants: variants}}),
+    do: Enum.map(variants, & &1.name)
+
   # ------------------------------------------------------------------
   # Agent-only lifecycle calls outside agent handlers:
   # E0033 transition(), E0034 suspend(), E0036 stop()

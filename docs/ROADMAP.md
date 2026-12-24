@@ -53,8 +53,9 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
-- A Skein program cannot start an agent or resume a suspended one. Elixir code can. A supervisor
-  starts the agents that it names, and skips every other child, such as `HttpServer`.
+- Only the module that declares an agent can start or resume it. A program cannot ask which agents
+  are suspended, so it has to keep their ids.
+- A supervisor starts the agents that it names, and skips every other child, such as `HttpServer`.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
 ### Tooling

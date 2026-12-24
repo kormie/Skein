@@ -197,8 +197,7 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 
 **Pass 4: Transition checking (agents only)**
 - Extract phase enum with transition declarations
-- For each `transition(Phase.X)` call in an `on phase(Phase.Y)` handler, verify `X` is in `Y`'s transition list
-- Verify all non-terminal phases have at least one `transition()` call
+- For each `transition(Phase.X)` call in an `on phase(Phase.Y)` handler, wherever it is, verify `X` is in `Y`'s transition list
 - Warn on unreachable phases
 
 **Finding effects.** Four checks need to know where a program calls effects: capability
@@ -240,8 +239,9 @@ The code generator translates Skein constructs to Core Erlang + Skein runtime ca
 | `agent` | Module driven by `Skein.Runtime.Agent` (gen_statem) |
 | `tool` | `__tools__/0` metadata + `__tool_impl_N__/1` exports, registered via `Skein.Runtime.Tool.register_module/1` |
 | `capability` | Metadata stored in module attributes |
-| `emit` | Event map in the handler result, appended to `Skein.Runtime.EventStore` |
-| `transition` | Call to `gen_statem` state change |
+| `emit` | Call to `Skein.Runtime.Agent.emit/2`, which appends to `Skein.Runtime.EventStore` |
+| `transition`, `stop`, `suspend` | Call to `Skein.Runtime.Agent.leave_handler/1`, a throw that the runtime catches around the handler |
+| `RefundAgent.start`, `.resume` | Calls to `Skein.Runtime.Agent.start_instance/4` and `resume_instance/5` |
 | `store.*` | Calls to `Skein.Runtime.Store` |
 | `memory.*` | Calls to `Skein.Runtime.Memory` |
 | `http.*` | Calls to `Skein.Runtime.Http` |
@@ -326,14 +326,19 @@ Compiled Skein agents are driven by `Skein.Runtime.Agent`, a `gen_statem` that c
 
 ```elixir
 # Generated surface of a compiled agent module
-start_link(args)                      # start the gen_statem with initial params
-__phases__()                          # phase metadata: variants + valid transitions
-__enums__()                           # JSON Schema of the Phase enum
-__start_handler__(args, capabilities) # the on start(...) body
-__phase_handler__(phase, state, capabilities) # the on phase(Phase.X) bodies, dispatched by phase atom
+start_link(args)                        # start the gen_statem with initial params
+__phases__()                            # phase metadata: variants + valid transitions
+__state_fields__()                      # the state fields that on start fills
+__enums__()                             # JSON Schema of the Phase enum
+__start_handler__(args, state)          # the on start(...) body
+__phase_handler__(phase, state, events) # the on phase(Phase.X) bodies, dispatched by phase atom
 ```
 
-Handler results tell the state machine what to do next: transition to a phase, keep the current phase, stop, or suspend (pause for human-in-the-loop), and carry the events emitted during that invocation.
+A handler returns `{outcome, events}`. The outcome tells the state machine what to do next: go to a phase, suspend until somebody resumes the agent, or stop. `transition`, `suspend` and `stop` leave the handler with a throw whose tag only the runtime makes, so they work in any expression. A handler that ends without one returns its value as `{:value, value}`, so no value of a program can be taken for a transition. An `Err` there crashes the agent with the error in the reason. Any other value leaves the agent idle, with a warning in the log.
+
+**Starting:** `RefundAgent.start(...)` in Skein source starts the process under `Skein.Runtime.AgentSupervisor`, not linked to the caller and `:temporary`. The process runs `on start` as its first event and not in `init`, so that one slow start does not hold up the supervisor. The caller waits for that event, and not for the phases after it.
+
+**Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so a resume of a busy agent is refused without asking the agent. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. When two people resume it at the same moment, the second is refused within a fraction of a second, and does not wait for the phase that the first one started. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
 
 **Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); a restarted agent process starts fresh from its `on start` handler — there is no automatic state checkpoint/resume.
 
@@ -397,7 +402,7 @@ not cross a process boundary — so `process.spawn` and `timer` task bodies woul
 context and silently fall back to live/default resolution. `SpawnContext.bind/1` captures all three in
 the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
 the spawned body before it runs; `Skein.Runtime.Process` and `Skein.Runtime.Timer` bind every user
-work body at the spawn/schedule point. In production the captured context is empty, so the wrapper is a
+work body at the spawn/schedule point, and `Skein.Runtime.Agent` binds the agents that a program starts. In production the captured context is empty, so the wrapper is a
 no-op. Golden `Replay` is intentionally **not** propagated: its recorded-event cursor is consumed on
 each read, so handing a copy to a concurrent task would double-serve events.
 
@@ -433,6 +438,7 @@ end
 
 Event kinds:
 - `:http`, `:memory`, `:llm`, `:store`, `:tool`, `:process`, `:timer` — effect spans with timing
+- `:agent`: starts and resumes of agents, with the agent name and instance id
 - `:annotation` — `trace.annotate(key, value)` markers
 - `:user_event` — `event.log(name, data)` user-defined events
 - `:state_change` — memory mutation audit trail (put/delete with key/value data)
@@ -653,6 +659,8 @@ SkeinRuntime.Application (Application)
     ├── Skein.Runtime.EventStore.Persistence (GenServer: saves the event log
     │     to SQLite when saving is turned on)
     ├── Skein.Runtime.Process (DynamicSupervisor — process.spawn tasks)
+    ├── Skein.Runtime.AgentSupervisor (Supervisor, one_for_all: the agents that
+    │     a program starts, and the registry of all running agents)
     ├── Skein.Runtime.Queue (GenServer — queue dispatch)
     ├── Skein.Runtime.Topic (GenServer — pub/sub fan-out)
     ├── Skein.Runtime.Schedule (GenServer — cron dispatch)
@@ -668,9 +676,8 @@ pure functions over the capability lists codegen threads into each call.
 
 Outside this tree:
 
-- **Agents** run as `gen_statem` processes (`Skein.Runtime.Agent`), started
-  by the host via the compiled module's `start_link/1` or as children of a
-  declared supervision tree (below).
+- **Agents** that Elixir code starts with the compiled module's `start_link/1`,
+  or that are children of a declared supervision tree (below).
 - **Declared supervisors** (`supervisor` blocks, #325) are realized by
   `Skein.Runtime.SupervisorHost`: one real OTP `Supervisor` per
   `__supervisors__/0` entry, with the module's compiled nested agents as

@@ -67,6 +67,47 @@ defmodule Skein.Integration.ScenarioEnvelopeExecTest do
     assert CapabilityStack.depth() == 0
   end
 
+  test "an agent that a scenario starts uses the providers of the scenario" do
+    mod =
+      compile!("""
+      module ScenarioAgent {
+        capability process.spawn
+        capability tool.use(Ids.Fresh)
+        capability uuid
+
+        tool Ids.Fresh {
+          input { kind: String }
+          output { id: Uuid }
+          implement { Ok({ id: uuid.new() }) }
+        }
+
+        agent Labeller {
+          on start(expected: String) -> {
+            let label = tool.call(Ids.Fresh, { kind: "x" })!
+            match "${label.id}" == expected {
+              true -> stop()
+              false -> Err("it got ${label.id}")
+            }
+          }
+        }
+
+        scenario "controlled uuid" {
+          capability tool.use(Ids.Fresh) {
+            capability uuid {
+              implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000aa")! }
+            }
+          }
+          expect {
+            assert Labeller.start("00000000-0000-4000-8000-0000000000aa")! != ""
+          }
+        }
+      }
+      """)
+
+    Tool.register_module(mod)
+    assert mod.__test_0__() == :ok
+  end
+
   test "a scenario http.out provider intercepts the tool's http.get end to end" do
     mod =
       compile!("""

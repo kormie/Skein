@@ -166,7 +166,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
 | E0011 | error | Duplicate definition |
-| E0016 | error | Cross-module function call (functions are module-private; expose a tool instead) |
+| E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 
 ### Capability Errors
 
@@ -204,7 +204,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
 | E0021 | error | Non-exhaustive match |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -227,6 +227,8 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0035 | error | `idempotent()` outside handler bodies |
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
+| E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
+| E0046 | error | Starting an agent that has no `on start` handler |
 
 ### Supervisor Errors
 
@@ -243,5 +245,5 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 |------|----------|-------------|
 | W0001 | warning | Unused binding |
 | W0002 | warning | Unused capability |
-| W0003 | warning | Unreachable code after `stop()` |
+| W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

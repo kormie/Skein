@@ -48,9 +48,9 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
-> `resume` was de-reserved before the freeze (#301): there is no in-agent
-> `resume` construct (agents are resumed host-side, §6.8), so it is an
-> ordinary identifier.
+> `resume` is not reserved. An agent is resumed with a call on its name,
+> `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
+> identifier.
 
 **Contextual keywords.** The following words have meaning only inside their
 construct and are ordinary identifiers everywhere else (`let input = 1` is
@@ -372,6 +372,16 @@ declares them; the module's types and capabilities apply to the nested agent
 (section 8.4). A nested agent compiles to its own BEAM module, namespaced
 under the parent.
 
+**State.** `state` lists the parameters of `on start` that every phase can
+read, as `state.ticket_id`. A field takes the value of the `on start` parameter
+with the same name, and must have the same type (`E0020`). A field without such a
+parameter can never have a value, so reading it is an error (`E0045`). `state`
+does not change while the agent runs: what one phase works out for a later one
+goes into `memory.kv`. The `fn`s of an agent do not see `state`; pass them what
+they need.
+
+An agent is started and resumed with calls on its name (§6.8).
+
 ### 3.8 Tools
 
 ```
@@ -674,10 +684,10 @@ spec change.
 
 1. All function parameters and return types must be explicitly annotated.
 2. `let` bindings infer their type from the right-hand side.
-3. `match` arms must all return the same type.
+3. `match` arms must all return the same type. An arm that leaves an agent handler with `transition`, `stop` or `suspend` has no value, so it does not count.
 4. `match` on a closed type — an enum, `Bool`, `Result` (`Ok`/`Err`), or `Option` (`Some`/`None`) — must cover every case or include a `_` wildcard; a non-exhaustive match is a compile error (`E0021`/`E0024`), not a runtime crash.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
-6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6).
+6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` threads the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
@@ -1112,27 +1122,68 @@ emit <EventName> { field: value, ... }
 ```
 
 `emit` is an **agent construct**: emitted events are tagged with the
-agent/instance/phase and flushed to the EventStore before the handler's
-result is acted on. Using `emit` in a module function, module handler, or
+agent/instance/phase. An event is in the event log as soon as its `emit` has
+run, so it stays there when the handler fails later. An `emit` has no value:
+where a value is needed, such as an argument or an arm of a `match` whose value is
+used, it is an error (`E0020`). Using `emit` in a module function, module handler, or
 tool `implement` body is a compile error (`E0039`) — module code records
 events with `event.log(name, data)` (§6.10) instead.
 
 ### 6.8 Agent Lifecycle
 
 ```
--- Inside agents only
-transition(phase: Phase) -> ()
-stop() -> ()
-suspend(reason: String) -> ()
+-- Inside agent handlers only
+transition(phase: Phase)      -- go to another phase
+stop()                        -- end the agent
+suspend(reason: String)       -- wait until somebody resumes the agent
+
+-- In the module that declares the agent, and in the agents of that module
+-- Requires: capability process.spawn
+<Agent>.start(<the parameters of on start>) -> Result[String, String]
+<Agent>.resume(id: String, phase: Phase.<Name>) -> Result[String, String]
 ```
 
-There is no in-agent `resume` call. `suspend` hands control back to the
-host, and a suspended agent is resumed *from outside* by the host-side
-runtime API — `Skein.Runtime.Agent.resume(pid, next_phase)` — which
-moves the agent into the given phase. `resume` is **not** a reserved word
-(de-reserved by #301): it is an ordinary identifier in Skein source. A
-future in-agent resumption construct, if one ships, will pick its own
-surface (see the human-in-the-loop roadmap item).
+**Leaving a handler.** `transition`, `stop` and `suspend` leave the handler at
+once, from any place in an expression, the way `?` leaves a function. They have no
+value. Below, `text` is a `String`, and nothing after the `match` runs if the call
+fails:
+
+```
+let text = match llm.chat("claude-opus-4-8", "Summarize.", ticket) {
+  Ok(answer) -> answer
+  Err(_)     -> transition(Phase.Failed)
+}
+```
+
+Code that can never run because of this gets a warning (`W0003`). A handler that
+ends without any of the three has forgotten what comes next:
+
+- If it ends with an `Err`, also one that `?` passed up, the agent crashes, and the
+  reason holds the error. A supervisor sees the crash, and the log says why.
+- If it ends with any other value, the agent stays in its phase and does nothing
+  more. The log gets a warning that names the agent and the phase.
+
+**Starting.** `start` takes the parameters of `on start`, by position or by name.
+`Ok` holds the instance id: the event log and the keys of the agent's memory
+(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+says why it failed. The phases run after that, so a handler can start an agent and
+answer before the agent has asked a model anything. The agent is not linked to the
+code that started it, and it is never started again. An agent that must always be
+there belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
+handler is an error (`E0046`).
+
+**Resuming.** `resume` sends the suspended agent with this id on, in the given
+phase. The phase is written out as `Phase.Name`, and one that the agent does not
+declare is an error (`E0030`). When the call runs, the phase that suspended must
+have an arrow to it: a person has to follow the phase graph like the agent itself.
+An agent that `on start` suspended can go to any of its phases. It is an `Err`,
+with a reason, if the arrow is missing, if the agent is not suspended, or if no
+agent with this id is running, because it has finished or the service was
+restarted.
+
+Both calls are effects like `process.spawn` (§6.11): they are in the event log, and
+a `test` body cannot make them (`E0029`). Elixir code resumes an agent by process
+id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 
 ### 6.9 Idempotency
 
@@ -1205,7 +1256,7 @@ The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler threads it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
 take down the caller. A task whose function returns an `Err` crashes with it
-(§3.6).
+(§3.6). Starting or resuming an agent needs `process.spawn` too (§6.8).
 
 The optional `work` argument is a `&fn` reference to a zero-parameter
 function in the same module; the function runs inside the supervised
@@ -1301,9 +1352,9 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
-| E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead) |
+| E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -1328,10 +1379,12 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
+| E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
+| E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
-| W0003 | Warning | warning | Unreachable code after `stop()` |
+| W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
 
 ---
@@ -1441,18 +1494,24 @@ module BillingWorker {
 
 ### 8.4 Agent with LLM and Tools
 
+A model suggests, a person approves, and the phase graph enforces the order: no
+arrow leads from `Analyze` to `Refund`, so whatever the model answers, the refund
+goes out only after a `POST /refunds/:id/approve`.
+
 The agent is nested inside the module. It shares the module's types
-(`RefundDecision`) and the module-level capabilities (`model`,
-`store.table`) apply to it in addition to its own (`memory.kv`). `http.out`
-covers the request that the `Stripe.CreateRefund` tool makes. The agent
-compiles to its own BEAM module, `Skein.Agent.RefundService.RefundAgent`.
+(`RefundAdvice`), and the module-level capabilities (`store.table`,
+`tool.use`) apply to it in addition to its own (`model`, `memory.kv`).
+`http.out` covers the request that the `Stripe.CreateRefund` tool makes. The
+agent compiles to its own BEAM module,
+`Skein.Agent.RefundService.RefundAgent`.
 
 ```
 module RefundService {
-  capability model("anthropic", "claude-opus-4-8")
+  capability http.in
+  capability process.spawn
+  capability store.table("tickets", Ticket)
   capability tool.use(Stripe.CreateRefund)
   capability http.out("api.stripe.com")
-  capability store.table("tickets", Ticket)
 
   type Ticket {
     id: String @primary
@@ -1460,9 +1519,9 @@ module RefundService {
     subject: String
   }
 
-  type RefundDecision {
+  type RefundAdvice {
     action: String @one_of(["approve", "deny"])
-    amount: Int @min(0)
+    amount: Int @min(1)
     reason: String
   }
 
@@ -1494,88 +1553,78 @@ module RefundService {
     }
   }
 
-  supervisor Main {
-    child HttpServer { restart: permanent }
-    child AgentPool(RefundAgent) { max: 5000, restart: transient }
-    strategy: one_for_one
-    max_restarts: 10 per 60s
+  handler http POST "/tickets/:id/refund" (req) -> {
+    let id = RefundAgent.start(ticket_id: req.params.id)!
+    respond.json(202, { id: id })
   }
 
-  -- The refund agent: processes refund requests through multiple phases.
-  -- Module-level capabilities (model, store.table) apply here too.
+  handler http POST "/refunds/:id/approve" (req) -> {
+    match RefundAgent.resume(req.params.id, Phase.Refund) {
+      Ok(id)   -> respond.json(202, { id: id })
+      Err(why) -> respond.json(409, { error: why })
+    }
+  }
+
   agent RefundAgent {
+    capability model("anthropic", "claude-opus-4-8")
     capability memory.kv("refund_sessions")
 
     state {
       ticket_id: String
-      customer_id: String
     }
 
     enum Phase {
-      Analyze  -> [Refund, Done, Failed]
-      Refund   -> [Done, Failed]
-      Failed   -> [Analyze]
-      Done     -> []
+      Analyze -> [Review, Denied]
+      Review  -> [Refund, Denied]
+      Refund  -> [Review]
+      Denied  -> []
     }
 
-    on start(ticket_id: String, customer_id: String) -> {
-      memory.put("ticket_id", ticket_id)
-      memory.put("customer_id", customer_id)
+    on start(ticket_id: String) -> {
       transition(Phase.Analyze)
     }
 
     on phase(Phase.Analyze) -> {
-      let ticket_id = memory.get("ticket_id")!
-      let ticket = store.tickets.get(ticket_id)!
-
-      let decision = llm.json[RefundDecision](
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = llm.json[RefundAdvice](
         model: "claude-opus-4-8",
-        system: "Decide if this ticket warrants a refund. Return JSON.",
+        system: "Decide if this ticket warrants a refund, and of how many cents.",
         input: ticket
-      )
-
-      match decision {
-        Ok(d) -> {
-          memory.put("decision", d)
-          match d.action {
-            "approve" -> transition(Phase.Refund)
-            "deny"    -> transition(Phase.Done)
-          }
-        }
-        Err(e) -> {
-          emit AnalysisError { ticket_id: ticket_id }
-          transition(Phase.Failed)
-        }
+      )!
+      memory.put("advice", advice)
+      match advice.action {
+        "approve" -> transition(Phase.Review)
+        "deny"    -> transition(Phase.Denied)
       }
+    }
+
+    -- Only a person gets the agent past this phase, with a resume.
+    on phase(Phase.Review) -> {
+      let advice = memory.get("advice")!
+      suspend("Refund ${advice.amount} cents for ticket ${state.ticket_id}?")
     }
 
     on phase(Phase.Refund) -> {
-      let d = memory.get("decision")!
-      let customer_id = memory.get("customer_id")!
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = memory.get("advice")!
       let result = tool.call(Stripe.CreateRefund, {
-        customer_id: customer_id,
-        amount: d.amount
+        customer_id: ticket.customer_id,
+        amount: advice.amount
       })
-
       match result {
         Ok(refund) -> {
-          let tid = memory.get("ticket_id")!
-          emit RefundIssued { ticket_id: tid, refund_id: refund.id }
-          transition(Phase.Done)
+          emit RefundIssued { ticket_id: state.ticket_id, refund_id: refund.id }
+          stop()
         }
-        Err(e) -> {
-          let tid = memory.get("ticket_id")!
-          emit RefundFailed { ticket_id: tid }
-          transition(Phase.Failed)
+        Err(_) -> {
+          emit RefundFailed { ticket_id: state.ticket_id }
+          transition(Phase.Review)
         }
       }
     }
 
-    on phase(Phase.Failed) -> {
-      suspend("Requires human review")
-    }
-
-    on phase(Phase.Done) -> {
+    on phase(Phase.Denied) -> {
+      emit RefundDenied { ticket_id: state.ticket_id }
       stop()
     }
   }

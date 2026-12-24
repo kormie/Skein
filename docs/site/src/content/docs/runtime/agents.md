@@ -8,7 +8,7 @@ description: How Skein agents compile to gen_statem state machines and run on th
 Agents are the core construct in Skein for building stateful, phase-driven services. Each agent is a state machine with:
 
 - A **Phase** enum defining valid states and transitions
-- **State** fields for persistent data across phases
+- **State** fields: the start parameters that every phase can read
 - An **`on start`** handler that initializes the agent
 - **`on phase`** handlers that execute when entering each phase
 - **Capabilities** for memory, LLM, HTTP, and other effects
@@ -20,7 +20,6 @@ At runtime, agents compile to `:gen_statem` processes managed by `Skein.Runtime.
 ```skein
 agent RefundBot {
   capability model("anthropic", "claude-opus-4-8")
-  capability memory.kv("sessions")
 
   state {
     request_id: String
@@ -35,14 +34,11 @@ agent RefundBot {
   }
 
   on start(request_id: String, amount: Int) -> {
-    memory.put("request_id", request_id)
-    memory.put("amount", amount)
     transition(Phase.Review)
   }
 
   on phase(Phase.Review) -> {
-    let amount = memory.get("amount")!
-    let decision = llm.chat("claude-opus-4-8", "Evaluate refund. Reply approve or deny.", amount)
+    let decision = llm.chat("claude-opus-4-8", "Evaluate refund. Reply approve or deny.", state.amount)
     match decision {
       Ok("approve") -> transition(Phase.Approved)
       _ -> transition(Phase.Denied)
@@ -50,14 +46,12 @@ agent RefundBot {
   }
 
   on phase(Phase.Approved) -> {
-    let amount = memory.get("amount")!
-    emit RefundApproved { amount: amount }
+    emit RefundApproved { amount: state.amount }
     transition(Phase.Done)
   }
 
   on phase(Phase.Denied) -> {
-    let amount = memory.get("amount")!
-    emit RefundDenied { amount: amount }
+    emit RefundDenied { amount: state.amount }
     transition(Phase.Done)
   }
 
@@ -72,9 +66,9 @@ agent RefundBot {
 The compiler processes agents through all four analyzer passes:
 
 1. **Name resolution** -- registers the agent, its Phase enum variants, state fields, and handlers
-2. **Type checking** -- validates state field types and handler expressions
+2. **Type checking** -- checks handler expressions, and that each `state` field has the type of the `on start` parameter that fills it
 3. **Capability checking** -- verifies `memory.kv`, `model`, `http.out`, `store.table` capabilities against effect calls in handlers
-4. **Transition checking** -- validates that every `transition(Phase.X)` call targets a phase reachable from the current handler's phase via the `->` declarations
+4. **Transition checking** -- validates that every `transition(Phase.X)` call, wherever it is in a handler, targets a phase that the handler's phase has an arrow to
 
 ### Generated Module
 
@@ -84,6 +78,7 @@ An agent named `RefundBot` compiles to `Elixir.Skein.Agent.RefundBot` with these
 |----------|---------|
 | `start_link/1` | Start the agent with initial params |
 | `__phases__/0` | Return phase metadata (variants and valid transitions) |
+| `__state_fields__/0` | Return the names of the `state` fields that `on start` fills |
 | `__enums__/0` | Return the JSON Schema of the `Phase` enum |
 | `__start_handler__/2` | Execute the `on start(...)` handler |
 | `__phase_handler__/3` | Execute phase-specific handlers, dispatched by phase atom |
@@ -137,65 +132,68 @@ A `transition(Phase.Done)` call inside `on phase(Phase.Review)` would be a compi
 
 ### Process Lifecycle
 
-`Skein.Runtime.Agent` manages the `:gen_statem` lifecycle:
+`Skein.Runtime.Agent` drives the `:gen_statem`. It runs `on start`, then one phase after another:
 
 ```
-start_link(args)
+start
     │
     ▼
-init: call __start_handler__(args, state)
+__start_handler__(args, state)
     │
-    ├── {:transition, phase, state, events}
-    │       → move to phase, queue :execute_phase
-    │
-    ├── {:stop, state, events}
-    │       → terminate normally
-    │
-    └── {:keep, state, events}
-            → stay in :__idle__ state
+    ├── transition(Phase.X)  → __phase_handler__(:x, state, events)
+    │                              │
+    │                              ├── transition(Phase.Y) → the handler of :y
+    │                              ├── suspend(reason)     → waits for a resume
+    │                              └── stop()              → ends, reason :normal
+    ├── suspend(reason)      → waits for a resume
+    └── stop()               → ends, reason :normal
 ```
 
-When `:execute_phase` fires:
+A phase runs as an internal event of the state machine. Internal events go before messages, so a call such as `get_phase/1` is answered when the agent has nothing left to do by itself.
 
-```
-handle_event(:internal, :execute_phase, phase, data)
-    │
-    ▼
-call __phase_handler__(phase, state, events)
-    │
-    ├── {:transition, next_phase, state, events}
-    │       → move to next_phase, queue :execute_phase again
-    │
-    ├── {:stop, state, events}
-    │       → terminate normally
-    │
-    └── {:keep, state, events}
-            → stay in current phase, wait for external events
-```
+### Starting an Agent
+
+There are three ways to start one:
+
+| Started by | Supervised by | After a crash |
+|------------|---------------|---------------|
+| `RefundBot.start(...)` in a Skein module | `Skein.Runtime.AgentSupervisor` | Not started again |
+| A `supervisor` declaration | An OTP supervisor of its own | What the declaration says |
+| `Skein.Agent.RefundBot.start_link(%{...})` in Elixir | The calling process, by a link | What the caller does |
+
+`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. The start is in the event log as an event of kind `:agent`. If `on start` fails, the caller gets an `Err` with the reason.
+
+`start_link/1` takes a map keyed by the `on start(...)` parameter names.
 
 ### Querying Agent State
 
-The query API works on agents that are still alive — one waiting in a phase
-(a handler that returns `keep`) or suspended for human review:
+The query API works on agents that are alive. An agent that waits for a person is. This is the `Review` agent from [Testing Agents](/Skein/language/agents/#testing-agents), which suspends in its first phase:
 
 ```elixir
-# refund_agent.skein suspends on Phase.Failed instead of stopping,
-# so the process stays alive and can be inspected:
+{:ok, pid} = Skein.Agent.Reviews.Review.start_link(%{ticket_id: "t-1"})
+
 Skein.Runtime.Agent.get_phase(pid)
-#=> :failed
+#=> :suspended
 
 Skein.Runtime.Agent.get_state(pid)
-#=> %{}  (this agent persists its data via memory.kv, not state fields)
+#=> %{ticket_id: "t-1"}
 
 Skein.Runtime.Agent.is_suspended?(pid)
 #=> true
+
+# What it has emitted so far
+Skein.Runtime.Agent.get_events(pid)
+#=> []
+
+# The id that the event log and `Review.resume(id, ...)` use
+Skein.Runtime.Agent.instance_id(pid)
+#=> "0a1b..."
 ```
 
 RefundBot above is different: it runs straight through to `Phase.Done`, whose
-handler calls `stop()`, so the process terminates on its own — calling
-`get_phase/1` on it exits with `:noproc`. Terminated agents leave their trail
-in the EventStore instead: every `emit` is flushed as a `:user_event` tagged
-with the agent name, instance id, and phase:
+handler calls `stop()`, so the process ends on its own, and
+`get_phase/1` on it exits with `:noproc`. What it did is in the EventStore: every
+`emit` is a `:user_event` with the agent name, instance id, and phase:
 
 ```elixir
 {:ok, _pid} = Skein.Agent.RefundBot.start_link(%{request_id: "abc", amount: 100})
@@ -205,46 +203,41 @@ Skein.Runtime.EventStore.query(kind: :user_event)
 #      agent: "RefundBot", instance_id: "...", phase: :denied, ...}]
 ```
 
-`start_link/1` takes a map keyed by the `on start(...)` parameter names.
+### Handler Results
 
-### Handler Return Values
+A compiled handler returns `{outcome, events}`. The events are the ones that it emitted, for `get_events/1`. The outcome is one of these:
 
-Agent handlers communicate via tagged tuples:
+| Outcome | From | Meaning |
+|---------|------|---------|
+| `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler |
+| `{:suspend, reason}` | `suspend(reason)` | Wait for a resume |
+| `:stop` | `stop()` | End the process normally |
+| `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, or `:on_start` in place of the phase |
+| `{:value, value}` | A handler that ends with any other value | Do nothing more, and log one warning |
 
-| Return | Meaning |
-|--------|---------|
-| `{:transition, phase, state, events}` | Move to `phase`, merge `state`, append `events`, then execute phase handler |
-| `{:suspend, reason, state, events}` | Pause the agent with a reason string; agent enters `:suspended` state |
-| `{:stop, state, events}` | Terminate the agent normally |
-| `{:keep, state, events}` | Stay in current phase, merge state and events |
+`transition`, `stop` and `suspend` leave the handler by a throw that only the runtime catches, so they work in any expression. What a handler returns as its last value is always inside `{:value, ...}`, so no value of the program can be taken for a transition.
 
-The code generator maps Skein constructs to these tuples:
-- `transition(Phase.Review)` → `{:transition, :review, state_updates, new_events}`
-- `suspend(reason)` → `{:suspend, reason_string, state_updates, new_events}`
-- `stop()` → `{:stop, state_updates, new_events}`
-- `emit EventName { field: value }` → appends `%{event: "EventName", field: value}` to the events list **and** flushes to the EventStore as a `:user_event` (tagged with agent name, instance id, and phase) after the handler completes — events emitted before a crash survive, and `EventStore.query(kind: :user_event)` sees them
+`emit` appends the event to the EventStore at once. Events from before a crash are there.
 
 ### Suspending and Resuming
 
-When a handler returns `{:suspend, reason, state, events}`, the agent enters the `:suspended` state. The agent process stays alive but does not execute any phase handlers. See [Language > Agents: Suspending](/Skein/language/agents/#suspending-and-resuming) for the Skein syntax.
+After `suspend(reason)` the process is alive and runs no handler. See [Language > Agents: Suspending and Resuming](/Skein/language/agents/#suspending-and-resuming) for `RefundAgent.resume(id, Phase.Refund)`, the way to resume an agent from Skein.
 
-**Runtime API for suspended agents:**
+From Elixir, with the `Review` agent from above:
 
 ```elixir
-# Check if an agent is suspended
-Skein.Runtime.Agent.is_suspended?(pid)
-#=> true
-
-# Get the suspension reason
 Skein.Runtime.Agent.get_suspend_reason(pid)
-#=> "Requires human review"
+#=> "Close t-1?"
 
-# Resume the agent to a specific phase
-Skein.Runtime.Agent.resume(pid, :done)
+# The phase graph has no arrow from Waiting to Waiting
+Skein.Runtime.Agent.resume(pid, :waiting)
+#=> {:error, {:invalid_transition, :waiting, :waiting, [:closed]}}
+
+Skein.Runtime.Agent.resume(pid, :closed)
 #=> :ok
 ```
 
-Resume transitions the agent from `:suspended` to the specified phase and executes the phase handler. If the agent is not suspended, `resume/2` returns `{:error, :not_suspended}`.
+A resume goes along an arrow of the phase that suspended, like any transition. An agent that `on start` suspended can go to any phase. If the agent is not suspended, `resume/2` returns `{:error, :not_suspended}`.
 
 ## Memory Integration
 

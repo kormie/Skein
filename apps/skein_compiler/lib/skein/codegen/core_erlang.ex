@@ -18,6 +18,7 @@ defmodule Skein.CodeGen.CoreErlang do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.AgentChecks
   alias Skein.AST
   alias Skein.Error
   alias Skein.CodeGen.SchemaGen
@@ -26,6 +27,11 @@ defmodule Skein.CodeGen.CoreErlang do
   # Marker thrown by `expr?` on Err and caught at the enclosing user-body
   # boundary (#290). Namespaced so no user value can collide with it.
   @propagate_tag :"$skein_propagate"
+
+  # The parameters of a generated agent handler. A name in a program never gives
+  # a variable like these: see `var_name/1`.
+  @agent_args_var :_skein_args
+  @agent_state_var :_skein_state
 
   # Known effect namespaces and their runtime modules — derived from the
   # authoritative effect-ABI registry (C1/#296). Namespaces with dedicated
@@ -339,11 +345,7 @@ defmodule Skein.CodeGen.CoreErlang do
   # ------------------------------------------------------------------
 
   defp generate_agent(%AST.Agent{} = ast, opts \\ []) do
-    module_atom =
-      case Keyword.get(opts, :namespace) do
-        nil -> String.to_atom("Elixir.Skein.Agent.#{ast.name}")
-        namespace -> String.to_atom("Elixir.Skein.Agent.#{namespace}.#{ast.name}")
-      end
+    module_atom = agent_module(Keyword.get(opts, :namespace), ast.name)
 
     # Nested agents see the enclosing module's capabilities and type
     # declarations in addition to their own.
@@ -398,14 +400,27 @@ defmodule Skein.CodeGen.CoreErlang do
     # Generate __start_handler__/2 — the on start(...) handler
     start_handler_fname = :cerl.c_fname(:__start_handler__, 2)
 
-    start_handler_fun =
-      generate_start_handler_fn(start_handler, capabilities, fn_arities, ast.state, type_decls)
+    # In a handler, `state` is a record.
+    state = AgentChecks.state_record(ast)
+
+    handler_scope = %{
+      :__capabilities__ => capabilities,
+      :__fn_arities__ => fn_arities,
+      :__type_decls__ => Map.put(type_decls, state.name, state),
+      state.name => @agent_state_var
+    }
+
+    start_handler_fun = generate_start_handler_fn(start_handler, handler_scope)
 
     # Generate __phase_handler__/3 — dispatches to phase-specific handlers
     phase_handler_fname = :cerl.c_fname(:__phase_handler__, 3)
 
-    phase_handler_fun =
-      generate_phase_handler_fn(phase_handlers, capabilities, fn_arities, type_decls)
+    phase_handler_fun = generate_phase_handler_fn(phase_handlers, handler_scope)
+
+    # Generate __state_fields__/0: what the runtime keeps of the start parameters
+    state_fields_fname = :cerl.c_fname(:__state_fields__, 0)
+    state_fields = Enum.map(state.fields, &String.to_atom(&1.name))
+    state_fields_fun = :cerl.c_fun([], :cerl.abstract(state_fields))
 
     # Generate user functions (the agent's own plus inherited module fns)
     fn_exports =
@@ -423,6 +438,7 @@ defmodule Skein.CodeGen.CoreErlang do
         info_fname,
         phases_fname,
         enums_fname,
+        state_fields_fname,
         start_link_fname,
         start_handler_fname,
         phase_handler_fname | fn_exports
@@ -433,6 +449,7 @@ defmodule Skein.CodeGen.CoreErlang do
         {info_fname, info_fun},
         {phases_fname, phases_fun},
         {enums_fname, enums_fun},
+        {state_fields_fname, state_fields_fun},
         {start_link_fname, start_link_fun},
         {start_handler_fname, start_handler_fun},
         {phase_handler_fname, phase_handler_fun}
@@ -451,6 +468,11 @@ defmodule Skein.CodeGen.CoreErlang do
       {:error, _} = error -> error
     end
   end
+
+  defp agent_module(nil, name), do: String.to_atom("Elixir.Skein.Agent.#{name}")
+
+  defp agent_module(namespace, name),
+    do: String.to_atom("Elixir.Skein.Agent.#{namespace}.#{name}")
 
   defp generate_agent_info_fn(module_atom, fns) do
     arg = :cerl.c_var(:Info)
@@ -532,53 +554,20 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([args_var], body)
   end
 
-  defp generate_start_handler_fn(nil, _capabilities, _fn_arities, _state_fields, _type_decls) do
-    # No start handler defined — just return keep
-    args_var = :cerl.c_var(:_Args)
-    state_var = :cerl.c_var(:_State)
-    body = :cerl.c_tuple([:cerl.c_atom(:keep), :cerl.c_map([]), :cerl.make_list([])])
-    :cerl.c_fun([args_var, state_var], body)
+  # An agent without `on start` stays where it is when it is started.
+  defp generate_start_handler_fn(nil, scope) do
+    vars = [:cerl.c_var(:_Args), :cerl.c_var(:_State)]
+    :cerl.c_fun(vars, generate_agent_handler(%AST.Block{expressions: []}, scope))
   end
 
-  defp generate_start_handler_fn(
-         %AST.AgentHandler{params: params, body: body},
-         capabilities,
-         fn_arities,
-         state_fields,
-         type_decls
-       ) do
-    args_var = :cerl.c_var(:ArgsMap)
-    state_var = :cerl.c_var(:StateMap)
-
-    # Build scope: extract params from the args map
-    # Each param is accessed as map_get(param_name, args_map)
-    scope =
-      %{}
-      |> Map.put(:__capabilities__, capabilities)
-      |> Map.put(:__fn_arities__, fn_arities)
-      |> Map.put(:__type_decls__, type_decls)
-      |> Map.put(:__agent_context__, true)
-      |> Map.put(:__state_var__, :StateMap)
-      |> Map.put(:__state_fields__, Enum.map(state_fields, & &1.name))
-
-    # Bind params from the args map using let bindings
-    {body_with_bindings, final_scope} =
-      Enum.reduce(params, {nil, scope}, fn %AST.Field{name: name}, {_prev, sc} ->
-        vname = var_name(name)
-        new_sc = Map.put(sc, name, vname)
-        {nil, new_sc}
-      end)
-
-    _ = body_with_bindings
-
-    # Generate the body, wrapping param extractions as let bindings
-    inner_body = wrap_propagate(body, generate_agent_body(body, final_scope))
+  defp generate_start_handler_fn(%AST.AgentHandler{params: params, body: body}, scope) do
+    args_var = :cerl.c_var(@agent_args_var)
+    param_scope = Map.new(params, fn %AST.Field{name: name} -> {name, var_name(name)} end)
+    handler = generate_agent_handler(body, Map.merge(scope, param_scope))
 
     # Wrap with let bindings to extract params from the args map
     wrapped =
-      Enum.reduce(Enum.reverse(params), inner_body, fn %AST.Field{name: name}, acc ->
-        vname = var_name(name)
-
+      Enum.reduce(Enum.reverse(params), handler, fn %AST.Field{name: name}, acc ->
         extract =
           :cerl.c_call(
             :cerl.c_atom(:erlang),
@@ -586,243 +575,62 @@ defmodule Skein.CodeGen.CoreErlang do
             [:cerl.c_atom(String.to_atom(name)), args_var]
           )
 
-        :cerl.c_let([:cerl.c_var(vname)], extract, acc)
+        :cerl.c_let([:cerl.c_var(var_name(name))], extract, acc)
       end)
 
-    :cerl.c_fun([args_var, state_var], wrapped)
+    :cerl.c_fun([args_var, :cerl.c_var(@agent_state_var)], wrapped)
   end
 
-  defp generate_phase_handler_fn(phase_handlers, capabilities, fn_arities, type_decls) do
-    phase_var = :cerl.c_var(:Phase)
-    state_var = :cerl.c_var(:StateMap)
-    events_var = :cerl.c_var(:Events)
+  defp generate_phase_handler_fn(phase_handlers, scope) do
+    phase_var = :cerl.c_var(gen_var())
 
     # Build a case statement that dispatches on the phase atom
     clauses =
       Enum.map(phase_handlers, fn %AST.AgentHandler{phase: phase_name, body: body} ->
-        scope =
-          %{}
-          |> Map.put(:__capabilities__, capabilities)
-          |> Map.put(:__fn_arities__, fn_arities)
-          |> Map.put(:__type_decls__, type_decls)
-          |> Map.put(:__agent_context__, true)
-          |> Map.put(:__state_var__, :StateMap)
-          |> Map.put(:__events_var__, :Events)
-          |> Map.put(:__state_fields__, [])
-
-        phase_body = wrap_propagate(body, generate_agent_body(body, scope))
-
         :cerl.c_clause(
           [:cerl.c_atom(Variant.phase_atom(phase_name))],
-          phase_body
+          generate_agent_handler(body, scope)
         )
       end)
 
-    # Add a catch-all clause
     catch_all =
       :cerl.c_clause(
-        [:cerl.c_var(:_Other)],
-        :cerl.c_tuple([:cerl.c_atom(:keep), :cerl.c_map([]), :cerl.make_list([])])
+        [:cerl.c_var(gen_var())],
+        generate_agent_handler(%AST.Block{expressions: []}, scope)
       )
 
-    body = :cerl.c_case(phase_var, clauses ++ [catch_all])
-    :cerl.c_fun([phase_var, state_var, events_var], body)
-  end
-
-  # Generate agent body — wraps expressions so that transition/stop/emit
-  # produce the right return tuples
-  defp generate_agent_body(%AST.Block{expressions: []}, _scope) do
-    :cerl.c_tuple([:cerl.c_atom(:keep), :cerl.c_map([]), :cerl.make_list([])])
-  end
-
-  defp generate_agent_body(%AST.Block{expressions: exprs}, scope) do
-    generate_agent_sequence(exprs, scope)
-  end
-
-  defp generate_agent_body(expr, scope) do
-    generate_agent_expr(expr, scope)
-  end
-
-  # Agent-specific expression generation
-  defp generate_agent_expr(%AST.Transition{phase: phase_name}, _scope) do
-    :cerl.c_tuple([
-      :cerl.c_atom(:transition),
-      :cerl.c_atom(Variant.phase_atom(phase_name)),
-      :cerl.c_map([]),
-      :cerl.make_list([])
-    ])
-  end
-
-  defp generate_agent_expr(%AST.Stop{}, _scope) do
-    :cerl.c_tuple([
-      :cerl.c_atom(:stop),
-      :cerl.c_map([]),
-      :cerl.make_list([])
-    ])
-  end
-
-  defp generate_agent_expr(%AST.Suspend{reason: reason}, scope) do
-    :cerl.c_tuple([
-      :cerl.c_atom(:suspend),
-      generate_expr(reason, scope),
-      :cerl.c_map([]),
-      :cerl.make_list([])
-    ])
-  end
-
-  defp generate_agent_expr(%AST.Emit{} = emit, scope) do
-    # Return {:keep, state, [event]} — emit doesn't change state or phase
-    :cerl.c_tuple([
-      :cerl.c_atom(:keep),
-      :cerl.c_map([]),
-      :cerl.make_list([generate_event(emit, scope)])
-    ])
-  end
-
-  defp generate_agent_expr(%AST.Match{subject: subject, arms: arms}, scope) do
-    generate_match(generate_expr(subject, scope), arms, scope, &generate_agent_expr/2)
-  end
-
-  defp generate_agent_expr(%AST.Block{} = block, scope) do
-    generate_agent_body(block, scope)
-  end
-
-  # `ready && transition(...)`: when the right side is not reached, the agent
-  # stays where it is.
-  defp generate_agent_expr(%AST.BinaryOp{op: op, left: left, right: right}, scope)
-       when op in [:&&, :||] do
-    stay = generate_agent_body(%AST.Block{expressions: []}, scope)
-
-    generate_short_circuit(
-      op,
-      generate_expr(left, scope),
-      stay,
-      generate_agent_expr(right, scope)
+    :cerl.c_fun(
+      [phase_var, :cerl.c_var(@agent_state_var), :cerl.c_var(:_Events)],
+      :cerl.c_case(phase_var, clauses ++ [catch_all])
     )
   end
 
-  # Field access on "state" — access state map
-  defp generate_agent_expr(
-         %AST.FieldAccess{subject: %AST.Identifier{name: "state"}, field: field},
-         scope
-       ) do
-    state_var_name = Map.get(scope, :__state_var__, :StateMap)
+  # The runtime runs the body of a handler. `transition`, `stop` and `suspend`
+  # leave it from wherever they are (see `leave_handler/1`), and whatever else it
+  # evaluates to is only a value.
+  defp generate_agent_handler(body, scope) do
+    generate_agent_call(:run_handler, [
+      :cerl.c_fun([], wrap_propagate(body, generate_expr(body, scope)))
+    ])
+  end
 
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:map_get),
-      [:cerl.c_atom(String.to_atom(field)), :cerl.c_var(state_var_name)]
+  defp leave_handler(outcome), do: generate_agent_call(:leave_handler, [outcome])
+
+  # `RefundAgent.start(...)` and `RefundAgent.resume(...)`. The pool is the one that
+  # `capability process.spawn` names.
+  defp generate_agent_request(function, agent, args, scope) do
+    capabilities = Map.get(scope, :__capabilities__, [])
+    pool = declared_scope_label(capabilities, "process.spawn")
+
+    generate_agent_call(
+      function,
+      [:cerl.c_atom(agent_module(agent.namespace, agent.name)) | args] ++
+        [:cerl.abstract(pool), generate_capabilities_literal(capabilities)]
     )
   end
 
-  # Fall through to normal expression generation for other expressions
-  defp generate_agent_expr(expr, scope) do
-    generate_expr(expr, scope)
-  end
-
-  defp generate_agent_sequence(exprs, scope) do
-    generate_agent_sequence(exprs, scope, [])
-  end
-
-  # Terminal expression: merge accumulated events into the return tuple
-  defp generate_agent_sequence([expr], scope, acc_event_vars) do
-    result = generate_agent_expr(expr, scope)
-    merge_events_into_result(result, acc_event_vars)
-  end
-
-  defp generate_agent_sequence([%AST.Let{name: name, value: value} | rest], scope, acc) do
-    vname = var_name(name)
-    new_scope = Map.put(scope, name, vname)
-    value_expr = generate_expr(value, scope)
-    body = generate_agent_sequence(rest, new_scope, acc)
-    :cerl.c_let([:cerl.c_var(vname)], value_expr, body)
-  end
-
-  defp generate_agent_sequence([%AST.Emit{} = emit | rest], scope, acc) do
-    event_map = generate_event(emit, scope)
-    event_var = :cerl.c_var(gen_var())
-    body = generate_agent_sequence(rest, scope, acc ++ [event_var])
-    :cerl.c_let([event_var], event_map, body)
-  end
-
-  defp generate_agent_sequence([expr | rest], scope, acc) do
-    val = generate_expr(expr, scope)
-    body = generate_agent_sequence(rest, scope, acc)
-    discard_var = :cerl.c_var(gen_var())
-    :cerl.c_let([discard_var], val, body)
-  end
-
-  # The payload is written to the event log, so it is built in JSON form.
-  defp generate_event(%AST.Emit{event_name: name, fields: fields, field_types: types}, scope) do
-    types = types || Enum.map(fields, fn _ -> :unknown end)
-
-    field_pairs =
-      Enum.zip_with(fields, types, fn {field_name, value}, type ->
-        json = generate_json(generate_expr(value, scope), type, :encode_for_log, scope)
-        :cerl.c_map_pair(:cerl.c_atom(String.to_atom(field_name)), json)
-      end)
-
-    :cerl.c_map([:cerl.c_map_pair(:cerl.c_atom(:event), :cerl.abstract(name)) | field_pairs])
-  end
-
-  # If there are accumulated events, wrap the result to prepend them to its events list.
-  # Result tuples are {action, ..., events_list} — we prepend acc events to that list.
-  defp merge_events_into_result(result, []) do
-    result
-  end
-
-  defp merge_events_into_result(result, acc_event_vars) do
-    # Bind the result to a var, extract the events list, prepend accumulated events
-    result_var = :cerl.c_var(gen_var())
-
-    # Build: erlang:'++' ([e1, e2, ...], element(tuple_size(result), result))
-    acc_list = :cerl.make_list(acc_event_vars)
-
-    # The events list is always the last element of the result tuple.
-    # Extract tuple size by case matching the known shapes:
-    # {action, state, events} or {action, phase, state, events} or {action, reason, state, events}
-    # We'll use a helper: call erlang:append_element equivalent
-    # Simpler: extract last element, prepend, rebuild.
-
-    # Actually, the simplest approach: use erlang:setelement to replace the last element
-    # with the merged list. But we need to know the tuple size.
-    # All agent return tuples have events as last element.
-    # Use: erlang:tuple_size/1 to get size, erlang:element/2 to get events, rebuild with setelement.
-
-    size_var = :cerl.c_var(gen_var())
-    events_var = :cerl.c_var(gen_var())
-    merged_var = :cerl.c_var(gen_var())
-
-    tuple_size_call =
-      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:tuple_size), [result_var])
-
-    get_events =
-      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:element), [size_var, result_var])
-
-    merge_call =
-      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:++), [acc_list, events_var])
-
-    set_events =
-      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:setelement), [
-        size_var,
-        result_var,
-        merged_var
-      ])
-
-    # let Result = <result> in
-    # let Size = tuple_size(Result) in
-    # let Events = element(Size, Result) in
-    # let Merged = acc ++ Events in
-    # setelement(Size, Result, Merged)
-    :cerl.c_let(
-      [result_var],
-      result,
-      :cerl.c_let(
-        [size_var],
-        tuple_size_call,
-        :cerl.c_let([events_var], get_events, :cerl.c_let([merged_var], merge_call, set_events))
-      )
-    )
+  defp generate_agent_call(function, args) do
+    :cerl.c_call(:cerl.c_atom(:"Elixir.Skein.Runtime.Agent"), :cerl.c_atom(function), args)
   end
 
   # erlang comparison function names for Skein comparison operators
@@ -1709,7 +1517,48 @@ defmodule Skein.CodeGen.CoreErlang do
 
   # Match expression
   defp generate_expr(%AST.Match{subject: subject, arms: arms}, scope) do
-    generate_match(generate_expr(subject, scope), arms, scope, &generate_expr/2)
+    generate_match(generate_expr(subject, scope), arms, scope)
+  end
+
+  # What only an agent handler may do. The analyzer keeps these out of any other
+  # body.
+  defp generate_expr(%AST.Transition{phase: phase_name}, _scope) do
+    leave_handler(
+      :cerl.c_tuple([:cerl.c_atom(:transition), :cerl.c_atom(Variant.phase_atom(phase_name))])
+    )
+  end
+
+  defp generate_expr(%AST.Stop{}, _scope), do: leave_handler(:cerl.c_atom(:stop))
+
+  defp generate_expr(%AST.Suspend{reason: reason}, scope) do
+    leave_handler(:cerl.c_tuple([:cerl.c_atom(:suspend), generate_expr(reason, scope)]))
+  end
+
+  defp generate_expr(%AST.Call{agent: %{action: :start} = agent, args: args}, scope) do
+    pairs =
+      Enum.zip_with(agent.params, args, fn name, arg ->
+        :cerl.c_map_pair(:cerl.c_atom(String.to_atom(name)), generate_expr(arg, scope))
+      end)
+
+    generate_agent_request(:start_instance, agent, [:cerl.c_map(pairs)], scope)
+  end
+
+  defp generate_expr(%AST.Call{agent: %{action: :resume} = agent, args: [id, phase]}, scope) do
+    phase = :cerl.c_atom(Variant.phase_atom(phase.field))
+    generate_agent_request(:resume_instance, agent, [generate_expr(id, scope), phase], scope)
+  end
+
+  # The payload is written to the event log, so it is built in JSON form.
+  defp generate_expr(%AST.Emit{event_name: name, fields: fields, field_types: types}, scope) do
+    types = types || Enum.map(fields, fn _ -> :unknown end)
+
+    field_pairs =
+      Enum.zip_with(fields, types, fn {field_name, value}, type ->
+        json = generate_json(generate_expr(value, scope), type, :encode_for_log, scope)
+        :cerl.c_map_pair(:cerl.c_atom(String.to_atom(field_name)), json)
+      end)
+
+    generate_agent_call(:emit, [:cerl.abstract(name), :cerl.c_map(field_pairs)])
   end
 
   # Binary operations
@@ -2480,28 +2329,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_call(target_expr, args_exprs)
   end
 
-  # Agent state access in nested expression positions (let values, call
-  # args, match subjects). The top-level case is handled by
-  # generate_agent_expr; this clause covers everything routed through plain
-  # generate_expr. A user binding named "state" takes precedence.
-  defp generate_expr(
-         %AST.FieldAccess{subject: %AST.Identifier{name: "state"}, field: field},
-         %{__state_var__: state_var} = scope
-       )
-       when not is_map_key(scope, "state") do
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:map_get),
-      [:cerl.c_atom(String.to_atom(field)), :cerl.c_var(state_var)]
-    )
-  end
-
-  # The whole state of an agent
-  defp generate_expr(%AST.Identifier{name: "state"}, %{__state_var__: state_var} = scope)
-       when not is_map_key(scope, "state") do
-    :cerl.c_var(state_var)
-  end
-
   # Zero-field enum variant reference: Status.Active -> :active. Stdlib
   # and effect namespaces only have lowercase fields, so Upper.Upper here
   # is always a variant reference (the analyzer has already validated it).
@@ -2567,8 +2394,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_expr(%AST.StringLit{segments: segments}, scope) do
     # String with interpolation: build iolist and call erlang:iolist_to_binary/1.
     # Interpolation segments are ordinary AST nodes (Identifier/FieldAccess),
-    # so the regular expression generator handles them — including agent
-    # state access via the __state_var__ scope.
+    # so the regular expression generator handles them.
     parts =
       Enum.map(segments, fn
         {:literal, text} ->
@@ -2709,12 +2535,10 @@ defmodule Skein.CodeGen.CoreErlang do
   # Match arm generation
   # ------------------------------------------------------------------
 
-  # `generate_body` is generate_expr/2, or generate_agent_expr/2 in the body of
-  # an agent handler.
-  defp generate_match(subject_expr, arms, scope, generate_body) do
+  defp generate_match(subject_expr, arms, scope) do
     case Enum.split_while(arms, &clause_guard?(&1.guard, scope)) do
       {arms, []} ->
-        clauses = Enum.map(arms, &generate_match_arm(&1, scope, generate_body))
+        clauses = Enum.map(arms, &generate_match_arm(&1, scope))
         :cerl.c_case(subject_expr, ensure_catch_all(clauses, arms))
 
       # This arm tests its guard as the first thing in its body. If the pattern
@@ -2728,18 +2552,18 @@ defmodule Skein.CodeGen.CoreErlang do
 
         guarded_body =
           :cerl.c_case(generate_expr(guard, arm_scope), [
-            :cerl.c_clause([:cerl.c_atom(true)], generate_body.(body, arm_scope)),
+            :cerl.c_clause([:cerl.c_atom(true)], generate_expr(body, arm_scope)),
             :cerl.c_clause([:cerl.c_var(gen_var())], try_rest)
           ])
 
         clauses =
-          Enum.map(before, &generate_match_arm(&1, scope, generate_body)) ++
+          Enum.map(before, &generate_match_arm(&1, scope)) ++
             [
               :cerl.c_clause([pat], guarded_body),
               :cerl.c_clause([:cerl.c_var(gen_var())], try_rest)
             ]
 
-        rest_fun = :cerl.c_fun([], generate_match(subject_var, rest, scope, generate_body))
+        rest_fun = :cerl.c_fun([], generate_match(subject_var, rest, scope))
 
         :cerl.c_let(
           [subject_var],
@@ -2749,9 +2573,9 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  defp generate_match_arm(%AST.MatchArm{} = arm, scope, generate_body) do
+  defp generate_match_arm(%AST.MatchArm{} = arm, scope) do
     {pat, arm_scope} = generate_pattern(arm.pattern, scope)
-    body_expr = generate_body.(arm.body, arm_scope)
+    body_expr = generate_expr(arm.body, arm_scope)
 
     case arm.guard do
       nil -> :cerl.c_clause([pat], body_expr)
@@ -2774,12 +2598,9 @@ defmodule Skein.CodeGen.CoreErlang do
   defp clause_guard?(%AST.UnaryOp{operand: operand}, scope), do: clause_guard?(operand, scope)
   defp clause_guard?(_leaf, _scope), do: true
 
-  # A field that is certain to be there: of a declared record, or of the state
-  # of an agent. An enum variant looks like a field access too.
+  # A field that is certain to be there. An enum variant looks like a field access
+  # too.
   defp declared_field?(%AST.FieldAccess{subject_type: {:user_type, _}}, _scope), do: true
-
-  defp declared_field?(%AST.FieldAccess{subject: %AST.Identifier{name: "state"}}, scope),
-    do: is_map_key(scope, :__state_var__) and not is_map_key(scope, "state")
 
   defp declared_field?(
          %AST.FieldAccess{subject: %AST.Identifier{name: <<c, _::binary>>}},

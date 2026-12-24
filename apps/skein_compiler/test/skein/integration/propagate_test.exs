@@ -399,11 +399,11 @@ defmodule Skein.Integration.PropagateTest do
 
     test "the phase handlers of an agent may use both" do
       source = File.read!(Path.join(@root, "examples/refund_agent.skein"))
-      assert source =~ ~s|memory.get("order_id")!|
+      assert source =~ "store.tickets.get(state.ticket_id)!"
 
       assert {:ok, %{errors: []}} =
                source
-               |> String.replace(~s|memory.get("order_id")!|, ~s|memory.get("order_id")?|)
+               |> String.replace("get(state.ticket_id)!", "get(state.ticket_id)?")
                |> Compiler.check_string()
     end
 

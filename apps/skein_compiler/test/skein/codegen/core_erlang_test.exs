@@ -600,8 +600,8 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :high, _state, _events} = mod.__start_handler__(%{n: 15}, [])
-      assert {:transition, :low, _state, _events} = mod.__start_handler__(%{n: 3}, [])
+      assert {{:transition, :high}, _events} = mod.__start_handler__(%{n: 15}, [])
+      assert {{:transition, :low}, _events} = mod.__start_handler__(%{n: 3}, [])
     end
   end
 
@@ -745,7 +745,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :done, _state, _events} =
+      assert {{:transition, :done}, _events} =
                mod.__phase_handler__(:decide, %{ticket_id: "go"}, [])
     end
 
@@ -3438,7 +3438,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :done, _state, events} =
+      assert {{:transition, :done}, events} =
                mod.__phase_handler__(:working, %{order_id: "ord-42"}, [])
 
       assert Enum.any?(events, fn event -> Map.get(event, :msg) == "id: ord-42" end)
@@ -3487,7 +3487,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
 
       # Call the phase handler directly to verify the returned tuple
       result = mod.__phase_handler__(:working, %{}, [])
-      assert {:suspend, "Need more data", %{}, []} = result
+      assert {{:suspend, "Need more data"}, []} = result
     end
 
     test "agent suspend in match arm" do
@@ -3517,7 +3517,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       result = mod.__phase_handler__(:review, %{}, [])
-      assert {:suspend, "Needs escalation", %{}, []} = result
+      assert {{:suspend, "Needs escalation"}, []} = result
     end
 
     test "full suspend/resume lifecycle via runtime" do

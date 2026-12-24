@@ -261,8 +261,8 @@ defmodule Skein.NestedAgentTest do
       compile!(@nested_source)
       agent_mod = Skein.Agent.Orders.OrderAgent
 
-      assert {:transition, :done, %{}, []} = agent_mod.__phase_handler__(:pending, %{}, [])
-      assert {:stop, %{}, []} = agent_mod.__phase_handler__(:done, %{}, [])
+      assert {{:transition, :done}, []} = agent_mod.__phase_handler__(:pending, %{}, [])
+      assert {:stop, []} = agent_mod.__phase_handler__(:done, %{}, [])
     end
 
     test "module-level capability is honored by nested agent effects at runtime" do
@@ -271,7 +271,7 @@ defmodule Skein.NestedAgentTest do
 
       Skein.Runtime.Memory.clear("orders")
       # on start writes through the module-declared memory.kv capability
-      assert {:transition, :pending, _state, _events} =
+      assert {{:transition, :pending}, _events} =
                agent_mod.__start_handler__(%{order_id: "ord-1"}, %{})
     end
 
@@ -308,7 +308,7 @@ defmodule Skein.NestedAgentTest do
 
       # The ! unwrap would crash this handler if llm.json failed — reaching
       # the transition proves the schema-typed call executed end-to-end.
-      assert {:transition, :done, _state, _events} =
+      assert {{:transition, :done}, _events} =
                agent_mod.__phase_handler__(:analyze, %{}, [])
     end
 
@@ -343,7 +343,7 @@ defmodule Skein.NestedAgentTest do
 
       # ...and resolves inside the phase handler (which used to crash
       # core_lint with an unbound variable for the call).
-      assert {:stop, _state, _events} = agent_mod.__phase_handler__(:go, %{}, [])
+      assert {:stop, _events} = agent_mod.__phase_handler__(:go, %{}, [])
     end
 
     test "top-level agents still compile unchanged" do
@@ -358,36 +358,7 @@ defmodule Skein.NestedAgentTest do
         """)
 
       assert mod == Skein.Agent.Standalone
-      assert {:stop, %{}, []} = mod.__phase_handler__(:only, %{}, [])
-    end
-  end
-
-  describe "the state of an agent" do
-    defp agent_with_state(name, body) do
-      """
-      agent #{name} {
-        state { count: Int }
-        enum Phase { Work -> [] }
-        on start(limit: Int) -> { transition(Phase.Work) }
-        on phase(Phase.Work) -> {
-          #{body}
-        }
-      }
-      """
-    end
-
-    test "is a value as a whole too" do
-      module = compile!(agent_with_state("WholeState", "let all = state\nall.count"))
-      assert module.__phase_handler__(:work, %{count: 7}, []) == 7
-    end
-
-    test "is not reached by the bare name of a field (E0010)" do
-      for body <- ["let n = count\nn", "\"${count}\"", "match 1 { 1 if count > 0 -> 1 _ -> 2 }"] do
-        assert [%{code: "E0010", message: message}] =
-                 analyze_errors(agent_with_state("BareField", body))
-
-        assert message =~ "'count'"
-      end
+      assert {:stop, []} = mod.__phase_handler__(:only, %{}, [])
     end
   end
 end
