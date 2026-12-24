@@ -1616,7 +1616,8 @@ defmodule Skein.Parser do
 
   # Parse a child declaration: child Agent, or child Agent { name: value }
   defp parse_child_decl([{:ident, {line, col}, "child"} | rest], file) do
-    with {:ok, target, rest} <- expect_upper_ident(rest, file),
+    with :ok <- expect_no_module(rest, file),
+         {:ok, target, rest} <- expect_upper_ident(rest, file),
          :ok <- expect_no_parentheses(target, rest, file),
          {:ok, options, restart, rest} <- parse_child_block(rest, file) do
       child = %AST.Child{
@@ -1630,15 +1631,35 @@ defmodule Skein.Parser do
     end
   end
 
-  # `child AgentPool(Clerk)`: a pool of agents that are started on demand.
-  defp expect_no_parentheses(
-         target,
-         [{:lparen, at}, {:upper_ident, _, agent}, {:rparen, _} | _],
+  # `child Billing.Clerk`: an agent of another module.
+  defp expect_no_module(
+         [{:upper_ident, at, module}, {:dot, _}, {:upper_ident, _, agent} | _],
          file
        ) do
     child_error(at, file, %Error{
       code: "E0047",
-      message: "'#{target}(#{agent})' cannot be a child: a supervisor starts one agent per child",
+      message: "'#{module}.#{agent}' cannot be a child: a child is an agent of the same module",
+      fix_hint:
+        "If this module declares the agent, write: child #{agent}. If '#{module}' does, " <>
+          "move the supervisor to that module"
+    })
+  end
+
+  defp expect_no_module(_tokens, _file), do: :ok
+
+  # `child AgentPool(Clerk)`: a pool of agents that are started on demand.
+  defp expect_no_parentheses(
+         target,
+         [{:lparen, at}, {:upper_ident, _, agent}, {next, _} | _],
+         file
+       )
+       when next in [:rparen, :comma] do
+    more = if next == :comma, do: ", ...", else: ""
+
+    child_error(at, file, %Error{
+      code: "E0047",
+      message:
+        "'#{target}(#{agent}#{more})' cannot be a child: a supervisor starts one agent per child",
       fix_hint:
         "To start an agent for each request, call #{agent}.start(...) in the handler. A " <>
           "child is an agent that starts with the service: child #{agent}"

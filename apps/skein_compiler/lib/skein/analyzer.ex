@@ -2050,7 +2050,7 @@ defmodule Skein.Analyzer do
     children_errors =
       case sup.children do
         [] ->
-          agent = List.first(SupervisorChecks.agent_names(env))
+          agent = SupervisorChecks.agent_without_options(env)
 
           [
             %Error{

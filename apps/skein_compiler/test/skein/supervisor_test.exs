@@ -90,9 +90,25 @@ defmodule Skein.SupervisorTest do
     test "that is misspelled gets a suggestion" do
       error = error("child Plian")
       assert error.code == "E0047"
-      assert error.fix_hint == "Did you mean 'Plain'?"
       assert error.fix_code == "child Plain"
       assert error.fix_changes == :code
+
+      # A name that is only similar can be a wrong guess, so the rest is there too.
+      assert error.fix_hint =~
+               "Did you mean 'Plain'? The agents of this module are: Plain, Poller"
+
+      assert error.fix_hint =~ "The HTTP server and the handlers of a module start without"
+    end
+
+    test "of another module is an error that says where it has to be" do
+      for body <- ["child Other.Clerk", "child Other.Clerk { limit: 5 }"] do
+        error = error(body)
+        assert %{code: "E0047", severity: :error, location: %{line: 3, col: 11}} = error
+        assert error.message =~ "'Other.Clerk'"
+        assert error.message =~ "an agent of the same module"
+        assert error.fix_hint =~ "child Clerk"
+        assert error.fix_hint =~ "move the supervisor"
+      end
     end
 
     test "in a module without agents: the hint says what to do" do
@@ -118,10 +134,23 @@ defmodule Skein.SupervisorTest do
         assert error.message =~ "'AgentPool(Clerk)'"
         assert error.fix_hint =~ "Clerk.start(...)"
       end
+
+      for body <- ["child AgentPool(Clerk, Plain)", "child AgentPool(Clerk, max: 5000)"] do
+        error = error(body)
+        assert error.code == "E0047"
+        assert error.message =~ "'AgentPool(Clerk, ...)'"
+        assert error.fix_hint =~ "Clerk.start(...)"
+      end
     end
 
     test "has its arguments in braces, not in parentheses" do
-      for body <- ["child Clerk(limit: 5)", "child Clerk(5)", ~s|child Clerk("a")|] do
+      for body <- [
+            "child Clerk(limit: 5)",
+            "child Clerk(5)",
+            ~s|child Clerk("a")|,
+            "child Clerk(Priority.High, 5)",
+            "child Clerk(Some(5))"
+          ] do
         error = error(body)
         assert error.code == "E0001"
         assert error.message =~ "in braces"
@@ -286,13 +315,20 @@ defmodule Skein.SupervisorTest do
     end
   end
 
-  test "an empty supervisor: the hint names an agent that the module has" do
+  test "an empty supervisor: the fix is an agent that needs no options" do
     assert %{code: "E0042", severity: :warning, fix_code: "child Plain"} = error("")
 
-    assert [%{code: "E0042", fix_hint: hint, fix_code: nil}] =
-             diagnostics("module M { supervisor Main { } }")
+    # Any other agent as a child would turn the warning into an error.
+    for agents <- [
+          "",
+          "agent Clerk { on start(name: String) -> { stop() } }",
+          "agent NoStart { enum Phase { Only -> [] } on phase(Phase.Only) -> { stop() } }"
+        ] do
+      assert [%{code: "E0042", fix_hint: hint, fix_code: nil, fix_changes: nil}] =
+               diagnostics("module M { supervisor Main { } #{agents} }")
 
-    assert hint =~ "an agent of this module"
+      assert hint =~ "an agent of this module"
+    end
   end
 
   # ------------------------------------------------------------------

@@ -39,9 +39,17 @@ defmodule Skein.Analyzer.SupervisorChecks do
     end
   end
 
-  @doc "The agents of a module, in the order of the source."
-  @spec agent_names(map()) :: [String.t()]
-  def agent_names(%{agents: agents}) do
+  @doc "The first agent of the module that can be a child without any options, or nil."
+  @spec agent_without_options(map()) :: String.t() | nil
+  def agent_without_options(env) do
+    Enum.find(agent_names(env), fn name ->
+      {_module, agent} = Map.fetch!(env.agents, name)
+      Enum.any?(agent.handlers, &(&1.kind == :start)) and AgentChecks.start_params(agent) == []
+    end)
+  end
+
+  # In the order of the source.
+  defp agent_names(%{agents: agents}) do
     agents
     |> Enum.sort_by(fn {_name, {_module, %AST.Agent{meta: meta}}} -> {meta.line, meta.col} end)
     |> Enum.map(&elem(&1, 0))
@@ -51,12 +59,13 @@ defmodule Skein.Analyzer.SupervisorChecks do
     names = agent_names(env)
     suggestion = Analyzer.suggest_name(target, names)
 
+    # A name that is only similar can be a wrong guess, so the list is always there.
+    guess = if suggestion, do: "Did you mean '#{suggestion}'? ", else: ""
+
     hint =
-      cond do
-        suggestion -> "Did you mean '#{suggestion}'?"
-        names == [] -> "Declare 'agent #{target} { ... }' in this module. #{@starts_alone}"
-        true -> "The agents of this module are: #{Enum.join(names, ", ")}. #{@starts_alone}"
-      end
+      if names == [],
+        do: "Declare 'agent #{target} { ... }' in this module",
+        else: "#{guess}The agents of this module are: #{Enum.join(names, ", ")}"
 
     %Error{
       code: "E0047",
@@ -65,7 +74,7 @@ defmodule Skein.Analyzer.SupervisorChecks do
         "Supervisor '#{supervisor}' cannot start '#{target}': a child is an agent, and this " <>
           "module declares no agent '#{target}'",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: hint,
+      fix_hint: "#{hint}. #{@starts_alone}",
       fix_code: suggestion && "child #{suggestion}",
       fix_changes: if(suggestion, do: :code)
     }
