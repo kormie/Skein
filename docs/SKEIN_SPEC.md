@@ -1159,7 +1159,7 @@ must not be skipped.
 
 This is not exactly-once processing. A run that fails halfway does not undo what it
 did before that, and the retry starts at the beginning. A key is a plain string that
-all handlers of a node share, so two handlers for one topic need different keys:
+all handlers of a node share, so two handlers of one queue or topic need different keys:
 `idempotent("billing:${msg.id}")`.
 
 ### 6.10 Trace and Event Store

@@ -119,7 +119,7 @@ module OrderWorker {
 
 ### Runtime Behavior
 
-At startup, queue handlers are registered with `Skein.Runtime.Queue`. Messages published to the queue are dispatched to the handler function asynchronously. Messages are delivered in order within a single queue.
+At startup, queue handlers are registered with `Skein.Runtime.Queue`. Messages published to the queue are dispatched to the handler function asynchronously. If a queue has several handlers, each of them gets every message. Messages are delivered in order within a single queue.
 
 ## Schedule Handlers
 
@@ -167,7 +167,7 @@ At startup, schedule handlers are registered with `Skein.Runtime.Schedule`. The 
 
 ## Topic Handlers
 
-Topic handlers subscribe to named topics and receive every message published to that topic. Unlike queue handlers (which deliver each message to a single consumer), topic handlers use **fan-out semantics**: every subscriber receives every message.
+Topic handlers subscribe to named topics and receive every message published to that topic. This is called **fan-out**: every subscriber receives every message.
 
 ### Syntax
 
@@ -212,10 +212,12 @@ module PubsubNotifications {
 
 | | Queue | Topic |
 |---|-------|-------|
-| Delivery | Single consumer | All subscribers (fan-out) |
+| Delivery | All handlers of the queue | All subscribers (fan-out) |
 | Capability | `queue.consume` | `topic.consume` |
 | Use case | Job processing | Notifications, events |
 | Publish | `queue.publish(name, data)` | `topic.publish(name, data)` |
+
+Today both deliver in the same way. A queue does not share its messages out among its handlers, so give it one handler if each message is a job to do once.
 
 ### Runtime Behavior
 
@@ -383,7 +385,7 @@ A run fails [in the ways described above](#when-a-handler-fails). An HTTP handle
 
 - `idempotent()` can only be used inside handler bodies (not in regular functions or agent handlers). Using it elsewhere produces error `E0035`.
 - The key argument must be a `String` expression.
-- All handlers share one set of keys. Two handlers of one topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
+- All handlers share one set of keys. Two handlers of one queue or topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
 
 **What a second run does:**
 

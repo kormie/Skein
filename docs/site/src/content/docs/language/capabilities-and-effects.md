@@ -249,7 +249,7 @@ capability topic.publish("order.events")
 topic.publish("order.events", data)
 ```
 
-The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic. Unlike queues (which deliver to a single consumer), topics broadcast to every subscriber.
+The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic.
 
 To consume from a topic, declare a `topic.consume` capability and a `handler topic` block:
 

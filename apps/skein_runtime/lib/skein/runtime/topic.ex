@@ -5,9 +5,6 @@ defmodule Skein.Runtime.Topic do
   Manages subscriptions between topic names and handler functions,
   and dispatches published messages to ALL subscribers (fan-out semantics).
 
-  Unlike queues (which are designed for single-consumer processing),
-  topics broadcast every message to every subscriber.
-
   ## Usage
 
   Topic handlers declared in Skein source:
