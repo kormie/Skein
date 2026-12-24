@@ -1118,7 +1118,9 @@ Such a value is written by looking at the value itself:
 - A function is the one value that has no JSON form, so it is no `Json` and no data.
   It is an `E0020` where a `Json` is declared, in a field of `emit`, and in
   `respond.json`, `http.*`, `llm.*`, `memory.put`, `topic.publish`, `queue.publish`,
-  `event.log` and `trace.annotate`.
+  `event.log` and `trace.annotate`. The compiler misses a function that is mixed with a
+  value of unknown type, as in the arms of a `match`, and one in the pairs of `List.zip`
+  or `Map.entries`. Whoever gets such a value cannot call it (§4.3 rule 9).
 
 So give such a value a type before it leaves: put it in a record field, or return
 it from a function, that declares the type.
@@ -1138,7 +1140,7 @@ List.reduce(xs, 0, &longer)   -- longer takes an Int and an element of xs, and g
 
 - A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
   `Json` that comes out of a list, a map or an `Option`: a program has no way to check it there.
-  Neither does where a function belongs (§4.3 rule 9).
+  Neither fits where a function belongs (§4.3 rule 9).
 - A `String`, an `Email` and a `Url` are texts, and fit each other here: `String.trim(user.email)`
   and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for two of them, it is a
   `String`. So `Option.unwrap(user.second_email, "none")` is one, and no `Email`.
