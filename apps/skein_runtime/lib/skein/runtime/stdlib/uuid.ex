@@ -14,6 +14,8 @@ defmodule Skein.Runtime.Stdlib.Uuid do
 
   import Bitwise
 
+  alias Skein.CodeGen.TextFormat
+
   @doc "Generates a new random v4 UUID string. `uuid.new()` asks for it."
   @spec new() :: binary()
   def new do
@@ -38,11 +40,9 @@ defmodule Skein.Runtime.Stdlib.Uuid do
   """
   @spec parse(binary()) :: {:ok, binary()} | {:error, binary()}
   def parse(s) when is_binary(s) do
-    # Validate UUID format: 8-4-4-4-12 hex chars
-    case Regex.match?(~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, s) do
-      true -> {:ok, String.downcase(s)}
-      false -> {:error, "invalid UUID: #{s}"}
-    end
+    if TextFormat.valid?(s, "uuid"),
+      do: {:ok, String.downcase(s)},
+      else: {:error, "invalid UUID: #{s}"}
   end
 
   @doc "Returns the UUID string unchanged (UUIDs are already strings)."

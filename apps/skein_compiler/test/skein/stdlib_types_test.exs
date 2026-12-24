@@ -545,6 +545,42 @@ defmodule Skein.StdlibTypesTest do
     end
   end
 
+  describe "parse properties" do
+    # One text of each type that a library function reads, and the JSON Schema of the type
+    @texts %{
+      Uuid: {"550e8400-e29b-41d4-a716-446655440000", %{"type" => "string", "format" => "uuid"}},
+      Instant: {"2026-01-01T00:00:00Z", %{"type" => "string", "format" => "date-time"}},
+      Email: {"ann@x.example", %{"type" => "string", "format" => "email"}},
+      Url: {"https://x.example/ann", %{"type" => "string", "format" => "uri"}},
+      Int: {"12", nil},
+      Float: {"1.5", nil}
+    }
+
+    property "a text with a line break or a space around it is refused, as it is in JSON" do
+      spaces = string([?\n, ?\r, ?\t, ?\s], max_length: 2)
+
+      check all(
+              {type, {text, schema}} <- member_of(Map.to_list(@texts)),
+              before <- spaces,
+              behind <- spaces
+            ) do
+        module = Module.concat(Skein.Runtime.Stdlib, type)
+        right? = before == "" and behind == ""
+        given = before <> text <> behind
+
+        assert match?({:ok, _}, module.parse(given)) == right?, "#{type}: #{inspect(given)}"
+
+        if schema,
+          do: assert(match?({:ok, _}, Skein.Runtime.JsonSchema.decode(given, schema)) == right?)
+      end
+    end
+
+    test "every type that has a parse is in the list" do
+      parsers = for {name, %{"parse" => _}} <- Skein.Analyzer.Library.signatures(), do: name
+      assert Enum.sort(parsers) == @texts |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
+    end
+  end
+
   describe "Duration properties" do
     property "Duration.minutes(n) == Duration.seconds(n * 60)" do
       mod =
