@@ -419,6 +419,16 @@ defmodule Skein.RequestTypeTest do
     end
   end
 
+  test "the program on the page about storage answers an address that is not a Uuid" do
+    page = Path.expand("../../../../docs/site/src/content/docs/runtime/storage.md", __DIR__)
+    [_, program] = Regex.run(~r/```skein\n(module .*?)```/s, File.read!(page))
+    source = String.replace(program, "module UserService", "module RequestType#{unique()}")
+
+    assert {:module, module} = Compiler.compile_string(source)
+    answer = Handler.dispatch(module, :get, "/users/7", %{}, "")
+    assert {:ok, 400, ~s({"error":"not a user id"}), :json} = answer
+  end
+
   test "every mistake of a program is found at once" do
     source =
       program("""

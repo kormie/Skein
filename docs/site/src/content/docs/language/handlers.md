@@ -73,9 +73,18 @@ The handler parameter receives the request. The compiler knows what is in it, so
 
 **There are no query parameters.** What comes after `?` in an address does not reach the handler. Put such a value in the route or in the body.
 
-**A path parameter is a `String`.** Where a function needs another type, read it from the text first, for example with `Uuid.parse(req.params.id)` or `Int.parse(req.params.page)`. Both give a `Result`.
+**A path parameter is a `String`.** Where a function needs another type, read it from the text first, for example with `Uuid.parse(req.params.id)` or `Int.parse(req.params.number)`. Both give a `Result`. A `?` or a `!` on it answers a wrong address with status 500, so `match` on it to answer 400:
 
-**The type of the request has no name in the language**, so a function cannot have a parameter for it. Pass the parts that the function needs, such as `req.body`.
+```skein
+handler http GET "/pages/:number" (req) -> {
+  match Int.parse(req.params.number) {
+    Ok(number) -> respond.json(200, { page: number })
+    Err(_)     -> respond.json(400, { error: "not a number" })
+  }
+}
+```
+
+**The type of the request has no name in the language**, so no function can take a request and read its fields. Pass the parts that the function needs, such as `req.body`.
 
 ### Example
 
