@@ -43,9 +43,9 @@ agent <Name> {
 }
 ```
 
-### Required Elements
+### Main Elements
 
-Every agent must declare:
+An agent that does something has:
 
 | Element | Purpose |
 |---------|---------|
@@ -53,13 +53,15 @@ Every agent must declare:
 | `on start(...)` | Initialization handler — runs when the agent is created |
 | `on phase(Phase.X)` | Phase handler — runs when the agent enters phase X |
 
+The compiler accepts an agent without them. One without `on start` cannot be started (E0046).
+
 ### Optional Elements
 
 | Element | Purpose |
 |---------|---------|
 | `capability` | Declares effects the agent may use (LLM, memory, HTTP, etc.) |
 | `state { ... }` | Names the start parameters that every phase can read (see [State](#state)) |
-| `fn` | Helper functions callable from within or outside the agent |
+| `fn` | Helper functions for the handlers of the agent. Nothing else in Skein can call them |
 
 ## Phase Enum and Transitions
 

@@ -183,7 +183,7 @@ module AgentService {
 | Effect | Description | Returns |
 |--------|-------------|---------|
 | `tool.call(ToolName, args)` | Execute a registered tool | `Result[Map, ToolError]` |
-| `tool.list()` | List all registered tools | `Result[List[ToolInfo], ToolError]` |
+| `tool.list()` | List all tools of the program, also those that this module may not call | `Result[List[ToolInfo], ToolError]` |
 | `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
 
 `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.

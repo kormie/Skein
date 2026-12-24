@@ -64,8 +64,8 @@ other modules and agents call this one. `test/main_test.skein` calls that tool
 the way another service or agent would.
 
 The project is also `git init`-ed for you (skip with `--no-git`), and
-`AGENTS.md` / `CLAUDE.md` can be skipped with `--no-agents` or regenerated
-later in any project with `skein agents`.
+`--no-agents` leaves out `AGENTS.md` and `CLAUDE.md`. `skein agents` writes or
+refreshes `AGENTS.md` later, in any project.
 
 ## Write Your First Program
 

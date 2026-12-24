@@ -40,9 +40,13 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 - Some permission arguments are only notes: the route in `http.in`, the names in `queue.consume`
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
-- The `errors { ... }` block of a tool and the `@unique` annotation have no effect.
-- `req.json[T]` and `llm.json[T]` check JSON against a type. The body of an HTTP response cannot be
-  checked that way.
+- Some things that you can write are only notes. `@unique` lets duplicates in, and `@default` fills
+  nothing in. The `errors { ... }` block of a tool gives names to use in its body, and does not
+  limit which errors come out. Data on a phase reaches nobody.
+- `req.json[T]()`, `msg.json[T]()` and `llm.json[T](...)` check JSON against a type. The body of an HTTP
+  response cannot be checked that way, and neither can what `memory.get` returns. Such a value fits
+  every type when the program compiles.
+- A handler cannot read the query of an address, which is what comes after `?`.
 - There is no remainder operator, no module constant, no way to copy a record with one field
   changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
 - A program cannot call Erlang or Elixir code. There is no package manager.
@@ -67,8 +71,11 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
   not work. A response body has no size limit.
 - Only the module that declares an agent can start or resume it. A program cannot ask which agents
   are suspended, so it has to keep their ids.
-- A supervisor starts only agents of its own module. It gives up on an agent that keeps failing fast,
-  but one that fails slowly is started again without end, and each try can be a paid model call.
+- A supervisor starts only agents of its own module. If an agent keeps failing fast, the supervisor
+  gives up and the whole service stops, unless the agent has `restart: temporary`. One that fails
+  slowly is started again without end, and each try can be a paid model call.
+- Queue handlers run one after the other, whatever the queue, so a slow one holds up all of them.
+  The same goes for topics, and for schedules.
 - Nothing limits how many agents run at once.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 

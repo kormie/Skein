@@ -1249,7 +1249,8 @@ instead. The names in `headers` are in lower case.
 
 The response of a scenario provider takes the same path as one from a server. Its body is written
 as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299
-becomes `Err(HttpError.Status(code, body))`.
+becomes `Err(HttpError.Status(code, body))`. A redirect is the exception: a stand-in's redirect is
+not followed, and the program gets `Err(HttpError.Status(302, body))`. A `golden` test shows a real one.
 
 **One call, one request.** A call sends its request once; Skein never repeats it for you, whatever
 the server answers and whenever the connection drops. `Timeout` (a call has 30 seconds) and

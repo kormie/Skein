@@ -132,9 +132,9 @@ The two `capability` lines are all that this module may do: take HTTP requests a
 | Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | refuses a `resume` without an arrow |
 | What the code may touch: `capability http.out("api.stripe.com")`, a table, a model, a tool | anything you did not declare, if the call itself names it | checks every call again, and every redirect |
 | Types, also those of requests, model answers and tool inputs | code where the types don't fit | checks the data against the JSON Schema made from the type |
-| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and stops the clock |
+| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and replaces the clock |
 
-What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must do the same.
+What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must make the same calls to HTTP, models and tools and take the same steps.
 
 A note for language people: what Skein calls a capability is a declared permission. You can't hold one, pass it on or give it up.
 
@@ -144,7 +144,7 @@ A note for language people: what Skein calls a capability is a declared permissi
 - **Steps have an order, and nothing more.** The wait in `Review` is ordinary code, and nobody checks that it's there. `on start` may jump straight to `Refund`. Any code in the module may call `resume`: Skein can't tell a person from a timer.
 - **It can't tell if your rules are right.** If one model writes both the rules and the code, a green check shows that the model agrees with itself.
 - **It follows neither data nor tools.** Code that may read a table and call a host may send one to the other. A module that calls a tool isn't told what the tool touches.
-- **It doesn't check HTTP answers.** Requests, model answers and tool inputs are checked against their types. The body that another service sends back is not.
+- **Some values have no type.** Requests, model answers and tool inputs are checked against their types. The body that another service sends back is not, and neither is what `memory.get` returns or a queue hands over. Those fit every type, and a wrong one crashes when it is used.
 - **A crash forgets.** Agents, tables and queues live in memory on one machine. Nothing starts a refund agent again after a crash, and a restart loses the refunds that wait for a yes. Only the event log is saved, with prompts as plain text.
 - **Nothing is exactly once.** A crash halfway through a payment is still your problem.
 - **A model can't pick tools by itself.** Your code asks the model, then your code calls the tool.

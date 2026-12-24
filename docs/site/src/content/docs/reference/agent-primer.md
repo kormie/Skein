@@ -93,7 +93,8 @@ Core forms:
   `?` after it applies to the result: `body |> parse()! |> save()!`.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
   `Err` to the caller (enclosing function must return `Result`). A handler has no
-  caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.
+  caller: one that ends in an `Err` failed, and an HTTP handler then answers 500,
+  or 400 with the reasons if the `Err` is from `req.json[T]()`.
 - Function params and return types are always annotated:
   `fn add(a: Int, b: Int) -> Int { a + b }`.
 - Calls may pass arguments by name after any positional ones:
@@ -104,7 +105,9 @@ Core forms:
 - Built-in types: `Int`, `Float`, `String`, `Bool`, `Uuid`, `Instant`,
   `Duration`, `Email`, `Url`, `Option[T]`, `Result[T, E]`, `List[T]`,
   `Map[K, V]`, `Set[T]`. Field constraints: `@min(n)`, `@max(n)`,
-  `@one_of([...])`, `@default(v)`, `@description(s)`, `@primary`, `@unique`.
+  `@one_of([...])`. Notes: `@description(s)` (goes into the schema), `@primary`
+  (the key of a stored record), `@default(v)` and `@unique` (Skein does not fill
+  in a missing field, and a store does not reject duplicates).
   Their values are written out as in JSON: `@min(-5)`, and `@default("Packed")`
   for the variant `Stage.Packed`.
 - Stdlib modules (`String`, `Int`, `Float`, `List`, `Map`, `Set`, `Option`,
@@ -132,8 +135,8 @@ host, model, topic, queue, or tool that the call names (E0013, E0014).
 | `process.spawn` / `timer` | `process.spawn` / `timer.after/interval/cancel` |
 | `uuid` / `instant` | `uuid.new()` / `instant.now()` — all nondeterminism is capability-gated (deterministic under `skein test`) |
 
-`emit EventName { field: value }` and `trace.annotate(key, value)` need no
-capability. `idempotent(key)` (handlers only) skips the handler if a run with
+`emit EventName { field: value }` (in the handlers of an agent only; use `event.log`
+elsewhere) and `trace.annotate(key, value)` need no capability. `idempotent(key)` (handlers only) skips the handler if a run with
 that key already succeeded. A run that failed can be tried again. Keys are shared
 by all handlers and live in memory, so this is not exactly-once processing.
 
@@ -214,10 +217,12 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,
   `req.json[T]()`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
-  `queue.publish`, `topic.publish`, and `tool.call` all return
-  `Result[T, E]` at runtime. Use `expr!` (crash on `Err`) or `expr?`
-  (propagate) before touching the value — otherwise you get an opaque
-  BEAM crash. This is the single most common trap.
+  `memory.*`, `queue.publish`, `topic.publish`, and `tool.call` all return
+  `Result[T, E]`. Use `expr!` (crash on `Err`), `expr?` (propagate) or a
+  `match` before you use the value. Without it the compiler refuses the
+  program (E0020). The trap is a call whose value nobody uses: a line with
+  only `store.<t>.put(...)` compiles, and its `Err` is lost. Write the `!`
+  there too.
 - **No `if`/`else`.** Conditionals are `match` on a `Bool`:
   `match cond { true -> ... false -> ... }`.
 - **`store.<t>.get` not-found is a named variant**: match it as
