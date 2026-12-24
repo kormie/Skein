@@ -539,11 +539,11 @@ defmodule Skein.Lexer do
   # contains more than the supported identifier/dot-access form. There may be
   # whole texts in between, as in `${name || ""}`. A single quote ends the text
   # that the interpolation stands in, as in `fn f() -> String { "Hi ${name" }`,
-  # and so does one right behind the name.
+  # and so does one right behind the name. Behind another '${', the '}' is that one's.
   defp closing_brace_ahead?(<<?", _::binary>>, name) when name != nil, do: false
 
   defp closing_brace_ahead?(rest, _name),
-    do: rest =~ ~r/\A(?:[^"\r\n}]|"[^"\r\n]*")*\}/
+    do: rest =~ ~r/\A(?:(?!\$\{)[^"\\\r\n}]|(\\?")(?:(?!\$\{)[^"\\\r\n])*\1)*\}/
 
   defp lex_interpolation_expr(<<c, _::binary>> = source, line, col) when c in ?a..?z or c == ?_ do
     {name, rest, new_col} = lex_lower_ident(source, col)

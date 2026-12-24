@@ -2664,7 +2664,7 @@ defmodule Skein.Analyzer do
               message:
                 "Operator '?' (propagate) requires a Result type, got #{format_type(other)}",
               location: location_from_meta(meta, env.file),
-              fix_hint: no_result_hint("?", other),
+              fix_hint: no_result_hint("?", other) <> choice_hint(operand),
               fix_code: if(match?({:option, _}, other), do: "Option.unwrap(value, default)"),
               fix_changes: if(match?({:option, _}, other), do: :code)
             }
@@ -3778,6 +3778,12 @@ defmodule Skein.Analyzer do
   defp value_inside_hint({:result, _, _}),
     do: "Take the value out of the Result first, with '!' or '?', or with a match on Ok and Err"
 
+  # `a > 1 ? b : c` in braces, where `b : c` is read as the next field
+  defp choice_hint(%{__struct__: node}) when node in [AST.Call, AST.UnaryOp], do: ""
+
+  defp choice_hint(_value),
+    do: ". To choose between two values, write match condition { true -> a false -> b }"
+
   defp no_result_hint(sign, {:option, _} = option),
     do: "'#{sign}' is for a Result, and an Option has no Err. " <> value_inside_hint(option)
 
@@ -4336,6 +4342,12 @@ defmodule Skein.Analyzer do
 
   defp no_such_function_error(head, [name | _], meta, env) when head in @stdlib_modules do
     if !@stdlib_registry[head][name], do: unknown_library_function_error(head, name, meta, env)
+  end
+
+  # `IO.puts "hello"`, without the parentheses
+  defp no_such_function_error(head, [name | _], meta, env) when head in @other_modules do
+    if not (is_map_key(env.enums, head) or is_map_key(env.types, head)),
+      do: foreign_module_error(head, name, 1, meta, env)
   end
 
   defp no_such_function_error(_head, _path, _meta, _env), do: nil
@@ -5534,13 +5546,13 @@ defmodule Skein.Analyzer do
         fix_changes: :code
       }
     else
-      foreign_module_error(mod_name, fn_name, meta, env) ||
+      foreign_module_error(mod_name, fn_name, arity, meta, env) ||
         private_function_error(mod_name, fn_name, meta, env)
     end
   end
 
   # A call to a module of Elixir or JavaScript, if the program has no tool or error like it
-  defp foreign_module_error(mod_name, fn_name, meta, env) do
+  defp foreign_module_error(mod_name, fn_name, arity, meta, env) do
     allowed =
       for %AST.Capability{kind: "tool.use", params: params} <- env.capabilities,
           param <- params,
@@ -5555,10 +5567,21 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Skein has no '#{mod_name}.#{fn_name}'",
         location: location_from_meta(meta, env.file),
-        fix_hint: foreign_call_hint(mod_name, fn_name)
+        fix_hint: foreign_call_hint(mod_name, fn_name, arity)
       }
     end
   end
+
+  # `Enum.max(list)` is not Int.max, which compares two numbers
+  defp foreign_call_hint(module, function, arity) when module in ["Enum", "Stream"] do
+    cond do
+      {function, arity} == {"count", 1} -> "In the standard library there is List.length"
+      @stdlib_registry["List"][function] -> "In the standard library there is List.#{function}"
+      true -> "List has the functions for lists, such as List.map and List.reduce"
+    end
+  end
+
+  defp foreign_call_hint(module, function, _arity), do: foreign_call_hint(module, function)
 
   defp foreign_call_hint(module, function)
        when module in ["Logger", "Console"] or
@@ -5581,11 +5604,8 @@ defmodule Skein.Analyzer do
   defp foreign_call_hint("UUID", function) when function not in ["parse", "to_string"],
     do: "A new id is an effect: uuid.new()"
 
-  defp foreign_call_hint(module, function) do
+  defp foreign_call_hint(_module, function) do
     case library_functions(function) do
-      [] when module in ["Enum", "Stream"] ->
-        "List has the functions for lists, such as List.map and List.reduce"
-
       [] ->
         "A program cannot call Elixir, Erlang or JavaScript code"
 
