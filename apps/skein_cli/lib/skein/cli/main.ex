@@ -206,8 +206,12 @@ defmodule Skein.CLI.Main do
   defp log_to_stderr do
     :logger.remove_handler(:default)
 
+    # Without filters of our own, Erlang drops what Elixir processes log from a handler of
+    # this name: every `Logger` call, and the crash of a task.
     :logger.add_handler(:default, :logger_std_h, %{
       config: %{type: :standard_error},
+      filter_default: :log,
+      filters: [],
       formatter: Logger.default_formatter()
     })
   end
