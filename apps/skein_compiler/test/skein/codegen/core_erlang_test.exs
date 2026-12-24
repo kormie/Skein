@@ -575,19 +575,19 @@ defmodule Skein.CodeGen.CoreErlangTest do
       assert mod.near(5, 8) == false
     end
 
-    test "a match where every guard fails raises case_clause" do
-      mod =
-        compile!("""
-        module GuardNoMatch {
-          fn f(n: Int) -> String {
-            match n {
-              x if x > 0 -> "positive"
-            }
-          }
-        }
-        """)
+    test "a match where every guard can fail does not compile" do
+      assert {:error, [%{code: "E0024", fix_hint: hint}]} =
+               Skein.Compiler.compile_string("""
+               module GuardNoMatch {
+                 fn f(n: Int) -> String {
+                   match n {
+                     x if x > 0 -> "positive"
+                   }
+                 }
+               }
+               """)
 
-      assert_raise CaseClauseError, fn -> mod.f(-1) end
+      assert hint =~ "An arm with a guard does not count"
     end
 
     test "guards work in match expressions inside agent handlers" do
@@ -665,22 +665,20 @@ defmodule Skein.CodeGen.CoreErlangTest do
       assert mod.route("escalate") == "unknown"
     end
 
-    test "non-exhaustive string match compiles and raises case_clause on miss" do
-      mod =
-        compile!("""
-        module MatchNoWild {
-          fn route(decision: String) -> String {
-            match decision {
-              "approve" -> "refunding"
-              "deny"    -> "closed"
-            }
-          }
-        }
-        """)
+    test "a string match without an arm for all other texts does not compile" do
+      assert {:error, [%{code: "E0024", message: message}]} =
+               Skein.Compiler.compile_string("""
+               module MatchNoWild {
+                 fn route(decision: String) -> String {
+                   match decision {
+                     "approve" -> "refunding"
+                     "deny"    -> "closed"
+                   }
+                 }
+               }
+               """)
 
-      assert mod.route("approve") == "refunding"
-      assert mod.route("deny") == "closed"
-      assert_raise CaseClauseError, fn -> mod.route("escalate") end
+      assert message == "Non-exhaustive match on String: no arm takes all other values"
     end
 
     test "match on empty string pattern" do
@@ -717,7 +715,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
           }
 
           on phase(Phase.Decide) -> {
-            let d = memory.get("decision")
+            let d = memory.get("decision")!
             match d {
               "approve" -> transition(Phase.Done)
               _         -> transition(Phase.Done)
@@ -1525,6 +1523,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
             match store.items.get(id) {
               Ok(u)         -> u.name
               Err(NotFound) -> "missing"
+              Err(_)        -> "failed"
             }
           }
         }
@@ -3179,7 +3178,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
             Blue
           }
 
-          fn describe(c: String) -> String {
+          fn describe(c: Color) -> String {
             match c {
               Red -> "red"
               Green -> "green"

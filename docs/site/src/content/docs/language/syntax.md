@@ -84,6 +84,7 @@ match status {
     let reason = get_reason()
     handle_paused(reason)
   }
+  _ -> "unknown"
 }
 ```
 

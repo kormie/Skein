@@ -140,10 +140,6 @@
       "category": "Capability",
       "severity": "error"
     },
-    "W0004": {
-      "category": "Warning",
-      "severity": "warning"
-    },
     "W0009": {
       "category": "Warning",
       "severity": "warning"

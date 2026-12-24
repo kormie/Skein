@@ -17,6 +17,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Names
+  alias Skein.Analyzer.Patterns
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.SupervisorChecks
   alias Skein.Analyzer.Scenarios
@@ -72,6 +73,7 @@ defmodule Skein.Analyzer do
 
   # Response constructors: respond.<name>(status, body)
   @respond_functions ["html", "json", "text"]
+  @respond_params [%{name: "status", optional: false}, %{name: "body", optional: false}]
 
   # The return type of each effect (spec §6). It is `Result[T, E]` for nearly all of
   # them, so a missing `!`, `?` or `match` is an error here and not a crash later. A
@@ -429,6 +431,8 @@ defmodule Skein.Analyzer do
           run_agent_passes(agent, build_nested_agent_env(agent, env))
         end)
 
+    errors = settle_doubtful(errors)
+
     # Pass 10: What each scenario declares against what its code does. This is last,
     # because a mistake in a call is reported above, and its scenario is then right.
     rest_is_right? = not Enum.any?(errors, &(&1.severity == :error))
@@ -451,7 +455,7 @@ defmodule Skein.Analyzer do
     # Pass 0b: Mark the Option fields of each record literal
     ast = annotate_record_literals(ast, env)
 
-    errors = declaration_errors ++ errors ++ run_agent_passes(ast, env)
+    errors = settle_doubtful(declaration_errors ++ errors ++ run_agent_passes(ast, env))
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
@@ -560,6 +564,16 @@ defmodule Skein.Analyzer do
 
   defp enrich_errors(errors, _env), do: errors
 
+  # An error with the severity `:if_alone` may be there only because of another one. It
+  # counts if there is no other, and then it is an error like any other.
+  defp settle_doubtful(errors) do
+    {doubtful, certain} = Enum.split_with(errors, &(&1.severity == :if_alone))
+
+    if Enum.any?(certain, &(&1.severity == :error)),
+      do: certain,
+      else: certain ++ Enum.map(doubtful, &%{&1 | severity: :error})
+  end
+
   defp filter_result(errors, ast, env) do
     errors = enrich_errors(errors, env)
     hard_errors = Enum.filter(errors, &(&1.severity == :error))
@@ -595,10 +609,10 @@ defmodule Skein.Analyzer do
   # middle, the rest would move to the wrong place.
   @effect_optional_params Skein.EffectABI.effect_optional_params()
 
-  # Parameter types of the effects, in the order of @effect_param_names. A payload is
-  # `:dynamic`. The `work` of a process or a timer is a function without parameters, and
-  # `on_chunk` of llm.stream gets the text of the chunk.
-  @effect_param_types Skein.EffectABI.effect_param_types()
+  # The parameters of every effect, with their types. A payload is `:dynamic`. The `work`
+  # of a process or a timer is a function without parameters, and `on_chunk` of llm.stream
+  # gets the text of the chunk.
+  @effect_params Skein.EffectABI.effect_params()
 
   defp resolve_named_args(%AST.Call{} = call, env) do
     {target, target_errors} = resolve_named_args(call.target, env)
@@ -1259,17 +1273,18 @@ defmodule Skein.Analyzer do
 
   # A `Json` value that was in a collection or an Option is not checked once it
   # is out. A program has no way to decode it there, so it could not be used.
-  defp taken_out(type) when type in [:json, :unknown], do: :dynamic
-  defp taken_out({:widened, _, _}), do: :dynamic
+  @doc false
+  def taken_out(type) when type in [:json, :unknown], do: :dynamic
+  def taken_out({:widened, _, _}), do: :dynamic
   # `[]`, or `Set.from([])`.
-  defp taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
-  defp taken_out({:fields, _} = fields), do: fields
-  defp taken_out({:map, _key, {:fields, _} = fields}), do: fields
+  def taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
+  def taken_out({:fields, _} = fields), do: fields
+  def taken_out({:map, _key, {:fields, _} = fields}), do: fields
 
-  defp taken_out(type) when is_tuple(type),
+  def taken_out(type) when is_tuple(type),
     do: type |> Tuple.to_list() |> Enum.map(&taken_out/1) |> List.to_tuple()
 
-  defp taken_out(type), do: type
+  def taken_out(type), do: type
 
   # The type of something that is an `a` or a `b`. The arms of a match must agree
   # (unify_types/2), but these need not, and then the type is not known. The
@@ -1321,71 +1336,57 @@ defmodule Skein.Analyzer do
     }
   end
 
+  # The number of arguments of an effect, or of `respond`
   defp effect_call_arity_errors(namespace, method, args, meta, env) do
-    case Map.fetch(@effect_param_names, {namespace, method}) do
-      {:ok, names} ->
-        optional = Map.get(@effect_optional_params, {namespace, method}, [])
-        min_arity = length(names) - length(optional)
-        max_arity = length(names)
-        actual = length(args)
+    {kind, params} =
+      if namespace == "respond",
+        do: {"Function", @respond_params},
+        else: {"Effect", Map.fetch!(@effect_params, {namespace, method})}
 
-        if actual < min_arity or actual > max_arity do
-          expected =
-            if min_arity == max_arity,
-              do: "#{max_arity}",
-              else: "#{min_arity} to #{max_arity}"
+    max_arity = length(params)
+    min_arity = Enum.count(params, &(not &1.optional))
+    actual = length(args)
 
-          [
-            %Error{
-              code: "E0020",
-              severity: :error,
-              message:
-                "Effect '#{namespace}.#{method}' expects #{expected} argument(s) (#{Enum.join(names, ", ")}), got #{actual}",
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Pass #{expected} argument(s) to '#{namespace}.#{method}'",
-              fix_code: call_skeleton("#{namespace}.#{method}", max_arity),
-              fix_changes: :code
-            }
-          ]
-        else
-          []
-        end
+    if actual in min_arity..max_arity do
+      []
+    else
+      expected =
+        if min_arity == max_arity, do: "#{max_arity}", else: "#{min_arity} to #{max_arity}"
 
-      :error ->
-        []
+      names = if params != [], do: " (#{Enum.map_join(params, ", ", & &1.name)})"
+
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "#{kind} '#{namespace}.#{method}' expects #{expected} argument(s)#{names}, got #{actual}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass #{expected} argument(s) to '#{namespace}.#{method}'",
+          fix_code: call_skeleton("#{namespace}.#{method}", max_arity),
+          fix_changes: :code
+        }
+      ]
     end
   end
 
-  # Checks the arguments of an effect. Those of tool.* and store.* are checked
-  # elsewhere. The arity check has reported the ones that are too many, and an optional
-  # one that is left out has nothing to compare.
+  # The types of the arguments of an effect. The arity check has reported the ones that are
+  # too many, and an optional one that is left out has nothing to compare.
   defp effect_call_type_errors(namespace, method, args_results, meta, env) do
-    with {:ok, expected_types} <- Map.fetch(@effect_param_types, {namespace, method}),
-         {:ok, names} <- Map.fetch(@effect_param_names, {namespace, method}) do
-      arg_types = Enum.map(args_results, &elem(&1, 0))
+    params = Map.fetch!(@effect_params, {namespace, method})
 
-      [names, expected_types, arg_types]
-      |> Enum.zip()
-      |> Enum.flat_map(fn {param_name, expected, actual} ->
-        if types_compatible?(actual, expected) do
-          []
-        else
-          [
-            %Error{
-              code: "E0020",
-              severity: :error,
-              message:
-                "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-              fix_code: "#{namespace}.#{method}(#{param_name}: value)",
-              fix_changes: :code
-            }
-          ]
-        end
-      end)
-    else
-      :error -> []
+    for {%{name: param_name, type: expected}, {actual, _errors}} <- Enum.zip(params, args_results),
+        not types_compatible?(actual, expected) do
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message:
+          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+        location: location_from_meta(meta, env.file),
+        fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+        fix_code: "#{namespace}.#{method}(#{param_name}: value)",
+        fix_changes: :code
+      }
     end
   end
 
@@ -2290,15 +2291,18 @@ defmodule Skein.Analyzer do
            }
          ]}
 
-      Map.has_key?(env.enums, name) ->
-        {{:enum, name}, []}
-
       String.match?(name, ~r/^[A-Z]/) ->
-        case find_enum_variant(name, env) do
-          {:ok, enum_name} ->
+        case variant_as_value(name, env) do
+          {enum_name, []} ->
             {{:enum, enum_name}, []}
 
-          :error ->
+          _ when is_map_key(env.enums, name) ->
+            {{:enum, name}, [enum_as_value_error(name, meta, env)]}
+
+          {enum_name, fields} ->
+            {{:enum, enum_name}, [variant_needs_data_error(enum_name, name, fields, meta, env)]}
+
+          nil ->
             if name in ["Ok", "Err"] do
               # A bare `Ok` or `Err` would compile to an atom that no code expects. A
               # call or a pattern never gets to this clause.
@@ -2738,13 +2742,11 @@ defmodule Skein.Analyzer do
   end
 
   def infer_type(%AST.Match{subject: subject, arms: arms, meta: meta}, env) do
-    {raw_subject_type, subject_errors} = infer_type(subject, env)
+    {subject_type, subject_errors} = infer_type(subject, env)
 
-    # An enum parameter is a {:user_type, name} here. As an enum, its variants bind
-    # their fields with the right types, and the match can be checked for missing ones.
-    subject_type = normalize_match_subject_type(raw_subject_type, env)
+    {shapes, arm_results} =
+      arms |> Enum.map(&infer_match_arm(&1, subject_type, env)) |> Enum.unzip()
 
-    arm_results = Enum.map(arms, &infer_match_arm(&1, subject_type, env))
     arm_types = Enum.map(arm_results, &elem(&1, 0))
     arm_errors = Enum.flat_map(arm_results, &elem(&1, 1))
 
@@ -2754,10 +2756,18 @@ defmodule Skein.Analyzer do
     # fine as long as nobody uses the value, and an E0037 if a fn returns it.
     {result_type, consistency_errors} = unify_arm_types(arm_types, meta, env)
 
-    exhaustiveness_warnings =
-      check_exhaustiveness(normalize_match_subject_type(subject_type, env), arms, meta, env)
+    unguarded = for {%AST.MatchArm{guard: nil}, shape} <- Enum.zip(arms, shapes), do: shape
+    guarded? = length(unguarded) < length(arms)
+    missing_errors = Patterns.check_complete(unguarded, subject_type, guarded?, meta, env)
 
-    {result_type, subject_errors ++ arm_errors ++ consistency_errors ++ exhaustiveness_warnings}
+    # Behind a value without a type there may be another error, and this one goes away with
+    # it, see settle_doubtful/1.
+    missing_errors =
+      if subject_type == :unknown,
+        do: Enum.map(missing_errors, &%{&1 | severity: :if_alone}),
+        else: missing_errors
+
+    {result_type, subject_errors ++ arm_errors ++ consistency_errors ++ missing_errors}
   end
 
   # An assert has no value of its own, but its expression can be wrong.
@@ -2948,7 +2958,8 @@ defmodule Skein.Analyzer do
             {:dynamic, args_errors}
 
           mod_name == "respond" and fn_name in @respond_functions ->
-            {:unknown, args_errors}
+            {:unknown,
+             args_errors ++ effect_call_arity_errors(mod_name, fn_name, args, meta, env)}
 
           # Codegen translates only the calls that are named above
           true ->
@@ -3113,24 +3124,14 @@ defmodule Skein.Analyzer do
 
           %AST.Variant{fields: fields} ->
             {{:enum, enum_name},
-             [
-               %Error{
-                 code: "E0020",
-                 severity: :error,
-                 message:
-                   "Variant '#{enum_name}.#{variant_name}' has #{length(fields)} field(s) — construct it with arguments",
-                 location: location_from_meta(meta, env.file),
-                 fix_hint: variant_construction_hint(enum_name, variant_name, fields),
-                 fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
-                 fix_changes: :code
-               }
-             ]}
+             [variant_needs_data_error(enum_name, variant_name, fields, meta, env)]}
         end
 
       true ->
-        %AST.Identifier{name: enum_name, meta: meta}
-        |> infer_type(env)
-        |> infer_field_access_type(variant_name, meta, env)
+        case infer_type(%AST.Identifier{name: enum_name, meta: meta}, env) do
+          {_type, [_ | _] = errors} -> {:unknown, errors}
+          value -> infer_field_access_type(value, variant_name, meta, env)
+        end
     end
   end
 
@@ -3718,6 +3719,46 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # The variant that a name alone means as a value, with its fields, or nil. If several
+  # enums have it, it is the one that needs no data, and then the one whose enum has the
+  # same name, such as `NotFound`.
+  defp variant_as_value(name, env) do
+    found =
+      for {enum_name, %AST.EnumDecl{variants: variants}} <- env.enums,
+          %AST.Variant{name: ^name, fields: fields} <- variants,
+          do: {enum_name, fields}
+
+    Enum.min_by(found, fn {enum, fields} -> {fields != [], enum != name} end, fn -> nil end)
+  end
+
+  defp variant_needs_data_error(enum_name, variant_name, fields, meta, env) do
+    %Error{
+      code: "E0020",
+      severity: :error,
+      message:
+        "Variant '#{enum_name}.#{variant_name}' has #{length(fields)} field(s) — construct it with arguments",
+      location: location_from_meta(meta, env.file),
+      fix_hint: variant_construction_hint(enum_name, variant_name, fields),
+      fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
+      fix_changes: :code
+    }
+  end
+
+  defp enum_as_value_error(name, meta, env) do
+    %AST.EnumDecl{variants: variants} = Map.fetch!(env.enums, name)
+
+    values =
+      Enum.map_join(variants, ", ", &variant_construction_skeleton(name, &1.name, &1.fields))
+
+    %Error{
+      code: "E0020",
+      severity: :error,
+      message: "'#{name}' is an enum, and not a value",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "Name one of its variants: #{values}"
+    }
+  end
+
   defp unknown_variant_error(enum_name, variant_name, variants, meta, env) do
     variant_names = Enum.map(variants, & &1.name)
 
@@ -3734,7 +3775,8 @@ defmodule Skein.Analyzer do
 
   # People write `Some(x)` or `None` to fill an Option. Skein has no such constructors,
   # so say what to write instead, and suggest no other variant.
-  defp unknown_constructor_error("Some", meta, _name_meta, env) do
+  @doc false
+  def unknown_constructor_error("Some", meta, _name_meta, env) do
     %Error{
       code: "E0010",
       severity: :error,
@@ -3747,7 +3789,7 @@ defmodule Skein.Analyzer do
     }
   end
 
-  defp unknown_constructor_error("None", meta, _name_meta, env) do
+  def unknown_constructor_error("None", meta, _name_meta, env) do
     %Error{
       code: "E0010",
       severity: :error,
@@ -3761,7 +3803,7 @@ defmodule Skein.Analyzer do
 
   # `meta` locates the error; `name_meta` locates the constructor name
   # itself (a Call's meta points at the lparen, its target's at the name).
-  defp unknown_constructor_error(name, meta, name_meta, env) do
+  def unknown_constructor_error(name, meta, name_meta, env) do
     candidates =
       env.enums
       |> Enum.flat_map(fn {_enum, %AST.EnumDecl{variants: variants}} ->
@@ -3845,55 +3887,14 @@ defmodule Skein.Analyzer do
   # Match arm inference
   # ------------------------------------------------------------------
 
-  defp infer_match_arm(
-         %AST.MatchArm{pattern: pattern, guard: guard, body: body},
-         subject_type,
-         env
-       ) do
-    # Bind pattern variables into scope with type info from the subject
-    pattern_errors = check_pattern_arity(pattern, subject_type, env)
-    new_env = bind_pattern(pattern, subject_type, env)
+  # The shape of the pattern, and the type of the arm with its errors
+  defp infer_match_arm(%AST.MatchArm{pattern: pattern, guard: guard, body: body}, type, env) do
+    {shape, bindings, pattern_errors} = Patterns.read(pattern, type, env)
+    new_env = %{env | variables: Map.merge(env.variables, Map.new(bindings))}
     guard_errors = check_guard(guard, new_env)
     {body_type, body_errors} = infer_type(body, new_env)
-    {body_type, pattern_errors ++ guard_errors ++ body_errors}
+    {shape, {body_type, pattern_errors ++ guard_errors ++ body_errors}}
   end
-
-  # A variant with data is a tuple of its tag and all its fields. A pattern with more or
-  # fewer of them could never match.
-  defp check_pattern_arity(
-         %AST.Call{target: %AST.Identifier{name: name}, args: args, meta: meta},
-         {:enum, enum_name},
-         env
-       ) do
-    with %AST.EnumDecl{variants: variants} <- Map.get(env.enums, enum_name),
-         %AST.Variant{fields: fields} <-
-           Enum.find(variants, &(&1.name == strip_enum_prefix(name, enum_name))) do
-      if length(args) == length(fields) do
-        []
-      else
-        field_names = Enum.map_join(fields, ", ", & &1.name)
-
-        [
-          %Error{
-            code: "E0020",
-            severity: :error,
-            message:
-              "Pattern '#{name}' binds #{length(args)} value(s), but variant " <>
-                "'#{enum_name}.#{strip_enum_prefix(name, enum_name)}' has #{length(fields)} field(s) — this arm can never match",
-            location: location_from_meta(meta, env.file),
-            context: "variant patterns bind every declared field positionally",
-            fix_hint: "Bind each field: #{name}(#{field_names})",
-            fix_code: "#{name}(#{field_names})",
-            fix_changes: :code
-          }
-        ]
-      end
-    else
-      _ -> []
-    end
-  end
-
-  defp check_pattern_arity(_pattern, _subject_type, _env), do: []
 
   # ------------------------------------------------------------------
   # Match guards
@@ -3996,326 +3997,6 @@ defmodule Skein.Analyzer do
 
   defp guard_meta(%{meta: meta}) when is_map(meta), do: meta
   defp guard_meta(_), do: %{line: 0, col: 0}
-
-  defp bind_pattern(%AST.Identifier{name: name}, subject_type, env) do
-    %{env | variables: Map.put(env.variables, name, subject_type)}
-  end
-
-  defp bind_pattern(
-         %AST.Call{target: %AST.Identifier{name: "Ok"}, args: [arg]},
-         subject_type,
-         env
-       ) do
-    ok_type =
-      case subject_type do
-        {:result, ok_t, _err_t} -> ok_t
-        _ -> :unknown
-      end
-
-    bind_pattern(arg, ok_type, env)
-  end
-
-  defp bind_pattern(
-         %AST.Call{target: %AST.Identifier{name: "Err"}, args: [arg]},
-         subject_type,
-         env
-       ) do
-    err_type =
-      case subject_type do
-        {:result, _ok_t, err_t} -> err_t
-        _ -> :unknown
-      end
-
-    bind_pattern(arg, err_type, env)
-  end
-
-  defp bind_pattern(
-         %AST.Call{target: %AST.Identifier{name: "Some"}, args: [arg]},
-         {:option, inner_type},
-         env
-       ) do
-    bind_pattern(arg, taken_out(inner_type), env)
-  end
-
-  defp bind_pattern(
-         %AST.Call{target: %AST.Identifier{name: variant_name}, args: args},
-         subject_type,
-         env
-       ) do
-    # `Event.Charge(id)` is one identifier here, and the enum knows its variant as
-    # `Charge`.
-    case subject_type do
-      {:enum, enum_name} ->
-        case Map.get(env.enums, enum_name) do
-          %AST.EnumDecl{variants: variants} ->
-            lookup_name = strip_enum_prefix(variant_name, enum_name)
-
-            case Enum.find(variants, &(&1.name == lookup_name)) do
-              %AST.Variant{fields: fields} when length(fields) == length(args) ->
-                Enum.zip(args, fields)
-                |> Enum.reduce(env, fn {arg, %AST.Field{type: type_ref}}, acc ->
-                  bind_pattern(arg, resolve_type(type_ref, env.types), acc)
-                end)
-
-              # E0020 has reported the pattern. With open types it causes no more
-              # errors.
-              %AST.Variant{} ->
-                Enum.reduce(args, env, fn arg, acc -> bind_pattern(arg, :unknown, acc) end)
-
-              nil ->
-                Enum.reduce(args, env, fn arg, acc -> bind_pattern(arg, :unknown, acc) end)
-            end
-
-          _ ->
-            Enum.reduce(args, env, fn arg, acc -> bind_pattern(arg, :unknown, acc) end)
-        end
-
-      _ ->
-        Enum.reduce(args, env, fn arg, acc -> bind_pattern(arg, :unknown, acc) end)
-    end
-  end
-
-  defp bind_pattern(%AST.Call{args: args}, _subject_type, env) do
-    Enum.reduce(args, env, fn arg, acc -> bind_pattern(arg, :unknown, acc) end)
-  end
-
-  defp bind_pattern(_, _subject_type, env), do: env
-
-  # ------------------------------------------------------------------
-  # Match exhaustiveness checking
-  # ------------------------------------------------------------------
-
-  defp check_exhaustiveness(:bool, arms, meta, env) do
-    # An arm with a guard may still not match, so it covers nothing.
-    patterns = arms |> Enum.reject(& &1.guard) |> Enum.map(& &1.pattern)
-    has_wildcard = Enum.any?(patterns, &match?(%AST.Wildcard{}, &1))
-    has_true = Enum.any?(patterns, &match?(%AST.BoolLit{value: true}, &1))
-    has_false = Enum.any?(patterns, &match?(%AST.BoolLit{value: false}, &1))
-    has_catch_all = Enum.any?(patterns, &match?(%AST.Identifier{}, &1))
-
-    cond do
-      has_wildcard or has_catch_all ->
-        []
-
-      has_true and has_false ->
-        []
-
-      not has_true ->
-        [
-          %Error{
-            code: "E0021",
-            severity: :error,
-            message: "Non-exhaustive match: missing pattern 'true'",
-            location: location_from_meta(meta, env.file),
-            fix_hint: "Add a 'true -> ...' arm or a wildcard '_' pattern",
-            fix_code: "true -> value",
-            fix_changes: :code
-          }
-        ]
-
-      not has_false ->
-        [
-          %Error{
-            code: "E0021",
-            severity: :error,
-            message: "Non-exhaustive match: missing pattern 'false'",
-            location: location_from_meta(meta, env.file),
-            fix_hint: "Add a 'false -> ...' arm or a wildcard '_' pattern",
-            fix_code: "false -> value",
-            fix_changes: :code
-          }
-        ]
-
-      true ->
-        []
-    end
-  end
-
-  defp check_exhaustiveness({:enum, enum_name}, arms, meta, env) do
-    case Map.get(env.enums, enum_name) do
-      nil ->
-        []
-
-      %AST.EnumDecl{variants: variants} ->
-        variant_names = MapSet.new(variants, & &1.name)
-        unguarded_arms = Enum.reject(arms, & &1.guard)
-        patterns = Enum.map(unguarded_arms, & &1.pattern)
-
-        has_wildcard =
-          Enum.any?(patterns, fn
-            %AST.Wildcard{} ->
-              true
-
-            %AST.Identifier{name: name} ->
-              not MapSet.member?(variant_names, strip_enum_prefix(name, enum_name))
-
-            _ ->
-              false
-          end)
-
-        if has_wildcard do
-          []
-        else
-          covered =
-            patterns
-            |> Enum.flat_map(fn
-              %AST.Identifier{name: name} ->
-                [strip_enum_prefix(name, enum_name)]
-
-              %AST.Call{target: %AST.Identifier{name: name}} ->
-                [strip_enum_prefix(name, enum_name)]
-
-              _ ->
-                []
-            end)
-            |> MapSet.new()
-
-          missing = MapSet.difference(variant_names, covered)
-
-          missing_warnings =
-            if MapSet.size(missing) == 0 do
-              []
-            else
-              missing_list = missing |> MapSet.to_list() |> Enum.join(", ")
-
-              [
-                %Error{
-                  code: "E0024",
-                  severity: :error,
-                  message:
-                    "Non-exhaustive match on #{enum_name}: missing pattern(s) #{missing_list}",
-                  location: location_from_meta(meta, env.file),
-                  fix_hint: "Add arms for #{missing_list} or a wildcard '_' pattern",
-                  fix_code: missing |> MapSet.to_list() |> Enum.map_join("\n", &"#{&1} -> value"),
-                  fix_changes: :code
-                }
-              ]
-            end
-
-          missing_warnings ++ Warnings.value_level_warnings(enum_name, unguarded_arms, env)
-        end
-    end
-  end
-
-  # A Result is `Ok` or `Err`, so a match needs both or a catch-all.
-  defp check_exhaustiveness({:result, _ok, _err}, arms, meta, env) do
-    closed_match_errors(arms, meta, env, "Result",
-      ok: &ok_pattern?/1,
-      ok_missing: "Ok(_)",
-      err: &err_pattern?/1,
-      err_missing: "Err(_)"
-    )
-  end
-
-  # An Option is `Some` or `None`, so a match needs both or a catch-all.
-  defp check_exhaustiveness({:option, _inner}, arms, meta, env) do
-    closed_match_errors(arms, meta, env, "Option",
-      ok: &some_pattern?/1,
-      ok_missing: "Some(_)",
-      err: &none_pattern?/1,
-      err_missing: "None"
-    )
-  end
-
-  defp check_exhaustiveness(_subject_type, arms, _meta, _env) do
-    patterns = arms |> Enum.reject(& &1.guard) |> Enum.map(& &1.pattern)
-
-    has_wildcard =
-      Enum.any?(patterns, fn
-        %AST.Wildcard{} -> true
-        %AST.Identifier{} -> true
-        _ -> false
-      end)
-
-    if has_wildcard do
-      []
-    else
-      # A match on Int or String without a catch-all may miss values, but the compiler
-      # cannot tell which ones the program expects.
-      []
-    end
-  end
-
-  # For Result and Option.
-  defp closed_match_errors(arms, meta, env, type_name, opts) do
-    patterns = arms |> Enum.reject(& &1.guard) |> Enum.map(& &1.pattern)
-
-    if catch_all_pattern?(patterns) do
-      []
-    else
-      missing =
-        []
-        |> then(fn acc ->
-          if Enum.any?(patterns, opts[:ok]), do: acc, else: acc ++ [opts[:ok_missing]]
-        end)
-        |> then(fn acc ->
-          if Enum.any?(patterns, opts[:err]), do: acc, else: acc ++ [opts[:err_missing]]
-        end)
-
-      case missing do
-        [] ->
-          []
-
-        cases ->
-          missing_list = Enum.join(cases, ", ")
-
-          [
-            %Error{
-              code: "E0024",
-              severity: :error,
-              message: "Non-exhaustive match on #{type_name}: missing pattern(s) #{missing_list}",
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Add arms for #{missing_list} or a wildcard '_' pattern",
-              fix_code: Enum.map_join(cases, "\n", &"#{&1} -> value"),
-              fix_changes: :code
-            }
-          ]
-      end
-    end
-  end
-
-  # A wildcard `_` or a lowercase binding identifier covers all remaining cases.
-  # An uppercase identifier (e.g. `None`) is a variant pattern, not a catch-all.
-  defp catch_all_pattern?(patterns) do
-    Enum.any?(patterns, fn
-      %AST.Wildcard{} -> true
-      %AST.Identifier{name: name} -> not String.match?(name, ~r/^[A-Z]/)
-      _ -> false
-    end)
-  end
-
-  defp ok_pattern?(%AST.Call{target: %AST.Identifier{name: "Ok"}}), do: true
-  defp ok_pattern?(_), do: false
-
-  defp err_pattern?(%AST.Call{target: %AST.Identifier{name: "Err"}}), do: true
-  defp err_pattern?(_), do: false
-
-  defp some_pattern?(%AST.Call{target: %AST.Identifier{name: "Some"}}), do: true
-  defp some_pattern?(_), do: false
-
-  defp none_pattern?(%AST.Identifier{name: "None"}), do: true
-  defp none_pattern?(%AST.Call{target: %AST.Identifier{name: "None"}}), do: true
-  defp none_pattern?(_), do: false
-
-  # An enum parameter is a {:user_type, name}, and to a match it is an enum.
-  defp normalize_match_subject_type({:user_type, name}, env) do
-    if Map.has_key?(env.enums, name), do: {:enum, name}, else: {:user_type, name}
-  end
-
-  defp normalize_match_subject_type(subject_type, _env), do: subject_type
-
-  # Patterns may name variants with the enum prefix (Event.Charge) or bare
-  # (Charge); coverage is computed on the bare variant name.
-  @doc false
-  def strip_enum_prefix(name, enum_name) do
-    prefix = enum_name <> "."
-
-    if String.starts_with?(name, prefix) do
-      binary_part(name, byte_size(prefix), byte_size(name) - byte_size(prefix))
-    else
-      name
-    end
-  end
 
   # ------------------------------------------------------------------
   # Match arm type consistency

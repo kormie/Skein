@@ -41,6 +41,7 @@ defmodule Skein.SpecExamplesTest do
          match user {
            Ok(u)           -> respond.json(200, u)
            Err(NotFound)   -> respond.json(404, { error: "not found" })
+           Err(_)          -> respond.json(500, { error: "the store failed" })
          }
        }
 
@@ -191,8 +192,8 @@ defmodule Skein.SpecExamplesTest do
            )!
            memory.put("advice", advice)
            match advice.action {
-             "approve" -> transition(Phase.Review)
-             "deny"    -> transition(Phase.Denied)
+             "deny" -> transition(Phase.Denied)
+             _      -> transition(Phase.Review)
            }
          }
 

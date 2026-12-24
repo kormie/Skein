@@ -362,6 +362,25 @@
 - **New warning W0009: an arm of a `match` that never runs,** because an arm above it takes all its
   values. If that arm is a plain name, the hint explains that a name in a pattern does not compare.
 - The VS Code snippets for `enum`, `fn` and pipes write code that parses.
+- **Changed: a `match` that compiles has an arm for every value of its type.** The compiler looks for
+  a value that no arm takes, at every depth, and names it: `Ok(Some(_))` and `Err(_)` leave out
+  `Ok(None)`, and `Err(NotFound)` leaves out the other errors of a store. This is E0021 for a `Bool`
+  and E0024 for every other type. The warning W0004 is gone, because what it warned about is now this
+  error. One limit stays: the compiler does not know the type of a message, of a response body or of
+  what `memory.get` returns. If such a value is passed on as a `Bool`, an `Option` or an enum and is
+  not one, no arm fits and the program crashes.
+- **Changed: a match on an `Int`, a `String`, a `Uuid`, a `Json` value or a value of unknown type needs
+  an arm with `_` or a name** (E0024). Before, it stopped the program at the first value without an
+  arm. An arm with a guard does not count, because the guard can be false.
+- **Changed: a pattern has the shape and the type of the value.** `Order.Paid` for a variant with
+  data, `Order.Open()` or `None()` for one without, and a literal or a variant of another type are
+  errors (E0020), and so is a name that is no variant (E0010). A misspelled variant used to fit every
+  value for the compiler, and none when the program ran. A text is still a pattern for an `Email` or
+  a `Url`. For a `Uuid`, an `Instant` or a `Duration`, convert the value first:
+  `match Uuid.to_string(id) { ... }`.
+- **Changed: the name of an enum, or a variant without its data, is not a value** (E0020).
+- **Changed: `tool.call`, `tool.list`, `tool.schema` and `respond.*` with the wrong number of arguments
+  are an error** (E0020), as for every other call. They compiled, and failed when they ran.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

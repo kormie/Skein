@@ -46,7 +46,7 @@ defmodule Skein.Snapshots.DiagnosticsSnapshotTest do
       )
 
     assert errors == expected_errors
-    assert warnings == ["W0001", "W0002", "W0003", "W0004", "W0009"]
+    assert warnings == ["W0001", "W0002", "W0003", "W0009"]
   end
 
   test "the fields of an error match the snapshot" do
