@@ -14,7 +14,6 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
 
   alias Exqlite.Sqlite3
   alias Skein.Runtime.EventStore
-  alias Skein.Runtime.Options
   alias Skein.Runtime.Repo
 
   @table_name "skein_events"
@@ -236,15 +235,15 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   @doc """
   An event as JSON text, without the internal `:_key`.
 
-  An optional field that is present is its bare value, and one that is absent is
-  left out. A tuple, such as an enum value with data, is a list. A value that JSON
-  has no form for is written as text, so that it does not cost the whole event.
+  What a program puts in an event is JSON already: the compiler writes it by its
+  type (`Skein.Runtime.JsonSchema.encode_for_log/2`). The rest comes from the
+  runtime, and must not cost the whole event either. There an Option is its bare
+  value, or left out, a tuple is a list, and what JSON has no form for is text.
   """
   @spec encode_event(map()) :: String.t()
   def encode_event(event) when is_map(event) do
     event
     |> Map.delete(:_key)
-    |> Options.strip()
     |> json_value()
     |> Jason.encode!()
   end
@@ -255,6 +254,9 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     |> Jason.decode!()
     |> atomize_event()
   end
+
+  defp json_value({:some, v}), do: json_value(v)
+  defp json_value(:none), do: nil
 
   # nil and booleans are native JSON values, never text.
   defp json_value(v) when is_boolean(v) or is_nil(v) or is_number(v), do: v
@@ -269,7 +271,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   defp json_value(v) when is_map(v) do
-    Map.new(v, fn {key, value} -> {json_key(key), json_value(value)} end)
+    for {key, value} <- v, value != :none, into: %{}, do: {json_key(key), json_value(value)}
   end
 
   defp json_value(v), do: inspect(v)

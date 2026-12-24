@@ -60,6 +60,15 @@ defmodule Skein.Freeze.JsonSchemaFreezeTest do
       color: Color
       friends: List[Basic]
     }
+
+    type Parcel {
+      id: String @primary
+      wait: Duration
+      stock: Map[Color, Int]
+      slots: List[Option[Shape]]
+      quote: Result[Int, String]
+      contents: List[Parcel]
+    }
   }
   """
 

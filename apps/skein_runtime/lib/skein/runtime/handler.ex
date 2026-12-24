@@ -24,7 +24,7 @@ defmodule Skein.Runtime.Handler do
   - `:path` — Request path string
   """
 
-  alias Skein.Runtime.Options
+  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.Trace
 
   @doc """
@@ -55,9 +55,9 @@ defmodule Skein.Runtime.Handler do
 
             try do
               case apply(module, handler_fn, [req]) do
+                # Compiled code has put the body in JSON form.
                 {:respond_json, status, response_body} ->
-                  json_body = encode_json(response_body)
-                  {:ok, status, json_body, :json}
+                  {:ok, status, Jason.encode!(response_body), :json}
 
                 {:respond_text, status, response_body} ->
                   text_body = to_string(response_body)
@@ -72,8 +72,9 @@ defmodule Skein.Runtime.Handler do
                 {:error, %Skein.Runtime.ValidationError{} = error} ->
                   validation_response(error)
 
+                # An error that was passed up with `?`.
                 other ->
-                  {:ok, 200, encode_json(other), :json}
+                  {:ok, 200, other |> JsonSchema.encode() |> Jason.encode!(), :json}
               end
             rescue
               # A `req.json[T]!` that fails validation raises the error; map it
@@ -82,7 +83,7 @@ defmodule Skein.Runtime.Handler do
                 validation_response(error)
             catch
               {:idempotent_skip} ->
-                {:ok, 200, encode_json("already processed"), :json}
+                {:ok, 200, Jason.encode!("already processed"), :json}
             end
           end
         )
@@ -91,6 +92,21 @@ defmodule Skein.Runtime.Handler do
         {:error, "No handler found for #{method} #{path}"}
     end
   end
+
+  @doc """
+  The response of a handler whose body ends in `value`.
+
+  Compiled code calls this. What `respond.*` returns is a response already, and a
+  failed `req.json[T]` becomes a 400 in `dispatch/5`. Any other value is the JSON
+  body of a 200. `schema` is what the compiler knew about its type.
+  """
+  @spec response(term(), map()) :: term()
+  def response({kind, _status, _body} = response, _schema)
+      when kind in [:respond_json, :respond_text, :respond_html],
+      do: response
+
+  def response({:error, %Skein.Runtime.ValidationError{}} = error, _schema), do: error
+  def response(value, schema), do: {:respond_json, 200, JsonSchema.encode(value, schema)}
 
   @doc """
   Finds a matching handler for the given method and path.
@@ -159,18 +175,4 @@ defmodule Skein.Runtime.Handler do
     body = Jason.encode!(%{error: "validation_failed", violations: error.violations})
     {:ok, error.status, body, :json}
   end
-
-  # Option-typed record fields are total in-language ({:some, v} / :none,
-  # #294); on the JSON wire they are bare values / absent keys — strip
-  # before encoding.
-  defp encode_json(value) when is_binary(value), do: Jason.encode!(value)
-  defp encode_json(value) when is_integer(value), do: Jason.encode!(value)
-  defp encode_json(value) when is_float(value), do: Jason.encode!(value)
-  defp encode_json(value) when is_boolean(value), do: Jason.encode!(value)
-  defp encode_json(:none), do: Jason.encode!(nil)
-  defp encode_json(value) when is_atom(value), do: Jason.encode!(Atom.to_string(value))
-  defp encode_json(value) when is_map(value), do: Jason.encode!(Options.strip(value))
-  defp encode_json(value) when is_list(value), do: Jason.encode!(Options.strip(value))
-  defp encode_json({:some, value}), do: encode_json(value)
-  defp encode_json(value), do: Jason.encode!(inspect(value))
 end

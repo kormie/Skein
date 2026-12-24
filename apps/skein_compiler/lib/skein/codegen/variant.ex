@@ -27,6 +27,14 @@ defmodule Skein.CodeGen.Variant do
     end
   end
 
+  @doc """
+  Returns the atom for a phase of an agent, as the agent runtime names it in
+  transitions and events: `InReview` is `:inreview`. A program that uses the
+  phase as a value, `Phase.InReview`, has the atom that `atom/1` returns.
+  """
+  @spec phase_atom(String.t()) :: atom()
+  def phase_atom(name) when is_binary(name), do: name |> String.downcase() |> String.to_atom()
+
   defp snake_case(name) do
     name
     |> String.graphemes()

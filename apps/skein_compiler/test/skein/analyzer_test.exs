@@ -3465,6 +3465,57 @@ defmodule Skein.AnalyzerTest do
       end
     end
 
+    test "two phases of an agent that would be the same atom produce E0011" do
+      duplicates = fn phases ->
+        errors =
+          analyze_errors("""
+          agent Bot {
+            state { x: Int }
+            enum Phase { #{phases} }
+            on start(x: Int) -> { transition(Phase.Done) }
+            on phase(Phase.Done) -> { stop() }
+          }
+          """)
+
+        for %{code: "E0011", message: message} <- errors, do: message
+      end
+
+      assert duplicates.("Done -> [] Done -> []") ==
+               ["Duplicate definition: variant 'Done' is already defined in enum 'Phase'"]
+
+      # In transitions the atom of a phase has no underscores.
+      for {second, atom} <- [{"In_review", "in_review"}, {"Inreview", "inreview"}] do
+        assert duplicates.("InReview -> [Done] #{second} -> [Done] Done -> []") == [
+                 "Duplicate definition: variants 'InReview' and '#{second}' of enum 'Phase' " <>
+                   "are both '#{atom}' in the compiled program"
+               ]
+      end
+
+      assert duplicates.("Wait -> [Done] (x: Int, x: Int) Done -> []") ==
+               ["Duplicate definition: field 'x' is already defined in variant 'Phase.Wait'"]
+
+      assert duplicates.("InReview -> [Done] Done -> []") == []
+    end
+
+    test "a field declared twice in one variant produces E0011" do
+      errors =
+        analyze_errors("""
+        module M {
+          enum Move {
+            Go(x: Int, y: Int)
+            Jump(x: Int, y: Int, x: String)
+          }
+        }
+        """)
+
+      assert [%{code: "E0011", location: %{line: 4}} = error] = errors
+
+      assert error.message ==
+               "Duplicate definition: field 'x' is already defined in variant 'Move.Jump'"
+
+      assert error.fix_hint == "Rename one of the two fields, or remove it"
+    end
+
     test "one variant name in two enums does not produce E0011" do
       assert {:ok, _} =
                analyze("module M { enum Order { Open Shut } enum Shop { Open Closed } }")

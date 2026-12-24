@@ -101,9 +101,11 @@ defmodule Skein.Analyzer do
           | :unknown
           | {:widened, skein_type, skein_type}
           # The output of a tool, and the value slot of a map literal. It checks
-          # like :unknown, but keeps the type of each field, which decides how
-          # the field is written as JSON.
-          | {:fields, %{String.t() => skein_type}}
+          # like :dynamic, but keeps the type of each field, which decides how
+          # the field is written as JSON. The output of a tool in another module
+          # is known only when the program runs, so there the tool and the path
+          # to the value in its output stand in for the types.
+          | {:fields, %{String.t() => skein_type} | {:tool, String.t(), [String.t()]}}
 
   # ------------------------------------------------------------------
   # Effect tables — DERIVED from the authoritative effect-ABI registry
@@ -391,6 +393,7 @@ defmodule Skein.Analyzer do
     # The passes below see a misspelled kind as the one that was meant.
     {ast, kind_errors} = Capabilities.resolve_kinds(ast)
 
+    start_type_notes()
     env = build_initial_env(ast) |> put_source_text(opts)
 
     # Pass 0a: Resolve named arguments into positional order (desugaring).
@@ -412,6 +415,7 @@ defmodule Skein.Analyzer do
     # Pass 0: Check for duplicate definitions
     errors = errors ++ check_duplicate_definitions(ast.declarations, env)
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
+    errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variant_fields(&1, env))
 
     # Pass 1: Validate type and enum declarations
     errors = errors ++ validate_declarations(ast.declarations, env)
@@ -483,13 +487,14 @@ defmodule Skein.Analyzer do
     non_agent_decls = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ check_schema_type_params(non_agent_decls ++ test_views, env)
 
-    filter_result(errors, ast, env)
+    filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
 
   def analyze(%AST.Agent{} = ast, opts) do
     # Before anything else, as for a module: unknown capability kinds (E0044)
     {ast, kind_errors} = Capabilities.resolve_kinds(ast)
 
+    start_type_notes()
     env = build_agent_env(ast) |> put_source_text(opts)
 
     # Pass 0a: Resolve named arguments into positional order (desugaring).
@@ -500,7 +505,7 @@ defmodule Skein.Analyzer do
 
     errors = kind_errors ++ errors ++ run_agent_passes(ast, env)
 
-    filter_result(errors, ast, env)
+    filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
 
   # All agent-specific analysis passes. Used both for top-level agents
@@ -509,7 +514,11 @@ defmodule Skein.Analyzer do
     # Pass 1: Validate state field types
     errors = validate_agent_state(ast.state, env)
 
-    # Pass 2: Validate phase transitions
+    # Pass 2: Validate phase transitions. A phase has two atoms: one as a value,
+    # and one in transitions.
+    phase_atoms = [&Variant.atom/1, &Variant.phase_atom/1]
+    errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
+    errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
     errors = errors ++ AgentChecks.validate_phase_transitions(ast, env)
 
     # Pass 3: Check that all reachable phases have handlers
@@ -773,6 +782,74 @@ defmodule Skein.Analyzer do
   end
 
   defp annotate_record_literals(other, _env), do: other
+
+  # ------------------------------------------------------------------
+  # Inferred types for codegen
+  #
+  # Codegen has no types of its own, and needs a few: the subject of a field
+  # access, and whatever is written as JSON. Inference sees them as it checks a
+  # body and notes them down, and `annotate_types/2` puts them on the nodes.
+  #
+  # The notes are kept in the process dictionary, because returning them would
+  # change what all of the inference functions return. One process runs one
+  # analysis at a time, and both entry points start from an empty set.
+  # ------------------------------------------------------------------
+
+  @type_notes :skein_type_notes
+
+  defp start_type_notes, do: Process.put(@type_notes, %{})
+  defp take_type_notes, do: Process.delete(@type_notes) || %{}
+
+  # A node is its own key: it carries its source position. If a body is checked
+  # twice and the types differ, neither is certain.
+  defp note_types(node, types) do
+    with %{} = notes <- Process.get(@type_notes) do
+      merge = &Enum.zip_with(&1, types, fn a, b -> if a == b, do: a, else: :unknown end)
+      Process.put(@type_notes, Map.update(notes, node, types, merge))
+    end
+
+    :ok
+  end
+
+  defp annotate_types(%AST.FieldAccess{} = node, notes) do
+    type = notes |> Map.get(node, []) |> List.first()
+    %{annotate_children(node, notes) | subject_type: type}
+  end
+
+  # The piped value is the first argument of the call, in inference and codegen.
+  defp annotate_types(%AST.Pipe{left: left, right: %AST.Call{args: args} = call} = pipe, notes) do
+    types = Map.get(notes, %{call | args: [left | args]})
+    call = %{annotate_children(call, notes) | arg_types: types}
+    %{pipe | left: annotate_types(left, notes), right: call}
+  end
+
+  defp annotate_types(%AST.Call{} = node, notes),
+    do: %{annotate_children(node, notes) | arg_types: Map.get(notes, node)}
+
+  defp annotate_types(%module{} = node, notes) when module in [AST.Emit, AST.RecordLit],
+    do: %{annotate_children(node, notes) | field_types: Map.get(notes, node)}
+
+  defp annotate_types(%AST.Handler{} = node, notes) do
+    type = notes |> Map.get(node, []) |> List.first()
+    %{annotate_children(node, notes) | body_type: type}
+  end
+
+  defp annotate_types(%_{} = node, notes), do: annotate_children(node, notes)
+
+  defp annotate_types(nodes, notes) when is_list(nodes),
+    do: Enum.map(nodes, &annotate_types(&1, notes))
+
+  defp annotate_types({tag, value}, notes), do: {tag, annotate_types(value, notes)}
+  defp annotate_types(other, _notes), do: other
+
+  defp annotate_children(%_{} = node, notes) do
+    node
+    |> Map.from_struct()
+    |> Map.delete(:meta)
+    |> Enum.reduce(node, fn {key, value}, acc ->
+      Map.put(acc, key, annotate_types(value, notes))
+    end)
+  end
 
   defp reorder_named_args(%AST.Call{args: args, meta: meta} = call, env) do
     {positional, named_section} = Enum.split_while(args, &(not match?(%AST.NamedArg{}, &1)))
@@ -1063,9 +1140,16 @@ defmodule Skein.Analyzer do
     {:result, resolve_type(type_param, env.types), {:enum, "LlmError"}}
   end
 
-  # A tool of another module is not known here.
   defp effect_call_return_type("tool", "call", [tool | _], _type_param, env) do
-    output = Map.get(env.tool_outputs, extract_tool_name_from_expr(tool), :dynamic)
+    name = extract_tool_name_from_expr(tool)
+
+    output =
+      case env.tool_outputs do
+        %{^name => fields} -> fields
+        _other_module when is_binary(name) -> {:fields, {:tool, name, []}}
+        _no_name -> :dynamic
+      end
+
     {:result, output, {:enum, "ToolError"}}
   end
 
@@ -1104,11 +1188,11 @@ defmodule Skein.Analyzer do
   # callback argument carries a concrete callable type, the collection result
   # derives from the callback's return instead of staying :dynamic — so a
   # mapped/reduced value is boundary-checked like any other typed value.
-  defp stdlib_return_type("List", "map", table_return, [_list, {:fn, _params, ret}]) do
+  defp stdlib_return_type("List", "map", table_return, _args, [_list, {:fn, _params, ret}]) do
     if permissive_type?(ret), do: table_return, else: {:list, ret}
   end
 
-  defp stdlib_return_type("List", "reduce", table_return, [_list, init, {:fn, _params, ret}]) do
+  defp stdlib_return_type("List", "reduce", table_return, _args, [_, init, {:fn, _params, ret}]) do
     cond do
       not permissive_type?(ret) -> ret
       not permissive_type?(init) -> init
@@ -1116,30 +1200,147 @@ defmodule Skein.Analyzer do
     end
   end
 
-  # What comes out of a collection has the type of what went in.
+  defp stdlib_return_type(module, name, table_return, args, arg_types) do
+    case held_type(module, name, args, arg_types) do
+      nil -> table_return
+      {:map, _key, {:fields, _}} = map -> map
+      type -> taken_out(type)
+    end
+  end
+
+  # The type of what a stdlib function hands back out of the collection, Option
+  # or Result it was given. nil when that is not known.
   @same_list ~w(filter tail take drop sort sort_by reverse uniq)
   @one_of_list ~w(find first last head)
 
-  defp stdlib_return_type("List", name, _table_return, [{:list, element} | _])
-       when name in @same_list,
-       do: {:list, known_type(element)}
+  defp held_type("List", name, _args, [{:list, _} = list | _]) when name in @same_list, do: list
 
-  defp stdlib_return_type("List", name, _table_return, [{:list, element} | _])
-       when name in @one_of_list,
-       do: {:option, known_type(element)}
+  defp held_type("List", name, _args, [{:list, element} | _]) when name in @one_of_list,
+    do: {:option, element}
 
-  defp stdlib_return_type("Map", "get", _table_return, [{:map, _key, value} | _]),
-    do: {:option, known_type(value)}
+  defp held_type("List", "concat", _args, [{:list, a}, {:list, b}]), do: {:list, either(a, b)}
 
-  defp stdlib_return_type("Map", "values", _table_return, [{:map, _key, value} | _]),
-    do: {:list, known_type(value)}
+  defp held_type("List", "zip", _args, [{:list, a}, {:list, b}]),
+    do: {:list, {:list, either(a, b)}}
 
-  defp stdlib_return_type("Option", "unwrap", table_return, [{:option, inner}, default]),
-    do: if(types_compatible?(default, inner), do: known_type(inner), else: table_return)
+  defp held_type("List", "flatten", _args, [{:list, element}]), do: {:list, flat(element)}
 
-  defp stdlib_return_type(_mod_name, _fn_name, table_return, _arg_types), do: table_return
+  defp held_type("List", "group_by", _args, [{:list, _} = list, {:fn, _params, key}]),
+    do: {:map, key, list}
 
-  defp known_type(type), do: if(permissive_type?(type), do: :dynamic, else: type)
+  defp held_type("Map", name, _args, [{:map, _, _} = map | _]) when name in ["delete", "filter"],
+    do: map
+
+  defp held_type("Map", "get", _args, [map | _]), do: {:option, value_type(map)}
+  defp held_type("Map", "values", _args, [map | _]), do: {:list, value_type(map)}
+  defp held_type("Map", "keys", _args, [{:map, {:enum, _} = key, _value}]), do: {:list, key}
+
+  defp held_type("Map", "map_values", _args, [map, {:fn, _params, value}]),
+    do: {:map, key_type(map), value}
+
+  defp held_type("Map", "put", [_, key, _], [map, key_type, value]) do
+    case {map_literal(map), key} do
+      {%{} = fields, %AST.StringLit{segments: [{:literal, name}]}} ->
+        {:map, :string, {:fields, Map.put(fields, name, value)}}
+
+      _ ->
+        {:map, either(key_type(map), key_type), either(value_type(map), value)}
+    end
+  end
+
+  defp held_type("Map", "merge", _args, [a, b]) do
+    case {map_literal(a), map_literal(b)} do
+      {%{} = fields, %{} = over} -> {:map, :string, {:fields, Map.merge(fields, over)}}
+      _ -> {:map, either(key_type(a), key_type(b)), either(value_type(a), value_type(b))}
+    end
+  end
+
+  defp held_type("Set", "from", _args, [{:list, element}]), do: {:set, element}
+  defp held_type("Set", "to_list", _args, [{:set, element}]), do: {:list, element}
+  defp held_type("Set", "add", _args, [{:set, a}, b]), do: {:set, either(a, b)}
+  defp held_type("Set", "union", _args, [{:set, a}, {:set, b}]), do: {:set, either(a, b)}
+
+  defp held_type("Set", name, _args, [{:set, _} = set | _])
+       when name in ["remove", "intersection", "difference"],
+       do: set
+
+  defp held_type("Option", "map", _args, [_, {:fn, _params, inner}]), do: {:option, inner}
+
+  defp held_type("Option", "flat_map", _args, [_, {:fn, _params, {:option, _} = option}]),
+    do: option
+
+  defp held_type("Option", "unwrap", _args, [{:option, inner}, default]),
+    do: if(types_compatible?(default, inner), do: inner)
+
+  defp held_type("Result", "ok", _args, [ok]), do: {:result, ok, :unknown}
+  defp held_type("Result", "err", _args, [error]), do: {:result, :unknown, error}
+
+  defp held_type("Result", "map", _args, [{:result, _, error}, {:fn, _params, ok}]),
+    do: {:result, ok, error}
+
+  defp held_type("Result", "map_err", _args, [{:result, ok, _}, {:fn, _params, error}]),
+    do: {:result, ok, error}
+
+  defp held_type("Result", "flat_map", _args, [{:result, _, a}, {:fn, _, {:result, ok, b}}]),
+    do: {:result, ok, either(a, b)}
+
+  defp held_type("Result", "unwrap", _args, [{:result, ok, _}, default]),
+    do: if(types_compatible?(default, ok), do: ok)
+
+  defp held_type(_module, _name, _args, _arg_types), do: nil
+
+  # A `Json` value that was in a collection or an Option is not checked once it
+  # is out. A program has no way to decode it there, so it could not be used.
+  defp taken_out(type) when type in [:json, :unknown], do: :dynamic
+  defp taken_out({:widened, _, _}), do: :dynamic
+  # `[]`, or `Set.from([])`.
+  defp taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
+  defp taken_out({:fields, _} = fields), do: fields
+  defp taken_out({:map, _key, {:fields, _} = fields}), do: fields
+
+  defp taken_out(type) when is_tuple(type),
+    do: type |> Tuple.to_list() |> Enum.map(&taken_out/1) |> List.to_tuple()
+
+  defp taken_out(type), do: type
+
+  # The type of something that is an `a` or a `b`. The arms of a match must agree
+  # (unify_types/2), but these need not, and then the type is not known. The
+  # element of `[]` is :unknown, and says nothing about the other side.
+  defp either(same, same), do: same
+  defp either(:unknown, type), do: type
+  defp either(type, :unknown), do: type
+  defp either({:map, _key, {:fields, _} = a}, b), do: either(a, b)
+  defp either(a, {:map, _key, {:fields, _} = b}), do: either(a, b)
+
+  defp either({:fields, %{} = a}, {:fields, %{} = b}),
+    do: {:fields, Map.merge(a, b, fn _name, a, b -> either(a, b) end)}
+
+  defp either({tag, a}, {tag, b}) when tag in [:list, :set, :option], do: {tag, either(a, b)}
+
+  defp either({tag, a1, b1}, {tag, a2, b2}) when tag in [:map, :result],
+    do: {tag, either(a1, a2), either(b1, b2)}
+
+  defp either(_, _), do: :dynamic
+
+  # List.flatten goes all the way down.
+  defp flat({:list, element}), do: flat(element)
+  defp flat(element), do: element
+
+  defp map_literal({:map, _key, {:fields, _} = fields}), do: map_literal(fields)
+  defp map_literal({:fields, %{} = fields}), do: fields
+  defp map_literal(_), do: nil
+
+  defp key_type({:map, key, _value}), do: key
+  defp key_type({:fields, %{}}), do: :string
+  defp key_type(_), do: :dynamic
+
+  defp value_type({:map, _key, {:fields, _} = fields}), do: value_type(fields)
+  defp value_type({:map, _key, value}), do: value
+
+  defp value_type({:fields, %{} = fields}),
+    do: fields |> Map.values() |> Enum.reduce(:unknown, &either/2)
+
+  defp value_type(_), do: :dynamic
 
   defp unknown_effect_method_error(namespace, method, meta, env) do
     known = Map.get(@effect_methods, namespace, [])
@@ -1420,8 +1621,11 @@ defmodule Skein.Analyzer do
   # Effect provider contract types (#274), modeled as concrete TypeDecls so
   # scenario `implement` blocks can construct/field-access them and so their
   # JSON Schema derives through the normal type machinery. `HttpRequest.body`
-  # is `Json` (open-shaped); `HttpResponse.body` stays `Map` (spec §6).
-  defp builtin_type_decls do
+  # is `Json` (open-shaped). `HttpResponse.body` is whatever the server sent,
+  # and a program may read its fields, so it is `:dynamic`. That type has no
+  # name in Skein, so it gets one here that no source can spell.
+  @doc false
+  def builtin_type_decls do
     %{
       "HttpRequest" =>
         type_decl("HttpRequest", [
@@ -1433,7 +1637,7 @@ defmodule Skein.Analyzer do
       "HttpResponse" =>
         type_decl("HttpResponse", [
           field("status", "Int"),
-          field("body", "Map"),
+          field("body", "dynamic"),
           field("headers", map_type("String", "String"))
         ]),
       "LlmRequest" =>
@@ -1454,7 +1658,8 @@ defmodule Skein.Analyzer do
   # constructions and patterns are validated (unknown variant / wrong arity)
   # exactly like user enums. Variants lower to snake_case atoms/tuples —
   # the shapes the runtime converts its errors to at each effect boundary.
-  defp builtin_enum_decls do
+  @doc false
+  def builtin_enum_decls do
     Map.new(Skein.EffectABI.error_enums(), fn {enum_name, variants} ->
       decl = %AST.EnumDecl{
         name: enum_name,
@@ -1597,9 +1802,11 @@ defmodule Skein.Analyzer do
 
   @doc false
   @spec resolve_type(AST.TypeRef.t() | nil, map()) :: atom() | tuple()
-  # Bare `Map` (no type parameters — the HttpResponse `body` contract field):
-  # a structural map of unpinned shape, NOT a user type. Records are nominal
-  # (#294), so leaving this as {:user_type, "Map"} would reject every map.
+  def resolve_type(%AST.TypeRef{name: "dynamic"}, _types), do: :dynamic
+
+  # Bare `Map` (no type parameters): a structural map of unpinned shape, NOT a
+  # user type. Records are nominal, so leaving this as {:user_type, "Map"}
+  # would reject every map.
   def resolve_type(%AST.TypeRef{name: "Map", params: []}, _types) do
     {:map, :dynamic, :dynamic}
   end
@@ -2032,13 +2239,6 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp forget_entries({:fields, _}), do: :unknown
-
-  defp forget_entries(type) when is_tuple(type),
-    do: type |> Tuple.to_list() |> Enum.map(&forget_entries/1) |> List.to_tuple()
-
-  defp forget_entries(type), do: type
-
   # Internal inference states plus the sanctioned dynamic seam — the types
   # that must not trip "wrong type" diagnostics mid-inference.
   defp permissive_type?(:unknown), do: true
@@ -2069,10 +2269,11 @@ defmodule Skein.Analyzer do
     Enum.flat_map(handlers, &check_handler(&1, env))
   end
 
-  defp check_handler(%AST.Handler{param: param, body: body}, env) do
+  defp check_handler(%AST.Handler{param: param, body: body} = handler, env) do
     # Add the request parameter to scope as :dynamic (runtime-provided map)
     handler_env = %{env | variables: Map.put(env.variables, param, :dynamic)}
-    {_type, errors} = infer_type(body, handler_env)
+    {type, errors} = infer_type(body, handler_env)
+    note_types(handler, [type])
     errors
   end
 
@@ -2561,7 +2762,7 @@ defmodule Skein.Analyzer do
 
   # Unary not
   def infer_type(%AST.UnaryOp{op: :not, operand: operand, meta: meta}, env) do
-    {operand_type, operand_errors} = infer_type(operand, env)
+    {operand_type, operand_errors} = infer_operand(operand, env)
 
     errors =
       if operand_type in [:bool, :unknown, :dynamic] do
@@ -2584,7 +2785,7 @@ defmodule Skein.Analyzer do
 
   # Unary minus (arithmetic negation)
   def infer_type(%AST.UnaryOp{op: :negate, operand: operand, meta: meta}, env) do
-    {operand_type, operand_errors} = infer_type(operand, env)
+    {operand_type, operand_errors} = infer_operand(operand, env)
 
     case operand_type do
       :int ->
@@ -2619,7 +2820,7 @@ defmodule Skein.Analyzer do
 
   # Unwrap (!) operator
   def infer_type(%AST.UnaryOp{op: :unwrap, operand: operand, meta: meta}, env) do
-    {operand_type, operand_errors} = infer_type(operand, env)
+    {operand_type, operand_errors} = infer_operand(operand, env)
 
     case operand_type do
       {:result, ok_type, _err_type} ->
@@ -2653,7 +2854,7 @@ defmodule Skein.Analyzer do
 
   # Propagate (?) operator
   def infer_type(%AST.UnaryOp{op: :propagate, operand: operand, meta: meta}, env) do
-    {operand_type, operand_errors} = infer_type(operand, env)
+    {operand_type, operand_errors} = infer_operand(operand, env)
 
     type_errors =
       case operand_type do
@@ -2794,6 +2995,7 @@ defmodule Skein.Analyzer do
   # Function call
   def infer_type(%AST.Call{target: target, args: args, meta: meta} = call, env) do
     args_results = Enum.map(args, &infer_type(&1, env))
+    note_types(call, Enum.map(args_results, &elem(&1, 0)))
     args_errors = Enum.flat_map(args_results, &elem(&1, 1))
     type_param = Map.get(call, :type_param)
 
@@ -2941,7 +3143,8 @@ defmodule Skein.Analyzer do
                 []
               end
 
-            return_type = stdlib_return_type(mod_name, fn_name, fn_info.return_type, arg_types)
+            return_type =
+              stdlib_return_type(mod_name, fn_name, fn_info.return_type, args, arg_types)
 
             {return_type, args_errors ++ arity_errors ++ type_errors}
         end
@@ -3143,12 +3346,9 @@ defmodule Skein.Analyzer do
       when c in ?A..?Z do
     cond do
       Map.has_key?(env.variables, enum_name) ->
-        infer_field_access_type(
-          %AST.Identifier{name: enum_name, meta: meta},
-          variant_name,
-          meta,
-          env
-        )
+        %AST.Identifier{name: enum_name, meta: meta}
+        |> infer_type(env)
+        |> infer_field_access_type(variant_name, meta, env)
 
       Map.has_key?(env.enums, enum_name) ->
         %AST.EnumDecl{variants: variants} = Map.fetch!(env.enums, enum_name)
@@ -3177,18 +3377,17 @@ defmodule Skein.Analyzer do
         end
 
       true ->
-        infer_field_access_type(
-          %AST.Identifier{name: enum_name, meta: meta},
-          variant_name,
-          meta,
-          env
-        )
+        %AST.Identifier{name: enum_name, meta: meta}
+        |> infer_type(env)
+        |> infer_field_access_type(variant_name, meta, env)
     end
   end
 
   # Field access
-  def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta}, env) do
-    infer_field_access_type(subject, field, meta, env)
+  def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
+    {subject_type, _errors} = subject_result = infer_type(subject, env)
+    note_types(node, [subject_type])
+    infer_field_access_type(subject_result, field, meta, env)
   end
 
   # FnRef: `&name` carries the referenced fn's signature as a callable type
@@ -3254,12 +3453,14 @@ defmodule Skein.Analyzer do
         }
       end)
 
-    # Map literals may differ from one element to the next. What the first one
-    # holds then says nothing about the rest.
+    # Map literals may differ from one element to the next.
     elem_type =
-      if Enum.all?(element_types, &(&1 == canonical)),
-        do: canonical,
-        else: forget_entries(canonical)
+      Enum.reduce(element_types, canonical, fn type, acc ->
+        case unify_types(acc, type) do
+          :incompatible -> acc
+          unified -> unified
+        end
+      end)
 
     {{:list, elem_type}, element_errors ++ homogeneity_errors}
   end
@@ -3272,11 +3473,19 @@ defmodule Skein.Analyzer do
      Enum.flat_map(results, fn {_, {_, errors}} -> errors end)}
   end
 
+  # The fields of an event are ordinary expressions.
+  def infer_type(%AST.Emit{fields: fields} = node, env) do
+    results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
+    note_types(node, Enum.map(results, &elem(&1, 0)))
+    {:unknown, Enum.flat_map(results, &elem(&1, 1))}
+  end
+
   # Nominal record literal: TypeName { field: expr, ... }. Checked field-by-field
   # against the named type's declaration: unknown fields, missing required
   # (non-Option) fields, and per-field type mismatches are all structured errors.
-  def infer_type(%AST.RecordLit{type_name: name, fields: fields, meta: meta}, env) do
+  def infer_type(%AST.RecordLit{type_name: name, fields: fields, meta: meta} = node, env) do
     field_results = Enum.map(fields, fn {fname, value} -> {fname, infer_type(value, env)} end)
+    note_types(node, Enum.map(field_results, fn {_name, {type, _errors}} -> type end))
     value_errors = Enum.flat_map(field_results, fn {_n, {_t, errs}} -> errs end)
 
     case Map.get(env.types, name) do
@@ -3386,6 +3595,15 @@ defmodule Skein.Analyzer do
     {:unknown, []}
   end
 
+  # To an operator, a value with known fields is like any other that is not
+  # checked.
+  defp infer_operand(expr, env) do
+    case infer_type(expr, env) do
+      {{:fields, _}, errors} -> {:dynamic, errors}
+      result -> result
+    end
+  end
+
   # `g(...)` where `g` is a bound variable: typed when the variable carries a
   # callable type (arity + argument types checked like a local call), passed
   # through when it is permissive, rejected when it is anything else.
@@ -3473,9 +3691,7 @@ defmodule Skein.Analyzer do
     match?({:option, _}, resolve_type(type, env.types))
   end
 
-  defp infer_field_access_type(subject, field, meta, env) do
-    {subject_type, subject_errors} = infer_type(subject, env)
-
+  defp infer_field_access_type({subject_type, subject_errors}, field, meta, env) do
     case subject_type do
       :unknown ->
         {:unknown, subject_errors}
@@ -3485,8 +3701,11 @@ defmodule Skein.Analyzer do
       :dynamic ->
         {:dynamic, subject_errors}
 
+      {:fields, {:tool, name, path}} ->
+        {{:fields, {:tool, name, path ++ [field]}}, subject_errors}
+
       {:fields, fields} ->
-        {Map.get(fields, field, :dynamic), subject_errors}
+        {fields |> Map.get(field, :dynamic) |> taken_out(), subject_errors}
 
       {:user_type, type_name} ->
         case Map.get(env.types, type_name) do
@@ -3793,7 +4012,7 @@ defmodule Skein.Analyzer do
 
   defp check_guard(guard, env) do
     safety_errors = guard_safety_errors(guard, env)
-    {guard_type, type_errors} = infer_type(guard, env)
+    {guard_type, type_errors} = infer_operand(guard, env)
 
     bool_errors =
       if guard_type in [:bool, :unknown, :dynamic] do
@@ -3921,7 +4140,7 @@ defmodule Skein.Analyzer do
          {:option, inner_type},
          env
        ) do
-    bind_pattern(arg, inner_type, env)
+    bind_pattern(arg, taken_out(inner_type), env)
   end
 
   defp bind_pattern(
@@ -4269,8 +4488,9 @@ defmodule Skein.Analyzer do
   defp unify_types(t, :unknown), do: t
   defp unify_types(:dynamic, t), do: t
   defp unify_types(t, :dynamic), do: t
-  # Two map literals with different entries: which one it is, is not known.
-  defp unify_types({:fields, _}, {:fields, _}), do: :unknown
+  defp unify_types({:fields, _} = a, {:fields, _} = b), do: either(a, b)
+  defp unify_types({:fields, _} = a, {:map, _, {:fields, _}} = b), do: either(a, b)
+  defp unify_types({:map, _, {:fields, _}} = a, {:fields, _} = b), do: either(a, b)
   defp unify_types({:fields, _}, t), do: t
   defp unify_types(t, {:fields, _}), do: t
   defp unify_types({:widened, _, _} = widened, _), do: widened
@@ -4820,7 +5040,7 @@ defmodule Skein.Analyzer do
     do: "fn(#{Enum.map_join(params, ", ", &format_type/1)}) -> #{format_type(ret)}"
 
   def format_type(:unknown), do: "<unknown>"
-  def format_type({:fields, _}), do: "<unknown>"
+  def format_type({:fields, _}), do: "<dynamic>"
   def format_type(:dynamic), do: "<dynamic>"
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)
@@ -4935,39 +5155,77 @@ defmodule Skein.Analyzer do
 
   # Variants are atoms in the compiled program. If two of them were the same
   # atom, a match could not tell them apart, and neither could the code that
-  # writes a variant as JSON.
-  defp check_duplicate_variants(%AST.EnumDecl{name: enum, variants: variants}, env) do
+  # writes a variant as JSON. `atoms` are the functions that make those atoms.
+  defp check_duplicate_variants(declaration, env, atoms \\ [&Variant.atom/1])
+
+  defp check_duplicate_variants(%AST.EnumDecl{name: enum, variants: variants}, env, atoms) do
     variants
     |> Enum.with_index()
     |> Enum.flat_map(fn {%AST.Variant{name: name, meta: meta}, index} ->
-      atom = Variant.atom(name)
+      before = Enum.take(variants, index)
 
-      case variants |> Enum.take(index) |> Enum.find(&(Variant.atom(&1.name) == atom)) do
+      clash =
+        Enum.find_value(atoms, fn atom ->
+          earlier = Enum.find(before, &(atom.(&1.name) == atom.(name)))
+          earlier && {earlier.name, atom.(name)}
+        end)
+
+      case clash do
         nil ->
           []
 
-        earlier ->
+        {^name, _atom} ->
           [
-            %Error{
-              code: "E0011",
-              severity: :error,
-              message:
-                if earlier.name == name do
-                  "Duplicate definition: variant '#{name}' is already defined in enum '#{enum}'"
-                else
-                  "Duplicate definition: variants '#{earlier.name}' and '#{name}' of enum " <>
-                    "'#{enum}' are both '#{atom}' in the compiled program"
-                end,
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Rename one of the two variants, or remove it",
-              fix_code: nil
-            }
+            duplicate_error(
+              "variant '#{name}' is already defined in enum '#{enum}'",
+              "Rename one of the two variants, or remove it",
+              meta,
+              env
+            )
+          ]
+
+        {earlier, atom} ->
+          [
+            duplicate_error(
+              "variants '#{earlier}' and '#{name}' of enum '#{enum}' are both '#{atom}' " <>
+                "in the compiled program",
+              "Rename one of the two variants, or remove it",
+              meta,
+              env
+            )
           ]
       end
     end)
   end
 
-  defp check_duplicate_variants(_declaration, _env), do: []
+  defp check_duplicate_variants(_declaration, _env, _atoms), do: []
+
+  # As JSON the data of a variant is an object, which has room for one field of
+  # each name.
+  defp check_duplicate_variant_fields(%AST.EnumDecl{name: enum, variants: variants}, env) do
+    for %AST.Variant{name: variant, fields: fields} <- variants,
+        %AST.Field{name: name, meta: meta} <- fields -- Enum.uniq_by(fields, & &1.name) do
+      duplicate_error(
+        "field '#{name}' is already defined in variant '#{enum}.#{variant}'",
+        "Rename one of the two fields, or remove it",
+        meta,
+        env
+      )
+    end
+  end
+
+  defp check_duplicate_variant_fields(_declaration, _env), do: []
+
+  defp duplicate_error(message, fix_hint, meta, env) do
+    %Error{
+      code: "E0011",
+      severity: :error,
+      message: "Duplicate definition: " <> message,
+      location: location_from_meta(meta, env.file),
+      fix_hint: fix_hint,
+      fix_code: nil
+    }
+  end
 
   # ------------------------------------------------------------------
   # W0003: Unreachable code after stop()

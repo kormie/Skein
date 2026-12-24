@@ -96,7 +96,7 @@ defmodule Skein.Runtime.Store do
              is_list(capabilities) do
     Trace.with_span(%{kind: :store, method: :put, table: table_name}, fn ->
       with :ok <- check_store_capability(table_name, capabilities) |> denied(),
-           :ok <- check_record_schema(record, schema) do
+           {:ok, record} <- conform(record, schema) do
         ensure_table()
 
         case extract_primary(record, primary_field) do
@@ -116,12 +116,14 @@ defmodule Skein.Runtime.Store do
   defp denied(:ok), do: :ok
   defp denied({:error, reason}), do: {:error, {:denied, reason}}
 
-  defp check_record_schema(_record, nil), do: :ok
+  # The record is stored in the form that the program reads back. A field that
+  # came out of a response body may still be in its JSON form.
+  defp conform(record, nil), do: {:ok, record}
 
-  defp check_record_schema(record, schema) when is_map(schema) do
-    case Skein.Runtime.JsonSchema.validate(record, schema) do
-      :ok ->
-        :ok
+  defp conform(record, schema) when is_map(schema) do
+    case Skein.Runtime.JsonSchema.conform(record, schema) do
+      {:ok, record} ->
+        {:ok, record}
 
       {:error, violations} ->
         {:error, {:failed, "record violates the table's schema: " <> Enum.join(violations, "; ")}}

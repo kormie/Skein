@@ -193,6 +193,20 @@ interpolation in a guard are compile errors (`E0027`); compute those values in
 a `let` before the match. A guarded arm does not count toward exhaustiveness,
 and a `match` where every arm's guard fails raises `case_clause` at runtime.
 
+In a guard, `&&` and `||` stop as soon as the answer is known. That matters when
+a guard reads a field of a value whose type is not known, such as a response
+body, because a field that is not there crashes the `match`. Check on the left,
+and read on the right:
+
+```skein
+match response.body.kind {
+  kind if kind == "sale" && response.body.amount > 5 -> "large sale"
+  _ -> "other"
+}
+```
+
+Outside a guard both sides of `&&` and `||` are always evaluated.
+
 See [Types > Enum Variant Matching](/Skein/language/types/#enum-variant-matching) for details on exhaustiveness checking.
 
 ## Function Calls

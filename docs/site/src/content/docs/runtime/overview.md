@@ -59,6 +59,7 @@ Skein.Runtime.Agent.get_events(pid)
 Each compiled Skein agent generates:
 - `start_link/1` -- start the agent with initial params
 - `__phases__/0` -- return phase metadata (variants and transitions)
+- `__enums__/0` -- return the JSON Schema of the `Phase` enum
 - `__start_handler__/2` -- the `on start(...)` handler
 - `__phase_handler__/3` -- phase-specific handlers dispatched by phase name
 
@@ -256,6 +257,8 @@ Skein.Runtime.Memory.rebuild_from_events("sessions")
 #=> %{"user_id" => "u-123", "session" => "s-456"}
 ```
 
+The values are in JSON form, because that is how the event log holds them.
+
 ### `Skein.Runtime.Llm`
 
 Provider-agnostic LLM client. Provides unstructured chat, schema-constrained JSON, and streaming endpoints. Uses a pluggable backend system for testing and production.
@@ -338,13 +341,14 @@ Provides request body parsing and validation for `req.json[T]` expressions in ha
 
 ```elixir
 Skein.Runtime.Request.json(req_map, json_schema)
-#=> {:ok, parsed_map} | {:error, reason}
+#=> {:ok, value} | {:error, reason}
 ```
 
 **Features:**
 - Parses JSON request body from the handler's `req` map
 - Validates against compile-time JSON Schema derived from Skein type declarations
-- Checks required fields and field types (string, integer, number, boolean, array, object)
+- Checks required fields and field types (string, integer, number, boolean, array, object), and that an enum holds the name of a variant
+- Turns the JSON into a value of the program: atom keys for record fields, variants for enum names, `Some`/`None` for `Option` fields
 - Returns structured error messages for validation failures
 
 ### `Skein.Runtime.EventStore`
@@ -438,7 +442,8 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.Idempotent` | `idempotent(key)` guard — tracks processed keys in ETS so handlers skip duplicates |
 | `Skein.Runtime.Replay` | Replay engine for golden trace tests — deterministic playback of recorded event streams |
 | `Skein.Runtime.SupervisorHost` | Boots real OTP supervisors from compiled `supervisor` declarations ([#325](https://github.com/kormie/Skein/issues/325)) — restart policies, `max_restarts` intensity, `:child_started` events |
-| `Skein.Runtime.JsonSchema` | The one recursive schema validator/decoder (C3) shared by `req.json[T]`, `llm.json[T]`, and tool input/output |
+| `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |
+| `Skein.Runtime.Dynamic` | Field access on a value whose type the compiler does not know, such as a response body |
 | `Skein.Runtime.EventStore.Persistence` | Opt-in SQLite write-through for the event log (C6) — enabled by default under `skein run` |
 
 ## How Compiled Code Uses the Runtime

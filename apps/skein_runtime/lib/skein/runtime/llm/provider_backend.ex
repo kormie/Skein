@@ -48,7 +48,7 @@ defmodule Skein.Runtime.Llm.ProviderBackend do
   defp provide(model, system, input) do
     case CapabilityStack.resolve("model") do
       {:implement, provider} ->
-        request = %{model: model, system: system, prompt: to_prompt(input)}
+        request = %{model: model, system: system, prompt: Skein.Runtime.Llm.input_text(input)}
 
         case provider.(request) do
           {:ok, %{text: text}} -> {:ok, text}
@@ -59,15 +59,6 @@ defmodule Skein.Runtime.Llm.ProviderBackend do
 
       :no_provider ->
         {:error, Error.provider_error("implement", "no model provider on the capability stack")}
-    end
-  end
-
-  defp to_prompt(input) when is_binary(input), do: input
-
-  defp to_prompt(input) do
-    case Jason.encode(input) do
-      {:ok, json} -> json
-      _ -> inspect(input)
     end
   end
 end

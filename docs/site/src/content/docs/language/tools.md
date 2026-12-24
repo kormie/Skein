@@ -108,6 +108,8 @@ The generated `input_schema` is:
 
 Constraint annotations (`@min`, `@max`, `@description`, `@one_of`, `@default`) are included in the schema. `Option[T]` fields are excluded from `required`.
 
+A caller outside Skein sends input in the JSON form that this schema describes, and inside `implement` the fields are Skein values: an enum field matches its variants. See [Values as JSON](/Skein/language/types/#values-as-json).
+
 ## Tool Metadata
 
 Every compiled module with tools exports `__tools__/0`:

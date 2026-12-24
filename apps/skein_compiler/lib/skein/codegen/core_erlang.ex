@@ -17,6 +17,7 @@ defmodule Skein.CodeGen.CoreErlang do
   of binary segments.
   """
 
+  alias Skein.Analyzer
   alias Skein.AST
   alias Skein.Error
   alias Skein.CodeGen.SchemaGen
@@ -74,15 +75,8 @@ defmodule Skein.CodeGen.CoreErlang do
       ast.declarations
       |> Enum.filter(&match?(%AST.Capability{}, &1))
 
-    # Collect type and enum declarations for schema resolution
-    # (llm.json[T] / req.json[T], including nested record/enum fields).
-    type_decls =
-      ast.declarations
-      |> Enum.filter(&(match?(%AST.TypeDecl{}, &1) or match?(%AST.EnumDecl{}, &1)))
-      |> Map.new(fn
-        %AST.TypeDecl{name: name} = decl -> {name, decl}
-        %AST.EnumDecl{name: name} = decl -> {name, decl}
-      end)
+    # Every type in scope, for deriving JSON Schemas.
+    type_decls = type_decls(ast.declarations)
 
     # Collect function declarations
     fns =
@@ -191,7 +185,14 @@ defmodule Skein.CodeGen.CoreErlang do
 
     # Add __tools__/0 for tool metadata
     tools_fname = :cerl.c_fname(:__tools__, 0)
-    tools_fun = generate_tools_meta_fn(tools)
+    tools_fun = generate_tools_meta_fn(tools, type_decls)
+
+    # Add __enums__/0, which the runtime uses to write a variant as JSON when
+    # its type is not known
+    enums_fname = :cerl.c_fname(:__enums__, 0)
+
+    enums_fun =
+      generate_enums_fn(ast.declarations |> declared_types() |> Map.values(), type_decls)
 
     # Add __tests__/0 for test metadata
     tests_fname = :cerl.c_fname(:__tests__, 0)
@@ -207,6 +208,7 @@ defmodule Skein.CodeGen.CoreErlang do
         caps_fname,
         handlers_fname,
         tools_fname,
+        enums_fname,
         tests_fname,
         supervisors_fname
         | fn_exports
@@ -219,6 +221,7 @@ defmodule Skein.CodeGen.CoreErlang do
         {caps_fname, caps_fun},
         {handlers_fname, handlers_fun},
         {tools_fname, tools_fun},
+        {enums_fname, enums_fun},
         {tests_fname, tests_fun},
         {supervisors_fname, supervisors_fun}
         | fn_defs
@@ -236,6 +239,43 @@ defmodule Skein.CodeGen.CoreErlang do
          {:ok, agent_modules} <- generate_nested_agents(ast, capabilities, type_decls) do
       {:ok, [{module_atom, beam_binary} | agent_modules]}
     end
+  end
+
+  # Every type that a schema can refer to, by name. A user declaration shadows a
+  # builtin one.
+  defp type_decls(declarations) do
+    Analyzer.builtin_type_decls()
+    |> Map.merge(Analyzer.builtin_enum_decls())
+    |> Map.merge(declared_types(declarations))
+  end
+
+  # The types that the module itself brings. A tool error is an enum of its own:
+  # `StripeError.from(cause)` builds its one variant.
+  defp declared_types(declarations) do
+    declared =
+      for %module{name: name} = decl <- declarations,
+          module in [AST.TypeDecl, AST.EnumDecl],
+          into: %{},
+          do: {name, decl}
+
+    tool_errors =
+      for %AST.ToolDecl{errors: errors} <- declarations, name <- errors || [], into: %{} do
+        {name, tool_error_decl(name)}
+      end
+
+    Map.merge(tool_errors, declared)
+  end
+
+  defp tool_error_decl(name) do
+    cause = %AST.Field{
+      name: "cause",
+      type: %AST.TypeRef{name: "Json", params: [], meta: %{}},
+      annotations: [],
+      meta: %{}
+    }
+
+    variant = %AST.Variant{name: name, fields: [cause], transitions: [], meta: %{}}
+    %AST.EnumDecl{name: name, variants: [variant], transitions: [], meta: %{}}
   end
 
   # Agents nested inside a module compile to their own BEAM modules,
@@ -308,7 +348,11 @@ defmodule Skein.CodeGen.CoreErlang do
     # Nested agents see the enclosing module's capabilities and type
     # declarations in addition to their own.
     capabilities = Keyword.get(opts, :capabilities, ast.capabilities)
-    type_decls = Keyword.get(opts, :type_decls, %{})
+    type_decls = Keyword.get_lazy(opts, :type_decls, fn -> type_decls([]) end)
+
+    # `Phase` is an enum of the agent, and may be written as JSON like any other.
+    phases = List.wrap(ast.phases)
+    type_decls = Map.merge(type_decls, Map.new(phases, &{&1.name, &1}))
 
     # The enclosing module's fns are inherited as local functions of the
     # agent module so phase handlers and helper fns can call them. The
@@ -343,6 +387,10 @@ defmodule Skein.CodeGen.CoreErlang do
     phases_fname = :cerl.c_fname(:__phases__, 0)
     phases_fun = generate_phases_fn(ast.phases)
 
+    # Generate __enums__/0. The enclosing module has the other enums in its own.
+    enums_fname = :cerl.c_fname(:__enums__, 0)
+    enums_fun = generate_enums_fn(phases, type_decls)
+
     # Generate start_link/1 — calls Skein.Runtime.Agent.start_link
     start_link_fname = :cerl.c_fname(:start_link, 1)
     start_link_fun = generate_start_link_fn(module_atom)
@@ -374,6 +422,7 @@ defmodule Skein.CodeGen.CoreErlang do
       [
         info_fname,
         phases_fname,
+        enums_fname,
         start_link_fname,
         start_handler_fname,
         phase_handler_fname | fn_exports
@@ -383,6 +432,7 @@ defmodule Skein.CodeGen.CoreErlang do
       [
         {info_fname, info_fun},
         {phases_fname, phases_fun},
+        {enums_fname, enums_fun},
         {start_link_fname, start_link_fun},
         {start_handler_fname, start_handler_fun},
         {phase_handler_fname, phase_handler_fun}
@@ -448,12 +498,12 @@ defmodule Skein.CodeGen.CoreErlang do
         name_pair =
           :cerl.c_map_pair(
             :cerl.c_atom(:name),
-            :cerl.c_atom(phase_atom(name))
+            :cerl.c_atom(Variant.phase_atom(name))
           )
 
         targets =
           transitions
-          |> Enum.map(&:cerl.c_atom(phase_atom(&1)))
+          |> Enum.map(&:cerl.c_atom(Variant.phase_atom(&1)))
           |> :cerl.make_list()
 
         transitions_pair =
@@ -563,7 +613,7 @@ defmodule Skein.CodeGen.CoreErlang do
         phase_body = wrap_propagate(body, generate_agent_body(body, scope))
 
         :cerl.c_clause(
-          [:cerl.c_atom(phase_atom(phase_name))],
+          [:cerl.c_atom(Variant.phase_atom(phase_name))],
           phase_body
         )
       end)
@@ -597,7 +647,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_agent_expr(%AST.Transition{phase: phase_name}, _scope) do
     :cerl.c_tuple([
       :cerl.c_atom(:transition),
-      :cerl.c_atom(phase_atom(phase_name)),
+      :cerl.c_atom(Variant.phase_atom(phase_name)),
       :cerl.c_map([]),
       :cerl.make_list([])
     ])
@@ -620,34 +670,17 @@ defmodule Skein.CodeGen.CoreErlang do
     ])
   end
 
-  defp generate_agent_expr(%AST.Emit{event_name: name, fields: fields}, scope) do
-    # Build event map
-    field_pairs =
-      Enum.map(fields, fn {field_name, value_expr} ->
-        :cerl.c_map_pair(
-          :cerl.c_atom(String.to_atom(field_name)),
-          generate_expr(value_expr, scope)
-        )
-      end)
-
-    event_map =
-      :cerl.c_map([
-        :cerl.c_map_pair(:cerl.c_atom(:event), :cerl.abstract(name))
-        | field_pairs
-      ])
-
+  defp generate_agent_expr(%AST.Emit{} = emit, scope) do
     # Return {:keep, state, [event]} — emit doesn't change state or phase
     :cerl.c_tuple([
       :cerl.c_atom(:keep),
       :cerl.c_map([]),
-      :cerl.make_list([event_map])
+      :cerl.make_list([generate_event(emit, scope)])
     ])
   end
 
   defp generate_agent_expr(%AST.Match{subject: subject, arms: arms}, scope) do
-    subject_expr = generate_expr(subject, scope)
-    clauses = Enum.map(arms, &generate_agent_match_arm(&1, scope))
-    :cerl.c_case(subject_expr, ensure_catch_all(clauses, arms))
+    generate_match(generate_expr(subject, scope), arms, scope, &generate_agent_expr/2)
   end
 
   defp generate_agent_expr(%AST.Block{} = block, scope) do
@@ -673,19 +706,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_expr(expr, scope)
   end
 
-  defp generate_agent_match_arm(%AST.MatchArm{pattern: pattern, guard: nil, body: body}, scope) do
-    {pat, new_scope} = generate_pattern(pattern, scope)
-    body_expr = generate_agent_expr(body, new_scope)
-    :cerl.c_clause([pat], body_expr)
-  end
-
-  defp generate_agent_match_arm(%AST.MatchArm{pattern: pattern, guard: guard, body: body}, scope) do
-    {pat, new_scope} = generate_pattern(pattern, scope)
-    guard_expr = generate_expr(guard, new_scope)
-    body_expr = generate_agent_expr(body, new_scope)
-    :cerl.c_clause([pat], guard_expr, body_expr)
-  end
-
   defp generate_agent_sequence(exprs, scope) do
     generate_agent_sequence(exprs, scope, [])
   end
@@ -704,25 +724,8 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let([:cerl.c_var(vname)], value_expr, body)
   end
 
-  defp generate_agent_sequence(
-         [%AST.Emit{event_name: name, fields: fields} | rest],
-         scope,
-         acc
-       ) do
-    field_pairs =
-      Enum.map(fields, fn {field_name, value_expr} ->
-        :cerl.c_map_pair(
-          :cerl.c_atom(String.to_atom(field_name)),
-          generate_expr(value_expr, scope)
-        )
-      end)
-
-    event_map =
-      :cerl.c_map([
-        :cerl.c_map_pair(:cerl.c_atom(:event), :cerl.abstract(name))
-        | field_pairs
-      ])
-
+  defp generate_agent_sequence([%AST.Emit{} = emit | rest], scope, acc) do
+    event_map = generate_event(emit, scope)
     event_var = :cerl.c_var(gen_var())
     body = generate_agent_sequence(rest, scope, acc ++ [event_var])
     :cerl.c_let([event_var], event_map, body)
@@ -733,6 +736,19 @@ defmodule Skein.CodeGen.CoreErlang do
     body = generate_agent_sequence(rest, scope, acc)
     discard_var = :cerl.c_var(gen_var())
     :cerl.c_let([discard_var], val, body)
+  end
+
+  # The payload is written to the event log, so it is built in JSON form.
+  defp generate_event(%AST.Emit{event_name: name, fields: fields, field_types: types}, scope) do
+    types = types || Enum.map(fields, fn _ -> :unknown end)
+
+    field_pairs =
+      Enum.zip_with(fields, types, fn {field_name, value}, type ->
+        json = generate_json(generate_expr(value, scope), type, :encode_for_log, scope)
+        :cerl.c_map_pair(:cerl.c_atom(String.to_atom(field_name)), json)
+      end)
+
+    :cerl.c_map([:cerl.c_map_pair(:cerl.c_atom(:event), :cerl.abstract(name)) | field_pairs])
   end
 
   # If there are accumulated events, wrap the result to prepend them to its events list.
@@ -793,12 +809,6 @@ defmodule Skein.CodeGen.CoreErlang do
         :cerl.c_let([events_var], get_events, :cerl.c_let([merged_var], merge_call, set_events))
       )
     )
-  end
-
-  defp phase_atom(name) when is_binary(name) do
-    name
-    |> String.downcase()
-    |> String.to_atom()
   end
 
   # erlang comparison function names for Skein comparison operators
@@ -986,7 +996,7 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp generate_handler_fn(
-         %AST.Handler{param: param, body: body},
+         %AST.Handler{param: param, body: body} = handler,
          capabilities,
          fn_arities,
          type_decls
@@ -1019,8 +1029,23 @@ defmodule Skein.CodeGen.CoreErlang do
           {var, scope}
       end
 
-    body_expr = wrap_propagate(body, generate_expr(body, scope))
-    :cerl.c_fun([req_var], body_expr)
+    value_expr = generate_expr(body, scope)
+
+    # The body of an HTTP handler may end in a value rather than in `respond.*`.
+    value_expr =
+      if handler.source == "http",
+        do: generate_response(value_expr, handler.body_type, scope),
+        else: value_expr
+
+    :cerl.c_fun([req_var], wrap_propagate(body, value_expr))
+  end
+
+  defp generate_response(value_expr, type, scope) do
+    :cerl.c_call(
+      :cerl.c_atom(:"Elixir.Skein.Runtime.Handler"),
+      :cerl.c_atom(:response),
+      [value_expr, schema_literal(type, scope)]
+    )
   end
 
   # Generate __handlers__/0 function that returns handler metadata
@@ -1099,10 +1124,65 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
+  # The effect arguments that leave the program as JSON: which one, and the
+  # function of `Skein.Runtime.JsonSchema` that writes it. HTTP has an error of
+  # its own for a body that cannot be written. A log entry never fails.
+  @json_args %{
+    {"http", "post"} => {1, :encode_body},
+    {"http", "put"} => {1, :encode_body},
+    {"http", "patch"} => {1, :encode_body},
+    {"llm", "chat"} => {2, :encode},
+    {"llm", "json"} => {2, :encode},
+    {"llm", "stream"} => {2, :encode},
+    {"event", "log"} => {1, :encode_for_log},
+    {"trace", "annotate"} => {1, :encode_for_log}
+  }
+
+  defp generate_effect_args(%AST.Call{target: target} = call, args, scope) do
+    %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method} = target
+    {json_index, encoder} = Map.get(@json_args, {namespace, method}, {nil, nil})
+
+    args
+    |> Enum.with_index()
+    |> Enum.map(fn {arg, index} ->
+      expr = generate_expr(arg, scope)
+
+      if index == json_index,
+        do: generate_json(expr, arg_type(call, index), encoder, scope),
+        else: expr
+    end)
+  end
+
+  # Puts a value in JSON form when the program runs. Only the compiler knows the
+  # written names of enum variants, so it passes along the schema of the type it
+  # inferred.
+  defp generate_json(value_expr, type, encoder, scope) do
+    :cerl.c_call(
+      :cerl.c_atom(:"Elixir.Skein.Runtime.JsonSchema"),
+      :cerl.c_atom(encoder),
+      [value_expr, schema_literal(type, scope)]
+    )
+  end
+
+  defp schema_literal(type, scope) do
+    type_decls = Map.get(scope, :__type_decls__, %{})
+    type |> SchemaGen.inferred_to_schema(schema_env(type_decls)) |> :cerl.abstract()
+  end
+
+  defp generate_enums_fn(decls, type_decls) do
+    enums = Enum.filter(decls, &match?(%AST.EnumDecl{}, &1))
+    schemas = SchemaGen.enum_schemas(enums, schema_env(type_decls))
+    :cerl.c_fun([], :cerl.abstract(schemas))
+  end
+
+  defp arg_type(%AST.Call{arg_types: types}, index), do: Enum.at(types || [], index, :unknown)
+
   # Generate __tools__/0 function that returns tool metadata with JSON Schema.
   # Takes {tool, index} pairs; tools with an implement block carry the name
   # of their compiled __tool_impl_N__/1 entry point under :impl (nil otherwise).
-  defp generate_tools_meta_fn(tools) do
+  defp generate_tools_meta_fn(tools, type_decls) do
+    env = schema_env(type_decls)
+
     tools_list =
       tools
       |> Enum.map(fn {%AST.ToolDecl{name: name, description: desc, input: input, output: output} =
@@ -1145,7 +1225,7 @@ defmodule Skein.CodeGen.CoreErlang do
           )
 
         # JSON Schema for input fields
-        input_schema = SchemaGen.fields_to_schema(input || [])
+        input_schema = SchemaGen.fields_to_schema(input || [], env)
 
         input_schema_pair =
           :cerl.c_map_pair(
@@ -1154,7 +1234,7 @@ defmodule Skein.CodeGen.CoreErlang do
           )
 
         # JSON Schema for output fields
-        output_schema = SchemaGen.fields_to_schema(output || [])
+        output_schema = SchemaGen.fields_to_schema(output || [], env)
 
         output_schema_pair =
           :cerl.c_map_pair(
@@ -1618,9 +1698,7 @@ defmodule Skein.CodeGen.CoreErlang do
 
   # Match expression
   defp generate_expr(%AST.Match{subject: subject, arms: arms}, scope) do
-    subject_expr = generate_expr(subject, scope)
-    clauses = Enum.map(arms, &generate_match_arm(&1, scope))
-    :cerl.c_case(subject_expr, ensure_catch_all(clauses, arms))
+    generate_match(generate_expr(subject, scope), arms, scope, &generate_expr/2)
   end
 
   # Binary operations
@@ -1812,18 +1890,18 @@ defmodule Skein.CodeGen.CoreErlang do
              field: "json"
            },
            args: args
-         },
+         } = call,
          scope
        ) do
     args_exprs = Enum.map(args, &generate_expr(&1, scope))
 
     case args_exprs do
       [status_expr, body_expr] ->
-        # Return {:respond_json, status, body}
+        # Return {:respond_json, status, body}, with the body in JSON form
         :cerl.c_tuple([
           :cerl.c_atom(:respond_json),
           status_expr,
-          body_expr
+          generate_json(body_expr, arg_type(call, 1), :encode, scope)
         ])
 
       _ ->
@@ -1941,7 +2019,7 @@ defmodule Skein.CodeGen.CoreErlang do
              field: method
            },
            args: args
-         },
+         } = call,
          scope
        )
        when method in ["put", "get", "delete", "list"] do
@@ -1950,6 +2028,19 @@ defmodule Skein.CodeGen.CoreErlang do
 
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
+
+    # The program gets the value itself back from memory. The event log records
+    # the change as JSON, so `put` passes both.
+    {args_exprs, bind} =
+      case {method, args_exprs} do
+        {"put", [key_expr, value_expr]} ->
+          value_var = :cerl.c_var(gen_var())
+          json = generate_json(value_var, arg_type(call, 1), :encode_for_log, scope)
+          {[key_expr, value_var, json], &:cerl.c_let([value_var], value_expr, &1)}
+
+        _ ->
+          {args_exprs, &Function.identity/1}
+      end
 
     # Extract namespace from the first memory.kv capability
     namespace =
@@ -1961,10 +2052,12 @@ defmodule Skein.CodeGen.CoreErlang do
       end
 
     # Call: Skein.Runtime.Memory.method(namespace, args..., capabilities)
-    :cerl.c_call(
-      :cerl.c_atom(:"Elixir.Skein.Runtime.Memory"),
-      :cerl.c_atom(method_atom),
-      [:cerl.abstract(namespace) | args_exprs] ++ [caps_expr]
+    bind.(
+      :cerl.c_call(
+        :cerl.c_atom(:"Elixir.Skein.Runtime.Memory"),
+        :cerl.c_atom(method_atom),
+        [:cerl.abstract(namespace) | args_exprs] ++ [caps_expr]
+      )
     )
   end
 
@@ -1976,7 +2069,7 @@ defmodule Skein.CodeGen.CoreErlang do
              field: "json"
            },
            args: [],
-           type_param: %AST.TypeRef{name: type_name} = _type_param
+           type_param: %AST.TypeRef{} = type_param
          },
          scope
        )
@@ -1987,10 +2080,7 @@ defmodule Skein.CodeGen.CoreErlang do
       # This is req.json[T] — generate call to Skein.Runtime.Request.json(req, schema)
       req_var = :cerl.c_var(Map.get(scope, subject_name))
 
-      type_decls = Map.get(scope, :__type_decls__, %{})
-      schema = json_schema_for(type_name, type_decls)
-
-      schema_expr = :cerl.abstract(schema)
+      schema_expr = :cerl.abstract(json_schema_for(type_param, scope))
 
       :cerl.c_call(
         :cerl.c_atom(:"Elixir.Skein.Runtime.Request"),
@@ -2017,10 +2107,10 @@ defmodule Skein.CodeGen.CoreErlang do
            },
            args: args,
            type_param: type_param
-         },
+         } = call,
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
+    args_exprs = generate_effect_args(call, args, scope)
 
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
@@ -2028,9 +2118,8 @@ defmodule Skein.CodeGen.CoreErlang do
     # Generate schema from type parameter if present, otherwise empty map
     schema =
       case type_param do
-        %AST.TypeRef{name: type_name} ->
-          type_decls = Map.get(scope, :__type_decls__, %{})
-          json_schema_for(type_name, type_decls)
+        %AST.TypeRef{} ->
+          json_schema_for(type_param, scope)
 
         _ ->
           %{}
@@ -2054,10 +2143,10 @@ defmodule Skein.CodeGen.CoreErlang do
              field: "chat"
            },
            args: args
-         },
+         } = call,
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
+    args_exprs = generate_effect_args(call, args, scope)
 
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
@@ -2080,10 +2169,10 @@ defmodule Skein.CodeGen.CoreErlang do
              field: "stream"
            },
            args: args
-         },
+         } = call,
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
+    args_exprs = generate_effect_args(call, args, scope)
 
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
@@ -2181,13 +2270,13 @@ defmodule Skein.CodeGen.CoreErlang do
              field: method
            },
            args: args
-         },
+         } = call,
          scope
        )
        when is_map_key(@scoped_effect_capability_kinds, namespace) do
     runtime_module = Map.fetch!(@effect_runtime_modules, namespace)
     method_atom = String.to_atom(method)
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
+    args_exprs = generate_effect_args(call, args, scope)
 
     capabilities = Map.get(scope, :__capabilities__, [])
     caps_expr = generate_capabilities_literal(capabilities)
@@ -2211,13 +2300,13 @@ defmodule Skein.CodeGen.CoreErlang do
              field: method
            },
            args: args
-         },
+         } = call,
          scope
        )
        when is_map_key(@effect_runtime_modules, namespace) do
     runtime_module = Map.fetch!(@effect_runtime_modules, namespace)
     method_atom = String.to_atom(method)
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
+    args_exprs = generate_effect_args(call, args, scope)
 
     # Build capabilities literal from scope
     capabilities = Map.get(scope, :__capabilities__, [])
@@ -2406,45 +2495,32 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_atom(Variant.atom(variant_name))
   end
 
-  # Field access
-  defp generate_expr(%AST.FieldAccess{subject: subject, field: field}, scope) do
-    # For now, we represent field access as module.function pattern
-    # In codegen, Foo.bar becomes a reference to module Foo, function bar
-    case subject do
-      %AST.Identifier{name: name} when is_binary(name) ->
-        first_char = String.at(name, 0)
+  # Unreachable for analyzer-accepted programs: a bare Module.field
+  # value that is not an enum variant (handled above) is a structured analyzer
+  # error, never an unbound Core variable.
+  defp generate_expr(
+         %AST.FieldAccess{subject: %AST.Identifier{name: <<c, _::binary>> = name}, field: field} =
+           node,
+         _scope
+       )
+       when c in ?A..?Z do
+    raise codegen_invariant_error("'#{name}.#{field}' is not a value", node)
+  end
 
-        if first_char == String.upcase(first_char) and first_char != "_" do
-          # Unreachable for analyzer-accepted programs (#293 / B4): a bare
-          # Module.field value that is not an enum variant (handled above) is
-          # a structured analyzer error, never an unbound Core variable.
-          raise codegen_invariant_error(
-                  "'#{name}.#{field}' is not a value",
-                  %AST.FieldAccess{subject: subject, field: field}
-                )
-        else
-          # Instance field access - for now, map get
-          :cerl.c_call(
-            :cerl.c_atom(:erlang),
-            :cerl.c_atom(:map_get),
-            [:cerl.c_atom(String.to_atom(field)), generate_expr(subject, scope)]
-          )
-        end
+  # Field access. A declared record has the field, under its atom. Anything else
+  # may be data that came in as JSON, or may not have the field.
+  defp generate_expr(%AST.FieldAccess{subject: subject, field: field} = node, scope) do
+    name = :cerl.c_atom(String.to_atom(field))
+    subject_expr = generate_expr(subject, scope)
 
-      %AST.FieldAccess{} ->
-        # Nested field access on non-module - map access
-        :cerl.c_call(
-          :cerl.c_atom(:erlang),
-          :cerl.c_atom(:map_get),
-          [:cerl.c_atom(String.to_atom(field)), generate_expr(subject, scope)]
-        )
-
-      _ ->
-        :cerl.c_call(
-          :cerl.c_atom(:erlang),
-          :cerl.c_atom(:map_get),
-          [:cerl.c_atom(String.to_atom(field)), generate_expr(subject, scope)]
-        )
+    if declared_field?(node, scope) do
+      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:map_get), [name, subject_expr])
+    else
+      :cerl.c_call(
+        :cerl.c_atom(:"Elixir.Skein.Runtime.Dynamic"),
+        :cerl.c_atom(:field),
+        [subject_expr, name]
+      )
     end
   end
 
@@ -2515,21 +2591,25 @@ defmodule Skein.CodeGen.CoreErlang do
   # (some_fields/none_fields) makes present Option fields `{:some, v}` and
   # injects `:none` for absent ones — the identical representation JSON
   # decode, the store read path, and tool outputs produce.
+  # The body of an `HttpResponse` is what a server would have sent, so it is put
+  # in JSON form here, where the type of the value is known.
   defp generate_expr(
-         %AST.RecordLit{fields: fields, some_fields: some_fields, none_fields: none_fields},
+         %AST.RecordLit{fields: fields, some_fields: some_fields, none_fields: none_fields} = lit,
          scope
        ) do
     some_fields = some_fields || []
+    json_fields = json_fields(lit, scope)
+    types = lit.field_types || Enum.map(fields, fn _ -> :unknown end)
 
     pairs =
-      Enum.map(fields, fn {key, value} ->
+      Enum.zip_with(fields, types, fn {key, value}, type ->
         value_expr = generate_expr(value, scope)
 
         value_expr =
-          if key in some_fields do
-            :cerl.c_tuple([:cerl.c_atom(:some), value_expr])
-          else
-            value_expr
+          cond do
+            key in some_fields -> :cerl.c_tuple([:cerl.c_atom(:some), value_expr])
+            key in json_fields -> generate_json(value_expr, type, :encode, scope)
+            true -> value_expr
           end
 
         :cerl.c_map_pair(:cerl.c_atom(String.to_atom(key)), value_expr)
@@ -2609,21 +2689,111 @@ defmodule Skein.CodeGen.CoreErlang do
   # Match arm generation
   # ------------------------------------------------------------------
 
-  defp generate_match_arm(%AST.MatchArm{pattern: pattern, guard: nil, body: body}, scope) do
-    {pat, new_scope} = generate_pattern(pattern, scope)
-    body_expr = generate_expr(body, new_scope)
-    :cerl.c_clause([pat], body_expr)
+  # `generate_body` is generate_expr/2, or generate_agent_expr/2 in the body of
+  # an agent handler.
+  defp generate_match(subject_expr, arms, scope, generate_body) do
+    case Enum.split_while(arms, &clause_guard?(&1.guard, scope)) do
+      {arms, []} ->
+        clauses = Enum.map(arms, &generate_match_arm(&1, scope, generate_body))
+        :cerl.c_case(subject_expr, ensure_catch_all(clauses, arms))
+
+      # This arm tests its guard as the first thing in its body. If the pattern
+      # or the guard fails, the match goes on with the arms after it.
+      {before, [%AST.MatchArm{pattern: pattern, guard: guard, body: body} | rest]} ->
+        subject_var = :cerl.c_var(gen_var())
+        rest_var = :cerl.c_var(gen_var())
+        try_rest = :cerl.c_apply(rest_var, [])
+
+        {pat, arm_scope} = generate_pattern(pattern, scope)
+
+        guarded_body =
+          :cerl.c_case(generate_guard_test(guard, arm_scope), [
+            :cerl.c_clause([:cerl.c_atom(true)], generate_body.(body, arm_scope)),
+            :cerl.c_clause([:cerl.c_var(gen_var())], try_rest)
+          ])
+
+        clauses =
+          Enum.map(before, &generate_match_arm(&1, scope, generate_body)) ++
+            [
+              :cerl.c_clause([pat], guarded_body),
+              :cerl.c_clause([:cerl.c_var(gen_var())], try_rest)
+            ]
+
+        rest_fun = :cerl.c_fun([], generate_match(subject_var, rest, scope, generate_body))
+
+        :cerl.c_let(
+          [subject_var],
+          subject_expr,
+          :cerl.c_let([rest_var], rest_fun, :cerl.c_case(subject_var, clauses))
+        )
+    end
   end
 
-  # Guarded arm: the analyzer restricts guards to expressions whose codegen
-  # is guard-safe (literals, vars, map_get, single erlang calls), so the
-  # ordinary expression generator produces a valid Core Erlang clause guard.
-  defp generate_match_arm(%AST.MatchArm{pattern: pattern, guard: guard, body: body}, scope) do
-    {pat, new_scope} = generate_pattern(pattern, scope)
-    guard_expr = generate_expr(guard, new_scope)
-    body_expr = generate_expr(body, new_scope)
-    :cerl.c_clause([pat], guard_expr, body_expr)
+  defp generate_match_arm(%AST.MatchArm{} = arm, scope, generate_body) do
+    {pat, arm_scope} = generate_pattern(arm.pattern, scope)
+    body_expr = generate_body.(arm.body, arm_scope)
+
+    case arm.guard do
+      nil -> :cerl.c_clause([pat], body_expr)
+      guard -> :cerl.c_clause([pat], generate_expr(guard, arm_scope), body_expr)
+    end
   end
+
+  # A guard that is tested in the body of its arm. `&&` and `||` stop as soon as
+  # the answer is known, so that a check on the left protects a field that may be
+  # missing on the right. In the guard of a clause nothing can fail.
+  defp generate_guard_test(%AST.BinaryOp{op: op, left: left, right: right}, scope)
+       when op in [:&&, :||] do
+    right = generate_guard_test(right, scope)
+
+    {when_true, otherwise} =
+      if op == :&&, do: {right, :cerl.c_atom(false)}, else: {:cerl.c_atom(true), right}
+
+    :cerl.c_case(generate_guard_test(left, scope), [
+      :cerl.c_clause([:cerl.c_atom(true)], when_true),
+      :cerl.c_clause([:cerl.c_var(gen_var())], otherwise)
+    ])
+  end
+
+  defp generate_guard_test(%AST.UnaryOp{op: :not, operand: operand}, scope) do
+    :cerl.c_call(
+      :cerl.c_atom(:erlang),
+      :cerl.c_atom(:not),
+      [generate_guard_test(operand, scope)]
+    )
+  end
+
+  defp generate_guard_test(guard, scope), do: generate_expr(guard, scope)
+
+  # The BEAM allows only a few built-in calls in the guard of a clause. The
+  # analyzer keeps Skein guards to expressions that lower to those, with one
+  # exception: a field of a value whose type is not known is looked up by a
+  # function of the runtime.
+  defp clause_guard?(nil, _scope), do: true
+
+  defp clause_guard?(%AST.FieldAccess{subject: subject} = node, scope),
+    do: declared_field?(node, scope) and clause_guard?(subject, scope)
+
+  defp clause_guard?(%AST.BinaryOp{left: left, right: right}, scope),
+    do: clause_guard?(left, scope) and clause_guard?(right, scope)
+
+  defp clause_guard?(%AST.UnaryOp{operand: operand}, scope), do: clause_guard?(operand, scope)
+  defp clause_guard?(_leaf, _scope), do: true
+
+  # A field that is certain to be there: of a declared record, or of the state
+  # of an agent. An enum variant looks like a field access too.
+  defp declared_field?(%AST.FieldAccess{subject_type: {:user_type, _}}, _scope), do: true
+
+  defp declared_field?(%AST.FieldAccess{subject: %AST.Identifier{name: "state"}}, scope),
+    do: is_map_key(scope, :__state_var__) and not is_map_key(scope, "state")
+
+  defp declared_field?(
+         %AST.FieldAccess{subject: %AST.Identifier{name: <<c, _::binary>>}},
+         _scope
+       ),
+       do: c in ?A..?Z
+
+  defp declared_field?(_node, _scope), do: false
 
   # A case whose clauses can all fail (e.g. only literal patterns) needs an
   # explicit failure clause: the BEAM validator rejects implicit fail paths
@@ -2811,11 +2981,6 @@ defmodule Skein.CodeGen.CoreErlang do
   # JSON Schema resolution for json[T]
   # ------------------------------------------------------------------
 
-  # Build the JSON Schema for a `json[T]` type parameter. The full
-  # declaration map is threaded as the resolution env so SchemaGen can
-  # inline nested record/enum-typed fields (rather than emitting a bare
-  # `{"type": "object"}`); this is what lets the runtime coerce nested
-  # objects to atom keys recursively for both req.json[T] and llm.json[T].
   # The JSON Schema for a typed store table (C5/#255): resolve the
   # capability's record-type param against the module's type declarations.
   # nil when unresolvable — the analyzer (E0043) rejects such programs, so
@@ -2837,7 +3002,7 @@ defmodule Skein.CodeGen.CoreErlang do
                false
            end),
          %AST.TypeDecl{} <- Map.get(type_decls, type_name) do
-      json_schema_for(type_name, type_decls)
+      json_schema_for(%AST.TypeRef{name: type_name, params: [], meta: %{}}, scope)
     else
       _ -> nil
     end
@@ -2872,13 +3037,21 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  defp json_schema_for(type_name, type_decls) do
-    env = schema_env(type_decls)
+  # Build the JSON Schema for a `json[T]` type parameter. The full
+  # declaration map is threaded as the resolution env so SchemaGen can
+  # inline nested record/enum-typed fields (rather than emitting a bare
+  # `{"type": "object"}`); this is what lets the runtime coerce nested
+  # objects to atom keys recursively for both req.json[T] and llm.json[T].
+  defp json_schema_for(%AST.TypeRef{} = type_ref, scope) do
+    SchemaGen.type_to_schema(type_ref, schema_env(Map.get(scope, :__type_decls__, %{})))
+  end
 
-    case Map.get(type_decls, type_name) do
-      %AST.TypeDecl{} = decl -> SchemaGen.to_json_schema(decl, env)
-      %AST.EnumDecl{} = decl -> SchemaGen.enum_to_schema(decl, env)
-      _ -> %{}
+  # The fields of a builtin record that hold whatever a server sent. No type in a
+  # program can be declared as "dynamic".
+  defp json_fields(%AST.RecordLit{type_name: name}, scope) do
+    case scope |> Map.get(:__type_decls__, %{}) |> Map.get(name) do
+      %AST.TypeDecl{fields: fields} -> for %{type: %{name: "dynamic"}} = f <- fields, do: f.name
+      _ -> []
     end
   end
 

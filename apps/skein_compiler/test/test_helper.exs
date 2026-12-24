@@ -50,4 +50,25 @@ if File.dir?(umbrella_build) do
   end
 end
 
+defmodule Skein.TestPrograms do
+  @moduledoc false
+
+  @doc """
+  Unloads every compiled Skein program.
+
+  A variant whose type is not known is looked up in all the programs that are
+  loaded. In a test that must be the program of the test, and not what an
+  earlier test left behind.
+  """
+  def unload do
+    for {module, _file} <- :code.all_loaded(),
+        String.starts_with?(Atom.to_string(module), ["Elixir.Skein.User.", "Elixir.Skein.Agent."]) do
+      :code.purge(module)
+      :code.delete(module)
+    end
+
+    :ok
+  end
+end
+
 ExUnit.start()

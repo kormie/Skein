@@ -119,7 +119,7 @@ defmodule Skein.Runtime.Llm.AnthropicBackend do
   @doc false
   @spec build_request_body(String.t(), String.t(), any(), keyword()) :: map()
   def build_request_body(model, system, input, opts) do
-    user_content = if is_binary(input), do: input, else: inspect(input)
+    user_content = Skein.Runtime.Llm.input_text(input)
 
     body = %{
       "model" => model,

@@ -122,7 +122,7 @@ defmodule Skein.Runtime.LlmTest do
       assert result["extra"] == "untouched"
     end
 
-    test "atomizes enum variant objects against their matching oneOf branch" do
+    test "decodes a variant object into the variant" do
       Llm.set_backend(Skein.Runtime.LlmTest.VariantJsonBackend)
 
       schema = %{
@@ -140,14 +140,36 @@ defmodule Skein.Runtime.LlmTest do
             "properties" => %{"type" => %{"const" => "Waive"}},
             "required" => ["type"]
           }
-        ]
+        ],
+        "x-skein-variants" => %{"Charge" => ["charge", "amount"], "Waive" => ["waive"]}
       }
 
-      assert {:ok, result} =
+      assert {:ok, {:charge, 5}} =
                Llm.json("claude-sonnet-4-5", "Return JSON.", "input", schema, @valid_capabilities)
+    end
 
-      assert result.type == "Charge"
-      assert result.amount == 5
+    test "a backend is sent the schema without the markers that only Skein reads" do
+      Llm.set_backend(Skein.Runtime.LlmTest.SchemaReportingBackend)
+
+      shade = %{
+        "type" => "string",
+        "enum" => ["Dark"],
+        "x-skein-variants" => %{"Dark" => ["dark"]},
+        "x-skein-optional" => true
+      }
+
+      schema = %{"type" => "object", "properties" => %{"shade" => shade}, "required" => []}
+
+      assert {:ok, %{shade: {:some, :dark}}} =
+               Llm.json("m", "Pick.", "input", schema, [%{kind: "model", params: ["test", "m"]}])
+
+      assert_received {:schema, sent}
+
+      assert sent == %{
+               "type" => "object",
+               "properties" => %{"shade" => %{"type" => "string", "enum" => ["Dark"]}},
+               "required" => []
+             }
     end
 
     test "atomizes results parsed from raw JSON text backends" do
@@ -387,6 +409,21 @@ defmodule Skein.Runtime.LlmTest.VariantJsonBackend do
   @impl true
   def json(_model, _system, _input, _schema) do
     {:ok, %{"type" => "Charge", "amount" => 5}}
+  end
+end
+
+defmodule Skein.Runtime.LlmTest.SchemaReportingBackend do
+  @moduledoc false
+  # Tells the test which schema it was sent.
+  @behaviour Skein.Runtime.Llm.Backend
+
+  @impl true
+  def chat(_model, _system, _input), do: {:ok, "chat"}
+
+  @impl true
+  def json(_model, _system, _input, schema) do
+    send(self(), {:schema, schema})
+    {:ok, %{"shade" => "Dark"}}
   end
 end
 

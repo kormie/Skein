@@ -465,7 +465,10 @@ defmodule Skein.AnalyzerCallTypingTest do
             implement { Err("none") }
           }
           fn big(order: Order) -> Bool { order.total > 100 }
+          fn same(order: Order) -> Order { order }
+          fn id(order: Order) -> String { order.id }
           fn first_total(orders: List[Order], by_id: Map[String, Order], one: Option[Order]) -> String {
+            let fallback = Order { id: "", total: 0 }
             #{body}
           }
         }
@@ -498,6 +501,64 @@ defmodule Skein.AnalyzerCallTypingTest do
 
       assert mismatch("Option.unwrap(one, Order { id: \"\", total: 0 }).totl") ==
                ["Type 'Order' has no field 'totl'"]
+    end
+
+    test "through every function that hands back what it was given" do
+      for expression <- [
+            "List.first(List.concat(orders, []))",
+            "List.first(List.flatten([orders]))",
+            "List.first(Option.unwrap(List.first(List.zip(orders, orders)), []))",
+            "Map.get(Map.put(by_id, \"b\", fallback), \"b\")",
+            "Map.get(Map.merge(by_id, by_id), \"a\")",
+            "Map.get(Map.delete(by_id, \"a\"), \"a\")",
+            "Map.get(Map.map_values(by_id, &same), \"a\")",
+            "List.first(Option.unwrap(Map.get(List.group_by(orders, &id), \"a\"), []))",
+            "List.first(Set.to_list(Set.add(Set.from(orders), fallback)))",
+            "Option.map(one, &same)",
+            "List.first([Result.unwrap(Result.map(Result.ok(fallback), &same), fallback)])"
+          ] do
+        assert mismatch("match #{expression} { Some(o) -> o.totl  None -> \"\" }") ==
+                 ["Type 'Order' has no field 'totl'"],
+               expression
+
+        assert mismatch("match #{expression} { Some(o) -> o.id  None -> \"\" }") == [], expression
+      end
+    end
+
+    test "but a Json value is not checked once it is out" do
+      # It could be anything, and a program has no way to decode it there.
+      for {type, take} <- [
+            {"Map[String, Json]", "Map.get(it.data, \"name\")"},
+            {"List[Json]", "List.first(it.data)"},
+            {"List[Json]", "List.first(List.filter(it.data, &any))"},
+            {"Option[Json]", "it.data"}
+          ],
+          use <- ["greet(v)", "String.upcase(v)", "v.name"] do
+        assert {:ok, _} =
+                 analyze("""
+                 module M {
+                   type Form { data: #{type} }
+                   fn any(value: Json) -> Bool { true }
+                   fn greet(name: String) -> String { "Hello ${name}" }
+                   fn read(it: Form) -> String { match #{take} { Some(v) -> #{use}  None -> "" } }
+                 }
+                 """),
+               "#{take} #{use}"
+      end
+
+      assert {:ok, _} =
+               analyze("""
+               module M {
+                 capability tool.use(M.Get)
+                 tool M.Get {
+                   description: "Get"
+                   input { id: String }
+                   output { value: Json }
+                   implement { Ok({ value: id }) }
+                 }
+                 fn read() -> String { String.upcase(tool.call(M.Get, { id: "a" })!.value) }
+               }
+               """)
     end
 
     test "out of a tool of the same module" do

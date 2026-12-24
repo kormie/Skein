@@ -3,13 +3,15 @@ defmodule Skein.Runtime.JsonSchemaTest do
   The one recursive schema engine (C3/#298): `validate/2` enforces every
   feature the derived schemas emit — nested objects/arrays, `required`,
   `enum`, `minimum`/`maximum`, `uniqueItems`, `format`, `oneOf`,
-  `additionalProperties` — and `decode/2` composes validation with the
-  existing key atomization, so `req.json[T]`, `llm.json[T]`, and tool
-  input/output all share one contract.
+  `additionalProperties`. `decode/2` checks JSON and turns it into a program
+  value, and `encode/2` is the way back, so `req.json[T]`, `llm.json[T]`,
+  tools, responses and request bodies all share one contract.
   """
-  use ExUnit.Case, async: true
+  # Not async: a variant of unknown type is looked up in every loaded program.
+  use ExUnit.Case, async: false
 
   alias Skein.Runtime.JsonSchema
+  alias Skein.Runtime.Tool
 
   @user_schema %{
     "type" => "object",
@@ -216,6 +218,359 @@ defmodule Skein.Runtime.JsonSchemaTest do
     test "returns the violations instead of decoding an invalid value" do
       assert {:error, violations} = JsonSchema.decode(%{"age" => "old"}, @user_schema)
       assert is_list(violations) and violations != []
+    end
+  end
+
+  # What another test left loaded must not be found here. Agents may stay. Their
+  # phases are not used below, and one test needs its agents until the end.
+  setup do
+    for {module, _file} <- :code.all_loaded(),
+        String.starts_with?(Atom.to_string(module), "Elixir.Skein.User."),
+        do: unload(module)
+
+    Process.register(self(), __MODULE__)
+    :ok
+  end
+
+  defp unload(module) do
+    :code.purge(module)
+    :code.delete(module)
+  end
+
+  # Stands in for a compiled program, which lists its enums like this. Tells the
+  # test each time it is asked for them.
+  defp load_program(name, enums) do
+    module = Module.concat([Skein, User, name])
+
+    body =
+      quote do
+        def __enums__ do
+          send(unquote(__MODULE__), :asked)
+          unquote(Macro.escape(enums))
+        end
+      end
+
+    Module.create(module, body, Macro.Env.location(__ENV__))
+    on_exit(fn -> unload(module) end)
+  end
+
+  describe "encode/2" do
+    @status %{
+      "oneOf" => [
+        %{
+          "type" => "object",
+          "properties" => %{"type" => %{"const" => "InReview"}},
+          "required" => ["type"]
+        },
+        %{
+          "type" => "object",
+          "properties" => %{
+            "type" => %{"const" => "Closed"},
+            "reason" => %{"type" => "string"},
+            "wait" => %{"type" => "string", "format" => "duration"}
+          },
+          "required" => ["type", "reason", "wait"]
+        }
+      ],
+      "x-skein-variants" => %{
+        "InReview" => ["in_review"],
+        "Closed" => ["closed", "reason", "wait"]
+      }
+    }
+
+    @plain %{
+      "type" => "string",
+      "enum" => ["InReview", "Open"],
+      "x-skein-variants" => %{"InReview" => ["in_review"], "Open" => ["open"]}
+    }
+
+    test "writes a variant under its own name" do
+      assert JsonSchema.encode(:in_review, @plain) == "InReview"
+      assert JsonSchema.encode(:in_review, @status) == %{"type" => "InReview"}
+
+      assert JsonSchema.encode({:closed, "late", 90}, @status) ==
+               %{"type" => "Closed", "reason" => "late", "wait" => "PT90S"}
+    end
+
+    test "None is left out of an object, and null in a list" do
+      optional = Map.put(@plain, "x-skein-optional", true)
+      record = %{"type" => "object", "properties" => %{"status" => optional}}
+
+      assert JsonSchema.encode(%{status: :none}, record) == %{}
+      assert JsonSchema.encode(%{status: {:some, :open}}, record) == %{status: "Open"}
+
+      items = %{"anyOf" => [@plain, %{"type" => "null"}], "x-skein-optional" => true}
+
+      assert JsonSchema.encode([:none, {:some, :open}], %{"type" => "array", "items" => items}) ==
+               [nil, "Open"]
+    end
+
+    test "a variant called None is written, even where its enum refers to itself" do
+      chain = %{
+        "oneOf" => [
+          %{
+            "type" => "object",
+            "properties" => %{"type" => %{"const" => "None"}},
+            "required" => ["type"]
+          },
+          %{
+            "type" => "object",
+            "properties" => %{
+              "type" => %{"const" => "Link"},
+              "next" => %{"$ref" => "#/$defs/Chain"}
+            },
+            "required" => ["type", "next"]
+          }
+        ],
+        "x-skein-variants" => %{"None" => ["none"], "Link" => ["link", "next"]}
+      }
+
+      assert JsonSchema.encode({:link, :none}, Map.put(chain, "$defs", %{"Chain" => chain})) ==
+               %{"type" => "Link", "next" => %{"type" => "None"}}
+    end
+
+    test "Options of unknown type are unwrapped at any depth" do
+      value = %{
+        users: [%{name: "ada", nickname: {:some, "Bob"}}, %{name: "gus", nickname: :none}],
+        meta: %{tag: {:some, %{inner: :none}}}
+      }
+
+      assert JsonSchema.encode(value) == %{
+               users: [%{name: "ada", nickname: "Bob"}, %{name: "gus"}],
+               meta: %{tag: %{}}
+             }
+
+      assert JsonSchema.encode({:some, "Bob"}) == "Bob"
+      assert JsonSchema.encode(:none) == nil
+    end
+
+    test "a Result has the same form everywhere" do
+      assert JsonSchema.encode({:ok, 1}) == %{"type" => "Ok", "value" => 1}
+      assert JsonSchema.encode({:error, "no"}) == %{"type" => "Err", "error" => "no"}
+    end
+
+    test "data that is JSON already is left alone" do
+      for value <- ["s", 42, 1.5, true, nil, [1, 2], %{"a" => [%{"b" => nil}]}] do
+        assert JsonSchema.encode(value) == value
+      end
+    end
+
+    test "a variant of unknown type is looked up in the loaded programs" do
+      load_program(Shop, %{"Plain" => @plain})
+
+      assert JsonSchema.encode(%{s: :open, d: {:some, :in_review}}) == %{s: "Open", d: "InReview"}
+    end
+
+    test "the loaded programs are asked once, and only when it is needed" do
+      load_program(Shop, %{"Plain" => @plain})
+
+      assert JsonSchema.encode(List.duplicate(%{s: :open}, 100)) ==
+               List.duplicate(%{s: "Open"}, 100)
+
+      assert_received :asked
+      refute_received :asked
+
+      assert JsonSchema.encode([:open, 1], %{"type" => "array", "items" => @plain}) == ["Open", 1]
+      refute_received :asked
+    end
+
+    test "a definition that the enums share is found" do
+      chain = %{
+        "oneOf" => [
+          %{
+            "type" => "object",
+            "properties" => %{"type" => %{"const" => "End"}},
+            "required" => ["type"]
+          },
+          %{
+            "type" => "object",
+            "properties" => %{
+              "type" => %{"const" => "Link"},
+              "next" => %{"$ref" => "#/$defs/Chain"}
+            },
+            "required" => ["type", "next"]
+          }
+        ],
+        "x-skein-variants" => %{"End" => ["end"], "Link" => ["link", "next"]}
+      }
+
+      load_program(Shop, %{"Chain" => chain, "$defs" => %{"Chain" => chain}})
+
+      assert JsonSchema.encode({:link, {:link, :end}}) ==
+               %{"type" => "Link", "next" => %{"type" => "Link", "next" => %{"type" => "End"}}}
+    end
+
+    test "raises when two enums write the same variant differently, and names them all" do
+      load_program(Shop, %{"Plain" => @plain, "Status" => @status})
+      load_program(Desk, %{"Plain" => @plain})
+
+      error = assert_raise JsonSchema.EncodeError, fn -> JsonSchema.encode(:in_review) end
+
+      assert error.message ==
+               "Cannot write :in_review as JSON: it could be Desk.Plain.InReview, " <>
+                 "Shop.Plain.InReview or Shop.Status.InReview, which are written differently, " <>
+                 "and its type was not known when the program was compiled. Put it in a record " <>
+                 "field, or return it from a function, that declares the type."
+
+      assert JsonSchema.encode_for_log(:in_review) == ":in_review"
+
+      # The type settles it.
+      assert JsonSchema.encode(:in_review, @plain) == "InReview"
+    end
+
+    test "two programs that write a variant alike are no problem" do
+      load_program(Shop, %{"Plain" => @plain})
+      load_program(Desk, %{"Plain" => @plain})
+      assert JsonSchema.encode(:in_review) == "InReview"
+    end
+
+    test "an enum of the program goes before an error of Skein's own" do
+      assert JsonSchema.encode(:timeout) == %{"type" => "Timeout"}
+      assert JsonSchema.encode({:not_found, "x"}) == %{"type" => "NotFound", "name" => "x"}
+
+      stage = %{
+        "type" => "string",
+        "enum" => ["Timeout"],
+        "x-skein-variants" => %{"Timeout" => ["timeout"]}
+      }
+
+      load_program(Shop, %{"Stage" => stage})
+      assert JsonSchema.encode(:timeout) == "Timeout"
+    end
+
+    test "a variant called None is not taken for an absent Option" do
+      level = %{
+        "type" => "string",
+        "enum" => ["None"],
+        "x-skein-variants" => %{"None" => ["none"]}
+      }
+
+      load_program(Shop, %{"Level" => level})
+
+      for value <- [:none, [:none], %{level: :none}] do
+        error = assert_raise JsonSchema.EncodeError, fn -> JsonSchema.encode(value) end
+        assert error.message =~ "it could be Shop.Level.None or an Option, which"
+      end
+    end
+
+    test "the output of a tool is written by the schema in the registry" do
+      load_program(Shop, %{"Plain" => @plain, "Status" => @status})
+
+      order = %{"type" => "object", "properties" => %{"state" => %{"$ref" => "#/$defs/Plain"}}}
+
+      output = %{
+        "type" => "object",
+        "properties" => %{
+          "order" => order,
+          "wait" => %{"type" => "string", "format" => "duration"}
+        },
+        "$defs" => %{"Plain" => @plain}
+      }
+
+      Tool.register("Shop.Get", %{name: "Shop.Get", output_schema: output}, fn _ -> {:ok, %{}} end)
+
+      on_exit(fn -> Tool.clear_registry() end)
+
+      # The path to a value in the output of the tool.
+      at = &%{"x-skein-tool-output" => ["Shop.Get" | &1]}
+
+      assert JsonSchema.encode(%{order: %{state: :in_review}, wait: 5}, at.([])) ==
+               %{order: %{state: "InReview"}, wait: "PT5S"}
+
+      assert JsonSchema.encode(:in_review, at.(["order", "state"])) == "InReview"
+
+      # Nothing is known about a field that the tool does not declare.
+      assert JsonSchema.encode(5, at.(["order", "no_such_field"])) == 5
+
+      assert_raise JsonSchema.EncodeError, fn ->
+        JsonSchema.encode(:in_review, at.(["x", "y"]))
+      end
+    end
+
+    test "raises for a value that is not data" do
+      for value <- [self(), make_ref(), &self/0, {:no_such_variant_here, 1}, {1, 2}] do
+        assert_raise JsonSchema.EncodeError, ~r/^Cannot write .* as JSON: /, fn ->
+          JsonSchema.encode(%{it: value})
+        end
+
+        assert %{it: text} = JsonSchema.encode_for_log(%{it: value})
+        assert is_binary(text)
+      end
+    end
+  end
+
+  describe "encode_body/2" do
+    test "text is sent as it is, and anything else as JSON" do
+      assert JsonSchema.encode_body("plain text") == "plain text"
+      assert JsonSchema.encode_body(:in_review, @plain) == ~s("InReview")
+
+      assert JsonSchema.encode_body(%{s: :in_review}, %{"properties" => %{}}) ==
+               ~s({"s":"in_review"})
+
+      assert JsonSchema.encode_body(5) == "5"
+      assert JsonSchema.encode_body(:none) == "null"
+    end
+
+    test "a body with no JSON form is an error to report" do
+      assert %JsonSchema.EncodeError{message: "Cannot write " <> _} =
+               JsonSchema.encode_body(%{it: self()})
+
+      assert %JsonSchema.EncodeError{message: "Cannot write the body as JSON: " <> _} =
+               JsonSchema.encode_body(%{it: <<255>>})
+    end
+  end
+
+  describe "decode/2 of enums" do
+    test "a variant becomes its atom, or a tuple with its data" do
+      assert JsonSchema.decode("InReview", @plain) == {:ok, :in_review}
+      assert JsonSchema.decode(%{"type" => "InReview"}, @status) == {:ok, :in_review}
+
+      assert JsonSchema.decode(
+               %{"type" => "Closed", "reason" => "late", "wait" => "PT1M30S"},
+               @status
+             ) == {:ok, {:closed, "late", 90}}
+    end
+
+    test "an unknown name is refused, with the names there are" do
+      assert JsonSchema.decode("Opne", @plain) ==
+               {:error, [~s(must be one of "InReview", "Open", got "Opne")]}
+
+      assert JsonSchema.decode(%{"type" => "Opne"}, @status) ==
+               {:error, [~s("type" must be one of "Closed", "InReview", got "Opne")]}
+
+      assert JsonSchema.decode("InReview", @status) ==
+               {:error, [~s(expected an object whose "type" is one of "Closed", "InReview")]}
+    end
+
+    test "the data of the variant is checked against that variant only" do
+      assert JsonSchema.decode(%{"type" => "Closed", "reason" => 1, "wait" => "soon"}, @status) ==
+               {:error,
+                [
+                  "reason: expected string",
+                  ~s(wait: expected a duration in whole seconds, such as "PT30S" or "P1DT2H")
+                ]}
+    end
+  end
+
+  describe "conform/2" do
+    test "takes a value from inside the program, or parts of one in JSON form" do
+      record = %{
+        "type" => "object",
+        "properties" => %{
+          "status" => @status,
+          "wait" => %{"type" => "string", "format" => "duration"}
+        },
+        "required" => ["status", "wait"]
+      }
+
+      value = %{status: {:closed, "late", 90}, wait: 5}
+
+      assert JsonSchema.conform(value, record) == {:ok, value}
+      assert JsonSchema.conform(JsonSchema.encode(value, record), record) == {:ok, value}
+
+      # From outside, a Duration is text.
+      assert {:error, ["wait: expected string"]} =
+               JsonSchema.decode(%{"status" => %{"type" => "InReview"}, "wait" => 5}, record)
     end
   end
 end

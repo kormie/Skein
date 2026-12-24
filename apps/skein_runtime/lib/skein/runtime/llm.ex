@@ -20,6 +20,7 @@ defmodule Skein.Runtime.Llm do
   """
 
   alias Skein.Runtime.CapabilityStack
+  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Llm.Error
   alias Skein.Runtime.Llm.Response
@@ -86,13 +87,13 @@ defmodule Skein.Runtime.Llm do
               end
 
             {:ok, raw_text} when is_binary(raw_text) ->
-              case parse_json_response(raw_text) do
-                {:ok, parsed} -> decode_by_schema(parsed, schema)
-                error -> error
-              end
+              with {:ok, parsed} <- parse_json_response(raw_text),
+                   {:ok, decoded} <- decode_by_schema(parsed, schema),
+                   do: {:ok, decoded, {:json, parsed}}
 
-            {:ok, %{} = parsed} ->
-              decode_by_schema(parsed, schema)
+            {:ok, parsed} ->
+              with {:ok, decoded} <- decode_by_schema(parsed, schema),
+                   do: {:ok, decoded, {:json, parsed}}
 
             {:error, _} = error ->
               error
@@ -201,6 +202,13 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
+  @doc """
+  The text that a model is sent for `input`. Anything but a string goes as JSON.
+  """
+  @spec input_text(any()) :: String.t()
+  def input_text(input) when is_binary(input), do: input
+  def input_text(input), do: input |> JsonSchema.encode() |> Jason.encode!()
+
   # ------------------------------------------------------------------
   # Internal
   # ------------------------------------------------------------------
@@ -286,12 +294,13 @@ defmodule Skein.Runtime.Llm do
   end
 
   # Call json on the backend, handling both module and {module, config} tuple backends
-  defp call_json({module, config}, model, system, input, schema) do
-    module.json(model, system, input, schema, config)
-  end
+  defp call_json(backend, model, system, input, schema) do
+    schema = JsonSchema.standard(schema)
 
-  defp call_json(module, model, system, input, schema) when is_atom(module) do
-    module.json(model, system, input, schema)
+    case backend do
+      {module, config} -> module.json(model, system, input, schema, config)
+      module -> module.json(model, system, input, schema)
+    end
   end
 
   # Call stream on the backend, handling both module and {module, config} tuple backends
@@ -420,7 +429,7 @@ defmodule Skein.Runtime.Llm do
   # well-formed-JSON response that violates the schema is
   # LlmError.InvalidSchema(violations).
   defp decode_by_schema(parsed, schema) do
-    case Skein.Runtime.JsonSchema.decode(parsed, schema) do
+    case JsonSchema.decode(parsed, schema) do
       {:ok, decoded} -> {:ok, decoded}
       {:error, violations} -> {:error, Error.invalid_schema(violations)}
     end
@@ -430,7 +439,7 @@ defmodule Skein.Runtime.Llm do
 
   defp with_enriched_span(metadata, system, input, fun) do
     truncate = @default_truncate_length
-    input_str = if is_binary(input), do: input, else: inspect(input)
+    input_str = input_text(input)
     input_type = if is_binary(input), do: :text, else: :structured
 
     span_meta =
@@ -493,6 +502,14 @@ defmodule Skein.Runtime.Llm do
       end
 
     {:ok, {:ok, resp.text}, meta}
+  end
+
+  # The decoded value of a json call, and the JSON it came from. The trace
+  # keeps the JSON. A replay takes a string for the text of a response, so a
+  # response that is just a string is kept as text, with its quotes.
+  defp extract_result_meta({:ok, decoded, {:json, json}}, _truncate) do
+    response = if is_binary(json), do: Jason.encode!(json), else: json
+    {:ok, {:ok, decoded}, %{response: response}}
   end
 
   # json method returns {parsed, response} as a 3-tuple
@@ -700,7 +717,11 @@ defmodule Skein.Runtime.Llm.TestBackend do
     # structured-output logic can be unit-tested deterministically against
     # any type T, not only the old canned {action, amount, reason} shape
     # (skein-testing #4).
-    {:ok, Skein.Runtime.Llm.TestData.synthesize(schema)}
+    case Skein.Runtime.Llm.TestData.synthesize(schema) do
+      %{} = object -> {:ok, object}
+      # A bare string would be taken for the text of a response.
+      value -> {:ok, Jason.encode!(value)}
+    end
   end
 
   @impl true
@@ -769,18 +790,33 @@ defmodule Skein.Runtime.Llm.TestData do
   # An empty/unconstrained schema (schemaless `llm.json`) still needs to
   # decode as a JSON object, so yield a map rather than a scalar.
   def synthesize(schema) when map_size(schema) == 0, do: %{}
-  def synthesize(%{"oneOf" => [branch | _]}), do: synthesize(branch)
+
+  # Where a type contains itself, stop: take a variant that does not recurse,
+  # leave the field out, or leave the list empty.
+  def synthesize(%{"oneOf" => branches}),
+    do: branches |> Enum.find(hd(branches), &(not recursive?(&1))) |> synthesize()
+
+  def synthesize(%{"anyOf" => [schema, %{"type" => "null"}]}),
+    do: if(recursive?(schema), do: nil, else: synthesize(schema))
+
   def synthesize(%{"const" => value}), do: value
   def synthesize(%{"enum" => [first | _]}), do: first
 
-  def synthesize(%{"type" => "object", "properties" => properties}) do
-    Map.new(properties, fn {name, sub_schema} -> {name, synthesize(sub_schema)} end)
+  def synthesize(%{"type" => "object", "properties" => properties} = schema) do
+    required = Map.get(schema, "required", [])
+
+    for {name, sub_schema} <- properties,
+        name in required or not recursive?(sub_schema),
+        into: %{},
+        do: {name, synthesize(sub_schema)}
   end
 
   # Map[K, V] / opaque object: keys are data, so an empty map conforms.
   def synthesize(%{"type" => "object"}), do: %{}
 
-  def synthesize(%{"type" => "array", "items" => items}), do: [synthesize(items)]
+  def synthesize(%{"type" => "array", "items" => items}),
+    do: if(recursive?(items), do: [], else: [synthesize(items)])
+
   def synthesize(%{"type" => "array"}), do: []
 
   def synthesize(%{"type" => "integer"} = schema), do: Map.get(schema, "minimum", 1)
@@ -793,6 +829,12 @@ defmodule Skein.Runtime.Llm.TestData do
   # Unconstrained / unrecognized schema.
   def synthesize(_schema), do: "test"
 
+  defp recursive?(%{"$ref" => _}), do: true
+  defp recursive?(%{} = schema), do: schema |> Map.values() |> Enum.any?(&recursive?/1)
+  defp recursive?(list) when is_list(list), do: Enum.any?(list, &recursive?/1)
+  defp recursive?(_other), do: false
+
+  defp string_for_format("duration"), do: "PT1S"
   defp string_for_format("uuid"), do: "00000000-0000-0000-0000-000000000000"
   defp string_for_format("date-time"), do: "2026-01-01T00:00:00Z"
   defp string_for_format("email"), do: "test@example.com"

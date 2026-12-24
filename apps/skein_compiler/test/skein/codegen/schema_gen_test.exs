@@ -59,8 +59,11 @@ defmodule Skein.CodeGen.SchemaGenTest do
              }
     end
 
-    test "Duration -> string" do
-      assert SchemaGen.type_to_schema(type_ref("Duration")) == %{"type" => "string"}
+    test "Duration -> string with duration format" do
+      assert SchemaGen.type_to_schema(type_ref("Duration")) == %{
+               "type" => "string",
+               "format" => "duration"
+             }
     end
 
     test "Email -> string with email format" do
@@ -331,7 +334,12 @@ defmodule Skein.CodeGen.SchemaGenTest do
 
       assert schema == %{
                "type" => "string",
-               "enum" => ["Active", "Completed", "Pending"]
+               "enum" => ["Active", "Completed", "Pending"],
+               "x-skein-variants" => %{
+                 "Active" => ["active"],
+                 "Completed" => ["completed"],
+                 "Pending" => ["pending"]
+               }
              }
     end
   end
@@ -473,11 +481,12 @@ defmodule Skein.CodeGen.SchemaGenTest do
 
       assert schema["properties"]["status"] == %{
                "type" => "string",
-               "enum" => ["Active", "Inactive"]
+               "enum" => ["Active", "Inactive"],
+               "x-skein-variants" => %{"Active" => ["active"], "Inactive" => ["inactive"]}
              }
     end
 
-    test "circular type references don't infinite loop" do
+    test "a type that contains itself refers to its own definition" do
       # Node has a field that references Node
       node_decl = %AST.TypeDecl{
         name: "Node",
@@ -493,10 +502,73 @@ defmodule Skein.CodeGen.SchemaGenTest do
 
       schema = SchemaGen.to_json_schema(node_decl, env)
 
-      # First level should have child inlined, but recursive ref should stop
-      assert schema["properties"]["value"] == %{"type" => "integer"}
-      # The child should be an object (stopped recursion) at some depth
-      assert schema["properties"]["child"]["type"] == "object"
+      child = %{"$ref" => "#/$defs/Node", "x-skein-optional" => true}
+
+      node = %{
+        "type" => "object",
+        "properties" => %{"value" => %{"type" => "integer"}, "child" => child},
+        "required" => ["value"]
+      }
+
+      assert schema == Map.put(node, "$defs", %{"Node" => node})
+    end
+
+    test "enums that all contain each other each have one definition" do
+      names = for n <- 1..12, do: "E#{n}"
+
+      env =
+        Map.new(names, fn name ->
+          variants =
+            for other <- names do
+              %AST.Variant{
+                name: "To" <> other,
+                fields: [field("it", type_ref(other))],
+                transitions: [],
+                meta: %{}
+              }
+            end
+
+          {name, {:enum, %AST.EnumDecl{name: name, variants: variants, meta: %{}}}}
+        end)
+
+      enums = Enum.map(env, fn {_name, {:enum, decl}} -> decl end)
+
+      # Written out in place, these would take hours and all the memory there is.
+      task =
+        Task.async(fn ->
+          {SchemaGen.type_to_schema(type_ref("E1"), env), SchemaGen.enum_schemas(enums, env)}
+        end)
+
+      {schema, schemas} = Task.await(task, 5_000)
+
+      assert Enum.sort(Map.keys(schema["$defs"])) == Enum.sort(names)
+      assert Map.delete(schema, "$defs") == schema["$defs"]["E1"]
+      assert schemas == Map.put(schema["$defs"], "$defs", schema["$defs"])
+
+      for %{"properties" => %{"it" => it}} <- schema["oneOf"],
+          do: assert(%{"$ref" => "#/$defs/E" <> _} = it)
+    end
+
+    test "a type that only contains a recursive type is written out, and refers to that one" do
+      leaf = %AST.TypeDecl{name: "Leaf", fields: [field("n", type_ref("Int"))], meta: %{}}
+
+      node = %AST.TypeDecl{
+        name: "Node",
+        fields: [
+          field("leaf", type_ref("Leaf")),
+          field("next", type_ref("Option", [type_ref("Node")]))
+        ],
+        meta: %{}
+      }
+
+      list = %AST.TypeDecl{name: "Chain", fields: [field("head", type_ref("Node"))], meta: %{}}
+      env = Map.new([leaf, node, list], &{&1.name, {:type, &1}})
+
+      schema = SchemaGen.to_json_schema(list, env)
+
+      assert schema["properties"] == %{"head" => %{"$ref" => "#/$defs/Node"}}
+      assert Map.keys(schema["$defs"]) == ["Node"]
+      assert %{"type" => "object"} = schema["$defs"]["Node"]["properties"]["leaf"]
     end
 
     test "without env, user types fall back to generic object" do
@@ -601,7 +673,12 @@ defmodule Skein.CodeGen.SchemaGenTest do
       }
 
       schema = SchemaGen.enum_to_schema(enum_decl)
-      assert schema == %{"type" => "string", "enum" => ["Blue", "Red"]}
+
+      assert schema == %{
+               "type" => "string",
+               "enum" => ["Blue", "Red"],
+               "x-skein-variants" => %{"Blue" => ["blue"], "Red" => ["red"]}
+             }
     end
   end
 

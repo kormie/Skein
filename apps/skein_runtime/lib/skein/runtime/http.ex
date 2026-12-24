@@ -66,6 +66,7 @@ defmodule Skein.Runtime.Http do
   alias Skein.Runtime.Capability
   alias Skein.Runtime.CapabilityStack
   alias Skein.Runtime.Http.Exchange
+  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
   alias Skein.Runtime.TestPolicy
@@ -90,58 +91,37 @@ defmodule Skein.Runtime.Http do
   @doc """
   Performs an HTTP POST request.
 
-  Map bodies are JSON-encoded (requests are sent as `application/json`);
-  string bodies pass through unchanged. Skein map literals compile to
-  Elixir maps, so `http.post(url, { a: 1 })` lands here as a map.
+  A string is sent as it is, and anything else as JSON. Compiled code has written
+  the body already, since only the compiler knows how the enums in it are written
+  (`Skein.Runtime.JsonSchema.encode_body/2`).
 
   Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
   """
-  @spec post(String.t(), String.t() | map(), [map()]) :: {:ok, map()} | {:error, term()}
-  def post(url, body, capabilities)
-      when is_binary(url) and is_binary(body) and is_list(capabilities) do
-    execute(:post, url, body, capabilities)
-  end
-
-  def post(url, body, capabilities)
-      when is_binary(url) and is_map(body) and is_list(capabilities) do
-    with_encoded_body(body, &execute(:post, url, &1, capabilities))
-  end
+  @spec post(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
+  def post(url, body, capabilities) when is_binary(url) and is_list(capabilities),
+    do: send_body(:post, url, body, capabilities)
 
   @doc """
   Performs an HTTP PUT request.
 
-  Accepts string or map bodies like `post/3`.
+  Accepts the same bodies as `post/3`.
 
   Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
   """
-  @spec put(String.t(), String.t() | map(), [map()]) :: {:ok, map()} | {:error, term()}
-  def put(url, body, capabilities)
-      when is_binary(url) and is_binary(body) and is_list(capabilities) do
-    execute(:put, url, body, capabilities)
-  end
-
-  def put(url, body, capabilities)
-      when is_binary(url) and is_map(body) and is_list(capabilities) do
-    with_encoded_body(body, &execute(:put, url, &1, capabilities))
-  end
+  @spec put(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
+  def put(url, body, capabilities) when is_binary(url) and is_list(capabilities),
+    do: send_body(:put, url, body, capabilities)
 
   @doc """
   Performs an HTTP PATCH request.
 
-  Accepts string or map bodies like `post/3`.
+  Accepts the same bodies as `post/3`.
 
   Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
   """
-  @spec patch(String.t(), String.t() | map(), [map()]) :: {:ok, map()} | {:error, term()}
-  def patch(url, body, capabilities)
-      when is_binary(url) and is_binary(body) and is_list(capabilities) do
-    execute(:patch, url, body, capabilities)
-  end
-
-  def patch(url, body, capabilities)
-      when is_binary(url) and is_map(body) and is_list(capabilities) do
-    with_encoded_body(body, &execute(:patch, url, &1, capabilities))
-  end
+  @spec patch(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
+  def patch(url, body, capabilities) when is_binary(url) and is_list(capabilities),
+    do: send_body(:patch, url, body, capabilities)
 
   @doc """
   Performs an HTTP DELETE request.
@@ -168,17 +148,15 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  defp with_encoded_body(body, request_fn) do
-    # Option-typed record fields are {:some, v} / :none in-language (#294);
-    # on the wire they are bare values / absent keys.
-    case Jason.encode(Skein.Runtime.Options.strip(body)) do
-      {:ok, json} ->
-        request_fn.(json)
+  # Compiled code has tried to write the body, and passed the error on.
+  defp send_body(_method, _url, %JsonSchema.EncodeError{message: message}, _capabilities),
+    do: {:error, {:invalid_request, message}}
 
-      {:error, reason} ->
-        {:error, {:invalid_request, "Cannot encode request body as JSON: #{inspect(reason)}"}}
-    end
-  end
+  defp send_body(method, url, text, capabilities) when is_binary(text),
+    do: execute(method, url, text, capabilities)
+
+  defp send_body(method, url, body, capabilities),
+    do: send_body(method, url, JsonSchema.encode_body(body), capabilities)
 
   defp execute(method, url, body, capabilities) do
     send_request(
@@ -329,7 +307,7 @@ defmodule Skein.Runtime.Http do
     case CapabilityStack.resolve("http.out") do
       {:implement, provider} ->
         provider_request = %{method: method_string(method), url: url, headers: %{}, body: body}
-        {provider.(provider_request), %{implemented: true}}
+        implemented_result(provider.(provider_request))
 
       :no_provider ->
         dispatch_replay_or_live(request)
@@ -360,6 +338,18 @@ defmodule Skein.Runtime.Http do
         {{:error, {:denied, message}}, %{replayed: true}}
     end
   end
+
+  # A provider stands in for the server, so its response takes the same path as
+  # one that came over the network: the body is written as text and read back.
+  # Otherwise a program could pass its tests and fail against a real service.
+  defp implemented_result({:ok, %{status: status, body: body} = response}) do
+    text = if is_binary(body), do: body, else: body |> JsonSchema.encode() |> Jason.encode!()
+    headers = response |> Map.get(:headers, %{}) |> JsonSchema.encode() |> normalize_headers()
+    extra = %{status: status, response_body: text, response_headers: headers, implemented: true}
+    {classify_response(status, text, headers), extra}
+  end
+
+  defp implemented_result(other), do: {other, %{implemented: true}}
 
   # Replayed responses reconstruct the spec Result from the recorded
   # status/body/headers. A redirect leads to the next recorded event, but only if
@@ -482,9 +472,12 @@ defmodule Skein.Runtime.Http do
     if String.valid?(bytes), do: bytes, else: :unicode.characters_to_binary(bytes, :latin1)
   end
 
-  # The wire has a list of headers, the program gets a map of strings. Maps are
-  # already normalized (replay).
-  defp normalize_headers(headers) when is_map(headers), do: headers
+  # The wire has a list of headers, with the names in lower case. The program gets
+  # a map of strings. A recording has that map, and a provider writes one that may
+  # spell a name its own way.
+  defp normalize_headers(headers) when is_map(headers) do
+    Map.new(headers, fn {name, value} -> {String.downcase(to_string(name)), to_string(value)} end)
+  end
 
   defp normalize_headers(headers) when is_list(headers) do
     Enum.reduce(headers, %{}, fn {name, value}, map ->

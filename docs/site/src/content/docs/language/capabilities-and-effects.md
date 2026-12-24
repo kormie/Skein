@@ -226,7 +226,7 @@ module UserService {
 }
 ```
 
-The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]` parses the request body and validates the required fields and types. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
+The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
 
 ### Tool Effects
 
@@ -397,6 +397,23 @@ The analyzer recognizes this pattern and checks it against declared capabilities
 error side is the frozen structured-error ABI, not a bare string:
 - `{:ok, response}` on success — an `HttpResponse` record with `status`, `body`, and `headers`
 - `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed, and for an https call on a computer without a list of certificate authorities; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
+
+The `body` of a response is what the server sent. A JSON object or list is parsed, and anything else is the text as it was sent. Read the fields of an object directly, at any depth:
+
+```skein
+module Prices {
+  capability http.out("api.example.com")
+
+  fn price(id: String) -> Result[Int, HttpError] {
+    let response = http.get("https://api.example.com/items/${id}")?
+    Ok(response.body.price.amount)
+  }
+}
+```
+
+A field that is not there crashes with a message that says what was there instead: `There is no field 'price' in this value. Its fields are: cost, id.` If the body is an object and the field may be absent, use `Map.get(response.body, "price")`, which gives an `Option`. The names in `response.headers` are in lower case.
+
+A scenario that answers with `HttpResponse { ... }` in place of the server behaves the same way. Its body is written as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299 becomes `Err(HttpError.Status(code, body))`.
 
 **Memory** effect calls return `Result` tuples typed `Result[T, MemoryError]`:
 - `memory.get` returns `{:ok, value}` or `{:error, :not_found}` — matched as `Err(MemoryError.NotFound)` (or the bare `Err(NotFound)`) in Skein

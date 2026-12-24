@@ -492,6 +492,7 @@ A top-level agent named `RefundAgent` compiles to `Elixir.Skein.Agent.RefundAgen
 |----------|---------|
 | `start_link/1` | Start the agent with initial params |
 | `__phases__/0` | Return phase metadata (variants and valid transitions) |
+| `__enums__/0` | Return the JSON Schema of the `Phase` enum |
 | `__capabilities__/0` | Return declared capabilities |
 | `__start_handler__/2` | Execute the `on start(...)` handler |
 | `__phase_handler__/3` | Execute phase-specific handlers, dispatched by phase atom |
