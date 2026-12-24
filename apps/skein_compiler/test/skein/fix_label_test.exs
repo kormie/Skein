@@ -106,7 +106,9 @@ defmodule Skein.FixLabelTest do
       {length(suggestions), missing}
     end
 
-    defp label?({:if, _, [_condition, [do: label]]}), do: label?(label)
+    defp label?({:if, _, [_condition, labels]}),
+      do: labels |> Keyword.values() |> Enum.all?(&label?/1)
+
     defp label?(label), do: label in [:code, :rules]
 
     defp fields({:%, meta, [{:__aliases__, _, names}, {:%{}, _, fields}]}),
@@ -150,11 +152,119 @@ defmodule Skein.FixLabelTest do
     end
   end
 
-  test "a diagnostic has a label exactly when it suggests a fix" do
+  test "a diagnostic has a label when it has a `fix_code`, or a hint to change a rule" do
     for source <- rejected_programs() ++ real_programs(), error <- diagnostics(source) do
       if error.fix_code == nil,
-        do: assert(error.fix_changes == nil, inspect(error)),
+        do: assert(error.fix_changes in [nil, :rules], inspect(error)),
         else: assert(error.fix_changes in Error.fix_changes(), inspect(error))
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # A hint that changes a rule says so, also without a `fix_code`
+  # ------------------------------------------------------------------
+
+  describe "a hint to change a capability or a phase graph" do
+    # A capability line, an envelope of a scenario, `enum Phase`, or an arrow in it
+    @a_rule ~r/(?<![.\w])capabilit(y|ies) [a-z]|envelope|enum Phase|\barrow|-> \[/
+
+    # These say what may be in a place, and tell nobody to change a rule.
+    @lists ["Scenario bodies hold ", "An agent holds "]
+
+    # Every program that a test of the compiler has as a text. A test fills some of them in,
+    # so each hole gets a few pieces of code, and one of them often fits.
+    defp programs_in_tests do
+      for path <- Path.wildcard(Path.join(__DIR__, "**/*.exs")),
+          text <- path |> File.read!() |> Code.string_to_quoted!() |> texts(),
+          text =~ ~r/\b(module|agent) [A-Z]/,
+          uniq: true,
+          do: text
+    end
+
+    defp texts(code) do
+      {_, texts} =
+        Macro.prewalk(code, [], fn
+          {:sigil_s, _, [{:<<>>, _, parts}, _]}, texts ->
+            parts = Enum.map(parts, &if(is_binary(&1), do: Macro.unescape_string(&1), else: &1))
+            {nil, filled(parts) ++ texts}
+
+          {:<<>>, _, parts}, texts ->
+            {nil, filled(parts) ++ texts}
+
+          text, texts when is_binary(text) ->
+            {nil, [text | texts]}
+
+          node, texts ->
+            {node, texts}
+        end)
+
+      texts
+    end
+
+    defp filled(parts) do
+      for piece <- ["", "x", "Work", "1"],
+          do: Enum.map_join(parts, &if(is_binary(&1), do: &1, else: piece))
+    end
+
+    test "is labelled `rules`" do
+      about_rules =
+        for source <- rejected_programs() ++ programs_in_tests(),
+            %{fix_hint: hint} = error when is_binary(hint) <- diagnostics(source),
+            hint =~ @a_rule and not String.starts_with?(hint, @lists) do
+          assert error.fix_changes == :rules, "#{inspect(error, pretty: true)}\n\n#{source}"
+          error
+        end
+
+      tried = MapSet.new(about_rules, & &1.code)
+
+      for code <- ~w(E0001 E0012 E0013 E0014 E0028 E0030 E0031 E0033 E0043 E0044 E0048 E0052),
+          do: assert(code in tried, "no program in the tests tries #{code}")
+
+      assert Enum.any?(about_rules, &(&1.fix_code == nil)), "some have only a hint"
+    end
+
+    # The rule is right, and what has to change is the type of a table or an `implement` block
+    @repaired_elsewhere [
+      "Declare the record type ",
+      "Annotate the primary-key field",
+      "Remove the 'implement' block"
+    ]
+
+    # The first and the last place of each capability and of each phase
+    defp places_of_rules(source) do
+      with {:ok, tokens} <- Skein.Lexer.tokenize(source),
+           {:ok, program} <- Skein.Parser.parse(tokens) do
+        nodes = AST.walk(program)
+
+        phases =
+          for %AST.Agent{phases: %AST.EnumDecl{variants: phases}} <- nodes,
+              phase <- phases,
+              do: phase
+
+        for(%AST.Capability{span: span} <- nodes, do: {place(span.start), place(span.end)}) ++
+          for(%AST.Variant{meta: meta} <- phases, do: {place(meta), place(meta)})
+      else
+        {:error, _} -> []
+      end
+    end
+
+    defp place(%{line: line, col: col}), do: {line, col}
+
+    test "is labelled too when it does not name the rule: the error is in one" do
+      labels =
+        for source <- rejected_programs() ++ programs_in_tests(),
+            places = places_of_rules(source),
+            places != [],
+            %{location: location} = error <- diagnostics(source),
+            at = place(location),
+            Enum.any?(places, fn {first, last} -> at >= first and at <= last end),
+            not String.starts_with?(error.fix_hint, @repaired_elsewhere) do
+          assert error.fix_changes == :rules, "#{inspect(error, pretty: true)}\n\n#{source}"
+          error.code
+        end
+
+      for code <- ~w(E0011 E0015 E0017),
+          do: assert(code in labels, "no program in the tests tries #{code}")
     end
   end
 

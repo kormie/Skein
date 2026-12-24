@@ -140,7 +140,7 @@ defmodule Skein.CapabilityTargetTest do
       # Only this error: what the capability should allow is not known, so nothing
       # offers to add another one for the call
       assert [%{code: "E0048"} = error] = diagnostics(source), source
-      assert %{fix_code: nil, edit_kind: nil, fix_changes: nil} = error
+      assert %{fix_code: nil, edit_kind: nil, fix_changes: :rules} = error
       assert error.fix_hint =~ hint, "#{written}: #{error.fix_hint}"
     end
   end

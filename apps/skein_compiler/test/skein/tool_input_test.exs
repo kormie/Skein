@@ -588,19 +588,21 @@ defmodule Skein.ToolInputTest do
       for {call, got} <- [
             {"tool.call(5, { n: 1 })!", "Int"},
             {"tool.call(req, { n: 1 })!", "request"},
-            {"tool.schema(5)!", "Int"},
-            # In a pipe the input would be the first argument
-            {"{ n: 1 } |> tool.call(Shop.Buy)!", "Map[String, Int]"}
+            {"tool.schema(5)!", "Int"}
           ] do
         assert [%{code: "E0020", message: message, fix_hint: fix_hint}] = name_errors(call)
         assert message =~ "argument 'name' expects ToolName, got #{got}"
         if got != "request", do: assert(fix_hint == hint)
       end
 
-      assert [%{code: "E0020", message: message, fix_hint: ^hint}] =
-               name_errors(~s/memory.get("input")! |> tool.call(Shop.Buy)!/)
+      # In a pipe the input would be the first argument
+      for input <- ["{ n: 1 }", ~s|memory.get("input")!|] do
+        assert [%{code: "E0020", message: message, fix_code: fix_code}] =
+                 name_errors("#{input} |> tool.call(Shop.Buy)!")
 
-      assert message == "'Shop.Buy' is in the place of the input"
+        assert message == "The name of the tool goes first, and a pipe puts another value there"
+        assert fix_code == "tool.call(Shop.Buy, input)"
+      end
     end
 
     test "can be a String or a ToolName, such as one that the program was given" do

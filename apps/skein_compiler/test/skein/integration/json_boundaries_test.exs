@@ -171,26 +171,29 @@ defmodule Skein.Integration.JsonBoundariesTest do
 
   describe "messages" do
     test "msg.json reads text, and a value that a Skein program published" do
-      mod =
-        compile!("""
-        module Billing {
-          capability queue.consume("billing")
-          #{@declarations}
-          handler queue "billing" (msg) -> {
-            let order = msg.json[Order]()!
-            match order.state {
-              InProgress -> order.status
-              _ -> Status.Active
+      # A message can have the name of an effect.
+      for name <- ["msg", "event", "queue"] do
+        mod =
+          compile!("""
+          module Billing {
+            capability queue.consume("billing")
+            #{@declarations}
+            handler queue "billing" (#{name}) -> {
+              let order = #{name}.json[Order]()!
+              match order.state {
+                InProgress -> order.status
+                _ -> Status.Active
+              }
             }
           }
-        }
-        """)
+          """)
 
-      {:ok, order} = decode_order()
-      status = {:closed, "sold out", :done}
+        {:ok, order} = decode_order()
+        status = {:closed, "sold out", :done}
 
-      assert mod.__handler_0__(%{body: Jason.encode!(@order)}) == status
-      assert mod.__handler_0__(%{body: order}) == status
+        assert mod.__handler_0__(%{body: Jason.encode!(@order)}) == status
+        assert mod.__handler_0__(%{body: order}) == status
+      end
     end
   end
 

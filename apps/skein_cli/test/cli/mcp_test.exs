@@ -213,6 +213,15 @@ defmodule Skein.CLI.McpTest do
       assert description =~ "never apply it"
     end
 
+    test "the tool description tells an edit from a pattern" do
+      assert {:reply, %{"result" => %{"tools" => tools}}} =
+               Mcp.handle_message(%{"id" => 1, "method" => "tools/list"})
+
+      %{"description" => description} = Enum.find(tools, &(&1["name"] == "skein_compile_check"))
+      assert description =~ "With an edit_kind, fix_code is an exact edit"
+      assert description =~ "If edit_kind is null, fix_code is only a pattern"
+    end
+
     test "compiles a project directory's src tree", %{tmp_dir: tmp} do
       project = Path.join(tmp, "proj")
       File.mkdir_p!(Path.join(project, "src"))

@@ -122,7 +122,7 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp similar_kind(kind) do
-    closest = Analyzer.closest_name(kind, @kinds)
+    closest = Enum.max_by(@kinds, &String.jaro_distance(&1, kind))
     if String.jaro_distance(kind, closest) > 0.75, do: closest
   end
 
@@ -147,7 +147,7 @@ defmodule Skein.Analyzer.Capabilities do
       fix_code: suggestion,
       span: span,
       edit_kind: if(span, do: :replace),
-      fix_changes: if(suggestion, do: :rules)
+      fix_changes: :rules
     }
   end
 
@@ -193,7 +193,7 @@ defmodule Skein.Analyzer.Capabilities do
         fix_code: fix_code,
         span: if(fix_code, do: declaration.span),
         edit_kind: if(fix_code, do: :replace),
-        fix_changes: if(fix_code, do: :rules)
+        fix_changes: :rules
       }
     else
       _ -> nil
@@ -236,7 +236,8 @@ defmodule Skein.Analyzer.Capabilities do
         severity: :error,
         message: "The parameter of capability 'tool.use' has to be the name of a tool",
         location: Analyzer.location_from_meta(parameter.meta, "unknown"),
-        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)",
+        fix_changes: :rules
       }
     end
   end
@@ -253,7 +254,8 @@ defmodule Skein.Analyzer.Capabilities do
           "A parameter of capability '#{kind}' has to be a fixed text" <>
             if(text, do: " that is not empty", else: ""),
         location: Analyzer.location_from_meta(parameter.meta, "unknown"),
-        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out"
+        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out",
+        fix_changes: :rules
       }
     end
   end
@@ -303,7 +305,7 @@ defmodule Skein.Analyzer.Capabilities do
         fix_code: if(host, do: ~s|"#{host}"|),
         span: span,
         edit_kind: if(span, do: :replace),
-        fix_changes: if(host, do: :rules)
+        fix_changes: :rules
       }
     end
   end
@@ -390,7 +392,8 @@ defmodule Skein.Analyzer.Capabilities do
             "line #{first_meta.line} and '#{type}' here",
         location: Analyzer.location_from_meta(meta, "unknown"),
         fix_hint:
-          "Write the same type in both declarations, or give one of the tables another name"
+          "Write the same type in both declarations, or give one of the tables another name",
+        fix_changes: :rules
       }
     end
   end
@@ -444,10 +447,9 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp check_effect(effect, env) do
-    case check_kind_declared(effect, env) do
-      [] -> check_target(effect, env)
-      errors -> errors
-    end
+    with [] <- impossible_host_errors(effect, env),
+         [] <- check_kind_declared(effect, env),
+         do: check_target(effect, env)
   end
 
   defp check_kind_declared(%{capability: capability} = effect, env) do
@@ -504,7 +506,6 @@ defmodule Skein.Analyzer.Capabilities do
     case {allowed_targets(capability, env), Effects.written_target(effect)} do
       {:any, _target} -> []
       {_allowed, :unknown} -> []
-      {allowed, :no_host} -> [no_host_error(effect, allowed, env)]
       {allowed, {:written, target}} -> undeclared_target_errors(effect, target, allowed, env)
     end
   end
@@ -534,16 +535,49 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  defp no_host_error(effect, allowed, env) do
+  # No declaration can name the host of this URL (E0048), and the runtime refuses it. So
+  # the mistake is in the URL, and not in what the program declares.
+  defp impossible_host_errors(%{capability: "http.out"} = effect, env) do
+    case Effects.written_target(effect) do
+      :no_host ->
+        [
+          impossible_host_error(
+            effect,
+            "has no host",
+            "Write the whole URL, starting with https:// and the host",
+            env
+          )
+        ]
+
+      {:written, host} ->
+        if host?(host),
+          do: [],
+          else: [
+            impossible_host_error(
+              effect,
+              "has the host '#{host}', which cannot be requested",
+              "A host has the letters a to z, digits, '-', '_' and dots. Write an international " <>
+                "name in its xn-- form, like \"xn--bcher-kva.example\", and no % escapes",
+              env
+            )
+          ]
+
+      :unknown ->
+        []
+    end
+  end
+
+  defp impossible_host_errors(_effect, _env), do: []
+
+  defp impossible_host_error(effect, what, hint, env) do
     %Error{
       code: "E0013",
       severity: :error,
       message:
-        "'#{effect.name}' is called with a URL that has no host, so no 'http.out' " <>
-          "capability can allow it. Declared: #{list_targets(allowed)}.",
+        "'#{effect.name}' is called with a URL that #{what}, so no 'http.out' capability can " <>
+          "allow it",
       location: target_location(effect, env),
-      fix_hint: "Write the whole URL, starting with https:// and the host",
-      fix_code: nil
+      fix_hint: hint
     }
   end
 
@@ -716,7 +750,7 @@ defmodule Skein.Analyzer.Capabilities do
                 "Tool names must be unique within a module.",
             location: Analyzer.location_from_meta(cap_meta, env.file),
             fix_hint: "Rename one of the tools to avoid the naming conflict",
-            fix_code: nil
+            fix_changes: :rules
           }
         ]
       else
@@ -777,14 +811,15 @@ defmodule Skein.Analyzer.Capabilities do
 
           # The name is taken by an enum or by the language, so do not propose to declare it
           _ ->
-            [
+            error =
               store_table_error(
                 "'#{type_name}' is not a record type, so store table \"#{table}\" cannot keep it",
                 "Name a type that the program declares, with one '@primary' field",
                 meta,
                 env
               )
-            ]
+
+            [%{error | fix_changes: :rules}]
         end
 
       [%AST.StringLit{segments: [literal: table]} | _] ->
@@ -852,7 +887,7 @@ defmodule Skein.Analyzer.Capabilities do
             fix_hint:
               "Remove this declaration or merge its uses into " <>
                 "#{kind}(#{inspect(first_label)})",
-            fix_code: nil
+            fix_changes: :rules
           }
         end)
     end)

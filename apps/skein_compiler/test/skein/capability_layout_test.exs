@@ -153,7 +153,8 @@ defmodule Skein.CapabilityLayoutTest do
             {first, second} <- member_of([{table, unused}, {unused, table}]),
             max_runs: 300
           ) do
-      source = module(first <> between <> second, @http)
+      declarations = first <> between <> second
+      source = module(declarations, @http)
       before = capabilities(source)
 
       case fix(source, "E0012") do
@@ -161,7 +162,8 @@ defmodule Skein.CapabilityLayoutTest do
         {%{edit_kind: nil}, :not_applicable} -> flunk("nothing follows the last one:\n#{source}")
       end
 
-      case fix(source, "W0002") do
+      # No capability is unused for sure while the program has an error
+      case fix(module(declarations), "W0002") do
         {_, {:ok, fixed}} -> assert capabilities(fixed) == before -- [{"queue.publish", ["jobs"]}]
         {error, :not_applicable} -> assert error.edit_kind == nil and between == " "
       end

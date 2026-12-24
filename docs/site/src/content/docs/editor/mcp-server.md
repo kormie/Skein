@@ -127,8 +127,8 @@ modules of one name. Warnings are included; `ok` reflects errors only:
 Skein's compiler errors carry `fix_hint` and `fix_code` precisely so agents
 can repair a program — MCP delivers them without shelling out and
 parsing CLI output. `fix_changes` says what the fix would change. An agent
-applies a `"code"` fix freely. A `"rules"` fix changes what the program is
-allowed to do, as both fixes above do, so an agent that edits an existing
+applies a `"code"` fix freely, if it is an exact edit. A `"rules"` fix changes what
+the program is allowed to do, as both fixes above do, so an agent that edits an existing
 program never applies one without a person's approval: it repairs the code or
 asks. The tool's description tells it so.
 
@@ -137,8 +137,8 @@ end-exclusive) and `edit_kind` say where and how to apply it without any
 per-error-code logic: `replace` the spanned text with `fix_code`,
 `insert_before`/`insert_after` it at the span's edges, `insert_line` it as
 a new line indented to the span's start column, or `delete_line` the
-spanned lines. A `null` `edit_kind` marks `fix_code` as an illustrative
-template rather than a verbatim edit.
+spanned lines. A `null` `edit_kind` marks `fix_code` as a pattern: an agent
+does what `fix_hint` says, with the names and values of the program.
 
 ## Related
 

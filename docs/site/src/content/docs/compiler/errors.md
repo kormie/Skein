@@ -24,7 +24,7 @@ A compiler error in Skein is data with fields, not only a text. It can be writte
   fix_code: nil,                   # Optional suggested code fix
   span: nil,                       # Exact extent of the problem (1-based, end-exclusive)
   edit_kind: nil,                  # How to apply fix_code mechanically (nil = template)
-  fix_changes: nil                 # What fix_code changes: :code or :rules (nil = no fix_code)
+  fix_changes: nil                 # What the fix changes: :code or :rules (nil = only a hint, about the code)
 }
 ```
 
@@ -41,7 +41,7 @@ A compiler error in Skein is data with fields, not only a text. It can be writte
 | `fix_code` | String or nil | Code that would fix the issue: an exact edit, or a template to complete |
 | `span` | Map or nil | `%{start: %{line, col}, end: %{line, col}}` — the exact source extent (1-based; `end.col` exclusive) |
 | `edit_kind` | Atom or nil | How to apply `fix_code` as a mechanical edit (see below) |
-| `fix_changes` | Atom or nil | What `fix_code` changes: `:code`, or `:rules` when it changes what the program is allowed to do (see below) |
+| `fix_changes` | Atom or nil | What the fix changes: `:code`, or `:rules` when it changes what the program is allowed to do (see below) |
 
 ## Machine-Applicable Fixes
 
@@ -63,18 +63,19 @@ like `"fn name() -> Type { ... }"` — useful as a hint, not a verbatim edit.
 
 ## Code or Rules
 
-Every error with a `fix_code` also says what the fix would change:
+Every error with a `fix_code` also says what the fix would change. An error that has
+only a `fix_hint` says so when the hint tells you to change a rule:
 
 | `fix_changes` | The fix edits | A tool |
 |---------------|---------------|--------|
-| `:code` | The code | applies it freely |
+| `:code` | The code | applies it freely, if it has an `edit_kind` |
 | `:rules` | A declaration that limits what the program may do: a capability of a module, an agent or a scenario, or the phase graph of an agent | never applies it without a person's approval |
 
 The compiler sees that the code and a rule disagree. It cannot know which of the
 two is wrong. If a tool always changes the rule, every error goes away, and so does
 the protection that the rule gave.
 
-- `skein compile` adds a `note:` line to an error whose fix changes the rules. A
+- `skein compile` adds a `note:` line to an error whose fix or hint changes the rules. A
   syntax error (E0001, E0002) has no note, because a declaration that is not finished
   is not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
@@ -137,7 +138,7 @@ Errors are returned as lists throughout the pipeline:
 {:error, [%Skein.Error{code: "E0001", message: "Unexpected character: #"}]}
 
 # Parser error
-{:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'ident'"}]}
+{:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'x'"}]}
 
 # Code generator error: a bug in the compiler
 {:error, [%Skein.Error{code: "E0055", message: "This is a bug in the Skein compiler, not in your program. ..."}]}
@@ -171,7 +172,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0012 | error | Missing capability for effect call |
-| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers |
+| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers, or a URL has no host that can be requested |
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
@@ -203,7 +204,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, a [tool input](/Skein/language/tools/#what-the-input-has-to-be) without the fields of the tool, a wrong field or value in the [filter of a query](/Skein/language/capabilities-and-effects/#store-effects), an `assert` of a value that is no Bool, a [status](/Skein/language/handlers/#response-helpers) that HTTP does not have, a `T` in `json[T]` with a `Map` whose [keys](/Skein/language/types/#values-as-json) JSON cannot have, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name, the name of a tool, a variant without its data, or an effect or a stdlib function without its call used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, a [tool input](/Skein/language/tools/#what-the-input-has-to-be) without the fields of the tool, a wrong field or value in the [filter of a query](/Skein/language/capabilities-and-effects/#store-effects), an `assert` of a value that is no Bool, a [status](/Skein/language/handlers/#response-helpers) that HTTP does not have, a `T` in `json[T]` with a `Map` whose [keys](/Skein/language/types/#values-as-json) JSON cannot have, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

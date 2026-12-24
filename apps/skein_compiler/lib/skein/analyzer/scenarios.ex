@@ -455,7 +455,8 @@ defmodule Skein.Analyzer.Scenarios do
       fix_code: fix_code,
       span: span,
       edit_kind: edit_kind,
-      fix_changes: if(fix_code, do: :rules)
+      # For that reason only the 'implement' block has to go, and that is code
+      fix_changes: if(reason != :embeddings, do: :rules)
     }
   end
 
