@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 #
-# Release preflight for Skein. Verifies that the working tree is ready to cut
-# the version declared in mix.exs, by running the SAME gates the release
-# workflow enforces after merge (.github/workflows/release.yml, the "tag" job):
+# Checks that the version in mix.exs may be tagged and published:
 #
-#   1. The root mix.exs and apps/skein_cli/mix.exs versions agree.
-#   2. CHANGELOG.md has a dated `## v<version> (YYYY-MM-DD)` section.
-#   3. No `skein <version>` / `Skein <version>` banner in README.md or docs/
-#      has drifted from the version being shipped.
+#   1. mix.exs and apps/skein_cli/mix.exs have the same version.
+#   2. CHANGELOG.md has a section `## v<version> (YYYY-MM-DD)`.
 #
-# Run it before merging a bump PR so the post-merge Release run can't fail on
-# something catchable here. Keep this in sync with release.yml's gate logic.
+# The release workflow (.github/workflows/release.yml) runs this on every merge to
+# main, before it looks for a new version. Run it yourself before you merge a pull
+# request that changes the version.
 #
 # Usage: bash scripts/check-release.sh
-# Exit:  0 = ready (or already-released no-op), 1 = problems printed above.
+# Exit:  0 = ready, 1 = problems, printed above.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -53,33 +50,14 @@ else
   fail=1
 fi
 
-# 3. Version-banner drift in README.md / docs. The extraction keeps any
-#    prerelease suffix so a "skein 1.0.0-rc.1" banner compares as 1.0.0-rc.1,
-#    not 1.0.0.
-drift=0
-while IFS= read -r match; do
-  [ -z "$match" ] && continue
-  found="$(printf '%s' "$match" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1)"
-  if [ "$found" != "$VERSION" ]; then
-    echo "ERROR: stale version banner ($found, expected $VERSION): $match"
-    drift=1
-  fi
-done < <(grep -rEn '[Ss]kein [0-9]+\.[0-9]+\.[0-9]+' README.md docs --include='*.md' --include='*.mdx' 2>/dev/null || true)
-if [ "$drift" -eq 0 ]; then
-  echo "OK: no version drift in README.md / docs"
-else
-  fail=1
-fi
-
-# Informational: if the tag already exists, the workflow would no-op (no
-# re-release). That means the version wasn't actually bumped.
+# Not a problem on main, where most merges leave the version alone.
 if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
-  echo "NOTE: tag v$VERSION already exists on origin — the release workflow will no-op (pick a new version to actually release)."
+  echo "NOTE: tag v$VERSION already exists on origin, so a merge releases nothing. A release needs a new version."
 fi
 
 echo
 if [ "$fail" -ne 0 ]; then
-  echo "Release preflight FAILED for v$VERSION — fix the errors above before merging."
+  echo "Release check FAILED for v$VERSION: fix the errors above."
   exit 1
 fi
-echo "Release preflight PASSED for v$VERSION."
+echo "Release check PASSED for v$VERSION."

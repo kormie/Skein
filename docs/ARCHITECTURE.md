@@ -162,8 +162,9 @@ The effect surface the analyzer checks against is not hand-maintained: `Skein.Ef
 contract, and builtin error enum. The analyzer's effect tables and codegen's dispatch
 maps are derived from it, the spec §6 signature lines are drift-tested against it in
 both directions, and the runtime ABI matrix pins each method's live shapes — so
-analyzer/spec/runtime drift is a CI failure, not a doc bug. Since Wave F (#332) the
-registry itself is pinned by a frozen vector (`conformance/freeze/effect_abi.json`).
+analyzer/spec/runtime drift is a CI failure, not a doc bug. A snapshot
+(`conformance/freeze/effect_abi.json`) records the registry itself, so that a change to it
+is on purpose and shows in the diff.
 
 The analyzer runs multiple passes (the pass groups live in submodules since #315:
 `Skein.Analyzer.Purity`, `.Capabilities`, `.AgentChecks`, `.Warnings`):
@@ -404,7 +405,7 @@ each read, so handing a copy to a concurrent task would double-serve events.
 
 ### 2.3 Unified Event Store (`Skein.Runtime.EventStore`)
 
-All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). The persisted/reloaded shapes are FROZEN as of the Wave F gate (#332): frozen vectors in `event_store_freeze_test.exs` pin the reloaded map per persisted class, and shapes only gain fields within a major (`docs/STABILITY.md`).
+All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). `event_store_freeze_test.exs` records what each kind of event looks like after it was saved and loaded again. A test there fails when a shape changes, so that a change is on purpose.
 
 ```elixir
 defmodule Skein.Runtime.EventStore do
@@ -749,7 +750,7 @@ Variables from the `given` block are in scope during the `expect` block. Kind: `
 > **dynamic capability stack** resolving each effect `implement → replay → test-default → live →
 > structured failure` (the former `Skein.Runtime.Dependencies`/`with_overrides` mechanism was
 > retired). Full design:
-> [`docs/design/scenario-capability-environments.md`](design/scenario-capability-environments.md).
+> [`docs/design/scenario-capability-environments.md`](https://github.com/kormie/Skein/blob/main/docs/design/scenario-capability-environments.md).
 
 ### 5.3 Golden Trace Tests (`golden`)
 

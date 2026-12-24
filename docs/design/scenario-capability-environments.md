@@ -1,10 +1,8 @@
 # Design: Scenario-Scoped Capability Environments
 
-**Status:** Accepted direction for 1.0 (2026-06-15 roadmap reset)
-**Supersedes:** `docs/history/capability-bound-implementations.md` (the `via &stub` / `via Module`
-"capability-bound implementations" plane) — that design is **not** the 1.0 surface.
-**Tracking:** the "Scenario capability environments" epic and its work packages (see `docs/ROADMAP.md`,
-Wave 2).
+**Status:** Built in June and July 2026. The [specification](../SKEIN_SPEC.md) says how it works today.
+**Replaces:** [Capability-bound implementations](../history/capability-bound-implementations.md)
+(the `via &stub` / `via Module` design), which was never built.
 
 ## 1. Why this replaces `via`
 
