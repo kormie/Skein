@@ -746,8 +746,10 @@ come after all positional arguments; together they must cover each remaining
 parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
-module/agent and for effect calls with documented signatures (section 6);
-unknown or duplicate names, a positional argument after a named one, and named
+module/agent, for calls from an agent to the functions of its module, and for
+effect calls with documented signatures (section 6). The value before a `|>` is
+the first argument, so `x |> f(b: 2)` leaves only the others to name.
+Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
 

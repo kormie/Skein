@@ -605,15 +605,25 @@ defmodule Skein.Analyzer do
     {%{named | value: value}, errors}
   end
 
-  # Inside an agent, calls resolve against the agent's own fns —
-  # swap the callable set before walking the agent's body.
+  # An agent can call its own functions and those of its module. Its own go first.
   defp resolve_named_args(%AST.Agent{fns: fns} = agent, env) do
-    functions =
+    own =
       Map.new(fns, fn %AST.Fn{name: name, params: params} ->
         {name, %{params: params, return_type: :unknown}}
       end)
 
-    resolve_named_args_fields(agent, %{env | functions: functions})
+    resolve_named_args_fields(agent, %{env | functions: Map.merge(env.functions, own)})
+  end
+
+  # The piped value is the first argument of the call.
+  defp resolve_named_args(
+         %AST.Pipe{left: left, right: %AST.Call{args: args} = call} = pipe,
+         env
+       ) do
+    {%AST.Call{args: [left | args]} = call, errors} =
+      resolve_named_args(%{call | args: [left | args]}, env)
+
+    {%{pipe | left: left, right: %{call | args: args}}, errors}
   end
 
   defp resolve_named_args(%_{} = node, env) do
