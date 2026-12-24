@@ -34,8 +34,8 @@ defmodule Skein.EffectABI do
   fail. `uuid.new()` and `instant.now()` cannot fail either, and return their value
   without a `Result`.
 
-  What does not have the form `ns.method(...)` is not here: `emit` (§6.7), `transition`,
-  `stop` and `suspend` (§6.8), `idempotent(key)` (§6.9), `req.json[T]` and `respond.*`.
+  Not in this list: `emit` (§6.7), `transition`, `stop` and `suspend` (§6.8),
+  `idempotent(key)` (§6.9), `req.json[T]` and `respond.*`.
   """
 
   @type param :: %{name: String.t(), type: term(), optional: boolean()}

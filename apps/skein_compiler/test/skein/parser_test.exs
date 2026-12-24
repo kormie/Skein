@@ -1701,7 +1701,7 @@ defmodule Skein.ParserTest do
       assert %AST.Call{type_param: %AST.TypeRef{name: "Result", params: [_, _]}} = call
     end
 
-    test "parses llm.json without type parameter (backward compat)" do
+    test "parses llm.json without type parameter" do
       source = """
       module M {
         capability model("anthropic", "claude-sonnet-4-5")

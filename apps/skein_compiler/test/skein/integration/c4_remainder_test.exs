@@ -1,4 +1,4 @@
-defmodule Skein.Integration.C4RemainderTest do
+defmodule Skein.Integration.EmbedAndGivenTest do
   @moduledoc """
   Two things about scenarios, from the source to the result:
 

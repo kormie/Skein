@@ -2718,7 +2718,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "deprecated queue.in capability produces a rename hint" do
+    test "queue.in is an E0044 whose fix is queue.consume" do
       errors =
         analyze_errors("""
         module M {
@@ -2737,7 +2737,7 @@ defmodule Skein.AnalyzerTest do
       assert error.edit_kind == :replace
     end
 
-    test "deprecated schedule.in capability produces a rename hint" do
+    test "schedule.in is an E0044 whose fix is schedule.trigger" do
       errors =
         analyze_errors("""
         module M {
