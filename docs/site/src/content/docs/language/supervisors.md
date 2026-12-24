@@ -106,7 +106,7 @@ Restarts come at once, without a pause. That helps against a failure that is gon
 | `one_for_all` | All agents of the supervisor |
 | `rest_for_one` | The agent that crashed, and those declared after it |
 
-With `one_for_all` and `rest_for_one` that includes agents that had already finished: they do their work once more.
+With `one_for_all` and `rest_for_one` that includes agents that had already finished: they do their work once more. An agent with `restart: temporary` is stopped with the others and does not come back.
 
 ## A restarted agent begins from the beginning
 

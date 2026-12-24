@@ -504,6 +504,27 @@ defmodule Skein.Runtime.SupervisorHostTest do
       assert length(child_started_events()) == 4
       Supervisor.stop(sup)
     end
+
+    test "one_for_all stops a temporary agent too, and does not bring it back" do
+      mod =
+        compile!(
+          ending_source(
+            "SupHostAllButOne",
+            ~s|child Ender { how: "waits" } child Ender { how: "waits", restart: temporary }|,
+            "strategy: one_for_all"
+          )
+        )
+
+      assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+      before = child_pids(sup)
+      temporary = Process.monitor(before[{"Ender", 1}])
+      Process.exit(before[{"Ender", 0}], :kill)
+
+      assert_receive {:DOWN, ^temporary, :process, _pid, :shutdown}, 1_000
+      wait_until(fn -> length(child_started_events()) == 3 end)
+      assert [{{"Ender", 0}, _new}] = sup |> child_pids() |> Map.to_list()
+      Supervisor.stop(sup)
+    end
   end
 
   describe "server integration" do

@@ -451,7 +451,8 @@ and why. `skein test` starts no supervisors.
 
 `strategy` says what happens to the others: nothing (`one_for_one`, the default), all
 are started again (`one_for_all`), or those declared after it are
-(`rest_for_one`). This includes agents that had already finished their work.
+(`rest_for_one`). This includes agents that had already finished their work, but not a
+`temporary` one, which is stopped with the others and does not come back.
 
 **A restarted agent begins from the beginning.** It is a new instance: `on start` runs
 again with the same arguments, and the instance id is a new one. The phase of the old
