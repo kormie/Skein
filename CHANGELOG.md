@@ -192,6 +192,16 @@
 - **Fixed: a store query can filter on `false`.** `store.books.query({ lent: false })` never found anything.
 - An enum may have both an `Err` and an `Error` variant, and a handler that ends in your own `Error(...)` value has not failed.
 - Docs: every handler of a queue gets each message, as with a topic. The docs said that only one does.
+- **Start an agent from Skein.** `RefundAgent.start(ticket_id: "t-1")` works in the functions, handlers, tools and agents of the module that declares the agent. It returns `Result[String, String]`: `Ok` holds the id of the agent, the same id as in the event log and in its memory keys. The call returns when `on start` has run and does not wait for the phases. It needs `capability process.spawn`. Starting an agent that has no `on start` is a new error, E0046. A misspelled agent name is one error that suggests the right name.
+- **Resume an agent from Skein.** `RefundAgent.resume(id, Phase.Refund)` sends a suspended agent on. The phase that suspended must have an arrow to the new phase. A wrong phase, an agent that is not suspended, or an id that is not running gives an `Err` that says why. If two people approve at the same moment, the first approval counts. The second gets its `Err` without waiting for the next phase to end.
+- **`state` works.** A `state` field gets the value of the `on start` parameter with the same name, and phases read it as `state.ticket_id`. A field whose type differs from its parameter is an error (E0020). Reading a field that no parameter fills is a new error, E0045.
+- **`transition`, `stop` and `suspend` work in any expression.** They leave the handler at once, for example from one arm of a `match` in a `let`. Before, the compiler crashed on most of these. The check of the phase graph (E0030) now sees every transition. Code that can never run after one of the three gets warning W0003.
+- **`emit` is in the event log at once,** so an event stays there if the handler fails later. An `emit` has no value, and using one where a value is needed is an error (E0020).
+- **No silent stop.** A phase handler that ends with an `Err` crashes the agent, and the reason holds the error. A handler that ends with any other value logs one warning that names the agent and the phase.
+- **Only `transition` moves an agent.** An enum variant of your own called `Transition` can no longer jump past the phase graph.
+- `Skein.Runtime.Agent.resume/2` refuses a phase that the suspended phase has no arrow to.
+- `skein test` stops the agents that a test started when that test ends. `skein trace` shows starts and resumes as events of kind `agent`.
+- The refund example and section 8.4 of the spec now ask a person before a refund goes out. `examples/refund_agent.skein` is a service that you can run and try with `curl`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
