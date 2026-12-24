@@ -287,7 +287,7 @@ defmodule Skein.Runtime.AgentControlFlowTest do
     # A block is not an expression, so one block in another is only its lines.
     inner = map(inner, fn {text, events, result} -> {unwrap(text), events, result} end)
 
-    map({list_of(statement(inner), max_length: 3), inner}, fn {statements, last} ->
+    map({list_of(statement(inner), max_length: 3), one_of([inner, emit()])}, fn {statements, last} ->
       {text, events, result} = in_order(statements ++ [last])
       {"{\n#{text}\n}", events, result}
     end)
@@ -297,16 +297,17 @@ defmodule Skein.Runtime.AgentControlFlowTest do
   defp unwrap(text), do: text
 
   defp statement(inner) do
-    one_of([
-      inner,
-      map(expression(), fn a -> one(a, &"let unused = #{&1}") end),
-      map(expression(), fn {text, events, result} ->
-        case result do
-          {:value, n} -> {"emit Seen { n: #{text} }", events ++ [{"Seen", %{n: n}}], result}
-          _left -> {"emit Seen { n: #{text} }", events, result}
-        end
-      end)
-    ])
+    one_of([inner, map(expression(), fn a -> one(a, &"let unused = #{&1}") end), emit()])
+  end
+
+  # Nobody uses the value of a block here, so it may end in one of these.
+  defp emit do
+    map(expression(), fn {text, events, result} ->
+      case result do
+        {:value, n} -> {"emit Seen { n: #{text} }", events ++ [{"Seen", %{n: n}}], result}
+        _left -> {"emit Seen { n: #{text} }", events, result}
+      end
+    end)
   end
 
   defp one({text, events, result}, format), do: {format.(text), events, result}
@@ -354,6 +355,43 @@ defmodule Skein.Runtime.AgentControlFlowTest do
       capture_log(fn ->
         assert {^expected, ^events} = text |> unwrap() |> run()
       end)
+    end
+  end
+
+  @needs_a_value [
+    "let x = GAP",
+    "emit Seen { n: GAP }",
+    "match same(GAP) { 0 -> stop()  _ -> stop() }",
+    "let x = match same(1) { 1 -> GAP  _ -> 2 }",
+    "let x = match same(1) { 1 -> 2  _ -> { emit Fine  GAP } }",
+    "emit Seen { n: match same(1) { 1 -> stop()  _ -> match same(2) { 2 -> GAP  _ -> 3 } } }",
+    "let x = [1, GAP]",
+    "let x = { n: GAP }",
+    "let x = 1 < same(GAP)"
+  ]
+
+  # A body with one part missing, in a place that needs the value of it.
+  defp body_with_gap do
+    around = member_of(["GAP", "same(GAP)", "add(OTHER, GAP)", "add(GAP, OTHER)"])
+
+    map({member_of(@needs_a_value), around, expression()}, fn {place, around, {other, _, _}} ->
+      place |> String.replace("GAP", around) |> String.replace("OTHER", other)
+    end)
+  end
+
+  property "an emit where a value is needed is a compile error, wherever that is" do
+    check all(body <- body_with_gap(), max_runs: 100) do
+      with_number = body |> String.replace("GAP", "1") |> work_agent("")
+      refute match?({:error, _}, Skein.Compiler.compile_string(with_number))
+
+      with_emit = body |> String.replace("GAP", "emit Odd") |> work_agent("")
+      assert {:error, errors} = Skein.Compiler.compile_string(with_emit)
+
+      assert [%{code: "E0020", message: message, fix_hint: hint}] =
+               Enum.filter(errors, &(&1.severity == :error))
+
+      assert message =~ "emit has no value"
+      assert hint =~ "a line of its own"
     end
   end
 

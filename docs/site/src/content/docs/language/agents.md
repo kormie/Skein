@@ -379,6 +379,8 @@ on phase(Phase.Approved) -> {
 
 Events accumulate in the agent's event log across all phase transitions.
 
+An `emit` has no value. It goes on a line of its own, or at the end of a `match` arm whose value is not used. Anywhere else it is an error (E0020).
+
 ## Tool Calling
 
 Agents can invoke declared tools for external integrations:

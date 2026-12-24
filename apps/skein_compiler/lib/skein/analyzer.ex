@@ -533,6 +533,7 @@ defmodule Skein.Analyzer do
     # Pass 4: Validate transition() calls match declared transitions
     errors = errors ++ AgentChecks.validate_transition_calls(ast, env)
     errors = errors ++ AgentChecks.check_agent_only_calls(ast.fns, env)
+    errors = errors ++ AgentChecks.check_emit_positions(ast.handlers, env)
 
     # Pass 5: Type-check agent function bodies
     errors = errors ++ check_functions(ast.fns, env)
@@ -3535,7 +3536,8 @@ defmodule Skein.Analyzer do
     end
   end
 
-  # The fields of an event are ordinary expressions.
+  # The fields of an event are ordinary expressions. An emit has no value itself,
+  # and `AgentChecks.check_emit_positions/2` rejects one where a value is needed.
   def infer_type(%AST.Emit{fields: fields} = node, env) do
     results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
     note_types(node, Enum.map(results, &elem(&1, 0)))

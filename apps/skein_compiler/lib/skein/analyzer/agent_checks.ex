@@ -278,6 +278,47 @@ defmodule Skein.Analyzer.AgentChecks do
     do: for(%AST.Transition{} = transition <- AST.walk(handler), do: transition)
 
   # ------------------------------------------------------------------
+  # Where an emit may be
+  # ------------------------------------------------------------------
+
+  @doc """
+  Reject an `emit` where a value is needed (E0020), because it has none. That leaves
+  a line of its own, and the end of an arm or a handler whose value nobody uses.
+  """
+  @spec check_emit_positions([AST.AgentHandler.t()], map()) :: [Error.t()]
+  def check_emit_positions(handlers, env) do
+    for handler <- handlers, %AST.Emit{meta: meta} <- emits_as_value(handler.body, false) do
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message: "emit has no value, but a value is needed here",
+        location: Analyzer.location_from_meta(meta, env.file),
+        fix_hint:
+          "Put the emit on a line of its own. In an arm of a match, follow it with the value " <>
+            "of the arm, or with transition, stop or suspend",
+        fix_code: nil
+      }
+    end
+  end
+
+  # `used?` says if something needs the value of the node.
+  defp emits_as_value(%AST.Emit{} = emit, true), do: [emit | emits_below(emit)]
+
+  defp emits_as_value(%AST.Block{expressions: expressions}, used?) do
+    {last, before} = List.pop_at(expressions, -1)
+    Enum.flat_map(before, &emits_as_value(&1, false)) ++ emits_as_value(last, used?)
+  end
+
+  defp emits_as_value(%AST.Match{subject: subject, arms: arms}, used?) do
+    emits_as_value(subject, true) ++ Enum.flat_map(arms, &emits_as_value(&1.body, used?))
+  end
+
+  defp emits_as_value(nil, _used?), do: []
+  defp emits_as_value(node, _used?), do: emits_below(node)
+
+  defp emits_below(node), do: node |> AST.children() |> Enum.flat_map(&emits_as_value(&1, true))
+
+  # ------------------------------------------------------------------
   # Starting and resuming
   # ------------------------------------------------------------------
 

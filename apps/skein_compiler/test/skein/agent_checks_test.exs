@@ -87,6 +87,35 @@ defmodule Skein.AgentChecksTest do
     assert "E0039" in codes(review("stop()", "fn helper() -> Int { let _e = emit Seen  1 }"))
   end
 
+  describe "an emit has no value" do
+    test "so it is an error where one is needed" do
+      for {body, column} <- [
+            {"let _a = same(emit Seen)", 15},
+            {"let _a = match found() { Some(n) -> n  None -> emit Seen }", 48},
+            {"emit Outer { inner: emit Seen }", 21}
+          ] do
+        assert [%{code: "E0020", message: message, fix_hint: hint, location: location}] =
+                 check(review("\n#{body}\nstop()"))
+
+        assert message == "emit has no value, but a value is needed here"
+        assert hint =~ "In an arm of a match, follow it with the value of the arm"
+        assert %{line: 11, col: ^column} = location
+      end
+    end
+
+    test "and is fine at the end of an arm that nobody uses the value of" do
+      assert [] = check(review("match found() { Some(n) -> same(n)  None -> emit Seen }\nstop()"))
+      assert [] = check(review("match found() { Some(_) -> stop()  None -> emit Seen }"))
+
+      assert [] =
+               check(
+                 review(
+                   "let _a = same(match found() { Some(n) -> n  None -> { emit Seen  2 } })\nstop()"
+                 )
+               )
+    end
+  end
+
   test "what only a handler may do is an error in every part of a scenario" do
     module = fn given, implement, expect ->
       """
