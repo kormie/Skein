@@ -23,6 +23,15 @@ defmodule Skein.Parser do
 
   @reserved Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
 
+  # The reserved words that no value has as its name, and those of them that are called
+  @no_value Skein.Lexer.keywords() -- ["true", "false"]
+  @called %{
+    stop: "stop()",
+    suspend: "suspend(reason)",
+    transition: "transition(Phase.Name)",
+    idempotent: "idempotent(key)"
+  }
+
   @type tokens :: [tuple()]
   @type parse_result :: {:ok, AST.Module.t()} | {:error, [Error.t()]}
 
@@ -2854,11 +2863,18 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary([{:string, {line, col}, segments} | rest], file) do
-    {:ok,
-     %AST.StringLit{
-       segments: normalize_string_segments(segments, file),
-       meta: %{line: line, col: col, file: file}
-     }, rest}
+    case Enum.find_value(segments, &reserved_name/1) do
+      nil ->
+        text = %AST.StringLit{
+          segments: normalize_string_segments(segments, file),
+          meta: %{line: line, col: col, file: file}
+        }
+
+        {:ok, text, rest}
+
+      {word, at} ->
+        reserved_word_error(word, at, file)
+    end
   end
 
   defp parse_primary([{:ident, {line, col}, name} | rest], file) do
@@ -2940,7 +2956,7 @@ defmodule Skein.Parser do
   end
 
   # tool as primary expression (for tool.call, tool.list, tool.schema)
-  defp parse_primary([{:tool, {line, col}} | rest], file) do
+  defp parse_primary([{:tool, {line, col}} | [{:dot, _} | _] = rest], file) do
     {:ok, %AST.Identifier{name: "tool", meta: %{line: line, col: col, file: file}}, rest}
   end
 
@@ -3005,22 +3021,53 @@ defmodule Skein.Parser do
     end
   end
 
-  # A reserved word where a value has to be, and nothing after it that belongs to its
-  # construct: it is meant as the name of a field, which is read after a dot.
-  defp parse_primary([{word, at}, {next, _} | _] = tokens, file)
-       when word in @reserved and next not in [:lparen, :colon] do
-    single_error(at, file, %Error{
-      code: "E0001",
-      message: "Expected an expression, got '#{word}'",
-      fix_hint:
-        "'#{word}' is a reserved word, so no value has this name alone. A field with this name " <>
-          "is read after a dot: event.#{word}, or input.#{word} in a tool",
-      span: token_span(tokens)
-    })
+  # A reserved word where a value has to be. If nothing after it belongs to its construct,
+  # it is meant as the name of a field, or as a call.
+  defp parse_primary([{word, at} | rest] = tokens, file) when word in @reserved do
+    if stands_alone?(at, rest),
+      do: reserved_word_error(Atom.to_string(word), at, file, @called[word]),
+      else: unexpected_token_error(tokens, file, "an expression")
   end
 
   defp parse_primary(tokens, file) do
     unexpected_token_error(tokens, file, "an expression")
+  end
+
+  # The next line is the next expression, whatever it starts with
+  defp stands_alone?(_at, []), do: true
+
+  defp stands_alone?({line, _}, [next | _]) do
+    {next_line, _} = elem(next, 1)
+    next_line > line or (tuple_size(next) == 2 and elem(next, 0) not in [:lparen, :colon])
+  end
+
+  # The reserved word that a `${...}` starts with. In `${input.type}` it is after a dot.
+  defp reserved_name({:interpolation, token}), do: reserved_name(token)
+  defp reserved_name({:field_access, subject, _, _}), do: reserved_name(subject)
+  defp reserved_name({:ident, at, word}) when word in @no_value, do: {word, at}
+  defp reserved_name(_other), do: nil
+
+  defp reserved_word_error(word, {line, col} = at, file, call \\ nil) do
+    first =
+      if call,
+        do: "Write #{call}",
+        else: "'#{word}' is a reserved word, so no value has this name alone"
+
+    error = %Error{
+      code: "E0001",
+      message: "Expected an expression, got '#{word}'",
+      fix_hint:
+        "#{first}. A field with this name is read after a dot: event.#{word}, or " <>
+          "input.#{word} in a tool",
+      span: Error.span(line, col, String.length(word))
+    }
+
+    error =
+      if call == "stop()",
+        do: %{error | fix_code: call, fix_changes: :code, edit_kind: :replace},
+        else: error
+
+    single_error(at, file, error)
   end
 
   # ------------------------------------------------------------------

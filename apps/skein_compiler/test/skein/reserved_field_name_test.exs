@@ -202,11 +202,58 @@ defmodule Skein.ReservedFieldNameTest do
     end
 
     test "the word alone is an error that says how to read the field" do
-      for implement <- ["Ok({ kind: type })", ~s|match type { _ -> Ok({ kind: "a" }) }|] do
-        assert [error] = errors(tool_source("type: String", implement))
+      # The next line is another expression, whatever it starts with
+      next_lines =
+        for line <- [
+              "Ok({ kind: t })",
+              "let u = t",
+              "(1 + 2)",
+              ~s("a"),
+              "7",
+              "{ 1 }",
+              "String.trim(t)"
+            ],
+            do: "let t = type\n#{line}"
+
+      others = [
+        "Ok({ kind: type })",
+        ~s|match type { _ -> Ok({ kind: "a" }) }|,
+        ~S|Ok({ kind: "a ${type}" })|,
+        ~S|Ok({ kind: "${on_day} ${type.x}" })|
+      ]
+
+      for implement <- next_lines ++ others do
+        assert [error] = errors(tool_source("type: String, on_day: String", implement))
         assert error.message == "Expected an expression, got 'type'"
         assert error.fix_hint =~ "read after a dot: event.type, or input.type in a tool"
       end
+    end
+
+    # `tool` starts `tool.call(...)`, and `true` is a value
+    test "the word alone is an error for every reserved word but the values true and false" do
+      for word <- Lexer.keywords() -- ["true", "false"],
+          kind <- [word, ~s("${#{word}}")] do
+        assert [%{code: "E0001"}] =
+                 errors(tool_source("#{word}: String", "Ok({ kind: #{kind} })"))
+      end
+    end
+  end
+
+  test "a word that is a call, without its parentheses: the error shows the call" do
+    source = "agent A { on start() -> { stop } }"
+    assert [error] = errors(source)
+    assert error.message == "Expected an expression, got 'stop'"
+    assert error.fix_hint =~ "Write stop(). A field with this name is read after a dot"
+    assert {:ok, fixed} = Skein.Error.Edit.apply_fix(source, error)
+    assert fixed == "agent A { on start() -> { stop() } }"
+
+    for {word, call} <- [
+          {"suspend", "suspend(reason)"},
+          {"transition", "transition(Phase.Name)"},
+          {"idempotent", "idempotent(key)"}
+        ] do
+      assert [%{fix_code: nil} = error] = errors("agent A { on start() -> { #{word} } }")
+      assert error.fix_hint =~ "Write #{call}. "
     end
   end
 
