@@ -1022,6 +1022,39 @@ defmodule Skein.AnalyzerTest do
       assert hd(errors).code == "E0025"
     end
 
+    # It would do nothing, and `@minn(1)` looks like a limit
+    test "an annotation that does not exist produces error" do
+      source = """
+      module M {
+        type Bad {
+          count: Int @minn(1)
+          name: String @length(3)
+        }
+        tool T {
+          input { a: Int @maxx(1) }
+          output { b: Int }
+          implement { Ok({ b: a }) }
+        }
+      }
+      """
+
+      assert [typo, unknown, in_tool] = analyze_errors(source)
+
+      assert %{code: "E0025", message: "There is no annotation '@minn'"} = typo
+      assert typo.fix_hint == "Did you mean '@min'?"
+      assert %{fix_code: "min", edit_kind: :replace, fix_changes: :code} = typo
+      assert %{start: %{line: 3, col: 17}, end: %{line: 3, col: 21}} = typo.span
+
+      assert %{code: "E0025", message: "There is no annotation '@length'", fix_code: nil} =
+               unknown
+
+      assert unknown.fix_hint ==
+               "The annotations are @min, @max, @one_of, @default, @primary, @unique, " <>
+                 "@description"
+
+      assert %{code: "E0025", fix_code: "max", location: %{line: 7}} = in_tool
+    end
+
     test "valid constraint annotations pass" do
       assert {:ok, _} =
                analyze("""

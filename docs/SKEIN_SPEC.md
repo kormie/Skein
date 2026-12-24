@@ -312,9 +312,9 @@ type_expr   = UpperIdent                              -- simple type: String, In
 ```
 
 No two fields of a type have the same name, and a field has an annotation at most once
-(`E0011`). A type or an enum cannot be called `Map`, or have the name of a built-in type
-without parameters, such as `Duration` (§4.1): the name would still mean the built-in
-type (`E0011`).
+(`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
+cannot be called `Map`, or have the name of a built-in type without parameters, such as
+`Duration` (§4.1): the name would still mean the built-in type (`E0011`).
 
 ### 3.5 Enums
 
@@ -1556,7 +1556,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
-| E0025 | Type | error | Constraint annotation on wrong type |
+| E0025 | Type | error | Constraint annotation on wrong type, or an annotation that does not exist (§4.2) |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |

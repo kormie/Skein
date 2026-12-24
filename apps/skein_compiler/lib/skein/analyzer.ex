@@ -317,6 +317,9 @@ defmodule Skein.Analyzer do
 
   @builtin_type_names Map.keys(@builtin_types) ++ @effect_type_names
 
+  # The annotations of a field (spec section 4.2)
+  @annotations ~w(min max one_of default primary unique description)
+
   @spec analyze(AST.Module.t() | AST.Agent.t(), keyword()) ::
           {:ok, AST.Module.t() | AST.Agent.t()} | {:error, [Error.t()]}
   def analyze(ast, opts \\ [])
@@ -1988,11 +1991,31 @@ defmodule Skein.Analyzer do
     ]
   end
 
-  # @primary and @unique are storage annotations — valid on any field type
-  defp validate_annotation(%AST.Annotation{name: "primary"}, _type, _env), do: []
-  defp validate_annotation(%AST.Annotation{name: "unique"}, _type, _env), do: []
+  # The others fit a field of any type
+  defp validate_annotation(%AST.Annotation{name: name}, _type, _env) when name in @annotations,
+    do: []
 
-  defp validate_annotation(_annotation, _type, _env), do: []
+  defp validate_annotation(%AST.Annotation{name: name, meta: meta}, _type, env) do
+    suggestion = similar_name(name, @annotations)
+
+    [
+      %Error{
+        code: "E0025",
+        severity: :error,
+        message: "There is no annotation '@#{name}'",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          if(suggestion,
+            do: "Did you mean '@#{suggestion}'?",
+            else: "The annotations are " <> Enum.map_join(@annotations, ", ", &"@#{&1}")
+          ),
+        fix_code: suggestion,
+        span: if(suggestion, do: span_from_meta(meta, name)),
+        edit_kind: if(suggestion, do: :replace),
+        fix_changes: if(suggestion, do: :code)
+      }
+    ]
+  end
 
   # ------------------------------------------------------------------
   # Pass 2: Type-check function bodies
