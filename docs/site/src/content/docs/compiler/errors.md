@@ -78,8 +78,8 @@ two is wrong. If a tool always changes the rule, every error goes away, and so d
 the protection that the rule gave.
 
 - `skein compile` adds a `note:` line to an error whose fix changes the rules. A
-  syntax error (E0001) has no note, because a declaration that is not finished is
-  not a rule yet.
+  syntax error (E0001, E0002) has no note, because a declaration that is not finished
+  is not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
   others it returns `{:refused, :rules}`, and the caller passes `allow: :rules`
   once a person has agreed. An edit with no label is always refused.
@@ -97,6 +97,17 @@ allowed, and only `fix_code` has the wider arrow.
 A character that Skein does not use, such as `#`, has no `fix_code`. It may be all
 that keeps a rule out of the program: without the `#`, `# capability http.out` is a
 real capability. Only a `;` at the end of a line has a fix that deletes it.
+
+A string that lacks its closing quote (E0002) is reported where it starts: at the first
+string that is still open at the end of its line. If one more quote does not make the rest
+of the file readable, something else is wrong too, and that may be reported first.
+
+The fix puts the quote at the end of that line. There is no fix when that is likely to be
+wrong: when the program does not parse with the quote there, when nothing follows the
+quote on its line, when another string is on the line, or when what follows looks like
+code: an operator, a closing bracket, a comma at the end, or a comment. There is also none
+when more than one string is open at the end of its line, because a string may go on over
+more lines.
 
 ## JSON Serialization
 
@@ -153,7 +164,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method |
+| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
 | E0011 | error | Duplicate definition |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead) |
 
@@ -169,6 +180,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0028 | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
 | E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
+| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
 
 Example:
 
@@ -192,7 +204,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, and calling a non-function value) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
 | E0021 | error | Non-exhaustive match |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

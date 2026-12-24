@@ -1460,21 +1460,18 @@ defmodule Skein.CodeGen.CoreErlang do
       |> Map.put(:__fn_arities__, fn_arities)
       |> Map.put(:__type_decls__, type_decls)
 
-    # Build scope with all given variable names so the expect body can reference them
-    scope_with_given =
-      Enum.reduce(given_vars, base_scope, fn {name, _}, sc ->
-        Map.put(sc, name, var_name(name))
+    # Each given binding is in scope for the ones after it and for expect
+    {lets, scope_with_given} =
+      Enum.map_reduce(given_vars, base_scope, fn {name, value}, scope ->
+        variable = var_name(name)
+        {{variable, generate_expr(value, scope)}, Map.put(scope, name, variable)}
       end)
 
-    # Generate the expect body expression with given vars in scope
     body_expr = generate_expr(expect_body, scope_with_given)
 
-    # Wrap with let bindings for given vars (innermost first, so reverse)
     lets_and_body =
-      Enum.reduce(Enum.reverse(given_vars), body_expr, fn {name, value_ast}, acc ->
-        vname = var_name(name)
-        value_expr = generate_expr(value_ast, base_scope)
-        :cerl.c_let([:cerl.c_var(vname)], value_expr, acc)
+      List.foldr(lets, body_expr, fn {variable, value}, body ->
+        :cerl.c_let([:cerl.c_var(variable)], value, body)
       end)
 
     # A `?` Err anywhere in the expect body OR a given binding fails the
@@ -1794,7 +1791,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -1832,7 +1829,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -2483,6 +2480,12 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
+  # The whole state of an agent
+  defp generate_expr(%AST.Identifier{name: "state"}, %{__state_var__: state_var} = scope)
+       when not is_map_key(scope, "state") do
+    :cerl.c_var(state_var)
+  end
+
   # Zero-field enum variant reference: Status.Active -> :active. Stdlib
   # and effect namespaces only have lowercase fields, so Upper.Upper here
   # is always a variant reference (the analyzer has already validated it).
@@ -2795,30 +2798,29 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp declared_field?(_node, _scope), do: false
 
-  # A case whose clauses can all fail (e.g. only literal patterns) needs an
-  # explicit failure clause: the BEAM validator rejects implicit fail paths
-  # for binary patterns. The added clause preserves the runtime semantics of
-  # a non-exhaustive match (a case_clause error).
   defp ensure_catch_all(clauses, arms) do
     exhaustive? =
       Enum.any?(arms, fn %AST.MatchArm{pattern: pattern, guard: guard} ->
         is_nil(guard) and catch_all_pattern?(pattern)
       end)
 
-    if exhaustive? do
-      clauses
-    else
-      var = :cerl.c_var(gen_var())
+    if exhaustive?, do: clauses, else: clauses ++ [no_match_clause()]
+  end
 
-      raise_case_clause =
-        :cerl.c_call(
-          :cerl.c_atom(:erlang),
-          :cerl.c_atom(:error),
-          [:cerl.c_tuple([:cerl.c_atom(:case_clause), var])]
-        )
+  # The last clause of a case whose other clauses can all fail. Without it the
+  # OTP compiler has no way out of the case, and rejects the module or crashes.
+  # It raises the usual error of a match that covers nothing (case_clause).
+  defp no_match_clause do
+    value = :cerl.c_var(gen_var())
 
-      clauses ++ [:cerl.c_clause([var], raise_case_clause)]
-    end
+    raise_case_clause =
+      :cerl.c_call(
+        :cerl.c_atom(:erlang),
+        :cerl.c_atom(:error),
+        [:cerl.c_tuple([:cerl.c_atom(:case_clause), value])]
+      )
+
+    :cerl.c_clause([value], raise_case_clause)
   end
 
   defp catch_all_pattern?(%AST.Wildcard{}), do: true

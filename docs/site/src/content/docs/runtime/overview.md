@@ -122,7 +122,7 @@ Skein.Runtime.Capability.extract_host(url)
 1. Extract the host from the URL
 2. Filter capabilities to find `http.out` entries
 3. If any capability has empty params (wildcard), allow
-4. Otherwise, check if the URL host appears in any capability's params
+4. Otherwise, check if the URL host appears in any capability's params. Upper and lower case are the same
 5. Return `:ok` or `{:error, "Host 'x' not declared in http.out capabilities"}`
 
 ### `Skein.Runtime.Handler`

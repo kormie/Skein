@@ -175,6 +175,13 @@
 - For maintainers: a release needs a new version in the two `mix.exs` files and a date on the
   changelog section, and nothing else. `scripts/check-release.sh` checks both, and the release
   workflow runs it before it makes a tag.
+- **Fixed: a misspelled name before a dot crashed the compiler.** `repond.json(...)` or `oder.get("a")` is now E0010, with the closest name as the fix when there is one. `users.get(id)` for a declared table suggests `store.users`. `text.length()` is E0020, and says to write `String.length(text)`.
+- **Fixed: more programs that crashed the compiler.** A `given` binding can use the ones before it. The whole of `state` can be used as a value, and the bare name of a state field is E0010. Agent calls outside an agent handler are errors everywhere, also inside an expression. One `!` or `?` too many is E0022 or E0023, as in `respond.json(200, "a")!`.
+- **New error E0048: a capability that no call can match.** `capability http.out("https://api.example.com/v1")` was accepted, and then every call was refused. It is now an error where it is declared, with `"api.example.com"` as the fix. The same goes for a host with a port, a pattern such as `*.example.com`, an empty text, and a target that is not a fixed text.
+- **Host names ignore upper and lower case**, in the compiler, at runtime and in `--allow-live`.
+- **Fixed: a string without its closing quote (E0002) is reported at its own line**, not at the end of the file and not as "Unexpected character: $" on a later line that is fine. It is closed automatically only when nothing on the line looks like code after the string.
+- **Suggested fixes are real Skein.** Templates no longer contain `//` comments, `<unknown>` types or missing quotes. Adding or removing a capability respects its layout, also over several lines.
+- **Editor:** completions show the real signatures, `store.` offers your tables, and `http.patch`, `tool`, `uuid` and `instant` are offered too. Types are shown as `List[T]`. `=>`, `\r` and `\0` are no longer coloured as if Skein had them, and `\$` and `store.users.get` are.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

@@ -414,6 +414,9 @@ defmodule Skein.PermissionCheckTest do
       }
       """)
 
+    # What the runtime checks against is what the source declares
+    assert Enum.map(module.__capabilities__(), & &1.params) == params_of_each
+
     # An allowed request gets a canned answer instead of the network.
     answer = fn _request -> {:ok, %{status: 200, body: %{}, headers: %{}}} end
 
@@ -424,7 +427,10 @@ defmodule Skein.PermissionCheckTest do
     end
   end
 
-  @hosts ["a.example", "b.example", "A.example", "localhost", "[::1]", "a.example.b.example"]
+  @hosts ["a.example", "b.example", "A.example", "localhost", "a.example.b.example"] ++
+           ["[::1]", "[2001:db8::1]"]
+  # As they are declared: without the brackets that a URL needs
+  @declared_hosts Enum.map(@hosts, &String.trim(&1, "[")) |> Enum.map(&String.trim(&1, "]"))
   @names ["orders", "Orders", "orders.new", "", " orders", "a\"b", "a\\b", "${x}", "é"]
   @tools ["Shop.Price", "Shop.Stock", "Bank.Pay"]
 
@@ -463,7 +469,7 @@ defmodule Skein.PermissionCheckTest do
   end
 
   defp params_and_target(:http) do
-    {declared(@hosts), frequency([{5, url()}, {1, string(:printable, max_length: 12)}])}
+    {declared(@declared_hosts), frequency([{5, url()}, {1, string(:printable, max_length: 12)}])}
   end
 
   # Two tools with one short name cannot be declared together, so each is
@@ -510,7 +516,7 @@ defmodule Skein.PermissionCheckTest do
     ]
 
     check all(
-            params <- declared(@hosts),
+            params <- declared(@declared_hosts),
             start <- url(),
             rest <- member_of(["", "/x", "@a.example/"]),
             max_runs: 400
@@ -536,6 +542,22 @@ defmodule Skein.PermissionCheckTest do
     end
   end
 
+  test "upper and lower case are the same in a host, and only there" do
+    for {declared, called} <- [{"api.example", "API.Example"}, {"API.Example", "api.example"}] do
+      url = "https://#{called}/v1"
+      assert compiler_allows?(:http, [[declared]], literal(url))
+      assert runtime_check(:http, [[declared]]).(url) == "allowed"
+    end
+
+    # Only for the letters A to Z: the Kelvin sign is not a k
+    refute compiler_allows?(:http, [["k.example"]], literal("https://\u212A.example/"))
+
+    for kind <- [:chat, :topic, :queue] do
+      refute compiler_allows?(kind, [["orders"]], literal("Orders"))
+      assert runtime_check(kind, [["orders"]]).("Orders") == "denied"
+    end
+  end
+
   property "the E0013 fix declares exactly the target that was refused" do
     check all(
             kind <- member_of([:http, :chat, :embed, :topic, :queue]),
@@ -545,7 +567,7 @@ defmodule Skein.PermissionCheckTest do
 
       source = """
       module M {
-        #{declarations(kind, [["something else"]])}
+        #{declarations(kind, [["something.else"]])}
 
         fn f() -> Int {
           let _r = #{call(kind, literal(target))}

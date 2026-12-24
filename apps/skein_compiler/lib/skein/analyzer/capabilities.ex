@@ -9,8 +9,9 @@ defmodule Skein.Analyzer.Capabilities do
   - E0013: the declarations of that kind do not cover the target written in the
     call (a host, model, topic or queue)
   - E0014: the same for a tool name
-  - E0044: a declaration of a kind that does not exist (checked before all
-    other passes, see `resolve_kinds/1`)
+  - E0044: a declaration of a kind that does not exist, and E0048: one limited
+    to a target that no call can ever name (both are checked before all other
+    passes, see `resolve_declarations/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
@@ -42,36 +43,61 @@ defmodule Skein.Analyzer.Capabilities do
   @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
 
   # ------------------------------------------------------------------
-  # Capability kinds
+  # Declarations that say nothing Skein can use
   # ------------------------------------------------------------------
 
   @doc """
-  E0044: every capability declaration in the program is of a kind that exists,
-  in the module, in its agents and in scenario envelopes.
+  Every capability declaration in the program is of a kind that exists (E0044)
+  and limited to something a call can name (E0048), in the module, in its agents
+  and in scenario envelopes.
 
-  Returns the errors, and the program with each misspelled kind replaced by the
-  one its error suggests. The other checks work on that program, so one
-  misspelled kind is one error. Otherwise they would also report the capability
-  as missing and offer to add a second declaration, which can allow far more
-  than the first.
+  Returns the errors, and the program with each mistake replaced by what its error
+  suggests. The other checks work on that program, so one mistake is one error.
+  Otherwise they would also report the capability as missing and offer to add a
+  second declaration, which can allow far more than the first. A target for which
+  there is no suggestion counts as any target, for the same reason.
   """
-  @spec resolve_kinds(program) :: {program, [Error.t()]}
+  @spec resolve_declarations(program) :: {program, [Error.t()]}
         when program: AST.Module.t() | AST.Agent.t()
-  def resolve_kinds(program) do
-    errors =
-      for %AST.Capability{} = declaration <- AST.walk(program),
+  def resolve_declarations(program) do
+    kind_errors =
+      for declaration <- declarations_in(program),
           not known_kind?(declaration.kind),
           do: unknown_kind_error(declaration)
 
-    {if(errors == [], do: program, else: as_intended(program)), errors}
+    program = as_intended(program, &intended_kind/1)
+
+    target_errors =
+      for declaration <- declarations_in(program),
+          target <- limited_to(declaration),
+          error = target_error(declaration.kind, target),
+          do: error
+
+    {as_intended(program, &intended_targets/1), kind_errors ++ target_errors}
   end
 
-  defp as_intended(%AST.Module{declarations: declarations} = module),
-    do: %{module | declarations: Enum.map(declarations, &as_intended/1)}
+  defp declarations_in(program),
+    do: for(%AST.Capability{} = declaration <- AST.walk(program), do: declaration)
 
-  defp as_intended(%AST.Capability{kind: kind, params: params} = capability) do
-    capability = %{capability | nested: Enum.map(capability.nested || [], &as_intended/1)}
+  # Changes every capability of the program with this function.
+  defp as_intended(%AST.Module{declarations: declarations} = module, change),
+    do: %{module | declarations: Enum.map(declarations, &as_intended(&1, change))}
 
+  defp as_intended(%AST.Capability{nested: nested} = capability, change),
+    do: change.(%{capability | nested: Enum.map(nested || [], &as_intended(&1, change))})
+
+  # An agent or a scenario
+  defp as_intended(%{capabilities: capabilities} = declaration, change),
+    do: %{declaration | capabilities: Enum.map(capabilities, &as_intended(&1, change))}
+
+  # Any other declaration has no capabilities of its own
+  defp as_intended(declaration, _change), do: declaration
+
+  # ------------------------------------------------------------------
+  # Capability kinds
+  # ------------------------------------------------------------------
+
+  defp intended_kind(%AST.Capability{kind: kind, params: params} = capability) do
     case if(known_kind?(kind), do: kind, else: suggest_kind(kind)) do
       nil -> capability
       # The parser reads parameters as tool names only after a correct `tool.use`
@@ -79,13 +105,6 @@ defmodule Skein.Analyzer.Capabilities do
       intended -> %{capability | kind: intended}
     end
   end
-
-  # An agent or a scenario
-  defp as_intended(%{capabilities: capabilities} = declaration),
-    do: %{declaration | capabilities: Enum.map(capabilities, &as_intended/1)}
-
-  # Any other declaration has no capabilities of its own
-  defp as_intended(declaration), do: declaration
 
   @doc "Whether Skein has a capability of this kind."
   @spec known_kind?(String.t()) :: boolean()
@@ -130,6 +149,118 @@ defmodule Skein.Analyzer.Capabilities do
       edit_kind: if(span, do: :replace),
       fix_changes: if(suggestion, do: :rules)
     }
+  end
+
+  # ------------------------------------------------------------------
+  # What a declaration is limited to
+  # ------------------------------------------------------------------
+
+  # The parameters that name a target. The first of two for a model is its provider.
+  defp limited_to(%AST.Capability{kind: "model", params: [_provider, model | _]}), do: [model]
+
+  defp limited_to(%AST.Capability{kind: kind, params: params}),
+    do: if(Effects.target_word(kind), do: params, else: [])
+
+  # nil for a target that some call can name.
+  defp target_error(kind, target) do
+    word = Effects.target_word(kind)
+    text = fixed_text(target)
+    host = host_in(text)
+
+    {message, hint} =
+      cond do
+        is_nil(text) ->
+          {"Capability '#{kind}' does not give the #{word} as a fixed text, so it allows no call",
+           "Write the #{word} between quotes: #{declaration(kind, word)}"}
+
+        kind != "http.out" or host?(text) ->
+          {nil, nil}
+
+        host ->
+          {not_a_host(text), ~s|Write the host alone, "#{host}": it covers every path and port|}
+
+        text =~ "*" ->
+          {not_a_host(text), "There are no patterns: declare each host by its whole name"}
+
+        text =~ ~r/[^\x00-\x7F]/ ->
+          {not_a_host(text),
+           "Write an international name in its xn-- form, like \"xn--bcher-kva.example\""}
+
+        true ->
+          {not_a_host(text), ~s|Write the name of a host, like "api.example.com"|}
+      end
+
+    # Replaces the text with its quotes, which is as long as it looks when nothing
+    # in it is escaped.
+    span =
+      if host && not (text =~ ~r/["\\$[:cntrl:]]/),
+        do: Analyzer.span_from_meta(target.meta, ~s|"#{text}"|)
+
+    if message do
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message: message,
+        location: Analyzer.location_from_meta(target.meta, "unknown"),
+        fix_hint: hint,
+        fix_code: if(host, do: ~s|"#{host}"|),
+        span: span,
+        edit_kind: if(span, do: :replace),
+        fix_changes: if(host, do: :rules)
+      }
+    end
+  end
+
+  defp not_a_host(text), do: "'#{text}' is not a host, so this capability allows no call"
+
+  defp fixed_text(%AST.StringLit{segments: []}), do: ""
+  defp fixed_text(%AST.StringLit{segments: [{:literal, text}]}), do: text
+  defp fixed_text(_not_known_until_run_time), do: nil
+
+  # A call goes to the host that its URL names, so this is what a URL can have there.
+  # An IPv6 address has nothing after it, such as `%eth0`.
+  defp host?(text) do
+    text =~ ~r/\A[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?\z/i or
+      (not (text =~ "%") and
+         match?({:ok, _}, text |> String.to_charlist() |> :inet.parse_ipv6strict_address()))
+  end
+
+  # The host that was meant: the text itself, or the host of a URL, also of one that
+  # lacks its start. nil when that is not clear.
+  defp host_in(nil), do: nil
+
+  defp host_in(text) do
+    text = String.trim(text)
+    if host?(text), do: text, else: host_in_url(text)
+  end
+
+  defp host_in_url(text) do
+    url = URI.parse(if text =~ "//", do: text, else: "https://" <> text)
+
+    # Without its brackets, an IPv6 address would be cut at the first colon
+    if url.host && url.authority =~ ~r/\A(.*@)?(\[.*\]|[^:]*)(:\d*)?\z/ && host?(url.host) &&
+         url.host not in ["http", "https"],
+       do: url.host
+  end
+
+  defp intended_targets(%AST.Capability{kind: kind, params: params} = capability) do
+    intended =
+      for target <- limited_to(capability),
+          do: if(kind == "http.out", do: host_in(fixed_text(target)), else: fixed_text(target))
+
+    cond do
+      nil in intended ->
+        %{capability | params: []}
+
+      kind != "http.out" ->
+        capability
+
+      true ->
+        %{
+          capability
+          | params: Enum.zip_with(params, intended, &%{&1 | segments: [{:literal, &2}]})
+        }
+    end
   end
 
   # ------------------------------------------------------------------
@@ -245,7 +376,7 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp undeclared_target_errors(%{capability: capability} = effect, target, allowed, env) do
-    if target in allowed do
+    if Enum.any?(allowed, &Effects.same_target?(capability, target, &1)) do
       []
     else
       declaration = declaration(capability, target)

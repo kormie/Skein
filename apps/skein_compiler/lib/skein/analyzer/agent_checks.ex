@@ -18,6 +18,9 @@ defmodule Skein.Analyzer.AgentChecks do
   alias Skein.AST
   alias Skein.Error
 
+  @handler_hint "Move this to an agent handler (on start/on phase). A function can return a " <>
+                  "value for the handler to match on"
+
   # ------------------------------------------------------------------
   # Phase transition validation
   # ------------------------------------------------------------------
@@ -282,17 +285,22 @@ defmodule Skein.Analyzer.AgentChecks do
   @doc """
   Reject agent-only lifecycle constructs outside agent handlers:
   `transition()` E0033, `suspend()` E0034, `stop()` E0036, `emit` E0039.
+
+  Takes the declarations of a module, or the fns of an agent. The handlers of the
+  agents in a module are where these constructs belong.
   """
   @spec check_agent_only_calls([struct()], map()) :: [Error.t()]
   def check_agent_only_calls(declarations, env) do
     declarations
+    |> Enum.reject(&match?(%AST.Agent{}, &1))
+    |> Enum.flat_map(&AST.walk/1)
     |> Enum.flat_map(fn
-      %AST.Fn{body: body} -> collect_agent_only_calls(body)
-      %AST.Handler{body: body} -> collect_agent_only_calls(body)
-      %AST.ToolDecl{implement: body} -> collect_agent_only_calls(body)
+      %AST.Transition{meta: meta} -> [agent_only_call_error(:transition, meta, env)]
+      %AST.Suspend{meta: meta} -> [agent_only_call_error(:suspend, meta, env)]
+      %AST.Stop{meta: meta} -> [agent_only_call_error(:stop, meta, env)]
+      %AST.Emit{meta: meta} -> [agent_only_call_error(:emit, meta, env)]
       _ -> []
     end)
-    |> Enum.map(fn {kind, meta} -> agent_only_call_error(kind, meta, env) end)
   end
 
   defp agent_only_call_error(:transition, meta, env) do
@@ -300,9 +308,9 @@ defmodule Skein.Analyzer.AgentChecks do
       code: "E0033",
       severity: :error,
       message:
-        "transition() can only be used in agent handlers, not in module functions or handlers",
+        "transition() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase) — phases only exist in agents",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { transition(Phase.Next) }",
       fix_changes: :code
     }
@@ -313,9 +321,9 @@ defmodule Skein.Analyzer.AgentChecks do
       code: "E0034",
       severity: :error,
       message:
-        "suspend() can only be used in agent handlers, not in module functions or handlers",
+        "suspend() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase)",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { suspend(\"reason\") }",
       fix_changes: :code
     }
@@ -325,9 +333,9 @@ defmodule Skein.Analyzer.AgentChecks do
     %Error{
       code: "E0036",
       severity: :error,
-      message: "stop() can only be used in agent handlers, not in module functions or handlers",
+      message: "stop() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase)",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { stop() }",
       fix_changes: :code
     }
@@ -337,7 +345,7 @@ defmodule Skein.Analyzer.AgentChecks do
     %Error{
       code: "E0039",
       severity: :error,
-      message: "emit can only be used in agent handlers, not in module functions or handlers",
+      message: "emit can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint:
         "Move the emit into an agent handler (on start/on phase); " <>
@@ -345,19 +353,4 @@ defmodule Skein.Analyzer.AgentChecks do
       fix_code: nil
     }
   end
-
-  defp collect_agent_only_calls(%AST.Transition{meta: meta}), do: [{:transition, meta}]
-  defp collect_agent_only_calls(%AST.Suspend{meta: meta}), do: [{:suspend, meta}]
-  defp collect_agent_only_calls(%AST.Stop{meta: meta}), do: [{:stop, meta}]
-  defp collect_agent_only_calls(%AST.Emit{meta: meta}), do: [{:emit, meta}]
-
-  defp collect_agent_only_calls(%AST.Block{expressions: exprs}),
-    do: Enum.flat_map(exprs, &collect_agent_only_calls/1)
-
-  defp collect_agent_only_calls(%AST.Match{arms: arms}) do
-    Enum.flat_map(arms, fn %AST.MatchArm{body: body} -> collect_agent_only_calls(body) end)
-  end
-
-  defp collect_agent_only_calls(%AST.Let{value: value}), do: collect_agent_only_calls(value)
-  defp collect_agent_only_calls(_), do: []
 end

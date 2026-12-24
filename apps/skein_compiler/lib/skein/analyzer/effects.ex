@@ -176,6 +176,17 @@ defmodule Skein.Analyzer.Effects do
 
   defp url_target(_starts_with_interpolation), do: :unknown
 
+  @doc """
+  Whether a target in a call is the one a capability of this kind declares. The
+  letters A to Z are the same in upper and lower case in a host, and in nothing
+  else. `Skein.Runtime.Capability.same_host?/2` compares the same way.
+  """
+  @spec same_target?(String.t(), String.t(), String.t()) :: boolean()
+  def same_target?("http.out", called, declared),
+    do: String.downcase(called, :ascii) == String.downcase(declared, :ascii)
+
+  def same_target?(_capability, called, declared), do: called == declared
+
   # The same reading of the URL as `Skein.Runtime.Capability.extract_host/1`.
   defp url_host(url) do
     case URI.parse(url) do

@@ -49,6 +49,35 @@ defmodule Skein.Lsp.HoverProviderTest do
       assert String.contains?(hover.contents.value, "64-bit")
     end
 
+    test "shows a type the way it is written" do
+      source = """
+      module Hello {
+        type Order { lines: List[Map[String, Int]] }
+        fn total(orders: List[Order], names: Set[String]) -> Result[Int, String] { Ok(1) }
+        fn all() -> Map[String, Order] { {} }
+      }
+      """
+
+      ast = parse_source(source)
+
+      text = fn line, character ->
+        HoverProvider.hover(ast, source, %Position{line: line, character: character}).contents.value
+      end
+
+      assert text.(1, 8) =~ "lines: List[Map[String, Int]]"
+
+      assert text.(2, 6) =~
+               "fn total(orders: List[Order], names: Set[String]) -> Result[Int, String]"
+
+      for {line, character, written} <- [
+            {2, 20, "List[T]"},
+            {2, 41, "Set[T]"},
+            {2, 58, "Result[T, E]"},
+            {3, 15, "Map[K, V]"}
+          ],
+          do: assert(text.(line, character) =~ written)
+    end
+
     test "returns nil when hovering over whitespace" do
       source = """
       module Hello {

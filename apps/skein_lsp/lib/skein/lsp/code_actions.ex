@@ -93,6 +93,7 @@ defmodule Skein.Lsp.CodeActions do
   defp title("code", fix_hint, _edit_kind, _fix_code), do: fix_hint || "Apply Skein fix"
 
   defp describe_edit("delete_line", _fix_code), do: "remove this declaration"
+  defp describe_edit("replace", ""), do: "remove this declaration"
   defp describe_edit("replace", fix_code), do: "write #{fix_code}"
   defp describe_edit(_insert, fix_code), do: "add #{fix_code}"
 

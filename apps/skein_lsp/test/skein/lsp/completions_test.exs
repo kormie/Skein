@@ -96,6 +96,87 @@ defmodule Skein.Lsp.CompletionsTest do
       assert "delete" in labels
     end
 
+    # What is offered at the end of the text, as `{label, documentation}`.
+    defp offered_after(source) do
+      lines = String.split(source, "\n")
+      position = %Position{line: length(lines) - 1, character: String.length(List.last(lines))}
+
+      for item <- Completions.complete(nil, source, position),
+          do: {item.label, item.documentation}
+    end
+
+    test "every effect is offered with the signatures that it has" do
+      for {namespace, entries} <- Enum.group_by(Skein.EffectABI.entries(), & &1.ns) do
+        signatures = for entry <- entries, do: {entry.method, Enum.join(entry.spec_lines, "\n")}
+
+        assert Enum.sort(offered_after("#{namespace}.")) == Enum.sort(signatures)
+      end
+    end
+
+    test "every effect namespace is offered" do
+      items = Completions.complete(nil, "", %Position{line: 0, character: 0})
+      labels = Enum.map(items, & &1.label)
+
+      assert Map.keys(Skein.EffectABI.effect_methods()) -- labels == []
+    end
+
+    test "the store offers its tables, and a table its methods" do
+      source = """
+      module M {
+        capability store.table("users", User)
+        capability store.table("orders", Order)
+        -- capability store.table("later", Later)
+        fn f() -> Int { store.\
+      """
+
+      assert offered_after(source) == [{"users", nil}, {"orders", nil}]
+      assert offered_after("store.") == []
+
+      signatures =
+        for entry <- Skein.EffectABI.store_entries(),
+            do: {entry.method, Enum.join(entry.spec_lines, "\n")}
+
+      assert {"get", "store.<table>.get(id: Uuid) -> Result[T, StoreError]"} in signatures
+      assert Enum.sort(offered_after("store.users.")) == Enum.sort(signatures)
+    end
+
+    test "a type is described the way it is written" do
+      items = Completions.complete(nil, "", %Position{line: 0, character: 0})
+      details = Map.new(items, &{&1.label, &1.detail})
+
+      assert details["List"] =~ "List[T]"
+      assert details["Map"] =~ "Map[K, V]"
+      assert details["Set"] =~ "Set[T]"
+      assert details["Option"] =~ "Option[T]"
+      assert details["Result"] =~ "Result[T, E]"
+
+      source = "module M { fn f(xs: List[Int]) -> Map[String, List[Int]] { {} } }"
+      {:ok, tokens} = Skein.Lexer.tokenize(source)
+      {:ok, ast} = Skein.Parser.parse(tokens)
+      items = Completions.complete(ast, "f", %Position{line: 0, character: 1})
+
+      assert Enum.find(items, &(&1.label == "f")).detail == "fn f(xs) -> Map[String, List[Int]]"
+    end
+
+    test "a state field is inserted the way it is read" do
+      source = "agent A { state { count: Int } enum Phase { Work -> [] } on start() -> { stop() } }"
+      {:ok, tokens} = Skein.Lexer.tokenize(source)
+      {:ok, ast} = Skein.Parser.parse(tokens)
+
+      for {written, inserted} <- [
+            {"cou", "state.count"},
+            {"  let n = co", "state.count"},
+            {"let n = 1 + (co", "state.count"},
+            {"  let n = state.co", "count"},
+            {"let n = user.co", "count"}
+          ] do
+        position = %Position{line: 0, character: String.length(written)}
+        items = Completions.complete(ast, written, position)
+
+        assert %{insert_text: ^inserted} = Enum.find(items, &(&1.label == "count")), written
+      end
+    end
+
     test "provides function completions from AST" do
       source = """
       module Hello {

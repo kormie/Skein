@@ -361,4 +361,33 @@ defmodule Skein.NestedAgentTest do
       assert {:stop, %{}, []} = mod.__phase_handler__(:only, %{}, [])
     end
   end
+
+  describe "the state of an agent" do
+    defp agent_with_state(name, body) do
+      """
+      agent #{name} {
+        state { count: Int }
+        enum Phase { Work -> [] }
+        on start(limit: Int) -> { transition(Phase.Work) }
+        on phase(Phase.Work) -> {
+          #{body}
+        }
+      }
+      """
+    end
+
+    test "is a value as a whole too" do
+      module = compile!(agent_with_state("WholeState", "let all = state\nall.count"))
+      assert module.__phase_handler__(:work, %{count: 7}, []) == 7
+    end
+
+    test "is not reached by the bare name of a field (E0010)" do
+      for body <- ["let n = count\nn", "\"${count}\"", "match 1 { 1 if count > 0 -> 1 _ -> 2 }"] do
+        assert [%{code: "E0010", message: message}] =
+                 analyze_errors(agent_with_state("BareField", body))
+
+        assert message =~ "'count'"
+      end
+    end
+  end
 end

@@ -91,6 +91,18 @@ defmodule Skein.Runtime.TestPolicyTest do
     end
   end
 
+  test "a host is the same in upper and lower case, a model is not" do
+    TestPolicy.with_policy(
+      [allow_live: [{"http.out", "API.stripe.com"}, {"model", "Some-Model"}]],
+      fn ->
+        refute TestPolicy.block_live?("http.out", "api.Stripe.com")
+        assert TestPolicy.block_live?("http.out", "api.stripe.org")
+        refute TestPolicy.block_live?("model", "Some-Model")
+        assert TestPolicy.block_live?("model", "some-model")
+      end
+    )
+  end
+
   describe "parse_allow_live/1" do
     test "parses an effect with a scope" do
       assert {:ok, {"http.out", "api.stripe.com"}} =
