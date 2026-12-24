@@ -159,6 +159,39 @@
   soon as the answer is known.
 - Types that contain each other have one definition each in the JSON Schema.
 - Compiled modules and agents export `__enums__/0`, the JSON Schemas of their enums.
+- **The documents say what Skein is: an experiment.** `docs/STABILITY.md` said that the
+  language was frozen and that version numbers kept promises. Nothing is frozen or promised,
+  and Skein is not for production. The page now says that, which versions exist, and what has
+  to be true before there can be a 1.0. The `v1.0.0-rc.5` prerelease does not mean that 1.0 is
+  near.
+- **The roadmap is short.** `docs/ROADMAP.md` lists what works, the known gaps, the open
+  questions, and what was cut and why. The old one is `docs/history/roadmap-2026-07.md`.
+- `CONTRIBUTING.md` and `CLAUDE.md` are shorter and describe the code as it is today.
+- Documentation pages no longer show the number that `skein version` prints, which was wrong after
+  most releases. A test checks this, and that every link between files, pages and headings leads
+  somewhere. The "Distribution" page is gone from the site, and so is the copy of the roadmap in the
+  API reference. The quickstart says how to install. The development guide says how to build, and now
+  names the tools that a standalone binary needs.
+- For maintainers: a release needs a new version in the two `mix.exs` files and a date on the
+  changelog section, and nothing else. `scripts/check-release.sh` checks both, and the release
+  workflow runs it before it makes a tag.
+- **Fixed: a misspelled name before a dot crashed the compiler.** `repond.json(...)` or `oder.get("a")` is now E0010, with the closest name as the fix when there is one. `users.get(id)` for a declared table suggests `store.users`. `text.length()` is E0020, and says to write `String.length(text)`.
+- **Fixed: more programs that crashed the compiler.** A `given` binding can use the ones before it. The whole of `state` can be used as a value, and the bare name of a state field is E0010. Agent calls outside an agent handler are errors everywhere, also inside an expression. One `!` or `?` too many is E0022 or E0023, as in `respond.json(200, "a")!`.
+- **New error E0048: a capability that no call can match.** `capability http.out("https://api.example.com/v1")` was accepted, and then every call was refused. It is now an error where it is declared, with `"api.example.com"` as the fix. The same goes for a host with a port, a pattern such as `*.example.com`, an empty text, and a target that is not a fixed text.
+- **Host names ignore upper and lower case**, in the compiler, at runtime and in `--allow-live`.
+- **Fixed: a string without its closing quote (E0002) is reported at its own line**, not at the end of the file and not as "Unexpected character: $" on a later line that is fine. It is closed automatically only when nothing on the line looks like code after the string.
+- **Suggested fixes are real Skein.** Templates no longer contain `//` comments, `<unknown>` types or missing quotes. Adding or removing a capability respects its layout, also over several lines.
+- **Editor:** completions show the real signatures, `store.` offers your tables, and `http.patch`, `tool`, `uuid` and `instant` are offered too. Types are shown as `List[T]`. `=>`, `\r` and `\0` are no longer coloured as if Skein had them, and `\$` and `store.users.get` are.
+- **Fixed: an HTTP handler that ended in an `Err` answered 200**, with the error as its body. It now answers 500 with `{"error": "Internal Server Error"}`, like a crash, and the log has one line with the method, the path and the error. A request body that does not fit `req.json[T]` still answers 400. The spec has a table of what a failure does for each kind of handler.
+- **Fixed: a failed queue, topic or schedule handler stopped the others.** A crash used to take down the dispatcher, with every registration and every waiting message. The failure is now logged and traced, and the next handler runs. Nothing is delivered again. A `timer` or `process.spawn` function that returns an `Err` ends its task as a crash, so the reason is in the log.
+- **Security: `GET /__skein/traces` is gone.** Every program that `skein run` started showed its last 50 events there, with prompts, answers and memory, to anyone who could reach the server. `skein trace` still shows them to you.
+- **Changed: `idempotent(key)` lets one run for each key succeed.** If the handler fails, the key is free again, so a retry does the work. Before, a retry was told "already processed" although nothing was. An HTTP answer of 400 or more counts as a failure here. Of two requests at the same moment only one runs, and the other gets 409 `{"error": "Already in progress"}`. The docs no longer promise exactly-once processing: this holds on one node, until the key expires or the VM restarts.
+- **Fixed: `&&` and `||` stop as soon as the answer is known**, everywhere and not only in guards. `x != 0 && 10 / x > 1` is `false` for `0`, and an effect, a `?` or a `!` on the right happens only when it is reached.
+- **Fixed: a `?` inside a comparison leaves the function.** `Ok(Int.parse(text)? > 0)` crashed for a text that is not a number, and now returns the `Err`. `match !!flag { ... }` no longer crashes the compiler.
+- **Fixed: a map literal is a map like any other.** `Map.get({ a: 1 }, "a")` gave `None`, and `Map.put({ a: 1 }, "a", 2)` kept both values, so a response had `"a"` twice. If a message or a stored value goes to a function that takes a record, publish or store `Game { ... }` and not `{ ... }`: a map literal no longer passes for a record by luck.
+- **Fixed: a store query can filter on `false`.** `store.books.query({ lent: false })` never found anything.
+- An enum may have both an `Err` and an `Error` variant, and a handler that ends in your own `Error(...)` value has not failed.
+- Docs: every handler of a queue gets each message, as with a topic. The docs said that only one does.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

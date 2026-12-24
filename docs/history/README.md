@@ -36,6 +36,7 @@ that every claim was checked against the code or by running a program.
 | 9 June 2026 | [Codebase audit](AUDIT_2026-06-09.md) | A review of all four apps for bugs and risks, with a log of what was done about each finding |
 | 15 June 2026 | [Capability-bound implementations](capability-bound-implementations.md) | A design for replacing effects in tests. It was dropped the same day |
 | 2 July 2026 | [Sanity check after the type checker work](2026-07-post-wave-b-sanity-check.md) | Tries to break the new type checker, then checks whether the plan still matched the code |
+| July 2026 | [The old roadmap](roadmap-2026-07.md) | The plan for a version 1.0 that did not happen, with a log of the work that was finished. The [roadmap today](../ROADMAP.md) is one page |
 
 ## What you can learn from them
 

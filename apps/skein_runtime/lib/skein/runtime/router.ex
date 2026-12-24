@@ -3,9 +3,8 @@ defmodule Skein.Runtime.Router do
   Plug-based HTTP router for compiled Skein handler modules.
 
   Builds a Plug pipeline that:
-  1. Serves the `/__skein/traces` debug endpoint
-  2. Dispatches requests to compiled Skein handlers
-  3. Returns 404 for unmatched routes
+  1. Dispatches requests to compiled Skein handlers
+  2. Returns 404 for unmatched routes
 
   ## Usage
 
@@ -22,9 +21,8 @@ defmodule Skein.Runtime.Router do
 
   require Logger
 
-  alias Skein.Runtime.EventStore.SqliteBackend
   alias Skein.Runtime.Handler
-  alias Skein.Runtime.Trace
+  alias Skein.Runtime.HandlerError
 
   @doc """
   Builds a Plug module that routes requests to the given Skein module's handlers.
@@ -118,33 +116,6 @@ defmodule Skein.Runtime.Router do
   def dispatch_multi(conn, skein_modules) do
     conn = read_body_if_needed(conn)
 
-    if conn.method == "GET" and conn.request_path == "/__skein/traces" do
-      serve_traces(conn)
-    else
-      dispatch_handler(conn, skein_modules)
-    end
-  end
-
-  # ------------------------------------------------------------------
-  # Trace endpoint
-  # ------------------------------------------------------------------
-
-  defp serve_traces(conn) do
-    traces =
-      Trace.recent_spans(50)
-      |> Enum.map(fn span -> Map.update(span, :timestamp, nil, &to_string/1) end)
-      |> Enum.map_join(",", &SqliteBackend.encode_event/1)
-
-    conn
-    |> Plug.Conn.put_resp_content_type("application/json")
-    |> Plug.Conn.send_resp(200, "[#{traces}]")
-  end
-
-  # ------------------------------------------------------------------
-  # Handler dispatch
-  # ------------------------------------------------------------------
-
-  defp dispatch_handler(conn, skein_modules) do
     case method_atom(conn.method) do
       {:ok, method} ->
         path = conn.request_path
@@ -182,10 +153,7 @@ defmodule Skein.Runtime.Router do
       end
     rescue
       exception ->
-        Logger.error(
-          "Skein handler crashed for #{conn.method} #{path}: " <>
-            Exception.format(:error, exception, __STACKTRACE__)
-        )
+        HandlerError.log("#{conn.method} #{path}", :error, exception, __STACKTRACE__)
 
         conn
         |> Plug.Conn.put_resp_content_type("application/json")

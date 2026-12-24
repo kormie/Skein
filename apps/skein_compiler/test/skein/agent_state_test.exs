@@ -55,6 +55,19 @@ defmodule Skein.AgentStateTest do
     assert message =~ "Int"
   end
 
+  test "the state as a whole is a value too" do
+    assert {:module, module} =
+             Compiler.compile_string(
+               agent(
+                 "count: Int",
+                 "count: Int",
+                 "let all = state\n emit Seen { n: all.count + 1 }"
+               )
+             )
+
+    assert {:stop, [%{event: "Seen", n: 8}]} = module.__phase_handler__(:work, %{count: 7}, [])
+  end
+
   test "a field of a record in the state is checked too" do
     source = fn field ->
       """

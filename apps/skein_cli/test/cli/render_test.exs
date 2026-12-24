@@ -126,6 +126,10 @@ defmodule Skein.CLI.RenderTest do
             ~s|module M { scenario "s" { capability http.out("a.example") { let x = 1 } } }|
           ],
           do: refute(rendered(source, "E0001") =~ "note:")
+
+      # Here the declaration lacks a closing quote
+      source = ~s|module M {\n  capability http.out(\n    "a.example\n  )\n}|
+      refute rendered(source, "E0002") =~ "note:"
     end
 
     test "a semicolon after ordinary code has nothing to do with the rules" do

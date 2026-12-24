@@ -1098,9 +1098,9 @@ defmodule Skein.CodeGen.CoreErlang do
   defp tool_impl_fn_name(index), do: String.to_atom("__tool_impl_#{index}__")
 
   # Generate a tool's implement block as a 1-arity function taking the
-  # input map. Each declared input field is bound from the map (atom keys,
-  # matching MapLit codegen) before the body runs, so the implement body
-  # references inputs as plain identifiers.
+  # input map. Each declared input field is bound from the map (atom keys, like
+  # a record: the runtime converts the input first) before the body runs, so the
+  # implement body references inputs as plain identifiers.
   defp generate_tool_impl_fn(
          %AST.ToolDecl{input: input, implement: body},
          capabilities,
@@ -1282,21 +1282,18 @@ defmodule Skein.CodeGen.CoreErlang do
       |> Map.put(:__fn_arities__, fn_arities)
       |> Map.put(:__type_decls__, type_decls)
 
-    # Build scope with all given variable names so the expect body can reference them
-    scope_with_given =
-      Enum.reduce(given_vars, base_scope, fn {name, _}, sc ->
-        Map.put(sc, name, var_name(name))
+    # Each given binding is in scope for the ones after it and for expect
+    {lets, scope_with_given} =
+      Enum.map_reduce(given_vars, base_scope, fn {name, value}, scope ->
+        variable = var_name(name)
+        {{variable, generate_expr(value, scope)}, Map.put(scope, name, variable)}
       end)
 
-    # Generate the expect body expression with given vars in scope
     body_expr = generate_expr(expect_body, scope_with_given)
 
-    # Wrap with let bindings for given vars (innermost first, so reverse)
     lets_and_body =
-      Enum.reduce(Enum.reverse(given_vars), body_expr, fn {name, value_ast}, acc ->
-        vname = var_name(name)
-        value_expr = generate_expr(value_ast, base_scope)
-        :cerl.c_let([:cerl.c_var(vname)], value_expr, acc)
+      List.foldr(lets, body_expr, fn {variable, value}, body ->
+        :cerl.c_let([:cerl.c_var(variable)], value, body)
       end)
 
     # A `?` Err anywhere in the expect body OR a given binding fails the
@@ -1601,24 +1598,26 @@ defmodule Skein.CodeGen.CoreErlang do
     |> then(fn inner -> :cerl.c_let([left_var], left_expr, inner) end)
   end
 
-  defp generate_expr(%AST.BinaryOp{op: op, left: left, right: right}, scope) do
-    left_expr = generate_expr(left, scope)
-    right_expr = generate_expr(right, scope)
+  # The right side is evaluated only when the left side leaves the answer open.
+  # `erlang:and/2` and `erlang:or/2` then check that it is a Bool too.
+  defp generate_expr(%AST.BinaryOp{op: op, left: left, right: right}, scope)
+       when op in [:&&, :||] do
+    decided = :cerl.c_atom(op == :||)
+    open = :cerl.c_atom(op == :&&)
+    right_expr = generate_operator_call(erlang_op(op), [open, generate_expr(right, scope)])
+    generate_short_circuit(op, generate_expr(left, scope), decided, right_expr)
+  end
 
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(erlang_op(op)),
-      [left_expr, right_expr]
-    )
+  defp generate_expr(%AST.BinaryOp{op: op, left: left, right: right}, scope) do
+    generate_operator_call(erlang_op(op), [
+      generate_expr(left, scope),
+      generate_expr(right, scope)
+    ])
   end
 
   # Unary operations
   defp generate_expr(%AST.UnaryOp{op: :not, operand: operand}, scope) do
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:not),
-      [generate_expr(operand, scope)]
-    )
+    generate_operator_call(:not, [generate_expr(operand, scope)])
   end
 
   defp generate_expr(%AST.UnaryOp{op: :negate, operand: operand}, scope) do
@@ -1657,7 +1656,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -1695,7 +1694,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -2421,14 +2420,15 @@ defmodule Skein.CodeGen.CoreErlang do
     |> :cerl.make_list()
   end
 
-  # Map literal
+  # A map literal is a `Map[String, T]`, so its keys are strings, like those of
+  # every other map in a program. Atom keys are for records, whose fields are
+  # known when the program is compiled.
   defp generate_expr(%AST.MapLit{entries: entries}, scope) do
-    pairs =
-      Enum.map(entries, fn {key, value} ->
-        {:cerl.c_atom(String.to_atom(key)), generate_expr(value, scope)}
-      end)
-
-    :cerl.c_map(pairs |> Enum.map(fn {k, v} -> :cerl.c_map_pair(k, v) end))
+    entries
+    |> Enum.map(fn {key, value} ->
+      :cerl.c_map_pair(:cerl.abstract(key), generate_expr(value, scope))
+    end)
+    |> :cerl.c_map()
   end
 
   # Record literal: same atom-keyed map representation as user-type values, so
@@ -2551,7 +2551,7 @@ defmodule Skein.CodeGen.CoreErlang do
         {pat, arm_scope} = generate_pattern(pattern, scope)
 
         guarded_body =
-          :cerl.c_case(generate_guard_test(guard, arm_scope), [
+          :cerl.c_case(generate_expr(guard, arm_scope), [
             :cerl.c_clause([:cerl.c_atom(true)], generate_expr(body, arm_scope)),
             :cerl.c_clause([:cerl.c_var(gen_var())], try_rest)
           ])
@@ -2583,32 +2583,6 @@ defmodule Skein.CodeGen.CoreErlang do
     end
   end
 
-  # A guard that is tested in the body of its arm. `&&` and `||` stop as soon as
-  # the answer is known, so that a check on the left protects a field that may be
-  # missing on the right. In the guard of a clause nothing can fail.
-  defp generate_guard_test(%AST.BinaryOp{op: op, left: left, right: right}, scope)
-       when op in [:&&, :||] do
-    right = generate_guard_test(right, scope)
-
-    {when_true, otherwise} =
-      if op == :&&, do: {right, :cerl.c_atom(false)}, else: {:cerl.c_atom(true), right}
-
-    :cerl.c_case(generate_guard_test(left, scope), [
-      :cerl.c_clause([:cerl.c_atom(true)], when_true),
-      :cerl.c_clause([:cerl.c_var(gen_var())], otherwise)
-    ])
-  end
-
-  defp generate_guard_test(%AST.UnaryOp{op: :not, operand: operand}, scope) do
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:not),
-      [generate_guard_test(operand, scope)]
-    )
-  end
-
-  defp generate_guard_test(guard, scope), do: generate_expr(guard, scope)
-
   # The BEAM allows only a few built-in calls in the guard of a clause. The
   # analyzer keeps Skein guards to expressions that lower to those, with one
   # exception: a field of a value whose type is not known is looked up by a
@@ -2636,30 +2610,29 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp declared_field?(_node, _scope), do: false
 
-  # A case whose clauses can all fail (e.g. only literal patterns) needs an
-  # explicit failure clause: the BEAM validator rejects implicit fail paths
-  # for binary patterns. The added clause preserves the runtime semantics of
-  # a non-exhaustive match (a case_clause error).
   defp ensure_catch_all(clauses, arms) do
     exhaustive? =
       Enum.any?(arms, fn %AST.MatchArm{pattern: pattern, guard: guard} ->
         is_nil(guard) and catch_all_pattern?(pattern)
       end)
 
-    if exhaustive? do
-      clauses
-    else
-      var = :cerl.c_var(gen_var())
+    if exhaustive?, do: clauses, else: clauses ++ [no_match_clause()]
+  end
 
-      raise_case_clause =
-        :cerl.c_call(
-          :cerl.c_atom(:erlang),
-          :cerl.c_atom(:error),
-          [:cerl.c_tuple([:cerl.c_atom(:case_clause), var])]
-        )
+  # The last clause of a case whose other clauses can all fail. Without it the
+  # OTP compiler has no way out of the case, and rejects the module or crashes.
+  # It raises the usual error of a match that covers nothing (case_clause).
+  defp no_match_clause do
+    value = :cerl.c_var(gen_var())
 
-      clauses ++ [:cerl.c_clause([var], raise_case_clause)]
-    end
+    raise_case_clause =
+      :cerl.c_call(
+        :cerl.c_atom(:erlang),
+        :cerl.c_atom(:error),
+        [:cerl.c_tuple([:cerl.c_atom(:case_clause), value])]
+      )
+
+    :cerl.c_clause([value], raise_case_clause)
   end
 
   defp catch_all_pattern?(%AST.Wildcard{}), do: true
@@ -2973,6 +2946,35 @@ defmodule Skein.CodeGen.CoreErlang do
   # ------------------------------------------------------------------
   # Operator mapping
   # ------------------------------------------------------------------
+
+  # `decided` is the result when the left side alone gives the answer, and
+  # `right` the result when it does not. A left side that is not a Bool, which is
+  # possible only for a value whose type is not known, is an error.
+  defp generate_short_circuit(op, left, decided, right) do
+    {when_true, when_false} = if op == :&&, do: {right, decided}, else: {decided, right}
+    not_bool = :cerl.c_var(gen_var())
+    error = generate_operator_call(erlang_op(op), [not_bool, :cerl.c_atom(op == :&&)])
+
+    :cerl.c_case(left, [
+      :cerl.c_clause([:cerl.c_atom(true)], when_true),
+      :cerl.c_clause([:cerl.c_atom(false)], when_false),
+      :cerl.c_clause([not_bool], error)
+    ])
+  end
+
+  # An operand is bound to a variable first. The Erlang compiler expects that the
+  # arguments of a built-in operator are plain values: it knows that a comparison
+  # cannot fail and removes the `try` around one, and that `try` is what stops an
+  # early return by a `?` in an operand.
+  defp generate_operator_call(operator, operands) do
+    vars = Enum.map(operands, fn _ -> :cerl.c_var(gen_var()) end)
+    call = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(operator), vars)
+
+    vars
+    |> Enum.zip(operands)
+    |> Enum.reverse()
+    |> Enum.reduce(call, fn {var, operand}, body -> :cerl.c_let([var], operand, body) end)
+  end
 
   defp erlang_op(:+), do: :+
   defp erlang_op(:-), do: :-

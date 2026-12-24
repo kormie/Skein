@@ -190,9 +190,13 @@ defmodule Skein.AgentChecksTest do
       assert [_] = unreachable("same(stop())\nsame(1)")
     end
 
-    test "after an exit on either side of && and ||, which both run" do
-      for expression <- ["stop() && true", "false && stop()", "true || stop()"] do
+    test "after an exit on the left of && and ||, not on the right, which may be skipped" do
+      for expression <- ["stop() && true", "stop() || true"] do
         assert [_] = unreachable("let _a = #{expression}\nsame(1)"), expression
+      end
+
+      for expression <- ["same(1) > 1 && stop()", "same(1) == 1 || stop()"] do
+        assert [] = unreachable("let _a = #{expression}\nstop()"), expression
       end
     end
 

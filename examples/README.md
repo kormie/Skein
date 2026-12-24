@@ -41,7 +41,7 @@ ANTHROPIC_API_KEY=sk-ant-... mise exec -- mix run examples/demo.exs
 
 | Example | What it shows |
 |---|---|
-| [`queue_worker.skein`](queue_worker.skein) | Queue and schedule handlers (`queue.consume`, `schedule.trigger`), plus `idempotent(key)` for exactly-once processing. |
+| [`queue_worker.skein`](queue_worker.skein) | Queue and schedule handlers (`queue.consume`, `schedule.trigger`), plus `idempotent(key)` to skip a message that was already processed. |
 | [`pubsub_notifications.skein`](pubsub_notifications.skein) | Topic pub/sub with fan-out: one publisher, two independent consumers. |
 | [`background_tasks.skein`](background_tasks.skein) | `process.spawn` for supervised background tasks and `timer.after` / `timer.interval` / `timer.cancel`. |
 | [`audit_log.skein`](audit_log.skein) | Structured event logging with the `event.log` capability. |

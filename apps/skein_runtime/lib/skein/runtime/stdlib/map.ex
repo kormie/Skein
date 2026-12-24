@@ -12,9 +12,8 @@ defmodule Skein.Runtime.Stdlib.Map do
       Map.keys(m)               -- ["name"]
       Map.has(m, "email")       -- false
 
-  Record literals like `{ name: "Alice" }` compile with atom keys, which do
-  not match the string keys used by `Map.get`/`Map.has`; build string-keyed
-  maps with `Map.put` for keyed lookups.
+  A map literal is the same kind of map: `{ name: "Alice" }` has the key
+  `"name"`.
   """
 
   @doc "Returns `{:some, value}` if `key` exists, or `:none`."

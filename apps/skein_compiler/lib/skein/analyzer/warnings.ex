@@ -220,13 +220,11 @@ defmodule Skein.Analyzer.Warnings do
     used_capabilities = collect_used_capabilities(declarations)
 
     env.capabilities
-    |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta} ->
+    |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta, span: span} ->
       # A kind Skein does not have is an error (E0044), not an unused capability
       if kind in used_capabilities or not Capabilities.known_kind?(kind) do
         []
       else
-        span = Analyzer.span_from_meta(meta, "capability")
-
         [
           %Error{
             code: "W0002",
@@ -236,12 +234,22 @@ defmodule Skein.Analyzer.Warnings do
             fix_hint: "Remove this capability declaration if it is no longer needed",
             fix_code: "",
             span: span,
-            edit_kind: if(span, do: :delete_line),
+            edit_kind: if(span, do: removal(span, env)),
             fix_changes: :rules
           }
         ]
       end
     end)
+  end
+
+  # A declaration that has its lines to itself goes with them. Of one that shares
+  # its line only its own text goes, which an edit can do on a single line.
+  defp removal(span, env) do
+    cond do
+      Analyzer.alone_on_its_lines?(span, env) -> :delete_line
+      span.start.line == span.end.line -> :replace
+      true -> nil
+    end
   end
 
   # The capability kinds the declarations need: one per effect call anywhere in

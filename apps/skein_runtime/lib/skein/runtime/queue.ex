@@ -25,7 +25,7 @@ defmodule Skein.Runtime.Queue do
 
   use GenServer
 
-  alias Skein.Runtime.Trace
+  alias Skein.Runtime.BackgroundHandler
 
   @doc """
   Starts the queue dispatcher process.
@@ -144,9 +144,7 @@ defmodule Skein.Runtime.Queue do
 
       handlers ->
         Enum.each(handlers, fn handler ->
-          Trace.with_span(%{kind: :queue, queue: queue_name}, fn ->
-            dispatch_handler(handler, message)
-          end)
+          BackgroundHandler.run(%{kind: :queue, queue: queue_name}, queue_name, handler, message)
         end)
     end
 
@@ -156,22 +154,6 @@ defmodule Skein.Runtime.Queue do
   # ------------------------------------------------------------------
   # Internal
   # ------------------------------------------------------------------
-
-  defp dispatch_handler({:module, module, handler_fn}, message) do
-    try do
-      apply(module, handler_fn, [message])
-    catch
-      {:idempotent_skip} -> :ok
-    end
-  end
-
-  defp dispatch_handler({:fn, fun}, message) do
-    try do
-      fun.(message)
-    catch
-      {:idempotent_skip} -> :ok
-    end
-  end
 
   # Fallback for environments where the application supervisor isn't
   # running (e.g. tests with --no-start). Tolerates concurrent start races.

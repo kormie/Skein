@@ -198,6 +198,7 @@ defmodule Skein.FixLabelTest do
           {"E0014", :rules},
           {"E0024", :code},
           {"E0044", :rules},
+          {"E0048", :rules},
           {"W0001", :code},
           {"W0002", :rules}
         ],

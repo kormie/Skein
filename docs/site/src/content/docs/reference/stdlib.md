@@ -130,10 +130,9 @@ Map.keys(m)               -- ["name"]
 Map.has(m, "email")       -- false
 ```
 
-Record literals like `{ name: "Alice", age: 30 }` compile with **atom** keys —
-they are payload values for typed fields, `respond.json`, and effect calls,
-and their keys do not match the string keys used by `Map.get`/`Map.has`.
-Build string-keyed maps with `Map.put` when you need keyed lookups.
+A map literal is the same kind of map, so `{ name: "Alice" }` equals the map
+above and `Map.get({ name: "Alice" }, "name")` is `Some("Alice")`. A record, such
+as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

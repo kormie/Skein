@@ -31,8 +31,7 @@ defmodule Skein.MixProject do
       formatters: ["html"],
       extras: [
         "docs/SKEIN_SPEC.md": [title: "Language Specification"],
-        "docs/ARCHITECTURE.md": [title: "Architecture"],
-        "docs/ROADMAP.md": [title: "Roadmap"]
+        "docs/ARCHITECTURE.md": [title: "Architecture"]
       ],
       groups_for_modules: [
         "Standard Library": ~r/Skein\.Runtime\.Stdlib\./,

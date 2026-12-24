@@ -16,6 +16,8 @@ defmodule Skein.Lsp.Completions do
     Position
   }
 
+  alias Skein.EffectABI
+
   @doc """
   Returns completion items for the given position in source.
   """
@@ -29,7 +31,9 @@ defmodule Skein.Lsp.Completions do
         # After a dot — provide method completions
         context == :dot_access ->
           namespace = namespace_before_dot(source, line, character)
-          effect_method_completions(namespace) ++ type_method_completions(namespace, ast)
+
+          store_table_completions(namespace, source) ++
+            effect_method_completions(namespace) ++ type_method_completions(namespace, ast)
 
         # After "@" — provide annotation completions
         String.starts_with?(prefix, "@") ->
@@ -43,7 +47,7 @@ defmodule Skein.Lsp.Completions do
         true ->
           keyword_completions(prefix) ++
             type_completions(ast) ++
-            symbol_completions(ast, prefix) ++
+            symbol_completions(ast, after_dot?(source, line, character)) ++
             effect_namespace_completions() ++
             snippet_completions(prefix)
       end
@@ -112,11 +116,11 @@ defmodule Skein.Lsp.Completions do
       {"Duration", "Duration in milliseconds"},
       {"Email", "Validated email address"},
       {"Url", "Validated URL"},
-      {"Option", "Optional value: Some(T) | None"},
-      {"Result", "Result type: Ok(T) | Err(E)"},
-      {"List", "Ordered collection: List<T>"},
-      {"Map", "Key-value map: Map<K, V>"},
-      {"Set", "Unique set: Set<T>"}
+      {"Option", "Optional value: Option[T] is Some(T) | None"},
+      {"Result", "Result type: Result[T, E] is Ok(T) | Err(E)"},
+      {"List", "Ordered collection: List[T]"},
+      {"Map", "Key-value map: Map[K, V]"},
+      {"Set", "Unique set: Set[T]"}
     ]
 
     Enum.map(types, fn {name, detail} ->
@@ -179,9 +183,9 @@ defmodule Skein.Lsp.Completions do
 
   # -- Symbol completions (functions, variables) --
 
-  defp symbol_completions(nil, _prefix), do: []
+  defp symbol_completions(nil, _after_dot?), do: []
 
-  defp symbol_completions(%{__struct__: Skein.AST.Module} = mod, _prefix) do
+  defp symbol_completions(%{__struct__: Skein.AST.Module} = mod, _after_dot?) do
     (mod.declarations || [])
     |> Enum.flat_map(fn
       %{__struct__: Skein.AST.Fn, name: name, params: params, return_type: ret} ->
@@ -207,7 +211,7 @@ defmodule Skein.Lsp.Completions do
     end)
   end
 
-  defp symbol_completions(%{__struct__: Skein.AST.Agent} = agent, _prefix) do
+  defp symbol_completions(%{__struct__: Skein.AST.Agent} = agent, after_dot?) do
     fn_items =
       (agent.fns || [])
       |> Enum.map(fn f ->
@@ -226,7 +230,8 @@ defmodule Skein.Lsp.Completions do
           %CompletionItem{
             label: name,
             detail: "state field: #{format_type(type)}",
-            kind: CompletionItemKind.property()
+            kind: CompletionItemKind.property(),
+            insert_text: if(after_dot?, do: name, else: "state.#{name}")
           }
 
         _ ->
@@ -253,6 +258,8 @@ defmodule Skein.Lsp.Completions do
       {"event", "Structured event logging"},
       {"process", "Process spawning"},
       {"timer", "Timer scheduling"},
+      {"uuid", "New UUIDs"},
+      {"instant", "The current time"},
       {"respond", "Response helpers (json, text, html)"}
     ]
 
@@ -267,92 +274,117 @@ defmodule Skein.Lsp.Completions do
 
   # -- Effect method completions (after dot) --
 
+  # Read from the text, because a program that ends in `store.` has no AST yet
+  defp store_table_completions("store", source) do
+    for [_, table] <- Regex.scan(~r/^\s*capability\s+store\.table\(\s*"([^"]+)"/m, source) do
+      %CompletionItem{label: table, detail: "Store table", kind: CompletionItemKind.property()}
+    end
+  end
+
+  defp store_table_completions(_namespace, _source), do: []
+
   defp effect_method_completions(namespace) do
     methods =
       case namespace do
         "llm" ->
           [
-            {"chat", "Send a chat message to an LLM", "llm.chat(model, prompt, input)"},
-            {"json", "Get structured JSON from LLM", "llm.json[Type](model: m, system: s, input: i)"},
-            {"stream", "Stream tokens from LLM", "llm.stream(model, prompt, input)"},
-            {"embed", "Get embedding vector from LLM", "llm.embed(model, input)"}
+            {"chat", "Send a chat message to an LLM"},
+            {"json", "Get structured JSON from LLM"},
+            {"stream", "Stream tokens from LLM"},
+            {"embed", "Get embedding vector from LLM"}
           ]
 
         "memory" ->
           [
-            {"get", "Get a value from memory", "memory.get(key)"},
-            {"put", "Store a value in memory", "memory.put(key, value)"},
-            {"delete", "Delete a key from memory", "memory.delete(key)"},
-            {"list", "List keys by prefix", "memory.list(prefix)"}
+            {"get", "Get a value from memory"},
+            {"put", "Store a value in memory"},
+            {"delete", "Delete a key from memory"},
+            {"list", "List keys by prefix"}
           ]
 
-        "store" ->
+        "store.<table>" ->
           [
-            {"get", "Get a record by key", "store.get(table, key)"},
-            {"put", "Insert or update a record", "store.put(table, record)"},
-            {"delete", "Delete a record by key", "store.delete(table, key)"},
-            {"query", "Query records", "store.query(table, filter)"}
+            {"get", "Get a record by key"},
+            {"put", "Insert or update a record"},
+            {"delete", "Delete a record by key"},
+            {"query", "Query records"}
           ]
 
         "respond" ->
           [
-            {"json", "Respond with JSON", "respond.json(status, body)"},
-            {"text", "Respond with plain text", "respond.text(status, body)"},
-            {"html", "Respond with HTML", "respond.html(status, body)"}
+            {"json", "Respond with JSON"},
+            {"text", "Respond with plain text"},
+            {"html", "Respond with HTML"}
           ]
 
         "http" ->
           [
-            {"get", "HTTP GET request", "http.get(url)"},
-            {"post", "HTTP POST request", "http.post(url, body)"},
-            {"put", "HTTP PUT request", "http.put(url, body)"},
-            {"delete", "HTTP DELETE request", "http.delete(url)"}
+            {"get", "HTTP GET request"},
+            {"post", "HTTP POST request"},
+            {"put", "HTTP PUT request"},
+            {"patch", "HTTP PATCH request"},
+            {"delete", "HTTP DELETE request"}
           ]
 
         "topic" ->
-          [
-            {"publish", "Publish to topic", "topic.publish(name, message)"}
-          ]
+          [{"publish", "Publish to topic"}]
 
         "queue" ->
-          [
-            {"publish", "Enqueue a message", "queue.publish(name, message)"}
-          ]
+          [{"publish", "Enqueue a message"}]
 
         "trace" ->
-          [
-            {"annotate", "Add trace annotation", "trace.annotate(key, value)"}
-          ]
+          [{"annotate", "Add trace annotation"}]
 
         "event" ->
-          [
-            {"log", "Log a structured event", "event.log(name, data)"}
-          ]
+          [{"log", "Log a structured event"}]
 
         "process" ->
-          [
-            {"spawn", "Spawn a supervised process", "process.spawn(name)"}
-          ]
+          [{"spawn", "Spawn a supervised process"}]
 
         "timer" ->
           [
-            {"after", "One-shot timer", "timer.after(delay_ms, callback)"},
-            {"interval", "Recurring timer", "timer.interval(interval_ms, callback)"},
-            {"cancel", "Cancel a timer", "timer.cancel(timer_ref)"}
+            {"after", "One-shot timer"},
+            {"interval", "Recurring timer"},
+            {"cancel", "Cancel a timer"}
           ]
+
+        "tool" ->
+          [
+            {"call", "Call a tool"},
+            {"list", "List the tools that may be called"},
+            {"schema", "Get the schema of a tool"}
+          ]
+
+        "uuid" ->
+          [{"new", "Make a new UUID"}]
+
+        "instant" ->
+          [{"now", "Read the clock"}]
 
         _ ->
           []
       end
 
-    Enum.map(methods, fn {label, detail, doc} ->
+    Enum.map(methods, fn {label, detail} ->
       %CompletionItem{
         label: label,
         detail: detail,
-        documentation: doc,
+        documentation: signature(namespace, label),
         kind: CompletionItemKind.method()
       }
     end)
+  end
+
+  defp signature("respond", method), do: "respond.#{method}(status, body)"
+
+  # The registry has the signatures that the compiler checks calls against
+  defp signature(namespace, method) do
+    entries =
+      if namespace == "store.<table>",
+        do: EffectABI.store_entries(),
+        else: Enum.filter(EffectABI.entries(), &(&1.ns == namespace))
+
+    Enum.find_value(entries, &(&1.method == method and Enum.join(&1.spec_lines, "\n")))
   end
 
   defp type_method_completions(_namespace, _ast), do: []
@@ -438,11 +470,18 @@ defmodule Skein.Lsp.Completions do
       line_text ->
         before = String.slice(line_text, 0, max(char_0, 0))
 
-        case Regex.run(~r/(\w+)\.\s*$/, before) do
-          [_, namespace] -> namespace
+        case Regex.run(~r/\b(store\.)?(\w+)\.\s*$/, before) do
+          [_, "store.", _table] -> "store.<table>"
+          [_, "", namespace] -> namespace
           _ -> ""
         end
     end
+  end
+
+  # Whether the word that is being written comes after a dot, as in `state.co`
+  defp after_dot?(source, line_0, char_0) do
+    line_text = source |> String.split("\n") |> Enum.at(line_0, "")
+    String.slice(line_text, 0, max(char_0, 0)) =~ ~r/\.\w*$/
   end
 
   defp prefix_at(source, line_0, char_0) do
@@ -477,7 +516,7 @@ defmodule Skein.Lsp.Completions do
 
   defp format_type(%{__struct__: Skein.AST.TypeRef, name: name, params: params}) do
     inner = Enum.map_join(params, ", ", &format_type/1)
-    "#{name}<#{inner}>"
+    "#{name}[#{inner}]"
   end
 
   defp format_type(name) when is_binary(name), do: name

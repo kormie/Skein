@@ -18,6 +18,8 @@ Skein is designed around six ranked principles:
 | P5 | Crash Gracefully | OTP's "let it crash" philosophy is the default for agent workloads |
 | P6 | Humans Read, Agents Write | Syntax favors regularity and unambiguous parsing over cleverness |
 
+**Skein is an experiment.** Nothing in it is frozen or promised, and it is not for production. This site describes the `main` branch, which is usually newer than the last release. [Stability and versions](/Skein/reference/stability/) says more.
+
 ## What Works Today
 
 The compilation pipeline is fully operational. You can write `.skein` files with modules, functions, types, tools, supervisors, HTTP/queue/schedule handlers, store operations, and agents — compile them to BEAM bytecode, and run them on a Bandit + Plug HTTP server. Store tables are typed — `capability store.table("users", User)` names the record type, operations are type-checked at compile time, and writes are schema-checked at runtime — backed by the in-memory ETS runtime store. The CLI tooling provides project scaffolding, building, testing, running, and trace inspection. Test constructs include `test`, `scenario` (with `given`/`expect`), and `golden` trace tests with a deterministic replay engine.
@@ -118,13 +120,9 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 
 See the [Editor Support](/Skein/editor/vscode/) docs for setup instructions.
 
-## What's Not Built Yet
+## What Is Missing
 
-- Agent pool supervision (`AgentPool` with max concurrency)
-
-Tool `policy` blocks (rate limits, approval workflows) were **cut from the language** (#319) — runtime policy enforcement is out of the language surface, not forthcoming.
-
-See the [Roadmap](/Skein/roadmap/overview/) for the full plan.
+The [roadmap](/Skein/roadmap/overview/) lists the known gaps, the open questions, and what was cut and why.
 
 ## Technology Stack
 

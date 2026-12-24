@@ -14,10 +14,10 @@ skein/
 ├── docs/
 │   ├── SKEIN_SPEC.md                # Complete language specification
 │   ├── ARCHITECTURE.md              # Compiler and runtime architecture
-│   ├── ROADMAP.md                   # Canonical prioritized work list
-│   ├── STABILITY.md                 # Versioning and stability policy
+│   ├── ROADMAP.md                   # What works, what does not, what was cut
+│   ├── STABILITY.md                 # Status and versions
 │   ├── design/                      # The original design and later design notes
-│   ├── history/                     # Old audits and a replaced design, kept for the record
+│   ├── history/                     # Old audits, designs and plans, kept for the record
 │   └── site/                        # This documentation site (Astro + Starlight)
 ├── examples/                        # Canonical .skein programs (all compile-tested)
 │   ├── hello.skein

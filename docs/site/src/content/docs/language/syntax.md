@@ -151,8 +151,8 @@ There is no negative-literal token: negative numbers are written with prefix
 ### Logical
 | Operator | Meaning |
 |----------|---------|
-| `&&` | Logical AND |
-| `\|\|` | Logical OR |
+| `&&` | Logical AND; the right side is evaluated only when the left is `true` |
+| `\|\|` | Logical OR; the right side is evaluated only when the left is `false` |
 | `!` (prefix) | Logical NOT |
 
 ### Postfix

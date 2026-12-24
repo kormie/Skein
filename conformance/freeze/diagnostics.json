@@ -88,6 +88,10 @@
       "category": "Agent",
       "severity": "error"
     },
+    "E0048": {
+      "category": "Capability",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"
