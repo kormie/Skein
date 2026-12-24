@@ -97,8 +97,8 @@ defmodule Skein.Integration.MemoryLlmTest do
         module AiJson {
           capability model("anthropic", "claude-sonnet-4-5")
 
-          fn decide(ticket: String) -> Result[String, LlmError] {
-            llm.json("claude-sonnet-4-5", "Decide if this warrants a refund.", ticket)
+          fn decide(ticket: String) -> Result[Json, LlmError] {
+            llm.json[Json]("claude-sonnet-4-5", "Decide if this warrants a refund.", ticket)
           }
         }
         """)
@@ -319,14 +319,14 @@ defmodule Skein.Integration.MemoryLlmTest do
       _ = mod
     end
 
-    test "llm.json without a type parameter gives a map" do
+    test "llm.json[Json] gives any JSON" do
       mod =
         compile!("""
-        module AiUntyped {
+        module AiAnyJson {
           capability model("anthropic", "claude-sonnet-4-5")
 
-          fn decide(ticket: String) -> Result[String, LlmError] {
-            llm.json("claude-sonnet-4-5", "Decide.", ticket)
+          fn decide(ticket: String) -> Result[Json, LlmError] {
+            llm.json[Json]("claude-sonnet-4-5", "Decide.", ticket)
           }
         }
         """)

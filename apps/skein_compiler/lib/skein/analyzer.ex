@@ -1108,8 +1108,8 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp effect_call_return_type("llm", "json", _args, %AST.TypeRef{} = type_param, env) do
-    {:result, resolve_type(type_param, env.types), {:enum, "LlmError"}}
+  defp effect_call_return_type("llm", "json", _args, type_param, env) do
+    {:result, json_type(type_param, env), {:enum, "LlmError"}}
   end
 
   defp effect_call_return_type("tool", "call", [tool | _], _type_param, env) do
@@ -1129,6 +1129,52 @@ defmodule Skein.Analyzer do
     @effect_return_types
     |> Map.get({namespace, method}, :dynamic)
     |> normalize_enum_refs(env)
+  end
+
+  # The `T` of `json[T]`. Without one the value may be anything, so that E0056 is the only
+  # error.
+  defp json_type(nil, _env), do: :dynamic
+  defp json_type(%AST.TypeRef{} = type, env), do: resolve_type(type, env.types)
+
+  defp effect_type_errors("llm", "json", type_param, meta, env),
+    do: missing_type_errors("llm.json", "model, system, input", type_param, meta, env)
+
+  defp effect_type_errors(_namespace, _method, _type_param, _meta, _env), do: []
+
+  # `json` reads JSON as a type. If a call could leave the type out, nothing would check
+  # what it gives.
+  defp missing_type_errors(callee, args, nil, meta, env) do
+    [
+      %Error{
+        code: "E0056",
+        severity: :error,
+        message: "'#{callee}' takes 1 type parameter(s), got 0",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          "Write #{callee}[T](#{args}), with the type that the JSON has to fit in the place " <>
+            "of T. If any JSON will do, write #{callee}[Json](#{args})",
+        fix_code: "#{callee}[T](#{args})",
+        fix_changes: :code
+      }
+    ]
+  end
+
+  defp missing_type_errors(_callee, _args, _type_param, _meta, _env), do: []
+
+  defp json_argument_errors(_name, [], _meta, _env), do: []
+
+  defp json_argument_errors(name, args, meta, env) do
+    [
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message: "'#{name}.json' expects 0 argument(s), got #{length(args)}",
+        location: location_from_meta(meta, env.file),
+        fix_hint: "It reads the body of '#{name}', and needs nothing else",
+        fix_code: "#{name}.json[T]()",
+        fix_changes: :code
+      }
+    ]
   end
 
   # The effect tables write an error enum as {:user_type, "LlmError"}, and a resolved
@@ -2931,15 +2977,18 @@ defmodule Skein.Analyzer do
             {effect_call_return_type(mod_name, fn_name, args, type_param, env),
              args_errors ++
                effect_call_arity_errors(mod_name, fn_name, args, meta, env) ++
+               effect_type_errors(mod_name, fn_name, type_param, meta, env) ++
                effect_call_type_errors(mod_name, fn_name, args_results, meta, env)}
 
           effect_namespace?(mod_name) ->
             {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
 
           # req.json[T]() and msg.json[T](), on what the handler got.
-          fn_name == "json" and match?(%AST.TypeRef{}, type_param) and args == [] and
-              Requests.json?(mod_name, env) ->
-            {{:result, resolve_type(type_param, env.types), :unknown}, args_errors}
+          fn_name == "json" and Requests.json?(mod_name, env) ->
+            {{:result, json_type(type_param, env), :unknown},
+             args_errors ++
+               missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
+               json_argument_errors(mod_name, args, meta, env)}
 
           # Tool error construction (ErrName.from(cause)): the runtime shape is
           # {:err_atom, cause} and there is no type for tool error variants, so

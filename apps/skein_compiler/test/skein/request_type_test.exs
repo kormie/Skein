@@ -298,7 +298,49 @@ defmodule Skein.RequestTypeTest do
     end
   end
 
+  describe "json without a type" do
+    test "is an error that says how to get any JSON" do
+      for {source, callee} <- [
+            {handler("respond.json(200, req.json()!)"), "req.json"},
+            {handler("let r = req respond.json(200, r.json()!)"), "r.json"},
+            {program(~s|handler queue "q" (msg) -> { trace.annotate("m", msg.json()!) }|),
+             "msg.json"},
+            {program(~s|fn ask() -> Int { llm.json("m", "s", "i")! }|), "llm.json"},
+            {program(~s|fn ask() -> Int { ("m" \|> llm.json("s", input: "i"))! }|), "llm.json"}
+          ] do
+        assert [%{code: "E0056"} = error] = errors(source), source
+        assert error.message == "'#{callee}' takes 1 type parameter(s), got 0"
+        assert error.fix_hint =~ "#{callee}[T](" and error.fix_hint =~ "#{callee}[Json]("
+        assert %{fix_code: fix_code, fix_changes: :code, edit_kind: nil} = error
+        assert fix_code =~ "#{callee}[T]("
+      end
+    end
+
+    test "or parentheses is not a field" do
+      for body <- ["respond.json(200, req.json)", "let r = req.json respond.json(200, r)"] do
+        assert %{code: "E0020"} = error = only_error(body)
+        assert error.message == "'json' of a request is a function, and not a field"
+        assert error.fix_hint =~ "req.json[T]()"
+      end
+    end
+
+    test "is a different matter from Json" do
+      assert errors(handler("respond.json(200, req.json[Json]()!)")) == []
+      assert answer("respond.json(200, req.json[Json]()!)", "/orders/7", %{}, "[1]") == {200, [1]}
+
+      source = program(~s|fn ask() -> Int { llm.json[Json]("m", "s", "i")! }|)
+      assert [%{code: "E0020", message: message}] = errors(source)
+      assert message == "Function return type mismatch: expected Int, got Json"
+    end
+  end
+
   describe "req.json[T]()" do
+    test "takes no arguments" do
+      error = only_error("respond.json(200, req.json[Order](1)!)")
+      assert %{code: "E0020", fix_code: "req.json[T]()"} = error
+      assert error.message == "'req.json' expects 0 argument(s), got 1"
+    end
+
     test "goes with the request to another name" do
       order = ~s({"product_id": "p", "quantity": 2})
 
@@ -310,6 +352,20 @@ defmodule Skein.RequestTypeTest do
         assert {400, _} = answer(body, "/orders/7", %{}, ~s({"product_id": "p", "quantity": -4}))
       end
     end
+  end
+
+  test "every mistake of a program is found at once" do
+    source =
+      program("""
+      fn untyped() -> Int { llm.json("m", "s", "i")! }
+      handler http POST "/a/:id" (req) -> { respond.json(200, twice(req.nope)) }
+      handler http POST "/b/:id" (req) -> { respond.json(200, twice(req.params.idd)) }
+      handler http POST "/c/:id" (req) -> { respond.json(200, req.params.id + 1) }
+      handler http POST "/d" (req) -> { respond.json(200, twice(req)) }
+      """)
+
+    assert source |> errors() |> Enum.map(& &1.code) |> Enum.sort() ==
+             ["E0020", "E0020", "E0020", "E0020", "E0056"]
   end
 
   test "the parts of a message have any type" do

@@ -2244,8 +2244,8 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module LlmJson {
           capability model("anthropic", "claude-sonnet-4-5")
 
-          fn decide(data: String) -> Result[String, LlmError] {
-            llm.json("claude-sonnet-4-5", "Return JSON.", data)
+          fn decide(data: String) -> Result[Json, LlmError] {
+            llm.json[Json]("claude-sonnet-4-5", "Return JSON.", data)
           }
         }
         """)
@@ -2262,8 +2262,8 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module LlmJsonRun {
           capability model("anthropic", "claude-sonnet-4-5")
 
-          fn decide(data: String) -> Result[String, LlmError] {
-            llm.json("claude-sonnet-4-5", "Return JSON.", data)
+          fn decide(data: String) -> Result[Json, LlmError] {
+            llm.json[Json]("claude-sonnet-4-5", "Return JSON.", data)
           }
         }
         """)
