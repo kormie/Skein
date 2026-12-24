@@ -366,7 +366,8 @@ module BillingWorker {
 2. If that run succeeds, every later run with the key is skipped
 3. If that run fails, the key is free again, and a retry does the work
 4. If that run is still going on, the second run fails. It is not skipped, because nobody knows yet whether the work will be done
-5. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
+5. A handler may claim more than one key. If it is skipped at a later one, the ones before it are free again, because their work was not done
+6. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
 
 A run fails [in the ways described above](#when-a-handler-fails). An HTTP handler that answers with a status of 400 or more counts as failed too: the caller was told that it did not work, so its retry must not be skipped.
 

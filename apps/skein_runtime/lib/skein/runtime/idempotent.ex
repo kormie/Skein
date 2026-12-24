@@ -8,7 +8,8 @@ defmodule Skein.Runtime.Idempotent do
   - The first run claims the key and goes on.
   - If it succeeds, the key is processed: a later run is skipped, by throwing
     `{:idempotent_skip}`.
-  - If it fails, the key is free again, so that a retry does the work.
+  - If it fails, the key is free again, so that a retry does the work. The same
+    goes for the first key of a run that is skipped at its second.
   - While it is still running, another run with the key fails with
     `InProgressError`. It cannot be skipped, because nobody knows yet whether
     the work will be done.
@@ -61,8 +62,7 @@ defmodule Skein.Runtime.Idempotent do
   Runs a handler, and returns what it returns.
 
   The keys that it claims are processed if it succeeds, and free again if it
-  raises, throws or exits, or if `succeeded?` is false for its result. A handler
-  that is skipped has not failed.
+  raises, exits or is skipped, or if `succeeded?` is false for its result.
   """
   @spec run((-> result), (result -> boolean())) :: result when result: term()
   def run(handler, succeeded? \\ fn _result -> true end) do
@@ -73,7 +73,7 @@ defmodule Skein.Runtime.Idempotent do
       {result, succeeded?.(result)}
     catch
       kind, reason ->
-        finish({kind, reason} == {:throw, {:idempotent_skip}})
+        finish(false)
         :erlang.raise(kind, reason, __STACKTRACE__)
     else
       {result, succeeded?} ->
@@ -94,8 +94,9 @@ defmodule Skein.Runtime.Idempotent do
   Claims the key for the current run and returns `:ok`.
 
   Throws `{:idempotent_skip}` if the key is processed, and raises
-  `InProgressError` if another run has it. Outside of `run/2` there is nothing to
-  wait for, and the key is processed at once.
+  `InProgressError` if another run has it. A key that this run has already is not
+  claimed again. Outside of `run/2` there is nothing to wait for, and the key is
+  processed at once.
   """
   @spec check!(String.t()) :: :ok | no_return()
   def check!(key) when is_binary(key) do
@@ -105,7 +106,7 @@ defmodule Skein.Runtime.Idempotent do
 
     case claim(entry) do
       :ok when is_list(claims) -> Process.put(@claims, [entry | claims])
-      :ok -> :ok
+      claimed when claimed in [:ok, :ours] -> :ok
       :processed -> throw({:idempotent_skip})
       :running -> raise InProgressError, key: key
     end
@@ -123,7 +124,7 @@ defmodule Skein.Runtime.Idempotent do
       :ok
     else
       true -> :ok
-      taken when taken in [:processed, :running] -> taken
+      taken when taken in [:processed, :ours, :running] -> taken
       _changed -> claim(entry)
     end
   end
@@ -132,7 +133,8 @@ defmodule Skein.Runtime.Idempotent do
   defp state({_key, claimed_at, owner}) do
     cond do
       now() - claimed_at >= ttl_ms() -> :free
-      owner in [:done, self()] -> :processed
+      owner == :done -> :processed
+      owner == self() -> :ours
       Process.alive?(owner) -> :running
       true -> :free
     end

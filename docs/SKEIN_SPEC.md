@@ -1149,6 +1149,9 @@ hour, unless configured) or the VM restarts:
 | succeeded | is skipped. An HTTP request is answered with 200 `"already processed"` |
 | is still going on | fails. An HTTP request is answered with 409, so that the caller tries again |
 
+A handler may claim more than one key. If it is skipped at a later one, the ones before
+it are free again, because their work was not done.
+
 Claiming the key is atomic. For an HTTP handler, an answer with a status of 400 or
 more is a failure here too: the caller was told that it did not work, so a retry
 must not be skipped.

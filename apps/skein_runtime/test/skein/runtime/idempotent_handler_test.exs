@@ -53,6 +53,12 @@ defmodule Skein.Runtime.IdempotentHandlerTest do
       idempotent(msg.id)
       tool.call("Work.Step", { id: msg.id })
     }
+
+    handler http POST "/both/:order/:event" (req) -> {
+      idempotent(req.params.order)
+      idempotent(req.params.event)
+      respond.json(200, "paid")
+    }
   }
   """
 
@@ -122,6 +128,13 @@ defmodule Skein.Runtime.IdempotentHandlerTest do
     assert {400, _} = request(module, "/body/1", ~s({"amount": "ten"}))
     assert request(module, "/body/1", ~s({"amount": 10})) == {200, %{"amount" => 10}}
     assert request(module, "/body/1", ~s({"amount": 10})) == {200, "already processed"}
+  end
+
+  test "a request that is skipped at its second key does not use up the first", %{module: module} do
+    assert request(module, "/both/order-1/event-1") == {200, "paid"}
+    assert request(module, "/both/order-2/event-1") == {200, "already processed"}
+    assert request(module, "/both/order-2/event-2") == {200, "paid"}
+    assert request(module, "/both/order-2/event-3") == {200, "already processed"}
   end
 
   test "of two requests at once one runs, and the other hears that it did", %{module: module} do

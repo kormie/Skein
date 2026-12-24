@@ -57,18 +57,25 @@ defmodule Skein.Runtime.Handler do
               path: path
             }
 
-            # An answer that is an error leaves an `idempotent(key)` free, so that
-            # the caller can try again.
-            Idempotent.run(
-              fn -> call(module, handler_info.handler, req) end,
-              fn {:ok, status, _body, _type} -> status < 400 end
-            )
+            run(module, handler_info.handler, req)
           end
         )
 
       :not_found ->
         {:error, "No handler found for #{method} #{path}"}
     end
+  end
+
+  # An answer that is an error leaves an `idempotent(key)` free, so that the caller
+  # can try again.
+  defp run(module, function, req) do
+    Idempotent.run(
+      fn -> call(module, function, req) end,
+      fn {:ok, status, _body, _type} -> status < 400 end
+    )
+  catch
+    {:idempotent_skip} ->
+      {:ok, 200, Jason.encode!("already processed"), :json}
   end
 
   defp call(module, function, req) do
@@ -101,9 +108,6 @@ defmodule Skein.Runtime.Handler do
 
     Idempotent.InProgressError ->
       {:ok, 409, Jason.encode!(%{error: "Already in progress"}), :json}
-  catch
-    {:idempotent_skip} ->
-      {:ok, 200, Jason.encode!("already processed"), :json}
   end
 
   @doc """
