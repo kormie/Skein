@@ -333,8 +333,6 @@ Skein handler failed: GET /orders/9 ended in Err(:not_found)
 
 A crash is logged with its stack trace. For the first three kinds the trace records an error.
 
-The server shows its last 50 events at `GET /__skein/traces`, to anyone who can reach it. The reason of a failure is left out there. What the effects of a program sent and received is not, so do not put this address on the internet.
-
 **Nothing is tried again.** A message that a handler failed on is not delivered to it a second time. To answer with something better than a 500, `match` on the result:
 
 ```skein

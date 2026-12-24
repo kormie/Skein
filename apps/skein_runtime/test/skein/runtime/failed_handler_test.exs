@@ -113,19 +113,6 @@ defmodule Skein.Runtime.FailedHandlerTest do
       assert error =~ "not_found"
     end
 
-    # Anyone who can reach the server can read that endpoint.
-    test "the trace endpoint says that it failed, but not why", %{module: module} do
-      capture_log(fn -> for path <- ["/last/x", "/crash"], do: request(module, :get, path) end)
-
-      assert [%{error: _}, %{error: _}] = spans(:handler)
-
-      body = request(module, :get, "/__skein/traces").resp_body
-      refute body =~ "secret"
-
-      assert [%{"outcome" => "error"}, %{"outcome" => "error"}] =
-               for(%{"kind" => "handler"} = span <- Jason.decode!(body), do: span)
-    end
-
     test "so does an Err as the last value, and in an arm of a match", %{module: module} do
       for path <- ["/last/x", "/arm/x"] do
         log =

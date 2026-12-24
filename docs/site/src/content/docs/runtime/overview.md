@@ -333,7 +333,6 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - Bandit HTTP server with concurrent request handling
 - Plug-based router built dynamically from compiled handler metadata (`Skein.Runtime.Router`)
 - Routes requests to handler functions via `Skein.Runtime.Handler`
-- Serves trace data at `GET /__skein/traces`, without the reasons of failures, because anyone who can reach the server can read it
 - JSON response encoding with proper content-type headers
 - A 500 response and a log entry for a handler that crashes or ends in an `Err`
 

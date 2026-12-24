@@ -589,7 +589,6 @@ Production-grade HTTP serving using Bandit + Plug.
 - `Skein.Runtime.Router` dynamically builds a Plug module from compiled handler metadata (`__handlers__/0`)
 - Routes HTTP requests to `__handler_N__/1` functions with parameter extraction
 - Answers 500 and logs the reason when a handler crashes or ends in an `Err` (`Skein.Runtime.HandlerError`)
-- Serves trace data at `GET /__skein/traces`, without the reasons of failures, because anyone who can reach the server can read it
 - `Skein.Runtime.Request.json/2` parses and validates request bodies against compile-time JSON Schema, and turns them into program values
 
 ### 2.11 LLM Streaming (`Skein.Runtime.Llm.stream/5`)

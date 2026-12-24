@@ -352,9 +352,8 @@ one that crashed:
 | a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
 
 The log names the handler and the error, and for the first three kinds the trace
-records an error. `GET /__skein/traces` leaves the reason out, because anyone who can
-reach the server can read it. The runtime does not try anything again: a message that
-a handler failed on is not delivered to it a second time.
+records an error. The runtime does not try anything again: a message that a handler
+failed on is not delivered to it a second time.
 
 ### 3.7 Agents
 

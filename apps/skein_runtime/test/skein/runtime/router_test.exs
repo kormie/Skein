@@ -2,7 +2,6 @@ defmodule Skein.Runtime.RouterTest do
   use ExUnit.Case, async: true
 
   alias Skein.Runtime.Router
-  alias Skein.Runtime.Trace
 
   # Helper to compile a Skein module and return the loaded module atom
   defp compile_module!(source) do
@@ -200,55 +199,22 @@ defmodule Skein.Runtime.RouterTest do
     end
   end
 
-  # ------------------------------------------------------------------
-  # Trace endpoint
-  # ------------------------------------------------------------------
+  # The event log holds prompts, memory and answers. Whoever can reach the server
+  # must not be able to read it there: `skein trace` reads the file.
+  test "the server has no address for the event log" do
+    mod =
+      compile_module!("""
+      module RouterNoTraces {
+        capability http.in
 
-  describe "/__skein/traces endpoint" do
-    test "GET /__skein/traces returns recent traces as JSON" do
-      Trace.clear()
-
-      mod =
-        compile_module!("""
-        module RouterTraceTest {
-          capability http.in
-
-          handler http GET "/traced" (req) -> {
-            respond.json(200, "traced")
-          }
+        handler http GET "/traced" (req) -> {
+          respond.json(200, "traced")
         }
-        """)
+      }
+      """)
 
-      # Make a request that will be traced
-      call_router(mod, :get, "/traced")
-
-      # Check traces endpoint
-      conn = call_router(mod, :get, "/__skein/traces")
-      assert conn.status == 200
-      traces = Jason.decode!(conn.resp_body)
-      assert is_list(traces)
-      assert length(traces) >= 1
-    end
-
-    test "trace endpoint is not affected by handler definitions" do
-      Trace.clear()
-
-      mod =
-        compile_module!("""
-        module RouterTraceNoHandlers {
-          capability http.in
-
-          handler http POST "/only-post" (req) -> {
-            respond.json(201, "posted")
-          }
-        }
-        """)
-
-      # Trace endpoint should work even when only POST handlers exist
-      conn = call_router(mod, :get, "/__skein/traces")
-      assert conn.status == 200
-      assert is_list(Jason.decode!(conn.resp_body))
-    end
+    assert call_router(mod, :get, "/traced").status == 200
+    assert call_router(mod, :get, "/__skein/traces").status == 404
   end
 
   # ------------------------------------------------------------------
