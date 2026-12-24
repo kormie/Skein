@@ -4,9 +4,8 @@ defmodule Skein.Integration.MustFailTest do
 
   A generated `__test_N__/0` returns `:ok` for a pass and can only report a
   failure by raising. So anything between the assertion and the runner that
-  swallows an exception turns a false assertion into a pass. That happened:
-  the wrapper `?` installs around a body returned `badarg` instead of
-  re-raising, and `assert n == 999` passed for `n = 1` in any test using `?`.
+  swallows an exception turns a false assertion into a pass. The wrapper that `?`
+  puts around a body is one such place.
 
   Every case here runs twice: once with a false assertion, which must raise
   `Skein.Runtime.AssertionError`, and once with the same program and a true

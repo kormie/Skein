@@ -1,13 +1,9 @@
 defmodule Skein.AnalyzerBoundaryTest do
   @moduledoc """
-  Public-boundary soundness for `:unknown` and `Json` (#291 / B2).
-
-  `:unknown` is an internal inference state. It must never cross a declared
-  (annotated/public) boundary as if it were a real type, and a detected
-  incompatibility between branches must not silently widen through a declared
-  boundary. `Json` is a concrete type: any value may flow *into* a
-  Json-typed position, but a Json value cannot flow into a concrete type
-  without an explicit conversion.
+  A value of a type that the compiler does not know (`:unknown`) must not pass as a
+  value of a declared type, and neither may a value whose type depends on the branch.
+  Json is a type of its own: every value can be Json, but a Json value is nothing else
+  until it is converted.
   """
   use ExUnit.Case, async: true
 
@@ -34,9 +30,8 @@ defmodule Skein.AnalyzerBoundaryTest do
 
   describe "E0037 — :unknown rejected at declared fn-return boundary" do
     test "top-level :unknown returned where a concrete type is declared" do
-      # An unresolved bare call errors at the site (E0010, B4/#293) AND its
-      # :unknown value is rejected at the declared boundary — the guard stays
-      # even when the producer is separately diagnosed.
+      # E0010 for the name that nothing declares, and E0037 for returning a value
+      # of an unknown type
       errors =
         analyze_errors("""
         module M {
@@ -55,7 +50,7 @@ defmodule Skein.AnalyzerBoundaryTest do
       assert error.fix_code != nil
     end
 
-    test "the sanctioned dynamic seam (untyped store/memory payloads) still crosses" do
+    test "a value from memory, whose type is known only at runtime, is accepted" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -94,7 +89,7 @@ defmodule Skein.AnalyzerBoundaryTest do
       assert error.message =~ "StoreError"
     end
 
-    test "a widened component bound through a let still hits the boundary" do
+    test "a let does not hide that the type depends on the branch" do
       errors =
         analyze_errors("""
         module M {
@@ -119,7 +114,7 @@ defmodule Skein.AnalyzerBoundaryTest do
       assert Enum.any?(errors, &(&1.code == "E0037"))
     end
 
-    test "nested generic :unknown from effect tables still passes (C1 closes those)" do
+    test "an unknown type inside a generic type of an effect is accepted" do
       assert {:ok, _} =
                analyze("""
                module M {

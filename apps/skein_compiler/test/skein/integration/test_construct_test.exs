@@ -1,10 +1,7 @@
 defmodule Skein.Integration.TestConstructTest do
   @moduledoc """
-  End-to-end integration tests for Phase 7: test construct compilation.
-
-  These tests compile Skein source code with `test` declarations through
-  the full pipeline and verify the resulting modules expose test metadata
-  and executable test functions.
+  Modules with a `test`, `scenario` or `golden` have the functions that run them and the
+  metadata that lists them.
   """
   use ExUnit.Case, async: false
 
@@ -154,7 +151,7 @@ defmodule Skein.Integration.TestConstructTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario tests (Phase 8a)
+  # Scenario tests
   # ------------------------------------------------------------------
 
   describe "scenario declaration → compilation and execution" do
@@ -181,7 +178,6 @@ defmodule Skein.Integration.TestConstructTest do
       assert length(tests) == 1
       assert %{description: "addition works with given values"} = hd(tests)
 
-      # Execute the scenario test
       assert mod.__test_0__() == :ok
     end
 
@@ -275,7 +271,6 @@ defmodule Skein.Integration.TestConstructTest do
       assert Enum.at(tests, 1).description == "double with given"
       assert Enum.at(tests, 2).description == "another double"
 
-      # All tests should pass
       assert mod.__test_0__() == :ok
       assert mod.__test_1__() == :ok
       assert mod.__test_2__() == :ok
@@ -306,7 +301,7 @@ defmodule Skein.Integration.TestConstructTest do
   end
 
   # ------------------------------------------------------------------
-  # Golden tests (Phase 8a)
+  # Golden tests
   # ------------------------------------------------------------------
 
   describe "golden declaration → compilation and execution" do
@@ -341,11 +336,10 @@ defmodule Skein.Integration.TestConstructTest do
       assert length(tests) == 1
       assert %{description: "simple trace"} = hd(tests)
 
-      # Execute the golden test
       assert mod.__test_0__() == :ok
     end
 
-    test "golden body runs UNDER replay: effects intercept the trace, not live (Wave 1)",
+    test "the effects of a golden body get their answers from the trace",
          %{tmp_dir: tmp_dir} do
       trace_path = Path.join(tmp_dir, "llm_trace.json")
 
@@ -368,9 +362,7 @@ defmodule Skein.Integration.TestConstructTest do
         }
         """)
 
-      # The body's llm.chat must return the RECORDED response, not a live call.
-      # Before golden replay activation the body ran outside any replay context,
-      # so this would attempt a real backend call instead of serving "REPLAYED".
+      # The body asserts the recorded answer, "REPLAYED"
       assert mod.__test_0__() == :ok
     end
 

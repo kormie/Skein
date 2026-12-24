@@ -1,6 +1,6 @@
 -- expect: E0012
--- #261: uuid.new() is a capability-gated effect, not ambient stdlib. Without
--- `capability uuid` it must be a compile error.
+-- A new Uuid is an effect, not an ordinary function: uuid.new() needs
+-- `capability uuid`.
 module NondeterminismUncapped {
   fn make() -> Uuid {
     uuid.new()

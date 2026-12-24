@@ -114,8 +114,8 @@ defmodule Skein.CodeGen.SchemaGenTest do
     end
 
     test "Option[String] -> string schema marked optional (required handled elsewhere)" do
-      # The inner type drives JSON-Schema validation; the marker tells the
-      # decode boundary to coerce the field to Some/None (skein-testing#32).
+      # A validator uses the type. The mark is for Skein's own decoder, which makes
+      # Some or None of the value.
       assert SchemaGen.type_to_schema(type_ref("Option", [type_ref("String")])) == %{
                "type" => "string",
                "x-skein-optional" => true
@@ -581,7 +581,7 @@ defmodule Skein.CodeGen.SchemaGenTest do
         meta: %{line: 1, col: 1, file: "test"}
       }
 
-      # No env - backwards compatible
+      # No env
       schema = SchemaGen.to_json_schema(type_decl)
       assert schema["properties"]["customer"] == %{"type" => "object"}
     end

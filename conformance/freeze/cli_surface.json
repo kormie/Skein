@@ -1,5 +1,5 @@
 {
-  "comment": "Frozen CLI/JSON/config surface (#332). json_schemas are the versioned --json envelope schemas; llm_profile_keys are the recognized [llm] / [env.<name>.llm] skein.toml keys (unknown keys are never errors); new_backends are the `skein new --backend` values. The command/flag inventory is pinned verbatim by cli_usage.txt + cli_completions.zsh.",
+  "comment": "Snapshot of what the skein command reads and prints. json_schemas: the names and versions of the --json output. llm_profile_keys: the keys that [llm] and [env.<name>.llm] in skein.toml may have (another key is not an error). new_backends: the values of `skein new --backend`. The commands and flags are in cli_usage.txt and cli_completions.zsh.",
   "json_schemas": [
     "skein.build/v1",
     "skein.compile/v1",

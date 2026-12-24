@@ -27,7 +27,7 @@ flowchart TD
 
 ## Entry Points
 
-The compiler has two entry points in `Skein.Compiler`:
+Two functions in `Skein.Compiler` compile and load a program:
 
 ### `compile_string/1`
 
@@ -84,10 +84,10 @@ See [Parser](/Skein/compiler/parser/) for details.
 **Input:** AST
 **Output:** `{:ok, annotated_ast}` or `{:error, [Error.t()]}`
 
-The analyzer runs a suite of passes over the AST (Passes 0a–10 in the module pass driver, plus a dedicated agent pass suite for agent bodies). Broadly, the passes group into five areas:
+The analyzer goes over the AST in several passes, with more of them for the body of an agent. They do five things:
 
 1. **Name resolution** -- builds a symbol table of all declarations (functions, types, enums), resolves identifier references, and reports unknown identifiers (E0010) and unknown types (E0024)
-2. **Type checking** -- validates function return types, operator types, match arm consistency, and function call arity, reporting type mismatches (E0020) and non-exhaustive match errors (E0021; E0024 for enums — both are hard errors, not warnings)
+2. **Type checking** -- validates function return types, operator types, match arm consistency, and function call arity, reporting type mismatches (E0020) and a `match` that leaves out a case (E0021 for a `Bool`, E0024 for an enum, `Result` or `Option`)
 3. **Capability checking** -- finds every effect call in the program (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `queue.*`, `topic.*`, `event.*`, `process.*`, `timer.*`, `uuid.*`, `instant.*`), verifies each has a covering capability declaration, and reports missing capabilities (E0012), targets written in the source that no declaration covers (E0013, E0014), capability kinds that do not exist (E0044), and declarations that no call can match (E0048), with a `fix_code` marked as a change to the rules
 4. **Transition checking** -- validates agent `Phase` enum transitions, ensuring `transition(Phase)` calls reference valid target phases reachable from the current phase (E0030)
 5. **Lint warnings** -- detects unused bindings (W0001), unused capabilities (W0002), and code that can never run after `stop()`, `transition()` or `suspend()` (W0003)
@@ -97,7 +97,7 @@ The analyzer runs a suite of passes over the AST (Passes 0a–10 in the module p
 **Input:** AST
 **Output:** `{:ok, [{module_atom, beam_binary}]}` or `{:error, [Error.t()]}`
 
-Translates the AST to Core Erlang using the `:cerl` module, then compiles to BEAM bytecode via `:compile.forms/2`. The result is a list of named binaries because one source file can produce several BEAM modules: the primary module comes first, followed by one entry per nested agent.
+Translates the AST to Core Erlang using the `:cerl` module, then compiles to BEAM bytecode via `:compile.forms/2`. The result is a list of named binaries because one source file can produce several BEAM modules: the module comes first, and then one for each agent in it.
 
 See [Code Generator](/Skein/compiler/codegen/) for details.
 
@@ -109,10 +109,10 @@ The final step uses `:code.load_binary/3` to load each generated binary into the
 Enum.each(modules, fn {module_name, beam_binary} ->
   :code.load_binary(module_name, ~c"nofile", beam_binary)
 end)
-# The compiler returns {:module, primary_module_atom}
+# The compiler returns {:module, name_of_the_first_one}
 ```
 
-Every module (the primary first, then nested agents) is loaded and immediately available for function calls.
+After that, the functions of every module can be called.
 
 ## Error Handling
 

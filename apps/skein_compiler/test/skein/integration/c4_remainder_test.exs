@@ -1,16 +1,12 @@
-defmodule Skein.Integration.C4RemainderTest do
+defmodule Skein.Integration.EmbedAndGivenTest do
   @moduledoc """
-  The two verified remainders of #279 (C4), end to end:
+  Two things about scenarios, from the source to the result:
 
-  1. **`llm.embed` under a scenario `model` envelope** resolves PAST the
-     chat-shaped `implement` provider, also one for the same model:
-     `LlmResponse` is text-only, so there is no embed provider form. It lands
-     on the deterministic test backend instead of erroring (spec §6.4).
+  1. `llm.embed` in a scenario with an `implement` block for the model does not use that
+     block, because its LlmResponse is text. It uses the test backend (spec §6.4).
 
-  2. **`given` as the home for stateful fixtures** (spec §3.10): its
-     bindings evaluate in order before `expect`, in the same scope, so a
-     `store.put` in `given` pre-populates the scenario-local store the tool
-     under test reads.
+  2. `given` is evaluated in order before `expect`, in the same scope, so a `store.put`
+     in it is there for the tool that the scenario calls (spec §3.10).
   """
   use ExUnit.Case, async: false
 
@@ -84,9 +80,7 @@ defmodule Skein.Integration.C4RemainderTest do
 
     Tool.register_module(mod)
 
-    # Before #279 this errored ("llm.embed has no implement provider");
-    # now embed resolves past the provider to the test backend's
-    # deterministic vector.
+    # The vector of the test backend, which is always the same for one text
     assert mod.__test_0__() == :ok
     assert CapabilityStack.depth() == 0
   end

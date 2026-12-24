@@ -32,9 +32,8 @@ defmodule Skein.StdlibCollectionsTest do
   end
 
   describe "List.reduce" do
-    # Pins the spec §5.4 callback order: f(acc, element), accumulator first.
-    # A non-commutative fold distinguishes it: acc*10+el over [1,2,3] from 0
-    # is 123 when acc-first, but 60 if accumulator/element are swapped.
+    # The accumulator is the first argument (spec §5.4): acc * 10 + el over [1, 2, 3]
+    # is 123, and with the two swapped it would be 60.
     test "invokes the callback as f(acc, element) per spec §5.4" do
       mod =
         compile!("""

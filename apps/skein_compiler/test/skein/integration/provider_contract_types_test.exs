@@ -1,10 +1,8 @@
 defmodule Skein.Integration.ProviderContractTypesTest do
   @moduledoc """
-  Effect provider contract types (#274): HttpRequest/HttpResponse/LlmRequest/
-  LlmResponse and the `Json` type. These are the named, schema-deriving types a
-  scenario `implement` block references. Modeled as built-in TypeDecls so they
-  can be used in signatures, constructed with record literals, field-accessed,
-  and derived to JSON Schema.
+  The types that an `implement` block uses: HttpRequest, HttpResponse, LlmRequest,
+  LlmResponse and Json. They are ordinary record types that are always declared, so a
+  program can name them, make them, read their fields and get their JSON Schema.
   """
   use ExUnit.Case, async: true
 

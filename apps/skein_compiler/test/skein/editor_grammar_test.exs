@@ -5,7 +5,7 @@ defmodule Skein.EditorGrammarTest do
   The grammar is a hand-written JSON file, and the docs site uses it too. When
   it colours a word that Skein does not have, readers take that word for a
   feature. These tests compare its word lists, operators and escapes with the
-  lexer, the contextual keyword list and the effect registry.
+  lexer, the contextual keyword list and the list of effects.
   """
 
   use ExUnit.Case, async: true

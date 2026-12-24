@@ -1,7 +1,6 @@
 defmodule Skein.Error.EditTest do
   @moduledoc """
-  Unit tests for the reference fix applier (`Skein.Error.Edit`), pinning
-  the semantics of each `edit_kind` on `Skein.Error`.
+  What `Skein.Error.Edit` does with each `edit_kind`.
   """
   use ExUnit.Case, async: true
 

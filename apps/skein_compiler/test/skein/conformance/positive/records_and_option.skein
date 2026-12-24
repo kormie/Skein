@@ -1,5 +1,5 @@
--- Positive corpus (#293 / B4): nominal records with total Option fields —
--- construction, Some/None matching, and field access must load and run.
+-- Records with optional fields: making one, reading a field, and Some and None
+-- in a match.
 module RecordsAndOption {
   type User {
     name: String

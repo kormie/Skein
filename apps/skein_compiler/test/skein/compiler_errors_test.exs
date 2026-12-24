@@ -195,7 +195,7 @@ defmodule Skein.CompilerErrorsTest do
       assert if_error
       assert if_error.fix_hint =~ "match"
       assert if_error.fix_hint =~ "Bool"
-      # The misleading "Did you mean to declare this variable?" hint is gone.
+      # `if` is no variable that somebody forgot to declare
       refute if_error.fix_hint =~ "declare this variable"
 
       else_error = Enum.find(errors, &(&1.message == "'else' is not a Skein construct"))

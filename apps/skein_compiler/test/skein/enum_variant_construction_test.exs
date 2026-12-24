@@ -1,11 +1,10 @@
 defmodule Skein.EnumVariantConstructionTest do
   @moduledoc """
-  Enum variant construction in expression position (issue #96).
+  Making a value of an enum variant.
 
-  Zero-field variants construct as their snake_case atom (`Status.Active`
-  and bare `Active` -> `:active`), matching the pattern side. Unknown
-  variants and wrong constructor arity/types are structured compile
-  errors instead of codegen crashes.
+  A variant without fields becomes its atom in snake_case (`Status.Active` and `Active`
+  are `:active`), the same one that a pattern matches. A variant that does not exist, or
+  that gets the wrong arguments, is an error.
   """
   use ExUnit.Case, async: true
 
@@ -97,7 +96,7 @@ defmodule Skein.EnumVariantConstructionTest do
   end
 
   # ------------------------------------------------------------------
-  # Analyzer: structured errors
+  # Analyzer: errors
   # ------------------------------------------------------------------
 
   describe "analyzer errors" do

@@ -1,32 +1,20 @@
 defmodule Skein.CodegenSoundnessPropertyTest do
   @moduledoc """
-  The B4 (#293) soundness bridge: **every program the analyzer accepts
-  generates Core Erlang that BEAM-compiles and loads**.
+  Every program that the analyzer accepts becomes a module that the BEAM loads.
 
-  The generator builds random well-typed modules — typed fns over
-  Int/String/Bool/Float, let chains, match on Bool, guarded match arms
-  (`pattern if guard ->` over the guard-safe subset), string interpolation
-  of in-scope scalar vars, calls to previously declared fns, `&fn`
-  callbacks through stdlib higher-order slots, a record type with an
-  Option field, Result construction with `!` unwrapping, and `?`
-  propagation through generated Result-returning fns (#290/B1). Each
-  module may additionally grow (widened by #314):
+  The generator writes random modules with correct types: fns over Int, String, Bool
+  and Float, lets, matches with and without guards, interpolation, calls, `&fn`
+  callbacks, a record with an optional field, and Results with `!` and `?`. A module may
+  also have:
 
-    * an effectful fn behind `capability memory.kv(..)` + `capability
-      uuid` using `memory.put`/`memory.get` with `!` and `uuid.new()`,
-    * a nested agent with a generated Phase enum, `on start` transition,
-      and per-phase handlers ending in `stop()` (optionally calling a
-      module-level fn),
-    * a tool with randomized input/output fields, an `errors` block, and
-      an `implement` body constructing the output from the input,
-    * an `handler http ...` route behind `capability http.in`.
+    * a fn that calls `memory.put`, `memory.get` and `uuid.new`
+    * an agent with a Phase enum, an `on start` and a handler for every phase
+    * a tool with random fields, an `errors` block and a body
+    * an HTTP handler
 
-  Every generated program must pass the analyzer by construction; a
-  rejection means the generator drifted from the language, and an accepted
-  program that fails Core generation, `:compile.forms/2`, or module load
-  is exactly the soundness hole this gate exists to catch (unbound Core
-  variables from silent `:unknown`s). Effectful/agent/tool/handler code is
-  compile+load only — the single cheap runtime probe stays `unwrapped/0`.
+  If the analyzer refuses a program, the generator is wrong. If it accepts one that
+  cannot be compiled or loaded, the compiler is. The code with effects is compiled and
+  loaded, but never called.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -53,8 +41,6 @@ defmodule Skein.CodegenSoundnessPropertyTest do
     if size <= 0 do
       var_or_literal
     else
-      # Operands parenthesize freely — since #311, a "(" starting a line is a
-      # new expression, so generated programs need no parser trivia.
       binop =
         StreamData.bind(StreamData.member_of(["+", "-", "*"]), fn op ->
           StreamData.bind(int_expr(scope, size - 1), fn left ->
@@ -105,9 +91,8 @@ defmodule Skein.CodegenSoundnessPropertyTest do
         &~s("#{&1}")
       )
 
-    # Typed interpolation (#310): every scope entry is scalar-typed
-    # (Int/String/Bool/Float), so any in-scope var may render in a `${..}`
-    # segment. Interpolation segments are ident-only — never calls (E0002).
+    # Every variable in scope is a scalar, so all of them can be interpolated.
+    # Between `${` and `}` only a name may stand, not a call (E0002).
     interpolated =
       case Map.keys(scope) do
         [] ->
@@ -188,8 +173,7 @@ defmodule Skein.CodegenSoundnessPropertyTest do
   defp expr_of(:bool, scope, size), do: bool_expr(scope, size)
   defp expr_of(:float, scope, size), do: float_expr(scope, size)
 
-  # A match on a Bool subject whose arms both produce `type` — exercises the
-  # arm-unification path.
+  # A match on a Bool whose arms both have the type `type`
   defp match_expr(type, scope, size) do
     StreamData.bind(bool_expr(scope, 0), fn subject ->
       StreamData.bind(expr_of(type, scope, size), fn on_true ->
@@ -260,8 +244,7 @@ defmodule Skein.CodegenSoundnessPropertyTest do
   end
 
   # A match on an Int/Float subject with a guarded binder arm followed by a
-  # catch-all — exercises E0027-checked guard codegen and binder scoping.
-  # (Float literals are not patterns; binder + guard is the sanctioned form.)
+  # catch-all. A Float literal is no pattern, so a guard has to compare it.
   defp guarded_match_expr(type, scope, size, binder) do
     StreamData.bind(StreamData.member_of([:int, :float]), fn subject_type ->
       StreamData.bind(expr_of(subject_type, scope, 1), fn subject ->
@@ -363,9 +346,8 @@ defmodule Skein.CodegenSoundnessPropertyTest do
   end
 
   # ------------------------------------------------------------------
-  # `?` propagation: a Result-returning helper plus a consumer whose body
-  # propagates the helper's Err with `?` (in let or argument position) —
-  # exercises B1 (#290) wrapping through generated code.
+  # `?`: a helper that returns a Result, and a fn that calls it with `?`, in a let or
+  # in an argument
   # ------------------------------------------------------------------
 
   defp result_fn_sources(index) do
@@ -557,7 +539,7 @@ defmodule Skein.CodegenSoundnessPropertyTest do
   # Module generator: 1..4 fns + fixed feature blocks that pin record
   # construction, Option totality, Result + `!`, and &fn callbacks — plus
   # optional generated `?`-propagation fns, effects, an agent, a tool,
-  # and an HTTP handler (#314).
+  # and an HTTP handler.
   # ------------------------------------------------------------------
 
   defp module_source(index) do
@@ -665,7 +647,7 @@ defmodule Skein.CodegenSoundnessPropertyTest do
             Enum.any?(errors, &(&1.message =~ "Core Erlang compilation failed"))
 
           flunk("""
-          #{if bridge_failure?, do: "SOUNDNESS BRIDGE FAILURE: the analyzer accepted this program but BEAM compilation failed", else: "generator drift: the analyzer rejected a generated program"}:
+          #{if bridge_failure?, do: "the analyzer accepted this program, but it cannot be compiled or loaded", else: "the generator is wrong: the analyzer refused this program"}:
 
           #{inspect(Enum.map(errors, &{&1.code, &1.message}))}
 

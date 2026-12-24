@@ -189,7 +189,7 @@
       "severity": "error"
     }
   },
-  "comment": "Frozen diagnostics registry (#332): code -> category/severity, parsed from spec section 7 (the canonical table). Codes are append-only; a severity change is breaking. Structured fields + edit kinds are the machine-consumed error shape.",
+  "comment": "Snapshot of the error codes with their category and severity, the fields of an error, the edit kinds, and what a fix may change. diagnostics_freeze_test.exs compares this file with spec section 7 and with the compiler.",
   "edit_kinds": [
     "delete_line",
     "insert_after",

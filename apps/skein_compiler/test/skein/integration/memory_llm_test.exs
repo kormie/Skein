@@ -1,10 +1,6 @@
 defmodule Skein.Integration.MemoryLlmTest do
   @moduledoc """
-  End-to-end integration tests for Phase 6b features: Memory and LLM.
-
-  These tests compile Skein source code through the full pipeline
-  (lex → parse → analyze → codegen → BEAM) and exercise the resulting
-  modules against the runtime.
+  Programs that use memory and a model, compiled and run.
   """
   use ExUnit.Case, async: false
 
@@ -54,24 +50,19 @@ defmodule Skein.Integration.MemoryLlmTest do
 
       Skein.Runtime.Memory.clear("cache")
 
-      # Put values
       assert {:ok, "alice"} = mod.store("user:1", "alice")
       assert {:ok, "bob"} = mod.store("user:2", "bob")
       assert {:ok, "dark"} = mod.store("config:theme", "dark")
 
-      # Get values
       assert {:ok, "alice"} = mod.fetch("user:1")
       assert {:error, :not_found} = mod.fetch("nonexistent")
 
-      # List with prefix
       keys = mod.all_keys("user:")
       assert Enum.sort(keys) == ["user:1", "user:2"]
 
-      # Delete
       assert {:ok, "user:1"} = mod.remove("user:1")
       assert {:error, :not_found} = mod.fetch("user:1")
 
-      # List after delete
       keys = mod.all_keys("user:")
       assert keys == ["user:2"]
 
@@ -112,9 +103,7 @@ defmodule Skein.Integration.MemoryLlmTest do
         }
         """)
 
-      # Schemaless llm.json returns a (possibly empty) map under the test
-      # backend, which now conforms to the requested schema rather than a
-      # fixed canned shape (skein-testing #4).
+      # Without a schema, the test backend answers with a map
       assert {:ok, result} = mod.decide("Ticket: item not received")
       assert is_map(result)
     end
@@ -148,14 +137,11 @@ defmodule Skein.Integration.MemoryLlmTest do
 
       Skein.Runtime.Memory.clear("decisions")
 
-      # Use LLM
       assert {:ok, analysis} = mod.analyze("Customer wants refund")
       assert is_binary(analysis)
 
-      # Store result in memory
       assert {:ok, _} = mod.save_result("ticket:1", "approved")
 
-      # Retrieve from memory
       assert {:ok, "approved"} = mod.get_result("ticket:1")
 
       Skein.Runtime.Memory.clear("decisions")
@@ -238,7 +224,7 @@ defmodule Skein.Integration.MemoryLlmTest do
       assert is_map(result)
     end
 
-    test "field access on an llm.json[T] result returns the field values (#154)" do
+    test "field access on an llm.json[T] result returns the field values" do
       mod =
         compile!("""
         module AiFieldAccess {
@@ -257,14 +243,13 @@ defmodule Skein.Integration.MemoryLlmTest do
         }
         """)
 
-      # A fixture backend returns a concrete string-keyed RefundDecision
-      # like the real backends; schema-directed atomization makes d.action
-      # and d.amount work end-to-end.
+      # A model answers with JSON, so the keys are strings. The program must still
+      # be able to read d.action and d.amount.
       Skein.Runtime.Llm.set_backend(Skein.Integration.MemoryLlmTest.RefundDecisionBackend)
       assert mod.decide("Ticket: item not received") == "approve:100"
     end
 
-    test "spec 8.4 flow: agent matches on llm.json[T] result fields end-to-end (#154)" do
+    test "spec 8.4 flow: agent matches on llm.json[T] result fields end-to-end" do
       {:module, mod} =
         Skein.Compiler.compile_string("""
         module RefundFlow {
@@ -331,12 +316,10 @@ defmodule Skein.Integration.MemoryLlmTest do
       assert {{:transition, :refund}, _events} =
                agent_mod.__phase_handler__(:analyze, %{}, [])
 
-      # The module atom for the nested agent is returned alongside the
-      # primary module; silence the unused-binding warning.
       _ = mod
     end
 
-    test "llm.json without type parameter still works (backward compat)" do
+    test "llm.json without a type parameter gives a map" do
       mod =
         compile!("""
         module AiUntyped {
@@ -405,7 +388,7 @@ defmodule Skein.Integration.MemoryLlmTest do
   end
 
   # ------------------------------------------------------------------
-  # LLM streaming integration (Phase 8f)
+  # LLM streaming integration
   # ------------------------------------------------------------------
 
   describe "llm.stream integration" do
@@ -450,8 +433,8 @@ defmodule Skein.Integration.MemoryLlmTest do
 
       assert {:ok, "Hello, world!"} = mod.stream_it("Hi")
 
-      # StreamingTestBackend emits ["Hello, ", "world!"] — the callback
-      # must observe every chunk, not a fabricated no-op.
+      # StreamingTestBackend sends ["Hello, ", "world!"], and the callback must get
+      # both
       caps = [%{kind: "memory.kv", params: ["chunks"]}]
       assert {:ok, "Hello, "} = Skein.Runtime.Memory.get("chunks", "Hello, ", caps)
       assert {:ok, "world!"} = Skein.Runtime.Memory.get("chunks", "world!", caps)
@@ -571,10 +554,7 @@ end
 
 defmodule Skein.Integration.MemoryLlmTest.RefundDecisionBackend do
   @moduledoc false
-  # A fixture LLM backend that returns a concrete RefundDecision, used by
-  # the #154 field-access / agent-flow tests that need specific values
-  # rather than the schema-conforming placeholders the default test
-  # backend now produces.
+  # Answers with one fixed RefundDecision, for the tests that need to know its values
   @behaviour Skein.Runtime.Llm.Backend
 
   @impl true

@@ -235,7 +235,7 @@ defmodule Skein.ParserPropertyTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool declaration properties (Phase 6c)
+  # Tool declaration properties
   # ------------------------------------------------------------------
 
   defp field_gen do
@@ -367,7 +367,7 @@ defmodule Skein.ParserPropertyTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario declaration properties (Phase 8a)
+  # Scenario declaration properties
   # ------------------------------------------------------------------
 
   defp given_binding_gen do
@@ -471,7 +471,7 @@ defmodule Skein.ParserPropertyTest do
   end
 
   # ------------------------------------------------------------------
-  # Golden declaration properties (Phase 8a)
+  # Golden declaration properties
   # ------------------------------------------------------------------
 
   defp trace_file_gen do

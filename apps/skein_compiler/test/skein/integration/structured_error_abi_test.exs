@@ -1,14 +1,10 @@
 defmodule Skein.Integration.StructuredErrorABITest do
   @moduledoc """
-  End-to-end pins for the structured-error ABI (C2/#297): compiled Skein
-  programs pattern-match the error variants the runtime actually returns —
-  the exact drift class the 2026-06-19 audit found (an `Err(LlmError.…)`
-  arm that compiled but could never match a runtime `%Llm.Error{}` struct).
+  A program can match on the errors that an effect returns.
 
-  Each test compiles Skein source whose match arms name SPECIFIC nominal
-  variants (never a catch-all), runs it against the real runtime, and
-  asserts the variant arm fired. A denied target is passed in as a parameter,
-  because the compiler rejects an undeclared one that is written in the call.
+  The match arms name one variant each and there is no wildcard, so a runtime that
+  returned anything else would crash the program. A denied target is passed in as a
+  parameter, because the compiler rejects an undeclared one that is written in the call.
   """
   use ExUnit.Case, async: false
 
@@ -118,9 +114,8 @@ defmodule Skein.Integration.StructuredErrorABITest do
       }
       """)
 
-    # Runtime store/memory denials are defense-in-depth behind the
-    # compile-time capability gate (E0012 rejects undeclared tables), so the
-    # Denied leg is pinned at the runtime layer (effect_abi_matrix_test).
+    # A program cannot get `Denied` here, because the compiler refuses a table that is
+    # not declared. effect_abi_matrix_test.exs in the runtime tests it.
     assert mod.read_missing() == "missing"
     assert mod.read_missing_qualified() == "missing"
   end

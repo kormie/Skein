@@ -2,8 +2,8 @@ defmodule Skein.Parser do
   @moduledoc """
   Recursive descent parser for Skein.
 
-  Converts a token list into an AST. Uses synchronization-point error
-  recovery to report multiple errors per compilation.
+  Turns a list of tokens into an AST. It stops at the first error and reports that
+  one.
 
   ## Operator Precedence (lowest to highest)
 
@@ -49,14 +49,12 @@ defmodule Skein.Parser do
   end
 
   # ------------------------------------------------------------------
-  # Line-initial tokens (spec §3.12, expression termination)
+  # Tokens at the start of a line (spec §3.12)
   #
-  # The parser is otherwise newline-blind, but four postfix continuations
-  # terminate at a newline: a call "(" (#311), a type-argument "[", and the
-  # unwrap operators "!"/"?" never continue the previous expression when
-  # they start a new line — a line-initial "(" is grouping, "[" a list
-  # literal, "!" prefix not. parse/2 records which token positions begin
-  # their line so those rules are O(1) lookups during descent.
+  # An expression can go on over a line break, except in four places: a call `(`, a type
+  # argument `[`, and the operators `!` and `?` after an expression. At the start of a
+  # line these belong to the next expression. `parse/2` notes which tokens are first on
+  # their line.
   # ------------------------------------------------------------------
 
   defp register_line_initial_tokens(tokens) do
@@ -362,15 +360,12 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_capability([{:capability, {line, col}} | rest], file) do
-    # Parse the dotted kind: e.g. http.out, store.table, memory.kv
     case parse_dotted_ident(rest, file) do
       {:ok, kind, kind_span, rest} ->
-        # Optional parenthesized params
         case rest do
           [{:lparen, _} | rest2] ->
             case parse_capability_params(rest2, file, []) do
               {:ok, params, {end_line, end_col}, rest3} ->
-                # Convert params to ToolRef nodes for tool.use capabilities
                 params =
                   if kind == "tool.use",
                     do: Enum.map(params, &AST.to_tool_ref/1),
@@ -607,7 +602,6 @@ defmodule Skein.Parser do
   end
 
   defp expect_string_literal([{:string, _, segments} | rest], _file) do
-    # Extract the route string from segments (should be a single literal)
     route =
       segments
       |> Enum.map(fn
@@ -640,7 +634,6 @@ defmodule Skein.Parser do
              implement: nil
            }),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
-      # Validate required blocks
       cond do
         tool_parts.input == nil ->
           {:error,
@@ -721,7 +714,7 @@ defmodule Skein.Parser do
     {:ok, acc, rest}
   end
 
-  # Parse tool body: description, input, output, errors, policy, implement blocks
+  # Parse tool body: description, input, output, errors, implement blocks
   defp parse_tool_body([{:rbrace, _} | _] = tokens, _file, acc) do
     {:ok, acc, tokens}
   end
@@ -794,8 +787,8 @@ defmodule Skein.Parser do
     end
   end
 
-  # Tool `policy` blocks were cut from the language (#319) — a parse of the
-  # removed form gets a targeted structured error, not the generic fallback.
+  # Rules about approval or rate limits in a tool are something that people ask for, and
+  # nothing would enforce them, so this says more than "unexpected token".
   defp parse_tool_body([{:ident, {line, col}, "policy"} | _], file, _acc) do
     {:error,
      [
@@ -811,8 +804,7 @@ defmodule Skein.Parser do
      ]}
   end
 
-  # A known section name not followed by its required token gets a targeted
-  # error naming the missing token instead of re-listing the alternatives.
+  # A section with a token missing after its name. The error says which token.
   defp parse_tool_body([{:ident, {line, col}, "description"} | _], file, _acc) do
     missing_token_after_error("description", ":", {line, col}, file)
   end
@@ -966,9 +958,8 @@ defmodule Skein.Parser do
     end
   end
 
-  # Assertions (or any other expression) directly in the scenario body are
-  # the natural mistake coming from `test` — steer to the expect block
-  # instead of just naming the grammar (#336).
+  # In a `test` the assertions are not in a block, so people write them like that here
+  # too. The error sends them to `expect`.
   defp parse_scenario_items(tokens, file, _acc) do
     {line, col} = token_location(tokens)
 
@@ -1301,7 +1292,6 @@ defmodule Skein.Parser do
     with {:ok, name, rest} <- expect_lower_ident(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, type, rest} <- parse_type_expr(rest, file) do
-      # Parse optional annotations (@min, @max, etc.)
       {annotations, rest} = parse_annotations(rest, file)
 
       field = %AST.Field{
@@ -1415,10 +1405,8 @@ defmodule Skein.Parser do
   end
 
   defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, acc) do
-    # Check for transition declaration: -> [Phase1, Phase2]
     {transitions, rest} = parse_optional_transitions(rest, file)
 
-    # Check for variant fields: (field: Type, ...)
     {fields, rest} =
       case rest do
         [{:lparen, _} | rest2] ->
@@ -1565,8 +1553,7 @@ defmodule Skein.Parser do
     parse_supervisor_body(rest, file, children, strategy, {max_count, period})
   end
 
-  # A known entry name with a wrong following token gets a targeted error
-  # naming the actual problem instead of re-listing the alternatives.
+  # An entry with a wrong or missing token after its name. The error says which token.
   defp parse_supervisor_body(
          [{:ident, _, "strategy"}, {:colon, _} | rest],
          file,
@@ -1574,12 +1561,7 @@ defmodule Skein.Parser do
          _strategy,
          _max_restarts
        ) do
-    unexpected_token_error(
-      rest,
-      file,
-      "a supervisor strategy (one_for_one, one_for_all, rest_for_one)",
-      "one_for_one"
-    )
+    strategy_error(rest, file)
   end
 
   defp parse_supervisor_body(
@@ -1617,6 +1599,44 @@ defmodule Skein.Parser do
       tokens,
       file,
       "a supervisor body element (child, strategy:, max_restarts:)"
+    )
+  end
+
+  # A word that begins the next entry is no wrong strategy: the strategy is missing.
+  defp strategy_error([{:ident, _, name} | _] = tokens, file)
+       when name in ["child", "max_restarts"],
+       do: missing_strategy_error(tokens, file)
+
+  defp strategy_error([{:ident, _, "strategy"}, {:colon, _} | _] = tokens, file),
+    do: missing_strategy_error(tokens, file)
+
+  defp strategy_error([{kind, {line, col}, word} | _], file)
+       when kind in [:ident, :upper_ident] do
+    {:error,
+     [
+       %Error{
+         code: "E0040",
+         severity: :error,
+         message:
+           "Invalid supervisor strategy '#{word}', expected one_for_one, one_for_all, or rest_for_one",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Use one of: one_for_one, one_for_all, rest_for_one",
+         fix_code: "one_for_one",
+         span: Error.span(line, col, String.length(word)),
+         edit_kind: :replace,
+         fix_changes: :code
+       }
+     ]}
+  end
+
+  defp strategy_error(tokens, file), do: missing_strategy_error(tokens, file)
+
+  defp missing_strategy_error(tokens, file) do
+    unexpected_token_error(
+      tokens,
+      file,
+      "a supervisor strategy (one_for_one, one_for_all, rest_for_one)",
+      "one_for_one"
     )
   end
 
@@ -1811,12 +1831,10 @@ defmodule Skein.Parser do
     end
   end
 
-  # Let expression
   defp parse_let_or_match_or_pipe([{:let, _} | _] = tokens, file) do
     parse_let(tokens, file)
   end
 
-  # Match expression
   defp parse_let_or_match_or_pipe([{:match, _} | _] = tokens, file) do
     parse_match(tokens, file)
   end
@@ -2322,7 +2340,6 @@ defmodule Skein.Parser do
     end
   end
 
-  # Helper for left-associative binary operators
   defp parse_binary_rhs(tokens, file, op, left, line, col, parse_lower, continue) do
     case parse_lower.(tokens, file) do
       {:ok, right, rest} ->
@@ -2387,12 +2404,10 @@ defmodule Skein.Parser do
     end
   end
 
-  # Postfix `!` (unwrap) and `?` (propagate) bind to the expression before
-  # them, and the postfix chain may continue afterwards — `get(id)!.name`,
-  # `memory.get(k)!.load()!.value` (#268: `get(k)!` is the one spelling).
+  # Postfix `!` (unwrap) and `?` (propagate) belong to the expression before them, and
+  # the chain can go on after them: `get(id)!.name`.
   defp parse_unwrap_suffix(expr, [{:bang, {line, col}} | rest] = tokens, file) do
-    # A "!" that starts a new line never continues the previous expression:
-    # it is the prefix not of the NEXT expression (spec §3.12).
+    # On a new line, `!` is the "not" of the next expression (spec §3.12).
     if line_initial?({line, col}) do
       {:ok, expr, tokens}
     else
@@ -2410,7 +2425,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_unwrap_suffix(expr, [{:question, {line, col}} | rest] = tokens, file) do
-    # Same-line rule as "!" (spec §3.12).
+    # As for `!` (spec §3.12).
     if line_initial?({line, col}) do
       {:ok, expr, tokens}
     else
@@ -2443,11 +2458,9 @@ defmodule Skein.Parser do
     end
   end
 
-  # The pre-paren forms `method!(args)` / `method?(args)` were removed
-  # (#268): `!`/`?` come after the closing paren — `get(k)!` is the one
-  # spelling. A parse of the removed form gets a targeted structured error.
-  # A line-initial `!`/`?` is not the removed form: it belongs to the NEXT
-  # expression (prefix not / nothing), so the chain simply ends (§3.12).
+  # `method!(args)` and `method?(args)`, as in Elixir. In Skein the sign comes after the
+  # call, `method(args)!`, and the error says so. On a new line, `!` and `?` belong to
+  # the next expression (spec §3.12).
   defp parse_postfix_chain(expr, [{:bang, {bline, bcol}}, {:lparen, _} | _] = tokens, file) do
     if line_initial?({bline, bcol}) do
       {:ok, expr, tokens}
@@ -2465,11 +2478,8 @@ defmodule Skein.Parser do
   end
 
   defp parse_postfix_chain(expr, [{:lparen, {line, _col}} | _] = tokens, file) do
-    # A call "(" must sit on the same line as the end of its target — a "("
-    # that starts a new line is the grouping paren of the NEXT expression,
-    # never a call of the previous one (#311). Identifier and FieldAccess
-    # metas carry exactly the last token of a target chain, so same-line is
-    # checkable without threading token positions.
+    # On a new line, `(` opens a group in the next expression (spec §3.12). The meta of
+    # a name or a field is at its last token, so its line is where the call has to be.
     if same_line_call_target?(expr, line) do
       parse_call_continuation(expr, tokens, file)
     else
@@ -2488,7 +2498,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_postfix_chain(expr, [{:dot, _}, {:upper_ident, {line, col}, name} | rest], file) do
-    # For things like Phase.Analyze, String.trim, etc.
+    # Phase.Analyze, String.trim and so on
     field = %AST.FieldAccess{
       subject: expr,
       field: name,
@@ -2498,10 +2508,8 @@ defmodule Skein.Parser do
     parse_postfix_chain(field, rest, file)
   end
 
-  # Type-parameterized postfix: expr[TypeExpr](args...)
-  # Used for llm.json[T](...) syntax. A "[" that starts a new line never
-  # continues the previous expression — it is the list literal of the NEXT
-  # expression (spec §3.12).
+  # A call with a type: expr[T](args...), as in llm.json[T](...). On a new line, `[`
+  # starts a list, which is the next expression (spec §3.12).
   defp parse_postfix_chain(expr, [{:lbracket, {bl, bc}}, {:upper_ident, _, _} | _] = tokens, file) do
     if line_initial?({bl, bc}) do
       {:ok, expr, tokens}
@@ -2520,7 +2528,6 @@ defmodule Skein.Parser do
     case parse_type_expr(rest, file) do
       {:ok, type_ref, [{:rbracket, {rb_line, _}}, {:lparen, {line, col}} | rest2]}
       when rb_line == line ->
-        # Type-parameterized call: expr[T](args...) — same-line "(" only (#311)
         case parse_args(rest2, file, []) do
           {:ok, args, rest3} ->
             call = %AST.Call{
@@ -2553,11 +2560,8 @@ defmodule Skein.Parser do
     end
   end
 
-  # Call targets are identifiers or dotted chains; their metas point at the
-  # final token of the chain (FieldAccess meta is the FIELD's position), so a
-  # legal call's "(" always shares that line. Any other node as a call target
-  # is an illegal expression-call anyway — refusing the continuation lets the
-  # paren group parse as the next expression instead.
+  # Only a name or a chain of fields can be called. After anything else, a `(` opens a
+  # group in the next expression.
   defp same_line_call_target?(%AST.Identifier{meta: %{line: target_line}}, line),
     do: target_line == line
 
@@ -2569,8 +2573,6 @@ defmodule Skein.Parser do
   defp parse_call_continuation(expr, [{:lparen, {line, col}} | rest], file) do
     case parse_args(rest, file, []) do
       {:ok, args, rest} ->
-        # When the call target is tool.call or tool.schema, convert the
-        # first argument from Identifier/FieldAccess to a ToolRef node.
         args = maybe_convert_tool_ref_arg(expr, args)
 
         call = %AST.Call{
@@ -2586,8 +2588,6 @@ defmodule Skein.Parser do
     end
   end
 
-  # The removed `method!(args)` / `method?(args)` spelling (#268): name the
-  # method in the message and point at the postfix form.
   defp removed_prefix_unwrap_error(expr, op_text, {line, col}, file) do
     method =
       case expr do
@@ -2682,10 +2682,9 @@ defmodule Skein.Parser do
     {:ok, %AST.Identifier{name: name, meta: %{line: line, col: col, file: file}}, rest}
   end
 
-  # Record literal: TypeName { field: expr, ... } (incl. empty TypeName {}).
-  # Disambiguated exactly like map literals: the brace must be empty or open
-  # with `ident :`. This keeps `match Upper { arm -> ... }` (arms are patterns,
-  # not `ident :`) parsing as a match, not a record literal.
+  # Record literal: TypeName { field: expr, ... }, or TypeName {}. The brace is that of
+  # a record if it is empty or `name:` follows. So `match Upper { arm -> ... }` stays a
+  # match.
   defp parse_primary(
          [{:upper_ident, {line, col}, name}, {:lbrace, _}, {:rbrace, _} | rest],
          file
@@ -2902,10 +2901,8 @@ defmodule Skein.Parser do
   # String interpolation segments
   # ------------------------------------------------------------------
 
-  # The lexer represents interpolation segments as raw tokens
-  # ({:ident, ...}, {:upper_ident, ...}, {:field_access, ...}). Normalize
-  # them into AST nodes here so every downstream walker (analyzer passes,
-  # codegen, source rendering) handles them like any other expression.
+  # The lexer gives the parts of a `${...}` as tokens. As AST nodes they are like any
+  # other expression for all that comes later.
   defp normalize_string_segments(segments, file) do
     Enum.map(segments, fn
       {:interpolation, token} -> {:interpolation, interpolation_expr_to_ast(token, file)}
@@ -3005,9 +3002,8 @@ defmodule Skein.Parser do
   defp token_location([{_, {line, col}, _} | _]), do: {line, col}
   defp token_location(_), do: {0, 0}
 
-  # Span covering the offending token's source text, where its length is
-  # knowable (identifiers and fixed-text tokens). Number and string
-  # literals lose their source length in lexing, so they get a point span.
+  # The span of the token, or only its start if its length is not known: the lexer keeps
+  # the value of a number or a string, and not how it was written.
   defp token_span([{kind, {line, col}, name} | _])
        when kind in [:ident, :upper_ident] and is_binary(name) do
     Error.span(line, col, String.length(name))
@@ -3028,8 +3024,7 @@ defmodule Skein.Parser do
   defp describe_token([{type, _, _} | _]), do: "'#{type}'"
   defp describe_token(_), do: "unknown"
 
-  # Source text for punctuation tokens used with expect/3, so fix_code
-  # carries insertable code rather than a token atom name.
+  # The text of a token as a program has it, for a fix.
   defp token_text(:lbrace), do: "{"
   defp token_text(:rbrace), do: "}"
   defp token_text(:lparen), do: "("
@@ -3043,10 +3038,8 @@ defmodule Skein.Parser do
   defp token_text(:eq), do: "="
   defp token_text(other), do: to_string(other)
 
-  # Derives an insertable code snippet from an expected-token description
-  # for unexpected_token_error/3. A quoted description names the literal
-  # token itself — an exact insertion; anything else gets an illustrative
-  # template (no edit_kind).
+  # The fix for an expected token. If the text names the token itself, in quotes, the
+  # fix can be made as it is. Anything else is only a template.
   defp default_fix_code(expected) do
     case Regex.run(~r/^'([^']*)'$/, expected) do
       [_, literal] -> {literal, :insert_before}
@@ -3143,10 +3136,8 @@ defmodule Skein.Parser do
      ]}
   end
 
-  # Targeted error for a known section/entry name followed by the wrong
-  # token (issue #83): names the missing token so the fix is mechanical.
-  # The location is the keyword's start, so the span covers the keyword
-  # and the fix inserts immediately after it.
+  # A name that lacks the token after it. The span is that of the name, and the fix goes
+  # behind it.
   defp missing_token_after_error(keyword, token, {line, col}, file) do
     {:error,
      [
@@ -3177,8 +3168,7 @@ defmodule Skein.Parser do
   defp op_to_atom(:and_and), do: :&&
   defp op_to_atom(:or_or), do: :||
 
-  # For tool.call(ToolName, args) and tool.schema(ToolName), convert the
-  # first PascalCase identifier arg to a ToolRef AST node.
+  # The first argument of tool.call and tool.schema is the name of a tool.
   defp maybe_convert_tool_ref_arg(
          %AST.FieldAccess{subject: %AST.Identifier{name: "tool"}, field: method},
          [first_arg | rest]

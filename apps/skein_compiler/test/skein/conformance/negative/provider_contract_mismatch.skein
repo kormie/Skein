@@ -1,8 +1,6 @@
 -- expect: E0038
--- #295 (B6): a scenario `implement` provider replaces a specific effect, so
--- its signature is fixed by the capability it controls. The `uuid` provider
--- contract is `implement() -> Uuid`; declaring `-> String` is a compile error,
--- not a runtime surprise.
+-- The signature of an `implement` block is given by the capability it stands in
+-- for. For `uuid` it is `implement() -> Uuid`.
 module ProviderContractMismatch {
   capability tool.use(Ids.New)
   capability uuid

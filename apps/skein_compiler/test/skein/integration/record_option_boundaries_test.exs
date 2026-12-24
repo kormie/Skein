@@ -1,12 +1,10 @@
 defmodule Skein.Integration.RecordOptionBoundariesTest do
   @moduledoc """
-  Uniform Option representation at serialization boundaries (#294 / B5).
+  Optional fields on their way to JSON and back.
 
-  In-language, optional record fields are always `{:some, v}` / `:none`
-  (total records). On the JSON wire they are bare values / absent keys.
-  These tests prove the two conversions are inverses: a handler response
-  strips tags, and `req.json[T]` decode re-tags — so a decoded record is
-  indistinguishable from a constructed one.
+  In a program an optional field is `{:some, v}` or `:none`. In JSON it is the bare value
+  or not there. A record that was read from JSON is the same as one that the program
+  made.
   """
   use ExUnit.Case, async: true
 
@@ -58,9 +56,7 @@ defmodule Skein.Integration.RecordOptionBoundariesTest do
 
   describe "decode and construction agree" do
     setup do
-      # The handler compares the decoded body against a freshly constructed
-      # record with Skein `==` — structural equality only holds if the two
-      # boundary representations are identical terms.
+      # `==` is only true if the two records are the same term
       mod =
         compile!("""
         module Check {

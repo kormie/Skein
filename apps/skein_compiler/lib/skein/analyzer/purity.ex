@@ -1,16 +1,10 @@
 defmodule Skein.Analyzer.Purity do
   @moduledoc """
-  Purity and provider-contract analyzer passes, extracted verbatim from
-  `Skein.Analyzer` (#315).
+  The checks of `test` bodies and of the `implement` blocks in a scenario.
 
-  - Pass 2g (E0029): `test` bodies and scenario `implement` provider blocks
-    must be pure — no capability-gated effect reached directly or
-    transitively through local fn calls/references (#273, #295/B6).
-  - Pass 2h (E0038/E0020): every scenario `implement` provider block is held
-    to its capability's canonical provider contract (#295/B6).
-
-  Shared inference/formatting helpers stay in `Skein.Analyzer` and are
-  reached through its `@doc false` seams.
+  - E0029: they have no effects, not even in a function that they call.
+  - E0038 and E0020: an `implement` block has the parameters and the return type
+    that its capability asks for, and a body of that type.
   """
 
   alias Skein.Analyzer
@@ -20,11 +14,7 @@ defmodule Skein.Analyzer.Purity do
   alias Skein.Error
 
   # ------------------------------------------------------------------
-  # Pass 2g: Purity of `test` bodies and scenario `implement` providers (#273)
-  #
-  # `test` is for pure, module-level unit tests — effects belong in `scenario`.
-  # Scenario `implement` provider blocks must likewise be pure: they replace an
-  # effect, so they cannot themselves perform one. Both are E0029.
+  # Pass 2g: `test` bodies and stand-ins have no effects (E0029)
   # ------------------------------------------------------------------
 
   @doc """
@@ -33,8 +23,6 @@ defmodule Skein.Analyzer.Purity do
   """
   @spec check_pure_contexts([struct()], map()) :: [Error.t()]
   def check_pure_contexts(declarations, env) do
-    # Local fn bodies, for the transitive walk (#295 / B6): an effect hidden
-    # behind a helper call poisons the pure context just like a direct one.
     fns =
       declarations
       |> Enum.filter(&match?(%AST.Fn{}, &1))
@@ -66,7 +54,7 @@ defmodule Skein.Analyzer.Purity do
     test_errors ++ provider_errors
   end
 
-  # All `implement` provider bodies under a capability, including nested ones.
+  # The `implement` blocks of a capability and of all capabilities inside it.
   defp collect_implement_bodies(%AST.Capability{implement: implement, nested: nested}) do
     own = if implement, do: [implement.body], else: []
     own ++ Enum.flat_map(nested || [], &collect_implement_bodies/1)
@@ -74,13 +62,10 @@ defmodule Skein.Analyzer.Purity do
 
   defp collect_implement_bodies(_), do: []
 
-  # Capability-gated effect call sites in an expression, transitively through
-  # local fn calls and references (#295 / B6): a pure context must not reach an
-  # effect either directly or through a helper. `fns` maps local fn names to
-  # their bodies; `visited` guards recursion. `trace` is not gated and is
-  # therefore allowed. Returns `[{label, meta, via}]` where `via` is the local
-  # call chain ([] for a direct effect) and `meta` is the outermost call site —
-  # the location inside the pure context itself.
+  # The effects that a piece of code has, itself or through the fns of the module that
+  # it uses. `via` is the chain of those fns, [] for a direct effect, and `meta` is the
+  # place in the piece itself. `visited` stops at a fn that calls itself. `trace` needs
+  # no capability, so it is allowed.
   defp collect_effect_sites(node, fns, visited) do
     node
     |> Effects.reached()
@@ -139,24 +124,18 @@ defmodule Skein.Analyzer.Purity do
   end
 
   # ------------------------------------------------------------------
-  # Pass 2h: Scenario provider contracts (#295 / B6)
+  # Pass 2h: Scenario provider contracts
   #
-  # A provider replaces a specific effect, so its signature is fixed by the
-  # capability it controls — the runtime invokes it positionally with exactly
-  # these argument and result shapes. Mirrors the runtime resolution sites
-  # (`Skein.Runtime.Nondeterminism`, `Skein.Runtime.Http.dispatch/3`,
-  # `Skein.Runtime.Llm.ProviderBackend`). A capability kind outside this table
-  # has no runtime resolution point, so an `implement` block under it would be
-  # silently dead — that is a contract error, not a no-op.
+  # The runtime calls a stand-in itself, so its capability decides what it takes and
+  # gives. Only the capabilities in this table ever ask for one, and an `implement`
+  # block under another would never run.
   # ------------------------------------------------------------------
 
-  # Derived from the effect-ABI registry (C1/#296).
   @provider_contracts Skein.EffectABI.provider_contracts()
 
   @doc """
-  Pass 2h: check every scenario `implement` provider block against its
-  capability's canonical provider contract (E0038) and type-check its body
-  against the declared return type (E0020).
+  Pass 2h: checks the signature (E0038) and the body (E0020) of every `implement` block
+  in a scenario.
   """
   @spec check_provider_contracts([struct()], map()) :: [Error.t()]
   def check_provider_contracts(declarations, env) do
@@ -236,9 +215,8 @@ defmodule Skein.Analyzer.Purity do
     }
   end
 
-  # The provider body is executable and typed: run full inference with the
-  # declared params in scope and hold the body to the declared return type,
-  # exactly like a named fn body (E0020 + the #291 boundary guard).
+  # The body of a stand-in is checked like that of a fn: its parameters are in scope,
+  # and it must have the declared return type.
   defp provider_body_errors(
          %AST.CapabilityImplement{params: params, return_type: ret, body: body, meta: meta},
          env

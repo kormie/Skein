@@ -243,6 +243,12 @@
   the service itself restarts, and `max_restarts` does not stop an agent that takes long to fail.
 - `examples/supervisor.skein` replaces `supervisor_pool.skein`. `examples/market_research` is one
   project that you can serve with `skein run examples/market_research`.
+- **The specification describes the language as it is.** Release plans, issue numbers, dates and
+  stories about earlier drafts are gone from it, from the compiler's comments and from most of the
+  docs. No rule changed.
+- **Fixed: a wrong word after `strategy:` in a `supervisor` is an E0040**, as the documentation always
+  said, with the three valid words and a fix that an editor can apply. It was a general syntax error.
+- The language server says that a `Duration` is in whole seconds. It said milliseconds.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

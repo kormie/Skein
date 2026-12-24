@@ -1,10 +1,7 @@
 defmodule Skein.Lsp.CodeActionsTest do
   @moduledoc """
-  Unit tests for quickfix code actions derived from compiler `fix_code`.
-
-  Diagnostics come from the real compile pipeline (`compile_diagnostics`)
-  so the per-code edit mapping is pinned against the errors the compiler
-  actually emits.
+  The edits that the language server offers for an error, from the errors that the
+  compiler gives for a program.
   """
   use ExUnit.Case, async: true
 
@@ -268,8 +265,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       }
       """
 
-      # Simulates a client (or an error path) that ships no span data —
-      # only the phase-1 fields and what the fix changes.
+      # A diagnostic without a span and an edit_kind
       diagnostic = %{
         "code" => "W0001",
         "message" => "Unused binding 'unused'",

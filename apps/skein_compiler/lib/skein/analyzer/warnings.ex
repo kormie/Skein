@@ -1,15 +1,10 @@
 defmodule Skein.Analyzer.Warnings do
   @moduledoc """
-  Warning passes, extracted verbatim from `Skein.Analyzer` (#315).
+  Finds what a program declares and does not use, and matches that may miss a value.
 
-  - W0001: unused `let` bindings in fn bodies.
-  - W0002: declared capabilities never exercised by an effect call/handler.
-  - W0004: value-level exhaustiveness — a variant arm with literal field
-    patterns only covers those specific values (called from the main
-    analyzer's exhaustiveness pass).
-
-  Shared helpers (error-location plumbing) stay in `Skein.Analyzer` and are
-  reached through its `@doc false` seams.
+  - W0001: a `let`, or a value in `given`, that nothing uses.
+  - W0002: a capability that no effect and no handler needs.
+  - W0004: a match in which a variant only has arms for some values of its data.
   """
 
   alias Skein.Analyzer
@@ -18,15 +13,10 @@ defmodule Skein.Analyzer.Warnings do
   alias Skein.AST
   alias Skein.Error
 
-  # Value-level exhaustiveness (W0004): a variant arm with literal field
-  # patterns only covers those specific values — without a wildcard arm or
-  # an all-bindings arm for the same variant, other values of that variant
-  # raise case_clause at runtime. Only called when no wildcard arm exists.
   @doc """
-  W0004: a variant arm with literal field patterns only covers those
-  specific values — warn unless an all-bindings arm covers the variant.
-  Called from the main analyzer's exhaustiveness pass when no wildcard
-  arm exists.
+  W0004: an arm such as `Charged(100)` covers one value of a variant only. Warns
+  unless another arm covers the rest: any other value stops the program. Only called
+  when no arm covers everything.
   """
   @spec value_level_warnings(String.t(), [AST.MatchArm.t()], map()) :: [Error.t()]
   def value_level_warnings(enum_name, arms, env) do
@@ -123,12 +113,10 @@ defmodule Skein.Analyzer.Warnings do
   end
 
   defp unused_bindings(body, %{meta: fn_meta}) do
-    # Collect all let-binding names from the body
     let_bindings = collect_let_bindings(body)
-    # Collect all referenced identifiers in the body
     referenced = collect_referenced_identifiers(body)
 
-    # Find unused bindings (ignore _ prefixed names)
+    # A name with a `_` in front is not used on purpose.
     Enum.flat_map(let_bindings, fn {name, meta, name_meta} ->
       if name in referenced or String.starts_with?(name, "_") do
         []
@@ -185,8 +173,6 @@ defmodule Skein.Analyzer.Warnings do
       Enum.flat_map(args, &collect_referenced_identifiers/1)
   end
 
-  # `assert expr` references whatever its expression references — a binding
-  # used only inside an assert is not unused.
   defp collect_referenced_identifiers(%AST.Assert{expr: expr}) do
     collect_referenced_identifiers(expr)
   end
@@ -246,7 +232,6 @@ defmodule Skein.Analyzer.Warnings do
   """
   @spec check_unused_capabilities([struct()], map()) :: [Error.t()]
   def check_unused_capabilities(declarations, env) do
-    # Collect all effect calls/handlers to determine which capabilities are exercised
     used_capabilities = collect_used_capabilities(declarations)
 
     env.capabilities

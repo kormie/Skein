@@ -6,7 +6,7 @@ defmodule Skein.AnalyzerTest do
   alias Skein.Analyzer
 
   # Helper: lex, parse, then analyze
-  # Normalizes {ok, ast, warnings} to {:ok, ast} for simple assertion matching
+  # Drops the warnings, so that a test can match on {:ok, ast}
   defp analyze(source) do
     {:ok, tokens} = Lexer.tokenize(source)
     {:ok, ast} = Parser.parse(tokens)
@@ -17,7 +17,6 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  # Returns all errors and warnings from analysis
   defp analyze_errors(source) do
     {:ok, tokens} = Lexer.tokenize(source)
     {:ok, ast} = Parser.parse(tokens)
@@ -370,15 +369,11 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Type lattice soundness (issue #259)
+  # Type lattice soundness
   # ------------------------------------------------------------------
 
-  describe "type lattice soundness (issue #259)" do
-    # Each of these four programs compiled with ZERO diagnostics before the
-    # type-lattice fix even though every body is ill-typed against its
-    # declared return type (user-type/enum/:unknown were "compatible with
-    # anything"; Ok/Err and list literals inferred :unknown). They must now
-    # be E0020-class type errors.
+  describe "type lattice soundness" do
+    # The body of each of these has another type than the fn declares.
 
     test "user type: Int body against a declared user type is rejected" do
       errors =
@@ -441,8 +436,7 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0020" and &1.severity == :error))
     end
 
-    # Control: a plain primitive mismatch was already rejected — keep it green.
-    test "control: String body against Int is still rejected" do
+    test "String body against Int is rejected" do
       errors =
         analyze_errors("""
         module M {
@@ -455,8 +449,7 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0020"))
     end
 
-    # Positive controls: well-typed versions of the same shapes must still
-    # compile clean (guard against over-tightening the variance).
+    # The same shapes with the right types compile.
     test "Ok(Int) against Result[Int, String] is accepted" do
       assert {:ok, _} =
                analyze("""
@@ -526,10 +519,8 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0020" and &1.severity == :error))
     end
 
-    # Criterion 4: :unknown is transient-only. A schema-bearing type parameter
-    # (`req.json[T]` / `llm.json[T]` / `msg.json[T]`) that names an undeclared
-    # type would reach codegen and silently emit an empty JSON Schema on a
-    # public boundary — it must be a hard error instead.
+    # The type in `req.json[T]`, `llm.json[T]` and `msg.json[T]` must be declared.
+    # Without a declaration there is no schema, and nothing would be checked.
     test "req.json[T] with an undeclared type is rejected" do
       errors =
         analyze_errors("""
@@ -585,7 +576,7 @@ defmodule Skein.AnalyzerTest do
   # ------------------------------------------------------------------
 
   describe "match exhaustiveness" do
-    test "boolean match missing false arm is a compile error (#261)" do
+    test "boolean match missing false arm is a compile error" do
       errors =
         analyze_errors("""
         module M {
@@ -602,7 +593,7 @@ defmodule Skein.AnalyzerTest do
              end)
     end
 
-    test "boolean match missing true arm is a compile error (#261)" do
+    test "boolean match missing true arm is a compile error" do
       errors =
         analyze_errors("""
         module M {
@@ -685,7 +676,7 @@ defmodule Skein.AnalyzerTest do
              end)
     end
 
-    test "Result match missing the Err arm is a compile error (#261)" do
+    test "Result match missing the Err arm is a compile error" do
       errors =
         analyze_errors("""
         module M {
@@ -724,7 +715,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "Option match missing the None arm is a compile error (#261)" do
+    test "Option match missing the None arm is a compile error" do
       errors =
         analyze_errors("""
         module M {
@@ -967,9 +958,8 @@ defmodule Skein.AnalyzerTest do
     end
 
     test "user-declared type is valid in function signatures" do
-      # The type reference itself must resolve (no E0024). The body returns a
-      # value of the declared type so this stays well-typed under the invariant
-      # lattice — a bare `42` here would (correctly) be an E0020 mismatch.
+      # The body has the declared type, so the only thing that could be wrong is
+      # the reference to it.
       assert {:ok, _} =
                analyze("""
                module M {
@@ -1050,10 +1040,9 @@ defmodule Skein.AnalyzerTest do
   # ------------------------------------------------------------------
 
   describe "! operator validation" do
-    test "! on an unresolved call is rejected at the call site and the boundary (#291, #293)" do
-      # `get_value` is undefined: B4 makes the unknown call itself a
-      # structured E0010 at the site, and the unverified :unknown value is
-      # still rejected at the declared Int return boundary (E0037).
+    test "! on an unresolved call is rejected at the call site and the boundary" do
+      # E0010 for `get_value`, which nothing declares, and E0037 for returning a
+      # value of an unknown type
       assert {:error, errors} =
                analyze("""
                module M {
@@ -1070,7 +1059,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # ? propagated-error-type checking (#290 / B1)
+  # ? propagated-error-type checking
   # ------------------------------------------------------------------
 
   describe "? propagated error type" do
@@ -1112,7 +1101,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "a dynamic effect error component still passes (C1 closes those)" do
+    test "an effect error whose type is not known is accepted" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -1203,7 +1192,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Capability checking (Phase 3)
+  # Capability checking
   # ------------------------------------------------------------------
 
   describe "capability checking - missing capabilities" do
@@ -1509,7 +1498,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Handler checking (Phase 4)
+  # Handler checking
   # ------------------------------------------------------------------
 
   describe "handler checking - http.in capability" do
@@ -1861,7 +1850,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Agent analysis (Phase 6a)
+  # Agent analysis
   # ------------------------------------------------------------------
 
   describe "agent analysis - valid agents" do
@@ -2469,7 +2458,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # llm.stream capability checking (Phase 8f)
+  # llm.stream capability checking
   # ------------------------------------------------------------------
 
   describe "llm.stream capability checking" do
@@ -2503,7 +2492,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool validation (Phase 6c)
+  # Tool validation
   # ------------------------------------------------------------------
 
   describe "tool declarations" do
@@ -2695,7 +2684,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Queue handler capability checking (Phase 8e)
+  # Queue handler capability checking
   # ------------------------------------------------------------------
 
   describe "queue handler checking - queue.consume capability" do
@@ -2729,7 +2718,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "deprecated queue.in capability produces a rename hint" do
+    test "queue.in is an E0044 whose fix is queue.consume" do
       errors =
         analyze_errors("""
         module M {
@@ -2748,7 +2737,7 @@ defmodule Skein.AnalyzerTest do
       assert error.edit_kind == :replace
     end
 
-    test "deprecated schedule.in capability produces a rename hint" do
+    test "schedule.in is an E0044 whose fix is schedule.trigger" do
       errors =
         analyze_errors("""
         module M {
@@ -2782,7 +2771,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Schedule handler capability checking (Phase 8e)
+  # Schedule handler capability checking
   # ------------------------------------------------------------------
 
   describe "schedule handler checking - schedule.trigger capability" do
@@ -2826,7 +2815,6 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      # Should produce errors for all three missing capabilities
       capability_errors = Enum.filter(errors, &(&1.code == "E0012"))
       assert length(capability_errors) >= 3
 
@@ -2965,7 +2953,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool identifier references — capability-as-import (Phase 9)
+  # Tool identifier references — capability-as-import
   # ------------------------------------------------------------------
 
   describe "tool identifier capability checking" do
@@ -3187,8 +3175,7 @@ defmodule Skein.AnalyzerTest do
       assert error.message =~ "metrics"
       assert error.severity == :error
       assert error.fix_hint != nil
-      # No mechanically-applicable snippet exists for a duplicate scoped
-      # capability; the guidance lives in fix_hint (#313).
+      # Which of the two to keep is up to the author
       assert error.fix_code == nil
     end
 
@@ -4001,7 +3988,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "capability exercised only inside a test block is not W0002 (scaffold shape)" do
+    test "a capability that only a test uses is not W0002" do
       errors =
         analyze_errors("""
         module PacesTest {
@@ -4040,7 +4027,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Capability checking covers test blocks (issue #104)
+  # Capability checking covers test blocks
   # ------------------------------------------------------------------
 
   describe "capability checks inside test blocks" do
@@ -4268,7 +4255,7 @@ defmodule Skein.AnalyzerTest do
   # Effect call arity (documented effect signatures)
   # ------------------------------------------------------------------
 
-  describe "test/scenario/golden bodies are fully inferred (#253)" do
+  describe "test/scenario/golden bodies are fully inferred" do
     test "a missing !/? on an effect inside a test block is a compile error" do
       assert {:error, errors} =
                analyze("""
@@ -4304,9 +4291,7 @@ defmodule Skein.AnalyzerTest do
     end
 
     test "a correct scenario block (effects unwrapped) still compiles clean" do
-      # Effects live in `scenario`, not `test` (#273). The #253 intent — that
-      # effect inference + `!` unwrap type-check in an effectful body — is now
-      # exercised through `scenario`.
+      # A `test` may not make an effect call, so this is a scenario
       assert {:ok, _} =
                analyze("""
                module M {
@@ -4323,7 +4308,7 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "agent handler bodies are fully inferred (#253)" do
+  describe "agent handler bodies are fully inferred" do
     test "a missing ! on an effect inside a phase handler is a compile error" do
       assert {:error, errors} =
                analyze("""
@@ -4393,7 +4378,7 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "tool implement bodies are fully inferred (#253)" do
+  describe "tool implement bodies are fully inferred" do
     test "a missing !/? on an effect inside an implement block is a compile error" do
       assert {:error, errors} =
                analyze("""
@@ -4449,7 +4434,7 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "arithmetic operators are numeric-only (#252)" do
+  describe "arithmetic operators are numeric-only" do
     test "String + String is a compile error, not a runtime crash" do
       assert {:error, errors} =
                analyze("""
@@ -4479,10 +4464,9 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "effects are Result-typed (skein-testing#1)" do
+  describe "effects are Result-typed" do
     test "using an effect result as its bare success type is a compile error" do
-      # llm.chat returns Result[String, LlmError]; passing it (un-unwrapped) to
-      # String.length must fail to compile instead of crashing at runtime.
+      # llm.chat returns Result[String, LlmError], and String.length takes a String
       assert {:error, errors} =
                analyze("""
                module M {
@@ -4532,7 +4516,7 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "nondeterminism is capability-gated (#261)" do
+  describe "nondeterminism is capability-gated" do
     test "uuid.new() requires capability uuid" do
       assert {:error, errors} =
                analyze("""
@@ -4578,8 +4562,6 @@ defmodule Skein.AnalyzerTest do
     end
 
     test "a nondeterminism effect inside a record literal is capability-checked" do
-      # Regression: effects nested in a map literal (store.put({ id: uuid.new() }))
-      # must still require their capability.
       assert {:error, errors} =
                analyze("""
                module M {
@@ -4598,7 +4580,7 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0012"))
     end
 
-    test "Uuid.new() / Instant.now() (the old stdlib form) no longer exist" do
+    test "Uuid.new() and Instant.now() do not exist" do
       assert {:error, errors} =
                analyze("""
                module M {
@@ -4612,7 +4594,7 @@ defmodule Skein.AnalyzerTest do
     end
   end
 
-  describe "unknown effect methods (skein-testing#33)" do
+  describe "unknown effect methods" do
     test "an unknown method on a known effect namespace is a structured E0010" do
       assert {:error, errors} =
                analyze("""
@@ -4628,7 +4610,7 @@ defmodule Skein.AnalyzerTest do
       error = Enum.find(errors, &(&1.code == "E0010"))
       assert error
       assert error.message =~ "http.frobnicate"
-      # The fix points at the closest real method, not a leaked unbound_var.
+      # The closest method that exists
       assert error.fix_hint =~ "get"
     end
 
@@ -5079,7 +5061,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Priority 9: process.spawn, timer, event.log capability checking
+  # process.spawn, timer, event.log capability checking
   # ------------------------------------------------------------------
 
   describe "process.spawn capability checking" do
@@ -5113,7 +5095,6 @@ defmodule Skein.AnalyzerTest do
     end
 
     test "process.spawn with invalid method produces no effect match" do
-      # process.invalid is not a known effect method, so it won't be treated as an effect call
       assert {:ok, _} =
                analyze("""
                module M {
@@ -5297,7 +5278,6 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      # If field access properly infers Int, this should produce a return type mismatch
       assert length(errors) >= 1
       assert hd(errors).message =~ "type mismatch"
     end
@@ -5493,7 +5473,7 @@ defmodule Skein.AnalyzerTest do
       assert error.fix_code != nil
     end
 
-    test "analyze/1 still works without source_text (backward compat)" do
+    test "analyze/1 works without source_text" do
       source = """
       module M {
         fn greet() -> String {
@@ -5771,7 +5751,7 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # Match guards (#147)
+  # Match guards
   # ------------------------------------------------------------------
 
   describe "match guards" do

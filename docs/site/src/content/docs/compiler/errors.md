@@ -5,9 +5,7 @@ description: How the Skein compiler reports errors in a machine-readable format.
 
 ## Error Design
 
-Skein compiler errors are structured data, not just human-readable strings. Every error can serialize to JSON and includes fields designed for LLM consumption.
-
-This is a core feature of the language -- when an AI agent generates Skein code that fails to compile, the structured error gives it enough information to understand and fix the issue automatically.
+A compiler error in Skein is data with fields, not only a text. It can be written as JSON, so that a coding agent whose program does not compile can read what is wrong and often how to fix it.
 
 ## Error Structure
 
@@ -60,8 +58,7 @@ different question, see [Code or Rules](#code-or-rules).
 | `:insert_line` | Insert `fix_code` as a new line at `span.start.line`, indented to `span.start.col` |
 | `:delete_line` | Delete the line(s) from `span.start.line` through `span.end.line` |
 
-`Skein.Error.Edit.apply_fix/3` is the reference implementation of these
-semantics. A `nil` `edit_kind` means the `fix_code` (if any) is a template
+`Skein.Error.Edit.apply_fix/3` does exactly this. A `nil` `edit_kind` means the `fix_code` (if any) is a template
 like `"fn name() -> Type { ... }"` — useful as a hint, not a verbatim edit.
 
 ## Code or Rules
@@ -180,7 +177,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
 | E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
-| E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
+| E0044 | error | Unknown capability kind. For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
 | E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
 | E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
@@ -207,7 +204,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
-| E0021 | error | Non-exhaustive match |
+| E0021 | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
@@ -236,7 +233,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0040 | error | Invalid supervisor strategy |
+| E0040 | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` |
 | E0041 | error | Invalid `max_restarts` value |
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |

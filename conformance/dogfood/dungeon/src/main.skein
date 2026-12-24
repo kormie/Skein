@@ -74,7 +74,7 @@ module Dungeon {
     "You are a terse, atmospheric dungeon master for a dark-fantasy text adventure. Narrate in second person, present tense, 2-3 vivid sentences. Never break character; never offer menus or lists."
   }
 
-  -- ===== Cross-module seam: resolve a turn as a callable tool =====
+  -- ===== One turn as a tool, so that other modules can call it =====
 
   tool Dungeon.PlayTurn {
     description: "Resolve one turn of the dungeon from the player's action, current HP and turn count"

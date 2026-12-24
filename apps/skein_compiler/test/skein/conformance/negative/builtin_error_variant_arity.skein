@@ -1,6 +1,6 @@
 -- expect: E0020
--- C2/#297: builtin error enum variants carry declared fields — wrong arity
--- is rejected (RateLimit takes exactly one Int, retry_after_ms).
+-- The variants of the built-in error enums have declared fields. RateLimit has
+-- exactly one, `retry_after_ms: Int`.
 module BuiltinErrorVariantArity {
   fn fail() -> Result[String, LlmError] {
     Err(LlmError.RateLimit())

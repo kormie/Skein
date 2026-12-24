@@ -1,9 +1,6 @@
 -- expect: E0020
--- #294 (B5): records are nominal. A plain map literal is a Map, never a
--- record — before B5 `map ~ user_type` was universally true, so any map
--- passed as any record with no field checking at all (a wrong-shaped map
--- compiled and crashed on field access at runtime). Construction goes
--- through `TypeName { ... }`, which checks every field.
+-- A record has a name. A map literal is a Map, never a record, even when its
+-- keys fit. `TypeName { ... }` makes a record and checks every field.
 module MapLiteralAsRecord {
   type Point {
     x: Int

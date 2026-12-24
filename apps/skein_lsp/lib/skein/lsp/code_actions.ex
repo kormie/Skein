@@ -3,10 +3,9 @@ defmodule Skein.Lsp.CodeActions do
   Quickfix code actions derived from the structured fix data every
   `Skein.Error` carries.
 
-  Phase 2 of the code-actions plan (issue #150): errors that ship a
-  `span` + `edit_kind` (the machine-applicable discriminator on
-  `Skein.Error`) are applied generically — no per-error-code logic.
-  The edit kinds mirror `Skein.Error.Edit`:
+  An error that has a `span` and an `edit_kind` says exactly what to change,
+  so its fix is applied without looking at the error code. The edit kinds are
+  those of `Skein.Error.Edit`:
 
     * `replace` — replace the spanned text with `fix_code`
     * `insert_before` / `insert_after` — insert `fix_code` at the span's
@@ -15,12 +14,11 @@ defmodule Skein.Lsp.CodeActions do
       start line, indented to the span's start column
     * `delete_line` — delete the line(s) the span covers
 
-  Diagnostics without span data fall back to the phase-1 per-code
-  mapping (issue #108): E0001 missing-token and W0001 unused binding. The
-  handler answers from the diagnostic's `data` payload alone (shipped by
-  `Skein.Lsp.Diagnostics`) plus the document source — no recompile.
+  Two errors without that data also have an action: a missing token (E0001)
+  and an unused binding (W0001). Any other error without it has none.
 
-  Diagnostics with neither produce no action.
+  The answer comes from the `data` that `Skein.Lsp.Diagnostics` put in the
+  diagnostic and from the text of the document. Nothing is compiled again.
 
   ## Fixes that change the rules
 
@@ -98,7 +96,7 @@ defmodule Skein.Lsp.CodeActions do
   defp describe_edit(_insert, fix_code), do: "add #{fix_code}"
 
   # ------------------------------------------------------------------
-  # Generic span + edit_kind application (phase 2)
+  # Errors with a span and an edit_kind
   # ------------------------------------------------------------------
 
   defp generic_edits(kind, span, fix_code) when is_binary(kind) and is_map(span) do

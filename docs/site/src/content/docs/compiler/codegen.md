@@ -7,11 +7,11 @@ description: How the Skein code generator produces BEAM bytecode via Core Erlang
 
 The code generator (`Skein.CodeGen.CoreErlang`) translates the Skein AST into Core Erlang using Erlang's `:cerl` module, then compiles to BEAM bytecode via `:compile.forms/2`.
 
-**Location:** `apps/skein_compiler/lib/skein/codegen/core_erlang.ex` — the largest compiler stage alongside the parser
+**Location:** `apps/skein_compiler/lib/skein/codegen/core_erlang.ex`
 
 ## What is Core Erlang?
 
-Core Erlang is a simplified, explicit intermediate representation for the BEAM VM. It's what Elixir, LFE, Gleam, and now Skein compile to. Key properties:
+Core Erlang is a small, explicit language that the Erlang compiler uses on the way to bytecode. Key properties:
 
 - All variables are single-assignment
 - All functions are explicitly named with arity
@@ -97,12 +97,12 @@ end
 ```
 
 `generate/1` returns a list of **named binaries** — `{:ok, [{module, binary()}]}` —
-because one source file can produce several BEAM modules: a module with nested
-agents yields the module itself (`Skein.User.Foo`) followed by one entry per
+because one source file can produce several BEAM modules: a module with agents
+gives the module itself (`Skein.User.Foo`) and then one entry for each
 agent (`Skein.Agent.Foo.Bar`). Nested agents are generated with the module's
 capabilities and type declarations in scope, so `llm.json[T]` schema
-resolution works inside agent handlers. The compiler driver loads every entry
-and returns the first (primary) module.
+resolution works inside agent handlers. The compiler loads every entry
+and returns the first module.
 
 ## Function Generation
 
@@ -160,10 +160,8 @@ iolist = :cerl.make_list(parts)
 )
 ```
 
-This approach was chosen over binary construction (`<<>>`) because:
-- It handles mixed literal and dynamic segments naturally
-- The `:cerl.abstract/1` function produces proper binary literals
-- `iolist_to_binary` is efficient and well-understood on the BEAM
+Literal and computed parts go into one list this way, which a binary (`<<>>`) would not allow without a
+size and a type for each part.
 
 ### Binary Operations
 
@@ -262,14 +260,14 @@ The last expression becomes the body of the innermost `let`.
 
 ## Enum Variant Construction
 
-Variant constructors lower to the same shapes the pattern side matches:
+A variant becomes the same value that a pattern for it matches:
 
 | Skein expression | Core Erlang value |
 |------------------|-------------------|
 | `Status.Active`, bare `Active`, `Status.Active()` | `:active` (bare atom) |
 | `Status.Banned("spam")`, bare `Banned("spam")` | `{:banned, "spam"}` |
-| `Ok(x)` / `Err(e)` | `{:ok, X}` / `{:error, E}` |
-| `SearchError.from(e)` | `{:search_error, E}` |
+| `Ok(x)` / `Err(e)` | `{:ok, V_x}` / `{:error, V_e}` |
+| `SearchError.from(e)` | `{:search_error, V_e}` |
 
 Zero-field variants are **bare atoms**, not 1-tuples, so constructions
 round-trip through `match` arms (`Active -> ...` compiles to the atom
@@ -277,11 +275,9 @@ pattern `:active`). Variant names are snake_cased (`ChargeSucceeded` ->
 `:charge_succeeded`), except `True`, `False`, `Nil` and `Error`: in lower case
 they would be a Bool, null or an `Err`.
 
-The analyzer validates constructions before codegen runs: unknown variants
-(E0010, with a closest-name `fix_code`), wrong arity, wrong argument types,
-and a data variant referenced without arguments (E0020, with a
-`Enum.Variant(fields)` skeleton) are all structured compile errors — never
-`core_lint` crashes.
+The analyzer checks this before the code generator runs. A variant that does not exist
+is an E0010, with the closest name as the `fix_code`. A wrong number or type of
+arguments, or a variant with fields that is written without them, is an E0020.
 
 ## Field Access
 
@@ -290,7 +286,7 @@ certain to have it. When the type of the subject is not known, as with the body 
 a response, the field may be stored under a string and may be missing:
 
 ```skein
-order.id      -- order: Order   ->  call 'erlang':'map_get'('id', Order)
+order.id      -- order: Order   ->  call 'erlang':'map_get'('id', V_order)
 r.body.id     -- type not known ->  call 'Elixir.Skein.Runtime.Dynamic':'field'(Body, 'id')
 ```
 
@@ -307,7 +303,7 @@ adds a call that converts it:
 respond.json(200, order)
 
 -- Compiles to:
-{'respond_json', 200, call 'Elixir.Skein.Runtime.JsonSchema':'encode'(Order, Schema)}
+{'respond_json', 200, call 'Elixir.Skein.Runtime.JsonSchema':'encode'(V_order, Schema)}
 ```
 
 `Schema` is derived from the type that the analyzer inferred for the value, and is
@@ -390,7 +386,7 @@ When the code generator encounters an effect call like `http.get(url)`, it gener
 http.get(url)
 
 -- Compiles to (Core Erlang):
-call 'Elixir.Skein.Runtime.Http':'get'(Url, Capabilities)
+call 'Elixir.Skein.Runtime.Http':'get'(V_url, Capabilities)
 ```
 
 The generator recognizes effect calls by pattern-matching on `Call{target: FieldAccess{subject: Identifier{name}, field}}` where `name` is a known effect namespace.
@@ -405,7 +401,7 @@ http.get(url)
 
 -- Compiles to:
 call 'Elixir.Skein.Runtime.Http':'get'(
-  Url,
+  V_url,
   [#{kind => "http.out", params => ["api.example.com"]}]
 )
 ```
@@ -434,10 +430,10 @@ HTTP calls follow the generic pattern -- the namespace maps to `Skein.Runtime.Ht
 http.post("https://api.example.com/data", body)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Http':'post'(Url, Body, Capabilities)
+call 'Elixir.Skein.Runtime.Http':'post'("https://api.example.com/data", V_body, Capabilities)
 ```
 
-`Body` is put in JSON form first. See [Writing JSON](#writing-json).
+The body is put in JSON form first. See [Writing JSON](#writing-json).
 
 ### Store effect compilation
 
@@ -447,10 +443,13 @@ Store effects have a three-level namespace: `store.<table>.<operation>`. The cod
 store.users.get(id)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Store':'get'("users", Id, Capabilities)
+call 'Elixir.Skein.Runtime.Store':'get'("users", V_id, Capabilities)
 ```
 
-For typed tables (C5), `put` carries two extra arguments immediately before the capabilities: the table's derived JSON Schema, so the runtime schema-checks every write (defense in depth behind the analyzer's record typing, and a guard for dynamic data that reached the record through `Json` seams), and the record type's `@primary` field name (#340), so rows are keyed by the declared primary rather than a hard-coded `id` — `call 'Elixir.Skein.Runtime.Store':'put'("users", Record, Schema, Primary, Capabilities)`.
+`put` has two more arguments before the capabilities, `call 'Elixir.Skein.Runtime.Store':'put'("users", Record, Schema, Primary, Capabilities)`:
+
+- The JSON Schema of the record type. The runtime checks every record against it before it is written, because the compiler does not know the type of a value that came from memory or from JSON.
+- The name of the `@primary` field, which is the key of the row.
 
 ### Memory effect compilation
 
@@ -461,7 +460,7 @@ Memory effects extract the namespace from the `memory.kv(namespace)` capability 
 memory.put("user", user_id)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", UserId, Json, Capabilities)
+call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", V_user_id, Json, Capabilities)
 ```
 
 ### LLM effect compilation
@@ -473,7 +472,7 @@ LLM calls have special handling for each method:
 llm.chat("claude-opus-4-8", "System prompt", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", Input, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", V_input, Capabilities)
 ```
 
 **`llm.json[T]`** -- schema-constrained JSON. The type parameter is compiled into a JSON Schema literal using `SchemaGen`:
@@ -481,7 +480,7 @@ call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", Input
 llm.json[Decision]("claude-opus-4-8", "Decide action", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'json'("claude-opus-4-8", "Decide action", Input, Schema, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'json'("claude-opus-4-8", "Decide action", V_input, Schema, Capabilities)
 ```
 
 Where `Schema` is the JSON Schema derived from the `Decision` type definition at compile time.
@@ -491,7 +490,7 @@ Where `Schema` is the JSON Schema derived from the `Decision` type definition at
 llm.stream("claude-opus-4-8", "Generate report", data)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", Data, NoOpCallback, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", V_data, NoOpCallback, Capabilities)
 ```
 
 **`llm.embed`** -- embedding vector:
@@ -499,12 +498,12 @@ call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", D
 llm.embed("voyage-3-large", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'embed'("voyage-3-large", Input, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'embed'("voyage-3-large", V_input, Capabilities)
 ```
 
 ### Tool effect compilation
 
-Tool calls lower tool identifier references to string literals:
+The name of the tool becomes a text:
 
 ```skein
 tool.call(Stripe.CreateRefund, { amount: 100 })
@@ -547,21 +546,21 @@ namespace.method(arg1, arg2)
 call 'Elixir.Skein.Runtime.<Module>':'method'(Arg1, Arg2, Capabilities)
 ```
 
-This covers `http.*`, `trace.annotate`, `queue.publish`, `topic.publish`, `uuid.new`, and `instant.now`. The namespace-to-module map is derived from the authoritative effect-ABI registry (`Skein.EffectABI`, #296) — the same registry that drives the analyzer's effect tables and the spec §6 signature drift test.
+This covers `http.*`, `trace.annotate`, `queue.publish`, `topic.publish`, `uuid.new`, and `instant.now`. The list of effects in `Skein.EffectABI` says which module belongs to a namespace. The analyzer checks calls against the same list, and a test compares it with section 6 of the specification.
 
 ### Scoped effect compilation
 
-The scoped effects — `process.spawn`, `timer.after`, `timer.interval`, `timer.cancel`, and `event.log` — thread the declared capability scope label (the pool/group/stream name from the capability declaration, spec §3.2) into the runtime call as the first argument:
+The scoped effects — `process.spawn`, `timer.after`, `timer.interval`, `timer.cancel`, and `event.log` — have a name in their capability (a pool, a group or a stream, see section 3.2 of the specification). It is the first argument of the runtime call:
 
 ```skein
 -- Module has: capability process.spawn("workers")
 process.spawn(task)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Process':'spawn'("workers", Task, Capabilities)
+call 'Elixir.Skein.Runtime.Process':'spawn'("workers", V_task, Capabilities)
 ```
 
-A parameterless capability declaration leaves the label `nil` (unscoped — the runtime checks presence only). The first declared capability of the kind wins; nested agents list their own capabilities before the module's, so an agent-level label overrides the module's.
+A capability without a name gives `nil`, and then the runtime checks only that there is a capability. If an agent and its module both declare one, the name is that of the agent.
 
 ## Handler Generation
 

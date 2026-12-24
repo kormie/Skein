@@ -1,9 +1,6 @@
 defmodule Skein.ExamplesTest do
   @moduledoc """
-  Integration tests for the canonical Skein examples.
-
-  Each test compiles a .skein file from the examples/ directory,
-  loads the resulting module, and exercises its API.
+  Compiles every program in `examples/`, loads it and calls it.
   """
   use ExUnit.Case, async: false
 
@@ -503,7 +500,6 @@ defmodule Skein.ExamplesTest do
 
       response = mod.search("What color is the sky?")
       assert is_binary(response)
-      # The answer is grounded in the retrieved document text
       assert response =~ "The sky is blue"
     end
 

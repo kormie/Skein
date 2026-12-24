@@ -1,6 +1,6 @@
 -- expect: E0010
--- C2/#297: builtin effect error enums are real enums — an unknown variant
--- is rejected exactly like an unknown user-enum variant.
+-- The built-in error enums are enums, so a variant that does not exist is
+-- refused as in any other enum.
 module BuiltinErrorVariantUnknown {
   fn fail() -> Result[String, LlmError] {
     Err(LlmError.Bogus("nope"))
