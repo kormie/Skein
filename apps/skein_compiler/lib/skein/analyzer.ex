@@ -60,6 +60,9 @@ defmodule Skein.Analyzer do
   ### Capability (E004x)
   - E0044: Unknown capability kind
 
+  ### Agent state (E004x)
+  - E0045: Reads a state field that never has a value (no `on start` parameter of that name)
+
   ### Warnings (W000x)
   - W0001: Unused binding
   - W0002: Unused capability
@@ -76,6 +79,9 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.Warnings
   alias Skein.CodeGen.Variant
+
+  # What `state` is in the handler of an agent: see `AgentChecks.state_record/1`.
+  @agent_state {:user_type, "state"}
 
   # Internal type representation
   @type skein_type ::
@@ -511,7 +517,7 @@ defmodule Skein.Analyzer do
   # and for agents nested inside modules (with a module-enriched env).
   defp run_agent_passes(%AST.Agent{} = ast, env) do
     # Pass 1: Validate state field types
-    errors = validate_agent_state(ast.state, env)
+    errors = validate_agent_state(ast, env)
 
     # Pass 2: Validate phase transitions. A phase has two atoms: one as a value,
     # and one in transitions.
@@ -1441,15 +1447,11 @@ defmodule Skein.Analyzer do
         end)
         |> Map.new()
 
-      # `state` is the runtime-provided instance state map; field access on it
-      # (`state.ticket_id`) stays permissive (:dynamic) — it is the gen_statem
-      # data, not a compile-time-typed record.
-      variables =
-        env.variables
-        |> Map.put("state", :dynamic)
-        |> Map.merge(param_vars)
+      # `state` is a record of what `on start` got. A parameter of that name is
+      # the parameter.
+      variables = env.variables |> Map.put("state", @agent_state) |> Map.merge(param_vars)
 
-      handler_env = %{env | variables: variables}
+      handler_env = %{env | variables: variables} |> Map.put(:reads_state?, true)
       {_type, errors} = infer_type(body, handler_env)
       errors
     end)
@@ -2566,6 +2568,13 @@ defmodule Skein.Analyzer do
                  "(#{fields}) — use the field name itself, not input.<field>"
            }
          ]}
+
+      # A field of the state, without `state.` or in a fn, which has no state.
+      name == "state" and is_map_key(env, :agent) ->
+        {:unknown, [no_state_in_fn_error(name, name, meta, env)]}
+
+      is_map_key(env, :agent) and Enum.any?(env.agent.state, &(&1.name == name)) ->
+        {:unknown, [bare_state_field_error(name, meta, env)]}
 
       # `return` is not a Skein construct — give a targeted hint instead of
       # the generic did-you-mean suggestion
@@ -3713,6 +3722,15 @@ defmodule Skein.Analyzer do
     match?({:option, _}, resolve_type(type, env.types))
   end
 
+  defp infer_field_access_type({@agent_state, errors}, field, meta, %{agent: agent} = env) do
+    %AST.TypeDecl{fields: filled} = AgentChecks.state_record(agent)
+
+    case Enum.find(filled, &(&1.name == field)) do
+      %AST.Field{type: type} -> {resolve_type(type, env.types), errors}
+      nil -> {:unknown, errors ++ [state_field_error(field, meta, env)]}
+    end
+  end
+
   defp infer_field_access_type({subject_type, subject_errors}, field, meta, env) do
     case subject_type do
       :unknown ->
@@ -3775,6 +3793,83 @@ defmodule Skein.Analyzer do
         }
     end
   end
+
+  # A field of `state` that cannot be read: nothing fills it, or it does not exist.
+  defp state_field_error(field, meta, %{agent: agent} = env) do
+    declared = Enum.map(agent.state, & &1.name)
+
+    case Enum.find(agent.state, &(&1.name == field)) do
+      %AST.Field{} = declaration ->
+        params = AgentChecks.start_params(agent) ++ [declaration]
+        types = Enum.map_join(params, ", ", &"#{&1.name}: #{format_declared(&1, env)}")
+
+        %Error{
+          code: "E0045",
+          severity: :error,
+          message:
+            "State field '#{field}' never has a value: 'on start' has no parameter '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint:
+            "Add it to the parameters: on start(#{types}). " <>
+              "To keep something that the agent works out later, use memory",
+          fix_code: "on start(#{types})",
+          fix_changes: :code
+        }
+
+      nil when declared == [] ->
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "The state of agent '#{agent.name}' has no field '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "This agent declares no state. Add state { #{field}: ... } to it",
+          fix_code: nil
+        }
+
+      nil ->
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "The state of agent '#{agent.name}' has no field '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Available fields: #{Enum.join(declared, ", ")}",
+          fix_code: closest_name(field, declared),
+          fix_changes: :code
+        }
+    end
+  end
+
+  defp bare_state_field_error(name, meta, %{reads_state?: true} = env) do
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown identifier '#{name}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "'#{name}' is a field of the state: read it as state.#{name}",
+      fix_code: "state.#{name}",
+      fix_changes: :code,
+      span: span_from_meta(meta, name)
+    }
+  end
+
+  defp bare_state_field_error(name, meta, env),
+    do: no_state_in_fn_error(name, "state.#{name}", meta, env)
+
+  defp no_state_in_fn_error(name, value, meta, env) do
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown identifier '#{name}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint:
+        "Only a handler can read the state. Give this function a parameter, " <>
+          "and pass #{value} to it",
+      fix_code: nil
+    }
+  end
+
+  defp format_declared(%AST.Field{type: type}, env),
+    do: type |> resolve_type(env.types) |> format_type()
 
   # Validates Enum.Variant(args) / Variant(args) construction: the variant
   # must exist and the arguments must match its declared fields.
@@ -4892,14 +4987,15 @@ defmodule Skein.Analyzer do
   # Agent environment
   # ------------------------------------------------------------------
 
-  defp build_agent_env(%AST.Agent{
-         name: agent_name,
-         capabilities: capabilities,
-         state: state,
-         phases: phases,
-         fns: fns,
-         meta: meta
-       }) do
+  defp build_agent_env(
+         %AST.Agent{
+           name: agent_name,
+           capabilities: capabilities,
+           phases: phases,
+           fns: fns,
+           meta: meta
+         } = agent
+       ) do
     file = Map.get(meta, :file, "unknown")
 
     types =
@@ -4935,20 +5031,13 @@ defmodule Skein.Analyzer do
         {name, %{params: params, return_type: resolve_type(ret, types)}}
       end)
 
-    # Build state variables
-    variables =
-      state
-      |> Enum.map(fn %AST.Field{name: name, type: type} ->
-        {name, resolve_type(type, types)}
-      end)
-      |> Map.new()
-
     %{
       module_name: agent_name,
+      agent: agent,
       types: types,
       enums: enums,
       functions: functions,
-      variables: variables,
+      variables: %{},
       capabilities: capabilities,
       tool_error_names: [],
       tool_outputs: %{},
@@ -5017,10 +5106,36 @@ defmodule Skein.Analyzer do
   # Agent state validation
   # ------------------------------------------------------------------
 
-  defp validate_agent_state(state_fields, env) do
-    Enum.flat_map(state_fields, fn %AST.Field{type: type} ->
-      validate_type_ref(type, env)
+  defp validate_agent_state(%AST.Agent{state: state_fields} = agent, env) do
+    params = Map.new(AgentChecks.start_params(agent), &{&1.name, &1})
+
+    Enum.flat_map(state_fields, fn %AST.Field{name: name, type: type} = field ->
+      validate_type_ref(type, env) ++ state_type_errors(field, Map.get(params, name), env)
     end)
+  end
+
+  # `on start` puts its parameter in the state as it is.
+  defp state_type_errors(_field, nil, _env), do: []
+
+  defp state_type_errors(%AST.Field{name: name, type: type, meta: meta} = field, param, env) do
+    if resolve_type(type, env.types) == resolve_type(param.type, env.types) do
+      []
+    else
+      declared = format_declared(field, env)
+      given = format_declared(param, env)
+
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "State field '#{name}' is #{declared}, but 'on start' gets #{given} for it",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Give the field and the parameter the same type, or different names",
+          fix_code: "#{name}: #{given}",
+          fix_changes: :code
+        }
+      ]
+    end
   end
 
   # ------------------------------------------------------------------

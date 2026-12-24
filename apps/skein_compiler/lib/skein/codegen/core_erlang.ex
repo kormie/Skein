@@ -18,6 +18,7 @@ defmodule Skein.CodeGen.CoreErlang do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.AgentChecks
   alias Skein.AST
   alias Skein.Error
   alias Skein.CodeGen.SchemaGen
@@ -403,11 +404,14 @@ defmodule Skein.CodeGen.CoreErlang do
     # Generate __start_handler__/2 — the on start(...) handler
     start_handler_fname = :cerl.c_fname(:__start_handler__, 2)
 
+    # In a handler, `state` is a record.
+    state = AgentChecks.state_record(ast)
+
     handler_scope = %{
-      __capabilities__: capabilities,
-      __fn_arities__: fn_arities,
-      __type_decls__: type_decls,
-      __state_var__: @agent_state_var
+      :__capabilities__ => capabilities,
+      :__fn_arities__ => fn_arities,
+      :__type_decls__ => Map.put(type_decls, state.name, state),
+      state.name => @agent_state_var
     }
 
     start_handler_fun = generate_start_handler_fn(start_handler, handler_scope)
@@ -416,6 +420,11 @@ defmodule Skein.CodeGen.CoreErlang do
     phase_handler_fname = :cerl.c_fname(:__phase_handler__, 3)
 
     phase_handler_fun = generate_phase_handler_fn(phase_handlers, handler_scope)
+
+    # Generate __state_fields__/0: what the runtime keeps of the start parameters
+    state_fields_fname = :cerl.c_fname(:__state_fields__, 0)
+    state_fields = Enum.map(state.fields, &String.to_atom(&1.name))
+    state_fields_fun = :cerl.c_fun([], :cerl.abstract(state_fields))
 
     # Generate user functions (the agent's own plus inherited module fns)
     fn_exports =
@@ -433,6 +442,7 @@ defmodule Skein.CodeGen.CoreErlang do
         info_fname,
         phases_fname,
         enums_fname,
+        state_fields_fname,
         start_link_fname,
         start_handler_fname,
         phase_handler_fname | fn_exports
@@ -443,6 +453,7 @@ defmodule Skein.CodeGen.CoreErlang do
         {info_fname, info_fun},
         {phases_fname, phases_fun},
         {enums_fname, enums_fun},
+        {state_fields_fname, state_fields_fun},
         {start_link_fname, start_link_fun},
         {start_handler_fname, start_handler_fun},
         {phase_handler_fname, phase_handler_fun}
@@ -2291,19 +2302,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_call(target_expr, args_exprs)
   end
 
-  # The state of an agent. A user binding named "state" takes precedence.
-  defp generate_expr(
-         %AST.FieldAccess{subject: %AST.Identifier{name: "state"}, field: field},
-         %{__state_var__: state_var} = scope
-       )
-       when not is_map_key(scope, "state") do
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:map_get),
-      [:cerl.c_atom(String.to_atom(field)), :cerl.c_var(state_var)]
-    )
-  end
-
   # Zero-field enum variant reference: Status.Active -> :active. Stdlib
   # and effect namespaces only have lowercase fields, so Upper.Upper here
   # is always a variant reference (the analyzer has already validated it).
@@ -2369,8 +2367,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_expr(%AST.StringLit{segments: segments}, scope) do
     # String with interpolation: build iolist and call erlang:iolist_to_binary/1.
     # Interpolation segments are ordinary AST nodes (Identifier/FieldAccess),
-    # so the regular expression generator handles them — including agent
-    # state access via the __state_var__ scope.
+    # so the regular expression generator handles them.
     parts =
       Enum.map(segments, fn
         {:literal, text} ->
@@ -2599,12 +2596,9 @@ defmodule Skein.CodeGen.CoreErlang do
   defp clause_guard?(%AST.UnaryOp{operand: operand}, scope), do: clause_guard?(operand, scope)
   defp clause_guard?(_leaf, _scope), do: true
 
-  # A field that is certain to be there: of a declared record, or of the state
-  # of an agent. An enum variant looks like a field access too.
+  # A field that is certain to be there. An enum variant looks like a field access
+  # too.
   defp declared_field?(%AST.FieldAccess{subject_type: {:user_type, _}}, _scope), do: true
-
-  defp declared_field?(%AST.FieldAccess{subject: %AST.Identifier{name: "state"}}, scope),
-    do: is_map_key(scope, :__state_var__) and not is_map_key(scope, "state")
 
   defp declared_field?(
          %AST.FieldAccess{subject: %AST.Identifier{name: <<c, _::binary>>}},

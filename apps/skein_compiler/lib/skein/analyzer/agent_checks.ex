@@ -22,6 +22,31 @@ defmodule Skein.Analyzer.AgentChecks do
                   "value for the handler to match on"
 
   # ------------------------------------------------------------------
+  # State
+  # ------------------------------------------------------------------
+
+  @doc "The parameters of `on start`. An agent may have no such handler."
+  @spec start_params(AST.Agent.t()) :: [AST.Field.t()]
+  def start_params(%AST.Agent{handlers: handlers}) do
+    case Enum.find(handlers, &(&1.kind == :start)) do
+      %AST.AgentHandler{params: params} -> params || []
+      nil -> []
+    end
+  end
+
+  @doc """
+  The `state` of an agent as a record. It has the declared fields that `on start`
+  fills: the ones with a parameter of the same name. No other field ever gets a
+  value. The record is called "state", which no type in a program can be called.
+  """
+  @spec state_record(AST.Agent.t()) :: AST.TypeDecl.t()
+  def state_record(%AST.Agent{state: state, meta: meta} = agent) do
+    params = MapSet.new(start_params(agent), & &1.name)
+    filled = Enum.filter(state || [], &(&1.name in params))
+    %AST.TypeDecl{name: "state", fields: filled, constraints: [], meta: meta}
+  end
+
+  # ------------------------------------------------------------------
   # Phase transition validation
   # ------------------------------------------------------------------
 
