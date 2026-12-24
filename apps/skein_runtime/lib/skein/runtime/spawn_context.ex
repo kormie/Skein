@@ -32,11 +32,12 @@ defmodule Skein.Runtime.SpawnContext do
   @spec bind((-> result)) :: (-> result) when result: var
   def bind(fun) when is_function(fun, 0) do
     stack = CapabilityStack.snapshot()
-    policy = TestPolicy.unattended(TestPolicy.snapshot())
+    policy = TestPolicy.snapshot()
 
     fn ->
       CapabilityStack.restore(stack)
       TestPolicy.restore(policy)
+      TestPolicy.put_test(nil)
       if TestPolicy.over?(), do: exit(:normal)
       fun.()
     end

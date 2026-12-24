@@ -24,7 +24,8 @@ defmodule Skein.Runtime.TestPolicy do
   ends what still runs.
 
   The work of a timer runs at a moment that has nothing to do with the test, so no test
-  waits for it, and none fails with it (`unattended/1`).
+  waits for it, and none fails with it. The same goes for an agent that it starts or
+  resumes (`put_test/1`).
   """
 
   alias Skein.Runtime.AgentSupervisor
@@ -89,8 +90,6 @@ defmodule Skein.Runtime.TestPolicy do
     after
       :atomics.put(policy.shared, @shared.over, 1)
       restore_previous(previous)
-      Process.unalias(policy.test)
-      drop_failures(policy.test)
     end
   end
 
@@ -184,25 +183,31 @@ defmodule Skein.Runtime.TestPolicy do
   def fail_test(_error), do: false
 
   defp send_to_test(error) do
-    case Process.get(@key) do
-      %{test: test} when test != nil ->
-        send(test, {test, error})
-        true
-
-      _no_test_or_nobody_waits ->
-        false
-    end
+    test = test()
+    if test, do: send(test, {test, error})
+    test != nil
   end
 
-  # Only the process of the test ever finds one. The others can follow from the first one.
+  # Only the process of the test ever finds one. The others can follow from the first one, so
+  # they stay in the mailbox. No other test looks for them.
   defp raise_failure do
-    with %{test: test} when test != nil <- Process.get(@key) do
+    if test = test() do
       receive do: ({^test, error} -> raise(error)), after: (0 -> :ok)
     end
   end
 
-  defp drop_failures(test) do
-    receive do: ({^test, _error} -> drop_failures(test)), after: (0 -> :ok)
+  @doc "The test that fails with the calling process, or nil if no test does."
+  @spec test() :: reference() | nil
+  def test, do: Process.get(@key)[:test]
+
+  @doc """
+  Says which test fails with the calling process. An agent that is resumed goes on for
+  whoever resumed it: a test, or a timer that no test waits for.
+  """
+  @spec put_test(reference() | nil) :: :ok
+  def put_test(test) do
+    if policy = Process.get(@key), do: Process.put(@key, %{policy | test: test})
+    :ok
   end
 
   @doc "The policy for an agent or a task that the calling process is about to start."
@@ -214,11 +219,6 @@ defmodule Skein.Runtime.TestPolicy do
       policy -> %{policy | depth: policy.depth + 1}
     end
   end
-
-  @doc "The policy for work that no test waits for. Its errors do not fail the test."
-  @spec unattended(policy() | nil) :: policy() | nil
-  def unattended(nil), do: nil
-  def unattended(policy), do: %{policy | test: nil}
 
   @doc "If the test that the calling process belongs to has ended."
   @spec over?() :: boolean()

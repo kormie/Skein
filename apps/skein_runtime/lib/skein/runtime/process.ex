@@ -170,9 +170,9 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc false
-  # Does the work of such a task. Nobody waits for it, so the event that says how it
-  # went is written when it ends. If `work` returns an `Err`, the task crashes with it,
-  # so that OTP reports it. `name` says in that report which task it was.
+  # Does the work of such a task. The event says how it went, so it is written when the
+  # work ends. If `work` returns an `Err`, the task crashes with it, so that OTP reports it.
+  # `name` says in that report which task it was.
   @spec run_task(String.t(), map(), (-> any())) :: any()
   def run_task(name, span, work),
     do: Trace.with_span(span, fn -> HandlerError.check!(work.(), name) end)

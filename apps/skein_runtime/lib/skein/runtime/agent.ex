@@ -266,8 +266,9 @@ defmodule Skein.Runtime.Agent do
   # after the phase that the first one sent it to, so this does not wait for that.
   defp request_resume(pid, phase, suspension, {module, instance_id}) do
     unchanged? = fn -> AgentSupervisor.find(module, instance_id) == {:ok, pid, suspension} end
+    request = :gen_statem.send_request(pid, {:resume, phase, suspension, TestPolicy.test()})
 
-    case await_answer(:gen_statem.send_request(pid, {:resume, phase, suspension}), unchanged?) do
+    case await_answer(request, unchanged?) do
       {:reply, answer} -> answer
       {:error, _gone} -> :error
       :timeout -> {:error, :not_suspended}
@@ -508,7 +509,7 @@ defmodule Skein.Runtime.Agent do
           | {:error, :not_suspended}
           | {:error, {:invalid_transition, from :: atom(), to :: atom(), allowed :: [atom()]}}
   def resume(pid, next_phase) do
-    :gen_statem.call(pid, {:resume, next_phase, :any})
+    :gen_statem.call(pid, {:resume, next_phase, :any, TestPolicy.test()})
   end
 
   # ------------------------------------------------------------------
@@ -605,11 +606,13 @@ defmodule Skein.Runtime.Agent do
     {:keep_state, data, [{:reply, from, data.suspension && data.suspension.reason}]}
   end
 
-  # Resume: `which` is the suspension that the caller has seen, or `:any`.
-  def handle_event({:call, from}, {:resume, next_phase, which}, _phase, data) do
+  # Resume: `which` is the suspension that the caller has seen, or `:any`. `test` is the test
+  # that the caller belongs to.
+  def handle_event({:call, from}, {:resume, next_phase, which, test}, _phase, data) do
     case check_resume(data, next_phase, which) do
       :ok ->
         AgentSupervisor.put_suspension(data.instance_id, nil)
+        TestPolicy.put_test(test)
 
         step = %{
           phase: handler_phase(data.suspension.handler, data),

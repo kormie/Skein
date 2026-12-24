@@ -76,6 +76,13 @@ defmodule Skein.Runtime.ScenarioWorkTest do
       on phase(Phase.Done) -> { stop() }
     }
 
+    agent Payer {
+      enum Phase { Ask -> [Pay] Pay -> [] }
+      on start() -> { transition(Phase.Ask) }
+      on phase(Phase.Ask) -> { suspend("Shall I pay?") }
+      on phase(Phase.Pay) -> { pay() stop() }
+    }
+
     agent Buyer {
       state { item: String }
       enum Phase { Buy -> [] }
@@ -92,9 +99,18 @@ defmodule Skein.Runtime.ScenarioWorkTest do
     fn spawn_miss() -> Bool { Result.is_ok(process.spawn("miss", &miss)) }
     fn spawn_forever() -> Bool { Result.is_ok(process.spawn("forever", &forever)) }
     fn spawn_again() -> Bool { Result.is_ok(process.spawn("again", &again)) }
+    fn payer() -> String { Payer.start()! }
+    fn approve(id: String) -> Result[String, String] { Payer.resume(id, Phase.Pay) }
+    fn time_payer() -> Bool { Result.is_ok(timer.after(0, "payer", &payer)) }
+    fn approve_saved() -> String { approve(memory.get("payer")!)! }
+    fn time_approval(id: String) -> Bool {
+      memory.put("payer", id)!
+      Result.is_ok(timer.after(0, "approve", &approve_saved))
+    }
     fn buy_milk() -> String { buy("milk") }
     fn spawn_buy() -> Bool { Result.is_ok(process.spawn("buy", &buy_milk)) }
     fn time_pay() -> Bool { Result.is_ok(timer.after(0, "pay", &pay)) }
+    fn time_check() -> Bool { Result.is_ok(timer.after(0, "spawn", &spawn_check)) }
     fn time_ticks() -> Bool { Result.is_ok(timer.after(0, "tick", &tick)) }
     fn time_buy() -> Bool { Result.is_ok(timer.after(0, "buy", &buy_milk)) }
     fn every_tick() -> Bool { Result.is_ok(timer.interval(1, "tick", &tick)) }
@@ -252,7 +268,7 @@ defmodule Skein.Runtime.ScenarioWorkTest do
       assert error.message =~ "The last step in the log: Does went to Go"
     end
 
-    test "gets some seconds, and minutes where a real service may answer", %{mod: _mod} do
+    test "gets some seconds, and minutes where a real service may answer" do
       limit = fn opts -> TestPolicy.with_policy(opts, &TestPolicy.wait_limit/0) end
       assert limit.([]) == 5_000
       assert limit.(allow_live: [{"uuid", :all}]) == 5_000
@@ -325,20 +341,39 @@ defmodule Skein.Runtime.ScenarioWorkTest do
 
   describe "the work of a timer" do
     test "does not fail the test, because nobody waits for it, but the log has it", %{mod: mod} do
-      log =
-        capture_log(fn ->
-          scenario(fn ->
-            assert mod.time_pay()
-            eventually(fn -> EventStore.query(kind: :timer, event: :fire) != [] end)
+      for {start, in_log} <- [
+            {fn -> mod.time_pay() end, "Live effect blocked"},
+            # Nor does a task or an agent that it starts or resumes.
+            {fn -> mod.time_check() end, "Assertion failed: 1 == 2"},
+            {fn -> mod.time_approval(mod.payer()) end, "Live effect blocked"}
+          ] do
+        log =
+          capture_log(fn ->
+            scenario(fn ->
+              assert start.()
+              eventually(fn -> EventStore.query(kind: :timer, event: :fire) != [] end)
 
-            eventually(fn ->
-              DynamicSupervisor.count_children(Skein.Runtime.Process).active == 0
+              eventually(fn ->
+                DynamicSupervisor.count_children(Skein.Runtime.Process).active == 0
+              end)
             end)
           end)
-        end)
 
-      assert log =~ "Live effect blocked"
+        assert log =~ in_log
+        TestPolicy.reset_scenario_state()
+      end
     end
+
+    test "can start an agent. It fails the test if the test itself resumes it", %{mod: mod} do
+      failure(LiveEffectError, fn ->
+        mod.time_payer()
+        [%{instance_id: id}] = eventually(fn -> list_or_nil(suspended()) end)
+        mod.approve(id)
+      end)
+    end
+
+    defp suspended, do: EventStore.query(kind: :agent, method: :suspend)
+    defp list_or_nil(list), do: if(list != [], do: list)
   end
 
   describe "when a test ends" do
@@ -363,33 +398,30 @@ defmodule Skein.Runtime.ScenarioWorkTest do
       assert DynamicSupervisor.count_children(Skein.Runtime.Process).active == 0
     end
 
-    test "work that begins later does nothing", %{mod: _mod} do
+    test "work that begins later does nothing" do
       test = self()
       work = scenario(fn -> Skein.Runtime.SpawnContext.bind(fn -> send(test, :worked) end) end)
       {pid, monitor} = spawn_monitor(work)
       assert_receive {:DOWN, ^monitor, :process, ^pid, :normal}
       refute_received :worked
     end
-
-    test "nothing of it is left in the process that ran it", %{mod: mod} do
-      for what <- ["pay", "start one that pays"],
-          do: failure(LiveEffectError, fn -> mod.doing(what) end)
-
-      failure(EndlessWorkError, [wait_limit: 20], fn -> mod.doing("circle") end)
-      TestPolicy.stop_work()
-      assert Process.info(self(), :messages) == {:messages, []}
-    end
   end
 
-  test "the timers can be reset while they fire", %{mod: _mod} do
+  # An interval that fires sets itself again, and must not do that behind the back of a reset.
+  test "a reset of the timers waits for one that is just firing" do
     test = self()
 
-    for _ <- 1..200 do
-      {:ok, _} =
-        Timer.interval(nil, 1, fn -> send(test, :fired) end, [%{kind: "timer", params: []}])
-
-      Timer.reset_all()
-      assert :ets.tab2list(:skein_runtime_timers) == []
+    callback = fn ->
+      send(test, :fires)
+      Process.sleep(50)
+      send(test, :has_fired)
     end
+
+    {:ok, _} = Timer.interval(nil, 1, callback, [%{kind: "timer", params: []}])
+    assert_receive :fires, 1000
+    Timer.reset_all()
+    assert_received :has_fired
+    assert :ets.tab2list(:skein_runtime_timers) == []
+    refute_receive :fires, 20
   end
 end
