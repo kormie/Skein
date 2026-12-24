@@ -3178,7 +3178,8 @@ defmodule Skein.ParserTest do
                    "or rest_for_one"
 
         assert error.fix_hint == "Use one of: one_for_one, one_for_all, rest_for_one"
-        assert error.fix_code == "strategy: one_for_one"
+        assert error.fix_code == "one_for_one"
+        assert error.edit_kind == :replace
         assert error.fix_changes == :code
         assert %{line: 4, col: 15} = error.location
         assert error.span == Skein.Error.span(4, 15, String.length(word))
@@ -3193,6 +3194,16 @@ defmodule Skein.ParserTest do
         assert error.code == "E0001"
         assert error.message =~ "one_for_one, one_for_all, rest_for_one"
         assert error.fix_code == "one_for_one"
+      end
+    end
+
+    test "a supervisor strategy is missing if the next entry follows" do
+      for next <- ["child Worker", "max_restarts: 3 per 60s", "strategy: one_for_all"] do
+        source = "module M {\n  supervisor Pool {\n    strategy:\n    #{next}\n  }\n}"
+
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0001"
+        assert error.message =~ "Expected a supervisor strategy"
       end
     end
 

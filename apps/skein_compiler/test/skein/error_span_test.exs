@@ -387,6 +387,17 @@ defmodule Skein.ErrorSpanTest do
        }
      }
      """, "E0014"},
+    {"E0040 invalid supervisor strategy",
+     """
+     module M {
+       supervisor Pool {
+         child Worker
+         strategy: one_for_two
+       }
+
+       agent Worker { on start() -> { stop() } }
+     }
+     """, "E0040"},
     {"W0001 unused binding",
      """
      module M {
