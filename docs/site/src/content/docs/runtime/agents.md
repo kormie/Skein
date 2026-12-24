@@ -105,8 +105,8 @@ A nested agent compiles to its own BEAM module namespaced under the parent
 (`Skein.Agent.RefundService.RefundAgent`) alongside the module's
 (`Skein.User.RefundService`). It sees the module's `type` declarations (so
 `llm.json[RefundDecision]` works in handlers) and the module's capabilities
-apply to it in addition to its own. Top-level agents (one per file) work
-unchanged — `examples/market_research/` ships both shapes.
+apply to it in addition to its own. An agent can also have a file of its own. Then
+only Elixir code can start it.
 
 Agents never declare `type` blocks of their own — nesting is *the* way to use
 named types from an agent. The derived JSON Schema flows into `llm.json[T]`

@@ -147,5 +147,5 @@ The installer detects the user's OS/architecture, downloads the matching binary 
 All prerequisites for distribution work have been completed:
 
 - ✅ **Enum variant matching** — Enum variants compile to tagged tuples and pattern matching correctly destructures them
-- ✅ **Supervisor declarations** — Supervisors with `child`, `strategy:`, and `max_restarts:` are parsed, analyzed, and generate metadata
+- ✅ **Supervisor declarations**: `skein run` starts the agents that a `supervisor` names, and starts them again when they crash
 - ✅ **`skein build --output`** — Writes compiled `.beam` files to a target directory

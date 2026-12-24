@@ -41,7 +41,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - `golden "description" from trace "file" { ... }` -- golden trace tests
 - `agent Name { ... }` -- agent state machines with phases and handlers
 - `tool Name.Action { ... }` -- typed tool declarations with `input`/`output` schemas, the cross-module call seam
-- `supervisor Name { ... }` -- supervision trees with `child` entries, restart policies, strategy, and `max_restarts`
+- `supervisor Name { ... }` -- agents that start with the service, and what happens when one crashes
 - All arithmetic operators: `+`, `-`, `*`, `/`
 - All comparison operators: `==`, `!=`, `<`, `>`, `<=`, `>=`
 - Logical operators: `&&`, `||`
@@ -89,7 +89,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - Scoped KV memory with namespace isolation and capability enforcement
 - LLM client with pluggable backends — Anthropic (production default), OpenAI-compatible (local model servers + embeddings), and AWS Bedrock — and schema-validated JSON responses
 - Agent runtime wrapping `:gen_statem` for phase-based state machines
-- Real OTP supervision from `supervisor` declarations — `skein run` boots them via `Skein.Runtime.SupervisorHost` with restart policies and `max_restarts` intensity
+- OTP supervision: `skein run` starts the agents of each `supervisor` declaration, and starts them again when they crash
 - Opt-in SQLite persistence for the event log — `skein run` writes events to `.skein/events.db` by default (`--no-persist` opts out) and reloads history on restart
 - Bandit + Plug HTTP server with `req.json[T]` body validation
 - Trace recording with timing, outcome, and token usage metadata
@@ -120,7 +120,7 @@ See the [Editor Support](/Skein/editor/vscode/) docs for setup instructions.
 
 ## What's Not Built Yet
 
-- Agent pool supervision (`AgentPool` with max concurrency)
+- A limit on how many agents run at the same time
 
 Tool `policy` blocks (rate limits, approval workflows) were **cut from the language** (#319) — runtime policy enforcement is out of the language surface, not forthcoming.
 

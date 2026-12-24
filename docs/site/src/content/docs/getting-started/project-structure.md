@@ -26,11 +26,11 @@ skein/
 │   ├── refund_agent.skein
 │   ├── incident_triage.skein
 │   ├── queue_worker.skein
-│   ├── supervisor_pool.skein
+│   ├── supervisor.skein
 │   ├── pubsub_notifications.skein
 │   ├── semantic_search.skein
 │   ├── ...
-│   └── market_research/             # Multi-file example (agent + service)
+│   └── market_research/             # Multi-file example (service with an agent + tools)
 ├── editors/
 │   └── vscode/                      # VS Code extension
 │       ├── package.json             # Extension manifest
