@@ -11,6 +11,7 @@ defmodule Skein.Runtime.JsonSchema do
   | In a program | As JSON |
   |---|---|
   | record, `%{name: "Ada"}` | object, `{"name": "Ada"}` |
+  | `JsonError`, a `Skein.Runtime.ValidationError` | object, `{"message": "...", "violations": [...]}` |
   | `None` in a record field | the field is absent |
   | `None` in a list or map | `null` |
   | `Some(v)` | `v` |

@@ -197,6 +197,32 @@ defmodule Skein.Integration.JsonIntoTypesTest do
               }}
   end
 
+  # The documentation says how a program makes a Float of it
+  test "the body of an HTTP response has no type, so a 5 in it stays an Int" do
+    source = """
+    module Shop {
+      capability http.out("shop.example")
+      type Item { price: Float }
+
+      fn body() -> Json { http.get("https://shop.example/")!.body }
+      fn item() -> Item {
+        let response = http.get("https://shop.example/")!
+        Item { price: response.body.price * 1.0 }
+      }
+    }
+    """
+
+    assert {:module, module} = Compiler.compile_string(source)
+    body = %{"price" => 5, "is_admin" => true}
+    provider = fn _request -> {:ok, %{status: 200, body: body, headers: %{}}} end
+    envelope = %{tool: "T", providers: %{"http.out" => provider}, nested: %{}}
+
+    CapabilityStack.with_envelope(envelope, fn ->
+      assert module.body() === body
+      assert module.item() === %{price: 5.0}
+    end)
+  end
+
   test "the limits on the data of a variant hold like those of a record" do
     source = """
     module Refunds {

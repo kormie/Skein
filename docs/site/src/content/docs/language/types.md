@@ -334,6 +334,8 @@ stage: must be one of "InTransit", "Packed", got "in_transit"
 
 **A field that the type does not have is left out** when JSON is read, and is no error. If a client adds `"is_admin": true` to the body above, `order` does not have it, so the program cannot store it or send it on by mistake. A `Map`, a `Json` and the body of an HTTP response have no declared fields, so they keep everything.
 
+No type says that a number in a `Json` or in the body of an HTTP response is a `Float`, so a `5` there is an `Int`. Write `response.body.price * 1.0` where you need a `Float`.
+
 ### When the type is not known
 
 Sometimes the compiler does not know the type of a value:

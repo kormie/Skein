@@ -355,8 +355,8 @@ JSON will do, it is `Json`.
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent ["(" variant_field* ")"]
-variant_field = lower_ident ":" type_expr annotation* [","]
+variant     = UpperIdent ["(" plain_field* ")"]
+plain_field = lower_ident ":" type_expr annotation* [","]    -- no reserved word (§2.3)
 ```
 
 Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
@@ -454,7 +454,7 @@ failed on is not delivered to it a second time.
 ```
 agent       = "agent" UpperIdent "{" agent_body "}"
 agent_body  = (capability | state_decl | phases | on_handler | fn_decl)*
-state_decl  = "state" "{" field* "}"
+state_decl  = "state" "{" plain_field* "}"
 phases      = "enum" "Phase" "{" (phase [","])* "}"
 phase       = UpperIdent ["->" "[" (UpperIdent ("," UpperIdent)*)? "]"]
               -- the phases that the agent may go to from this one
@@ -1041,7 +1041,9 @@ error too.
 
 A field that the type does not have is left out when JSON is read, and is no error. So a
 record has the fields of its type and no others. A `Map`, a `Json` and the body of an HTTP
-response have no declared fields, so they keep everything.
+response have no declared fields, so they keep everything. No type says that a number in a
+`Json` or in such a body is a `Float`, so a `5` there is an `Int`. `response.body.price * 1.0`
+is a `Float` in any case.
 
 **When the type is not known.** The compiler does not know the type of a value
 that
