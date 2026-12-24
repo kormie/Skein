@@ -284,9 +284,10 @@ defmodule Skein.Lsp.Completions do
 
   defp store_table_completions(_namespace, _source), do: []
 
-  # Read from the text for the same reason. The signatures are those of spec section 6.8
+  # Read from the text for the same reason, but not from a comment. The signatures are
+  # those of spec section 6.8
   defp agent_completions(name, source) do
-    if source =~ ~r/^\s*agent\s+#{Regex.escape(name)}\s*\{/m do
+    if source =~ ~r/^((?!--).)*\bagent\s+#{Regex.escape(name)}\s*\{/m do
       for {label, detail, params} <- [
             {"start", "Start an agent", "<the parameters of on start>"},
             {"resume", "Resume a suspended agent", "id: String, phase: Phase.<Name>"}

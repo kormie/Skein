@@ -154,6 +154,9 @@ defmodule Skein.Lsp.CompletionsTest do
                 "RefundAgent.resume(id: String, phase: Phase.<Name>) -> Result[String, String]"}
              ]
 
+      assert [_start, _resume] =
+               offered_after("module M { agent Bot { on start() -> { stop() } } fn f() -> Int { Bot.")
+
       assert offered_after(source <> "Later.") == []
       assert offered_after(source <> "Refund.") == []
     end
