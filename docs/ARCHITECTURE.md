@@ -32,7 +32,7 @@ source ─▶ Lexer ─▶ Parser ─▶ Analyzer ─▶ CodeGen ─▶ :compile
 
 Files are compiled one at a time, and no file sees another. One file is one module, or one agent. Modules reach each other at run time only, by the names of their tools, so there is no build order.
 
-The commands that compile a project first compare its files (`check_project/2`, in `Analyzer.Project`). They run in one VM, with one table of tools, one store and one server, so one file can take the place of another: two modules or two tools with one name, one route in two files, or one store table with different records. The later file gets the error and is not loaded. The language server looks at one file only.
+The commands that compile a project first compare its files (`check_project/2`, in `Analyzer.Project`). They run in one VM, with one table of tools, one store and one server, so one file can take the place of another: two modules or two tools with one name, one route in two files, or one store table with different records. The later file gets the error and is not loaded. A file with a `tool.call` whose input does not fit a tool in another file is not loaded either. To find that out, the analyzer gets the tools of the other files. The language server looks at one file only.
 
 ### Lexer and parser
 
@@ -46,7 +46,7 @@ The parser is a recursive descent parser. It stops at the first error. What it b
 
 1. **Capabilities are read first** (`Capabilities.resolve_declarations/1`). A misspelled one is reported and then read as it was meant. Otherwise every call that needs it would be an error too.
 2. **Named arguments are put in order.** From here on, every call has positional arguments only.
-3. **Declarations, then bodies.** Types and enums come before the functions, handlers, tests and tools that use them. A type is inferred from the inside out, within one function. Parameters and results always have a written type. That a `match` has an arm for every value of its type is checked in `Analyzer.Patterns`.
+3. **Declarations, then bodies.** Types and enums come before the functions, handlers, tests and tools that use them. A type is inferred from the inside out, within one function. Parameters and results always have a written type. What a call to the standard library takes and gives follows from its signature (`Analyzer.Library`). That a `match` has an arm for every value of its type is checked in `Analyzer.Patterns`.
 4. **What a body may do.** Capabilities (`Analyzer.Capabilities`), purity of tests and stand-ins (`Analyzer.Purity`), agents (`Analyzer.AgentChecks`: the phase graph, and where `transition` and `emit` may stand), supervisors (`Analyzer.SupervisorChecks`) and warnings (`Analyzer.Warnings`).
 5. **Scenarios come last** (`Analyzer.Scenarios`). They follow each call through functions and tools. That a scenario declares something that its code does not use (E0052) is reported only if there is no other error.
 

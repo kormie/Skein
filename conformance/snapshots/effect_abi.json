@@ -35,7 +35,7 @@
         {
           "name": "json",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
@@ -59,7 +59,7 @@
         {
           "name": "json",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
@@ -83,7 +83,7 @@
         {
           "name": "json",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
@@ -212,7 +212,7 @@
         {
           "name": "input",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, {:user_type, \"LlmError\"}}",
@@ -241,7 +241,7 @@
         {
           "name": "input",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": ":from_type_param",
@@ -270,7 +270,7 @@
         {
           "name": "input",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         },
         {
           "name": "on_chunk",
@@ -319,7 +319,7 @@
         {
           "name": "name",
           "optional": false,
-          "type": ":dynamic"
+          "type": "{:user_type, \"ToolName\"}"
         },
         {
           "name": "args",
@@ -356,7 +356,7 @@
         {
           "name": "name",
           "optional": false,
-          "type": ":dynamic"
+          "type": "{:user_type, \"ToolName\"}"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"ToolError\"}}",
@@ -434,7 +434,7 @@
       "return": ":dynamic",
       "scoped": null,
       "spec_lines": [
-        "trace.annotate(key: String, value: String) -> ()"
+        "trace.annotate(key: String, value: T) -> ()"
       ]
     },
     {
@@ -556,7 +556,7 @@
         {
           "name": "ref",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":string"
         }
       ],
       "return": "{:result, :string, :string}",

@@ -27,11 +27,17 @@ defmodule Skein.CodeGen.SchemaGen do
   | Url | `{"type": "string", "format": "uri"}` |
   | List[T] | `{"type": "array", "items": T}` |
   | Set[T] | `{"type": "array", "uniqueItems": true, "items": T}` |
-  | Map[K, V] | `{"type": "object", "additionalProperties": V}` |
+  | Map[K, V] | `{"type": "object", "additionalProperties": V, "propertyNames": K}` |
   | Option[T] | T's schema (field omitted from `required`) |
   | enum, no data | `{"type": "string", "enum": [names]}` |
   | enum with data | `{"oneOf": [{"type": "object", ...}]}`, `type` names the variant |
   | Result[T, E] | an enum `Ok(value: T)`, `Err(error: E)` |
+
+  A key in a JSON object is always text. `propertyNames` says which texts are a `K`, and is
+  left out for a `String`, where any text is one. An `Int` has a `pattern` there, so that
+  each number has one text. It is also left out if no text stands for a `K`, as for a
+  record, or if several do, as for a `Float`. The compiler does not let a program read
+  JSON as such a map.
 
   A type that can contain itself, directly or through other types, has one
   definition under `$defs`. Everywhere else it is a `$ref` to that definition,
@@ -46,6 +52,8 @@ defmodule Skein.CodeGen.SchemaGen do
   - `x-skein-variants` is on every enum. It maps the written name to the atom
     used inside a program, followed by the data field names in order:
     `{"Active": ["active"], "Shipped": ["shipped", "code"]}`.
+  - `x-skein-key` in `propertyNames` says what the text of a key is read as: an `"integer"`
+    or a `"boolean"`.
   - `x-skein-json-error: true` marks the `JsonError` of `req.json[T]()`, which the runtime
     has as a struct of its own.
   - `x-skein-tool-output: [tool, field, ...]` stands for a schema that is not
@@ -54,6 +62,7 @@ defmodule Skein.CodeGen.SchemaGen do
     runtime finds the schema in the tool registry.
   """
 
+  alias Skein.Analyzer.Library
   alias Skein.AST
   alias Skein.CodeGen.Variant
 
@@ -318,16 +327,25 @@ defmodule Skein.CodeGen.SchemaGen do
   defp list_schema(items), do: %{"type" => "array", "items" => nullable(items)}
   defp set_schema(items), do: Map.put(list_schema(items), "uniqueItems", true)
 
-  # The keys of a JSON object are strings. When K is an enum the names are the
-  # only legal keys, which standard JSON Schema says with `propertyNames`.
   defp map_schema(key, value) do
     schema = %{"type" => "object", "additionalProperties" => nullable(value)}
-
-    case key do
-      %{"type" => "string", "x-skein-variants" => _} -> Map.put(schema, "propertyNames", key)
-      _ -> schema
-    end
+    names = key_schema(key)
+    if names, do: Map.put(schema, "propertyNames", names), else: schema
   end
+
+  # Which texts are a key, for the schema of the key as a value. nil if there is nothing to
+  # say.
+  defp key_schema(%{"x-skein-optional" => true}), do: nil
+  defp key_schema(%{"type" => "string", "format" => _} = key), do: key
+  defp key_schema(%{"type" => "string", "x-skein-variants" => _} = key), do: key
+
+  defp key_schema(%{"type" => "integer"}),
+    do: %{"type" => "string", "pattern" => "^(0|-?[1-9][0-9]*)$", "x-skein-key" => "integer"}
+
+  defp key_schema(%{"type" => "boolean"}),
+    do: %{"type" => "string", "enum" => ["false", "true"], "x-skein-key" => "boolean"}
+
+  defp key_schema(_key), do: nil
 
   # Keep the inner type for JSON-Schema validation but tag the field so
   # the decode boundary coerces it to Some(v)/None.
@@ -400,12 +418,18 @@ defmodule Skein.CodeGen.SchemaGen do
     do: %{"x-skein-tool-output" => [name | path]}
 
   defp inferred_schema({:fields, fields}, scope) do
-    properties = Map.new(fields, fn {name, type} -> {name, inferred_schema(type, scope)} end)
+    properties =
+      Map.new(fields, fn {name, type} ->
+        {name, type |> Library.field_type() |> inferred_schema(scope)}
+      end)
+
     %{"type" => "object", "properties" => properties}
   end
 
-  defp inferred_schema({:map, key, value}, scope),
-    do: map_schema(inferred_schema(key, scope), inferred_schema(value, scope))
+  defp inferred_schema({:map, key, _value} = map, scope) do
+    value = Library.value_type(map)
+    map_schema(inferred_schema(key, scope), inferred_schema(value, scope))
+  end
 
   defp inferred_schema({:result, ok, error}, scope) do
     schema = declared_schema({:enum, result_decl()}, scope)

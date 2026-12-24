@@ -235,6 +235,8 @@ or has ended. So a test can start an agent and resume it on the next line.
   tool declarations. A field whose name is a reserved word is read as `input.type`.
 - The keys of a map literal have no quotes: `{ type: "a" }`, not `{ "type": "a" }`.
   For a key that is no name: `Map.put(map, "content-type", value)`.
+- There is no `m["key"]` or `xs[0]`. Write `Map.get(m, "key")` and `List.first(xs)`,
+  which give an `Option`, and `req.params.id` for a field.
 - `stop()` must be called with parentheses.
 - `on start` takes typed parameters (`on start(order_id: String)`), not a
   bare context argument.

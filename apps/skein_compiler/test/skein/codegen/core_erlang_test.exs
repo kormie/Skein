@@ -4108,7 +4108,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
       mod =
         compile!("""
           module MapMixTest {
-            fn record() -> Map[String, Int] {
+            fn record() -> Map[String, Json] {
               { label: "test", count: 42, active: true }
             }
           }

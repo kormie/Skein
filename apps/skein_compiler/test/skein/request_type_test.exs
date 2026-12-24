@@ -332,7 +332,9 @@ defmodule Skein.RequestTypeTest do
             {"String.length(VALUE)", "Pass a value of type String"},
             {~s|VALUE == "a"|, "Ensure operands have compatible types"},
             {~s|"a" != VALUE|, "Ensure operands have compatible types"}
-          ] do
+          ],
+          # In the library an Email and a Url do for a String
+          call != "String.length(VALUE)" or type not in ["Email", "Url"] do
         source =
           program("""
           type Stay { id: Uuid, at: Instant, long: Duration, by: Email, page: Url }
