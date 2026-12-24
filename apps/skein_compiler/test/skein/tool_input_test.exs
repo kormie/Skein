@@ -384,6 +384,64 @@ defmodule Skein.ToolInputTest do
     "Side" => "Side.West"
   }
 
+  describe "the name of the tool" do
+    defp name_errors(call) do
+      {:ok, %{errors: errors}} =
+        Skein.Compiler.check_string("""
+        module Shop {
+          capability http.in
+          capability memory.kv("names")
+          capability tool.use(Shop.Buy)
+          tool Shop.Buy {
+            description: "Buys"
+            input { n: Int }
+            output { total: Int }
+            implement { Ok({ total: n }) }
+          }
+          fn schema(name: ToolName) -> Map[String, Json] { tool.schema(name)! }
+          handler http POST "/:name" (req) -> {
+            let result = #{call}
+            respond.json(200, result)
+          }
+        }
+        """)
+
+      errors
+    end
+
+    test "comes first, and is a name" do
+      hint = "The name of a tool comes first, as in tool.call(Shop.Buy, { ... })"
+
+      for {call, got} <- [
+            {"tool.call(5, { n: 1 })!", "Int"},
+            {"tool.call(req, { n: 1 })!", "request"},
+            {"tool.schema(5)!", "Int"},
+            # In a pipe the input would be the first argument
+            {"{ n: 1 } |> tool.call(Shop.Buy)!", "Map[String, Int]"}
+          ] do
+        assert [%{code: "E0020", message: message, fix_hint: fix_hint}] = name_errors(call)
+        assert message =~ "argument 'name' expects ToolName, got #{got}"
+        if got != "request", do: assert(fix_hint == hint)
+      end
+
+      assert [%{code: "E0020", message: message, fix_hint: ^hint}] =
+               name_errors(~s/memory.get("input")! |> tool.call(Shop.Buy)!/)
+
+      assert message == "'Shop.Buy' is in the place of the input"
+    end
+
+    test "can be a String or a ToolName, such as one that the program was given" do
+      for call <- [
+            "tool.call(Shop.Buy, { n: 1 })!",
+            ~s|tool.call("Shop.Buy", { n: 1 })!|,
+            "tool.call(req.params.name, { n: 1 })!",
+            ~s|tool.call(memory.get("name")!, { n: 1 })!|,
+            ~s|schema(memory.get("name")!)|
+          ],
+          do: assert({call, name_errors(call)} == {call, []})
+    end
+  end
+
   property "an input is accepted exactly if the runtime takes it, or it has too many fields" do
     check all(
             fields <- typed_names(~w(a b c d), 1),

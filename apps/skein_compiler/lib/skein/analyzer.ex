@@ -1178,7 +1178,26 @@ defmodule Skein.Analyzer do
     end
   end
 
+  @tool_name_hint "The name of a tool comes first, as in tool.call(Shop.Buy, { ... })"
+
   # The input of a tool that the compiler knows
+  defp tool_input_errors("tool", "call", [_, %AST.ToolRef{} = tool], [{first, _}, _], meta, env) do
+    # In a pipe the name can end up second. The type of the first argument may say so already.
+    if Arguments.fits?(first, {:user_type, "ToolName"}) do
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "'#{tool.name}' is in the place of the input",
+          location: location_from_meta(tool.meta || meta, env.file),
+          fix_hint: @tool_name_hint
+        }
+      ]
+    else
+      []
+    end
+  end
+
   defp tool_input_errors("tool", "call", [tool, input], [_, {given, _errors}], meta, env) do
     name = extract_tool_name_from_expr(tool)
 
@@ -3341,6 +3360,9 @@ defmodule Skein.Analyzer do
     cond do
       whole ->
         whole
+
+      expected == {:user_type, "ToolName"} ->
+        @tool_name_hint
 
       expected == :string and actual in @interpolable_types ->
         "#{usual}. A text can hold it: \"${value}\""

@@ -257,7 +257,7 @@ defmodule Skein.EffectABI do
       capability: "tool.use",
       scoped: nil,
       params: [
-        %{name: "name", type: :dynamic, optional: false},
+        %{name: "name", type: {:user_type, "ToolName"}, optional: false},
         %{name: "args", type: :dynamic, optional: false}
       ],
       named_args: false,
@@ -283,7 +283,7 @@ defmodule Skein.EffectABI do
       method: "schema",
       capability: "tool.use",
       scoped: nil,
-      params: [%{name: "name", type: :dynamic, optional: false}],
+      params: [%{name: "name", type: {:user_type, "ToolName"}, optional: false}],
       named_args: false,
       return: {:result, :dynamic, {:user_type, "ToolError"}},
       runtime: {:"Elixir.Skein.Runtime.Tool", :schema},

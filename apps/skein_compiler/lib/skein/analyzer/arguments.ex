@@ -18,10 +18,12 @@ defmodule Skein.Analyzer.Arguments do
 
   This is a little more strict than `Analyzer.types_compatible?/2`. A function is not `Json`,
   because it has no JSON form (spec §4.4). And the whole output of a tool is an object, so a
-  program that needs one of its fields has to say which.
+  program that needs one of its fields has to say which. The name of a tool can be a `String`
+  that the program got from somewhere.
   """
   @spec fits?(Analyzer.skein_type(), Analyzer.skein_type()) :: boolean()
   def fits?(given, :json), do: data?(given)
+  def fits?(:string, {:user_type, "ToolName"}), do: true
   def fits?({:fields, _} = output, expected) when is_atom(expected), do: open?(output, expected)
 
   def fits?({:fields, _} = output, {kind, _} = expected) when kind in [:list, :set, :enum],

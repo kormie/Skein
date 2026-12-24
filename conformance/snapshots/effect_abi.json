@@ -319,7 +319,7 @@
         {
           "name": "name",
           "optional": false,
-          "type": ":dynamic"
+          "type": "{:user_type, \"ToolName\"}"
         },
         {
           "name": "args",
@@ -356,7 +356,7 @@
         {
           "name": "name",
           "optional": false,
-          "type": ":dynamic"
+          "type": "{:user_type, \"ToolName\"}"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"ToolError\"}}",
