@@ -17,7 +17,7 @@ module ScenarioProviders {
       }
     }
     expect {
-      let r = tool.call(Ids.New, { kind: "x" })!
+      let _r = tool.call(Ids.New, { kind: "x" })!
       assert true
     }
   }

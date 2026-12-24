@@ -549,7 +549,6 @@ module RefundAgentTests {
   scenario "refund flow" {
     given {
       ticket_id: "t-123"
-      customer_id: "c-456"
     }
     expect {
       assert ticket_id == "t-123"

@@ -34,6 +34,51 @@ defmodule Skein.TestWithoutCheckTest do
     end
   end
 
+  describe "a value that nothing uses" do
+    defp warnings(source) do
+      {:ok, %{errors: [], warnings: warnings}} = Compiler.check_string(source)
+      Enum.map(warnings, &{&1.code, &1.message})
+    end
+
+    test "gets a warning in every kind of test, as in a function" do
+      for test <- [
+            ~s|test "t" { BODY }|,
+            ~s|scenario "t" { expect { BODY } }|,
+            ~s|golden "t" from trace "t.json" { BODY }|
+          ] do
+        source = "module M { #{String.replace(test, "BODY", "let a = 1 let b = 2 assert b == 2")} }"
+        assert [{"W0001", "Unused binding 'a'"}] = warnings(source)
+        assert warnings(String.replace(source, "let a", "let _a")) == []
+      end
+    end
+
+    test "gets a warning in given, unless it is there for what it does" do
+      given = fn values ->
+        warnings("""
+        module M {
+          capability memory.kv("n")
+          fn saved(key: String) -> Bool { Result.is_ok(memory.put(key, "v")) }
+          fn n() -> Int { 1 }
+          scenario "s" {
+            given { #{values} }
+            expect { assert memory.get("k")! == "v" }
+          }
+        }
+        """)
+      end
+
+      assert given.("a: 1") == [{"W0001", "Unused binding 'a'"}]
+      assert given.("a: n()") == [{"W0001", "Unused binding 'a'"}]
+      assert given.("_a: 1") == []
+      # writes what the test then reads
+      assert given.(~s|a: memory.put("k", "v")!|) == []
+      assert given.(~s|a: saved("k")|) == []
+      # used by the next value
+      assert given.(~s|key: "k" done: saved(key)|) == []
+      assert given.(~s|key: "k" done: saved("${key}")|) == []
+    end
+  end
+
   test "a value in the name of a test is an error: it was left out" do
     for {test, rest} <- [
           {"test", "{ assert 1 == 1 }"},

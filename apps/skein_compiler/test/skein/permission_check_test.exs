@@ -765,7 +765,7 @@ defmodule Skein.PermissionCheckTest do
         tool A.B { input { x: Int } output { id: Uuid } implement { Ok({ id: uuid.new() }) } }
         scenario "s" {
           capability tool.use(A.B) { capability uuidx { implement() -> Int { 1 } } }
-          expect { let made = tool.call(A.B, { x: 1 })! }
+          expect { let _made = tool.call(A.B, { x: 1 })! }
         }
       }
       """
@@ -799,7 +799,7 @@ defmodule Skein.PermissionCheckTest do
                        implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-000000000001")! }
                      }
                    }
-                   expect { let made = tool.call(A.B, { x: 1 })! }
+                   expect { let _made = tool.call(A.B, { x: 1 })! }
                  }
                }
                """)
