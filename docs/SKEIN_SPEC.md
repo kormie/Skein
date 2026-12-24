@@ -835,8 +835,9 @@ parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
 module/agent, for calls from an agent to the functions of its module, and for
-the calls that have a signature in section 6. The value before a `|>` is
-the first argument, so `x |> f(b: 2)` leaves only the others to name.
+the calls that have a signature in section 6, except `store.*`, `tool.call` and
+`tool.schema`. The value before a `|>` is the first argument, so `x |> f(b: 2)`
+leaves only the others to name.
 Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.

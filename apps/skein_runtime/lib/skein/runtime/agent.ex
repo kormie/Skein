@@ -13,9 +13,9 @@ defmodule Skein.Runtime.Agent do
   throwing. `run_handler/1` catches that and says how the handler ended. Any other
   end is `{:value, value}`, so no value of a program can be taken for a transition.
 
-  A handler that ends with an `Err`, or with a transition to a phase that the phase graph
-  has no arrow to, takes the agent down, with the error in the reason. After any other
-  value the agent stays where it is, and a warning in the log says so.
+  A handler that ends with an `Err` takes the agent down, with the error in the reason. So
+  does a transition from one phase to another that the phase graph has no arrow for. After
+  any other value the agent stays where it is, and a warning in the log says so.
 
   ## Its life in the event log
 

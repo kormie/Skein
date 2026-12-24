@@ -49,7 +49,7 @@ Skein.Runtime.Agent.get_events(pid)
 
 1. `start_link/2` starts a `:gen_statem` process with the agent module and initial args
 2. The `init` callback calls the module's `__start_handler__/2` to run the `on start` handler
-3. `transition(Phase)` leaves the handler. If the phase graph has an arrow to the phase, the gen_statem moves to the new state and queues an `:execute_phase` internal event
+3. `transition(Phase)` leaves the handler, moves the gen_statem to the new state and queues an `:execute_phase` internal event. In a phase, the step needs an arrow in the phase graph. Without one, the agent crashes
 4. The internal event triggers the module's `__phase_handler__/3` for the target phase
 5. Phase handlers can transition again, emit events, suspend, or stop the agent
 6. `stop()` terminates the agent process normally
