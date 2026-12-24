@@ -121,6 +121,7 @@ defmodule Skein.AST do
   defmodule Agent,      do: defstruct [:name, :capabilities, :state, :phases, :handlers, :fns, :meta]
   defmodule ToolDecl,   do: defstruct [:name, :description, :input, :output, :errors, :implement, :meta]
   defmodule Supervisor, do: defstruct [:name, :children, :strategy, :max_restarts, :meta]
+  defmodule Child,      do: defstruct [:target, :options, :restart, :meta]
   defmodule Test,       do: defstruct [:description, :body, :meta]
 
   # Type nodes
@@ -339,7 +340,7 @@ A handler returns `{outcome, events}`. The outcome tells the state machine what 
 
 **Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so a resume of a busy agent is refused without asking the agent. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. When two people resume it at the same moment, the second is refused within a fraction of a second, and does not wait for the phase that the first one started. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
 
-**Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); a restarted agent process starts fresh from its `on start` handler — there is no automatic state checkpoint/resume.
+**Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); an agent that a supervisor starts again is a new instance: it begins with `on start`, has a new instance id, and so cannot see what the old one had in memory. There is no automatic state checkpoint/resume.
 
 **Instance ID:** Each agent instance gets a unique 16-byte hex ID (via `:crypto.strong_rand_bytes/16`) stored in the process dictionary as `:skein_agent_instance_id`. The `Memory` module reads this transparently to prefix keys with `{agent_name}:{instance_id}:`, providing automatic isolation between concurrent instances. The `list` operation filters and unscopes keys so callers see only their own unprefixed key names.
 
@@ -677,10 +678,14 @@ Outside this tree:
 
 - **Agents** that Elixir code starts with the compiled module's `start_link/1`,
   or that are children of a declared supervision tree (below).
-- **Declared supervisors** (`supervisor` blocks, #325) are realized by
-  `Skein.Runtime.SupervisorHost`: one real OTP `Supervisor` per
-  `__supervisors__/0` entry, with the module's compiled nested agents as
-  children, started by (and linked to) `Skein.Runtime.Server`.
+- **Declared supervisors** (`supervisor` blocks): `Skein.Runtime.Server` starts
+  them before the HTTP server and is linked to them. For each entry of
+  `__supervisors__/0`, `Skein.Runtime.SupervisorHost` starts one OTP `Supervisor`
+  with the agents that the entry names. The compiler has checked these, so there is
+  no child that could be left out. When a supervisor gives up, the server ends with
+  `{:shutdown, {:supervisor_gave_up, message}}`, and `skein run` prints the message
+  and exits with status 1. An agent whose `on start` fails keeps the server from
+  starting.
 - **HTTP serving** is started by `skein run` via `Skein.Runtime.Server`
   (Bandit + the Plug router built from `__handlers__/0` metadata).
 

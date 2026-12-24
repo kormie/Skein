@@ -14,17 +14,24 @@ defmodule Skein.Runtime.Server do
 
   The server will:
   1. Build a Plug router from `__handlers__/0` on the compiled module
-  2. Boot declared supervision trees from `__supervisors__/0` (see
-     `Skein.Runtime.SupervisorHost` — supervisors live as long as the server)
+  2. Start the declared supervisors and their agents (see `Skein.Runtime.SupervisorHost`).
+     They live as long as the server
   3. Start Bandit on the given port
   4. Dispatch requests to compiled Skein handlers
   5. Return JSON responses
   6. Serve trace data at `GET /__skein/traces`
+
+  The server is the level above the supervisors, so it follows the rule of OTP: when one
+  of them gives up, it ends too, with the reason
+  `{:shutdown, {:supervisor_gave_up, message}}`. When one of them cannot start its agents,
+  `start_link/1` returns `{:error, {:shutdown, {:supervisor_failed, message}}}`. The
+  messages are for people.
   """
 
   use GenServer
 
   alias Skein.Runtime.Router
+  alias Skein.Runtime.SupervisorHost
 
   @doc """
   Starts the HTTP server.
@@ -65,32 +72,57 @@ defmodule Skein.Runtime.Server do
 
     port = Keyword.get(opts, :port, 4000)
 
+    # To report why a supervisor ended, and not just end with it.
+    Process.flag(:trap_exit, true)
+
     router = Router.build_multi(modules)
     Enum.each(modules, &register_background_handlers/1)
 
-    # Boot declared supervision trees (#325). The supervisors are linked
-    # to this server process, so they live exactly as long as the service.
-    supervisor_pids =
-      Enum.flat_map(modules, fn module ->
-        {:ok, pids} = Skein.Runtime.SupervisorHost.start_supervisors(module)
-        pids
-      end)
-
-    case Bandit.start_link(plug: router, port: port, ip: {127, 0, 0, 1}) do
-      {:ok, bandit_pid} ->
-        {:ok,
-         %{
-           modules: modules,
-           module: hd(modules),
-           port: port,
-           bandit_pid: bandit_pid,
-           supervisor_pids: supervisor_pids
-         }}
-
-      {:error, reason} ->
-        {:stop, {:listen_failed, reason}}
+    with {:ok, supervisors} <- start_supervisors(modules),
+         {:ok, bandit_pid} <- start_http(router, port) do
+      {:ok,
+       %{
+         modules: modules,
+         module: hd(modules),
+         port: port,
+         bandit_pid: bandit_pid,
+         supervisors: supervisors
+       }}
+    else
+      {:error, reason} -> {:stop, reason}
     end
   end
+
+  # Linked to this process, so they live exactly as long as the service.
+  defp start_supervisors(modules) do
+    Enum.reduce_while(modules, {:ok, %{}}, fn module, {:ok, supervisors} ->
+      case SupervisorHost.start_supervisors(module) do
+        {:ok, pids} ->
+          started = pids |> Enum.zip(SupervisorHost.declarations(module)) |> Map.new()
+          {:cont, {:ok, Map.merge(supervisors, started)}}
+
+        {:error, message} ->
+          {:halt, {:error, {:shutdown, {:supervisor_failed, message}}}}
+      end
+    end)
+  end
+
+  defp start_http(router, port) do
+    with {:error, reason} <- Bandit.start_link(plug: router, port: port, ip: {127, 0, 0, 1}),
+         do: {:error, {:listen_failed, reason}}
+  end
+
+  @impl true
+  def handle_info({:EXIT, pid, :shutdown}, %{supervisors: supervisors} = state)
+      when is_map_key(supervisors, pid) do
+    message = supervisors |> Map.fetch!(pid) |> SupervisorHost.gave_up()
+    {:stop, {:shutdown, {:supervisor_gave_up, message}}, state}
+  end
+
+  def handle_info({:EXIT, _pid, reason}, state) when reason != :normal,
+    do: {:stop, reason, state}
+
+  def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
