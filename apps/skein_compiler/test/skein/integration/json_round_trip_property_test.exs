@@ -298,7 +298,7 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
     module Echo {
       capability http.in
       #{Enum.map_join(env, "\n", fn {_name, {_kind, decl}} -> source(decl) end)}
-      handler http POST "/" (req) -> { respond.json(200, req.json[#{source(type)}]!) }
+      handler http POST "/" (req) -> { respond.json(200, req.json[#{source(type)}]()!) }
     }
     """
 

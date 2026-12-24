@@ -108,7 +108,7 @@ defmodule Skein.Integration.LineTerminationTest do
                  capability http.in
                  type User { name: String }
                  handler http POST "/u" (req) -> {
-                   let user = req.json[User]!
+                   let user = req.json[User]()!
                    respond.json(200, user.name)
                  }
                }

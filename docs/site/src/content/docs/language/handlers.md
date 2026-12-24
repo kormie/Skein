@@ -90,7 +90,7 @@ module UserService {
 
 ### Request Body Validation
 
-Use `req.json[T]` to parse and validate JSON request bodies against a declared type:
+Use `req.json[T]()` to parse and validate JSON request bodies against a declared type:
 
 ```skein
 module OrderService {
@@ -102,7 +102,7 @@ module OrderService {
   }
 
   handler http POST "/orders" (req) -> {
-    let order = req.json[CreateOrder]
+    let order = req.json[CreateOrder]()?
     respond.json(201, "ok")
   }
 }

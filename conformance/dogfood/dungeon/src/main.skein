@@ -101,7 +101,7 @@ module Dungeon {
 
   -- Start a new adventure:  POST /games  { "hero": "Brunhilde" }
   handler http POST "/games" (req) -> {
-    let body = req.json[Map[String, String]]!
+    let body = req.json[Map[String, String]]()!
     let hero = match Map.get(body, "hero") {
       Some(h) -> h
       None    -> "a nameless wanderer"
@@ -137,7 +137,7 @@ module Dungeon {
 
   -- Take an action:  POST /games/:id/act  { "action": "attack the gargoyle" }
   handler http POST "/games/:id/act" (req) -> {
-    let body = req.json[Map[String, String]]!
+    let body = req.json[Map[String, String]]()!
     let action = match Map.get(body, "action") {
       Some(x) -> x
       None    -> "look around"

@@ -210,7 +210,7 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 ## Known Gotchas
 
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,
-  `req.json[T]`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
+  `req.json[T]()`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
   `queue.publish`, `topic.publish`, and `tool.call` all return
   `Result[T, E]` at runtime. Use `expr!` (crash on `Err`) or `expr?`
   (propagate) before touching the value — otherwise you get an opaque

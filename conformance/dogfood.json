@@ -1,5 +1,5 @@
 {
-  "comment": "Where the checked-in programs under conformance/dogfood/<name>/ came from: each entry records the upstream repo and revision the copy was taken from, and how many tests it must run. Comments in the copies have been edited since. Both upstream repos are private, so CI runs only the checked-in copies (dogfood_corpus_test.exs and the dogfood job in ci.yml).",
+  "comment": "Where the checked-in programs under conformance/dogfood/<name>/ came from: each entry records the upstream repo and revision the copy was taken from, and how many tests it must run. Since then, comments in the copies have been edited, and `()` was added where `req.json[T]` was written without it. Both upstream repos are private, so CI runs only the checked-in copies (dogfood_corpus_test.exs and the dogfood job in ci.yml).",
   "projects": {
     "dungeon": {
       "repo": "kormie/skein-testing",

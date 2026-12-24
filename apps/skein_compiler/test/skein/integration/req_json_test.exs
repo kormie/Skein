@@ -47,7 +47,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/users" (req) -> {
-            let body = req.json[CreateUser]!
+            let body = req.json[CreateUser]()!
             respond.json(201, body)
           }
         }
@@ -72,7 +72,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/users" (req) -> {
-            let body = req.json[UserInput]!
+            let body = req.json[UserInput]()!
             respond.json(201, body)
           }
         }
@@ -100,7 +100,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/orders" (req) -> {
-            let o = req.json[Order]!
+            let o = req.json[Order]()!
             respond.json(200, { ok: true })
           }
         }
@@ -123,7 +123,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/maybe" (req) -> {
-            let body = req.json[Maybe]!
+            let body = req.json[Maybe]()!
             match body.note {
               Some(s) -> respond.json(200, { name: body.name, note: s, present: true })
               None    -> respond.json(200, { name: body.name, present: false })
@@ -153,7 +153,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/items" (req) -> {
-            let item = req.json[Item]?
+            let item = req.json[Item]()?
             respond.json(201, item)
           }
         }
@@ -185,7 +185,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/signup" (req) -> {
-            let body = req.json[Signup]!
+            let body = req.json[Signup]()!
             respond.json(200, {
               email: body.email,
               name: body.name,
@@ -224,7 +224,7 @@ defmodule Skein.Integration.ReqJsonTest do
           }
 
           handler http POST "/orders" (req) -> {
-            let order = req.json[Order]!
+            let order = req.json[Order]()!
             respond.json(201, order)
           }
         }

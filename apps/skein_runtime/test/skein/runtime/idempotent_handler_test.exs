@@ -45,7 +45,7 @@ defmodule Skein.Runtime.IdempotentHandlerTest do
 
     handler http POST "/body/:id" (req) -> {
       idempotent(req.params.id)
-      let payment = req.json[Payment]?
+      let payment = req.json[Payment]()?
       respond.json(200, payment)
     }
 

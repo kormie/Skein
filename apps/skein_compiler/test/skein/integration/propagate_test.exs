@@ -277,7 +277,7 @@ defmodule Skein.Integration.PropagateTest do
           }
 
           handler http POST "/items" (req) -> {
-            let item = req.json[Item]?
+            let item = req.json[Item]()?
             respond.json(201, item)
           }
         }
@@ -333,7 +333,7 @@ defmodule Skein.Integration.PropagateTest do
           }
 
           handler http POST "/items" (req) -> {
-            let item = req.json[Item]?
+            let item = req.json[Item]()?
             let n = Int.parse(item.count)!
             respond.json(201, item)
           }

@@ -157,6 +157,8 @@ memory.list(prefix)
 
 Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call.
 
+The compiler does not know what a key holds, so it lets a program use the value of `memory.get` as any type, and a wrong one is found only when the program runs.
+
 ### LLM Effects
 
 ```skein
@@ -202,17 +204,17 @@ The generated schema for `RefundDecision` includes all type information and cons
 }
 ```
 
-You can also call `llm.json` without a type parameter for untyped JSON responses:
+A call without a type is an error (E0056). If any JSON will do, the type is `Json`:
 
 ```skein
-llm.json("claude-opus-4-8", "Return JSON.", input)
+llm.json[Json]("claude-opus-4-8", "Return JSON.", input)
 ```
 
 This uses an empty schema (`{}`) which accepts any valid JSON.
 
-### Request Body Validation (`req.json[T]`)
+### Request Body Validation (`req.json[T]()`)
 
-Inside HTTP handlers, `req.json[T]` parses the request body as JSON and validates it against the schema derived from type `T`:
+Inside HTTP handlers, `req.json[T]()` parses the request body as JSON and validates it against the schema derived from type `T`:
 
 ```skein
 module UserService {
@@ -224,13 +226,13 @@ module UserService {
   }
 
   handler http POST "/users" (req) -> {
-    let user = req.json[CreateUser]!
+    let user = req.json[CreateUser]()?
     respond.json(201, user)
   }
 }
 ```
 
-The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
+The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]()` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
 
 ### Tool Effects
 

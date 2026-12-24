@@ -25,9 +25,9 @@ defmodule Skein.TypeParameterTest do
     "the output of a tool" =>
       "tool T { input { x: Int } output { y: TYPE } implement { Ok({ y: x }) } }",
     "a request" =>
-      "capability http.in handler http POST \"/\" (req) -> { respond.json(200, req.json[TYPE]!) }",
+      "capability http.in handler http POST \"/\" (req) -> { respond.json(200, req.json[TYPE]()!) }",
     "a message" =>
-      "capability queue.consume(\"q\") handler queue \"q\" (msg) -> { let x = msg.json[TYPE]! let y = f(x) } fn f(x: Int) -> Int { x }",
+      "capability queue.consume(\"q\") handler queue \"q\" (msg) -> { let x = msg.json[TYPE]()! let y = f(x) } fn f(x: Int) -> Int { x }",
     "a model" =>
       "capability model(\"anthropic\", \"m\") fn f() -> Int { llm.json[TYPE](\"m\", \"s\", \"i\")! }",
     "a state" =>
@@ -135,7 +135,7 @@ defmodule Skein.TypeParameterTest do
           "type T { f: String[] }",
           "enum E { A(f: String[]) }",
           "fn f() -> List[] { [] }",
-          "capability http.in handler http POST \"/\" (req) -> { req.json[String[]] }"
+          "capability http.in handler http POST \"/\" (req) -> { req.json[String[]]() }"
         ] do
       assert [%{code: "E0001"} = error] = errors("module M { #{declaration} }")
       assert error.message == "There is no type between '[' and ']'"

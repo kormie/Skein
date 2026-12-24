@@ -72,11 +72,11 @@ defmodule Skein.Integration.JsonBoundariesTest do
           capability http.in
           #{@declarations}
           handler http POST "/echo" (req) -> {
-            respond.json(200, req.json[Order]!)
+            respond.json(200, req.json[Order]()!)
           }
 
           handler http POST "/state" (req) -> {
-            let order = req.json[Order]!
+            let order = req.json[Order]()!
             match order.state {
               Pending -> respond.json(200, { was: "pending" })
               InProgress -> respond.json(200, { was: "in progress", now: Plain.Done })
@@ -85,7 +85,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
           }
 
           handler http POST "/status" (req) -> {
-            match req.json[Status]! {
+            match req.json[Status]()! {
               Active -> respond.json(200, "active")
               InReview -> respond.json(200, "in review")
               Closed(reason, at) -> respond.json(200, { reason: reason, at: at })
@@ -93,7 +93,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
           }
 
           handler http POST "/list" (req) -> {
-            let states = req.json[List[Plain]]!
+            let states = req.json[List[Plain]]()!
             respond.json(200, { first: List.first(states), rest: List.tail(states) })
           }
         }
@@ -177,7 +177,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
           capability queue.consume("billing")
           #{@declarations}
           handler queue "billing" (msg) -> {
-            let order = msg.json[Order]!
+            let order = msg.json[Order]()!
             match order.state {
               InProgress -> order.status
               _ -> Status.Active
@@ -220,7 +220,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
           }
 
           handler http POST "/advance" (req) -> {
-            respond.json(200, tool.call(Desk.Advance, { order: req.json[Order]!, to: Plain.Done })!)
+            respond.json(200, tool.call(Desk.Advance, { order: req.json[Order]()!, to: Plain.Done })!)
           }
         }
         """)
@@ -545,7 +545,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
           capability store.table("orders", Order)
           #{@declarations}
           handler http POST "/store" (req) -> {
-            let order = req.json[Order]!
+            let order = req.json[Order]()!
             store.orders.put(order)!
             let stored = store.orders.get(order.id)!
             match stored.status {
