@@ -61,7 +61,7 @@ defmodule Skein.AgentParenthesesTest do
 
     test "around the parameters of on start" do
       source = String.replace(@right, "on start(name: String)", "on start name: String")
-      assert [%{message: "Expected '(', got 'ident'", fix_hint: "Add '(' here"}] = errors(source)
+      assert [%{message: "Expected '(', got 'name'", fix_hint: "Add '(' here"}] = errors(source)
       assert errors(repaired(source)) == []
     end
 

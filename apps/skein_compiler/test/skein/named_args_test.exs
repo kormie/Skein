@@ -320,7 +320,7 @@ defmodule Skein.NamedArgsTest do
         }
         """)
 
-      assert Enum.any?(errors, &(&1.code == "E0026" and &1.fix_code =~ "task"))
+      assert Enum.any?(errors, &(&1.code == "E0026" and &1.fix_hint =~ "task"))
     end
   end
 

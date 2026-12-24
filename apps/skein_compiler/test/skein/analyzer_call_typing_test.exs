@@ -267,7 +267,7 @@ defmodule Skein.AnalyzerCallTypingTest do
       assert error.message =~ "fn() -> Int"
     end
 
-    test "a reference to an undefined fn stays unverified and hits the boundary" do
+    test "a reference to an undefined fn has one error, about the name" do
       errors =
         analyze_errors("""
         module M {
@@ -277,7 +277,7 @@ defmodule Skein.AnalyzerCallTypingTest do
         }
         """)
 
-      assert Enum.any?(errors, &(&1.code == "E0037"))
+      assert [%Skein.Error{code: "E0010"}] = errors
     end
   end
 

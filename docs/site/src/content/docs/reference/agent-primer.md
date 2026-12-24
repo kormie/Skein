@@ -38,9 +38,15 @@ Compiler errors are structured: every error has a `code`, `message`,
 `location`, and usually a `fix_hint` and `fix_code` telling you what to change.
 Read them — they are written for agents.
 
-`fix_changes` says what `fix_code` edits:
+`edit_kind` says if `fix_code` is an edit or a pattern:
 
-- `"code"`: the code. Apply it.
+- It has a value, such as `"replace"`: put `fix_code` at `span` as it is.
+- It is `null`: do not paste `fix_code`. It only shows the form, and `value`,
+  `arg1`, `T` or `...` in it stand for something of yours. Do what `fix_hint` says.
+
+`fix_changes` says what the fix, or the hint, changes:
+
+- `"code"`, or `null` if there is only a hint: the code. Go ahead.
 - `"rules"`: what the program is allowed to do, that is, a capability or the
   phase graph of an agent. Plain output marks these with a `note:` line, except
   in a syntax error.

@@ -166,7 +166,7 @@ defmodule Skein.Analyzer.AgentChecks do
           else: "Delete this handler, or add the phase to 'enum Phase'"
         ),
       fix_code: if(suggestion, do: "on phase(Phase.#{suggestion})"),
-      fix_changes: if(suggestion, do: :code)
+      fix_changes: if(suggestion, do: :code, else: :rules)
     }
   end
 
@@ -232,11 +232,14 @@ defmodule Skein.Analyzer.AgentChecks do
                 severity: :error,
                 message: "Transition to unknown phase '#{target_phase}'",
                 location: Analyzer.location_from_meta(tmeta, env.file),
-                fix_hint: "Use a valid Phase variant name",
-                fix_code:
-                  "transition(Phase.#{Analyzer.closest_name(target_phase, MapSet.to_list(variant_names))})",
-                fix_changes: :code
+                fix_hint:
+                  if(variants == [],
+                    do: "This agent has no phases. Declare them in its 'enum Phase { ... }'",
+                    else: "The phases are: #{Enum.join(variant_names, ", ")}"
+                  ),
+                fix_changes: if(variants == [], do: :rules)
               }
+              |> Analyzer.with_similar(target_phase, variant_names, &"transition(Phase.#{&1})")
             ]
 
           # `on start` can go to any phase, and a handler for a phase that does not
@@ -377,7 +380,8 @@ defmodule Skein.Analyzer.AgentChecks do
             severity: :error,
             message: "Agent '#{agent.name}' cannot be resumed: it has no phases",
             location: location,
-            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'"
+            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'",
+            fix_changes: :rules
           }
         ]
 
@@ -391,10 +395,9 @@ defmodule Skein.Analyzer.AgentChecks do
               severity: :error,
               message: "Agent '#{agent.name}' has no phase '#{name}' to resume in",
               location: location,
-              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}",
-              fix_code: "Phase.#{Analyzer.closest_name(name, phases)}",
-              fix_changes: :code
+              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}"
             }
+            |> Analyzer.with_similar(name, phases, &"Phase.#{&1}")
           ]
         end
 

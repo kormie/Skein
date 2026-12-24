@@ -32,6 +32,45 @@ defmodule Skein.Parser do
     idempotent: "idempotent(key)"
   }
 
+  @no_lambda "Skein has no functions without a name: declare a fn in the module and pass &name"
+
+  # The first words of declarations in other languages: what to write in Skein, and its form
+  @other_declarations (for {words, hint, fix_code} <- [
+                             {~w(def defp function func fun),
+                              "A function starts with 'fn': fn name(param: Type) -> Type { ... }",
+                              "fn name(param: Type) -> Type { ... }"},
+                             {~w(struct class record interface),
+                              "A record is declared with 'type': type Name { field: Type }",
+                              "type Name { field: Type }"},
+                             {~w(let const var val),
+                              "A module has no variables. A fn without parameters can give the " <>
+                                "value: fn limit() -> Int { 5 }", "fn name() -> Type { ... }"},
+                             {~w(async pub public private export static),
+                              "Remove this word. Every fn is private to its module, and every " <>
+                                "call waits for its result", nil},
+                             {~w(import use require include from),
+                              "Remove this line. The effects and the standard library are always " <>
+                                "there, and another module is reached through its tools", nil}
+                           ],
+                           word <- words,
+                           into: %{} do
+                         {word, {hint, fix_code}}
+                       end)
+
+  # Words that stand between values or before them in other languages, and what Skein has
+  # there. An error of the parser says so if the program is right with it.
+  @misplaced_words %{
+    "and" => {"Write '&&'", "&&"},
+    "or" => {"Write '||'", "||"},
+    "not" => {"Write '!' in front of the value", "!"},
+    "when" => {"A guard starts with 'if': pattern if condition -> value", "if"},
+    "do" => {"A block has braces: write '{' here, and '}' in the place of 'end'", "{"},
+    "end" => {"A block has braces: write '}' here", "}"},
+    "case" => {"Remove the word: an arm of a match starts with its pattern", ""},
+    "mut" => {"Remove the word: no name gets a second value", ""},
+    "with" => {"Remove the word: the '{' comes right after the value", ""}
+  }
+
   @type tokens :: [tuple()]
   @type parse_result :: {:ok, AST.Module.t()} | {:error, [Error.t()]}
 
@@ -42,6 +81,11 @@ defmodule Skein.Parser do
 
   @spec parse(tokens(), String.t()) :: parse_result()
   def parse(tokens, file) do
+    with {:error, [%Error{code: "E0001"} = error]} <- parse_file(tokens, file),
+         do: {:error, [checked(error, tokens, file)]}
+  end
+
+  defp parse_file(tokens, file) do
     register_line_initial_tokens(tokens)
 
     parsed =
@@ -54,6 +98,144 @@ defmodule Skein.Parser do
          :ok <- expect_end_of_file(rest, ast, file),
          do: {:ok, ast}
   end
+
+  # An edit can be made without asking only if the program goes on behind it. In
+  # `fn f(n: Int = 5)` the parser wants a ')', but not in front of the '='.
+  defp checked(error, tokens, file) do
+    cond do
+      misplaced = misplaced_word_error(error, tokens, file) ->
+        misplaced
+
+      error.edit_kind == nil ->
+        error
+
+      goes_on?(error, tokens, file) and not before_foreign_word?(error, tokens) ->
+        # A word needs a space, or it becomes a part of the name behind it
+        if error.edit_kind == :insert_before and error.fix_code =~ ~r/\w$/,
+          do: Map.update!(error, :fix_code, &(&1 <> " ")),
+          else: error
+
+      true ->
+        {_before, rest} = split_at(tokens, error.location)
+
+        hint =
+          if error.edit_kind == :insert_before,
+            do:
+              "A '#{error.fix_code}' belongs here, and #{describe_token(rest)} cannot follow it",
+            else: error.fix_hint
+
+        changes = if error.fix_changes == :rules, do: :rules
+        %{error | fix_hint: hint, fix_code: nil, edit_kind: nil, fix_changes: changes}
+    end
+  end
+
+  # In `match not a {` the parser stops at the `a`, and in `match a and b {` at the word. So
+  # the word is there or right before, and with its replacement the parser gets further.
+  defp misplaced_word_error(error, tokens, file) do
+    {before, [stopped_at | _]} = split_at(tokens, error.location)
+
+    Enum.find_value([stopped_at | Enum.take(before, -1)], fn
+      {:ident, {line, col}, word} when is_map_key(@misplaced_words, word) ->
+        {hint, right} = @misplaced_words[word]
+
+        replaced = %{
+          error
+          | message: "'#{word}' is not a Skein construct",
+            location: %{file: file, line: line, col: col},
+            fix_hint: hint,
+            fix_code: right,
+            span: Error.span(line, col, String.length(word)),
+            edit_kind: :replace,
+            fix_changes: if(error.fix_changes == :rules, do: :rules, else: :code)
+        }
+
+        case parse_file(edited(tokens, replaced), file) do
+          {:error, [%Error{location: %{line: next_line, col: next_col}} | _]} ->
+            next = {next_line, next_col}
+            if next > token_position(stopped_at) or next < {line, col}, do: replaced
+
+          {:ok, _ast} ->
+            replaced
+        end
+
+      _other_token ->
+        nil
+    end)
+  end
+
+  # After the edit, the rest of the line has to be right, or lack only such edits. A name
+  # fits nearly everywhere, so it is not enough that the parser gets past the next token.
+  defp goes_on?(%Error{location: %{line: line, col: col}} = error, tokens, file) do
+    tokens_then = edited(tokens, error)
+
+    case parse_file(tokens_then, file) do
+      {:ok, _ast} ->
+        true
+
+      {:error, [%Error{location: %{line: next_line, col: next_col}} = next | _]} ->
+        cond do
+          match?({_before, [{:eof, _}]}, split_at(tokens, error.location)) ->
+            true
+
+          # The parser has read a whole declaration, and something else is missing in it.
+          # That is no reason against the ':' after `description`, but any other token may
+          # have led the parser past the place where that part stands.
+          {next_line, next_col} < {line, col} ->
+            error.edit_kind == :insert_after
+
+          next_line == line ->
+            next_col > col and checked(next, tokens_then, file).edit_kind != nil
+
+          true ->
+            true
+        end
+    end
+  end
+
+  # No token is missing here, but a word is wrong: `let x as 5`, `-> Int returns {` and
+  # `{ n: 7 mod 2 }`, where the parser wants a ':' after `mod`.
+  defp before_foreign_word?(%Error{edit_kind: :insert_before} = error, tokens) do
+    {before, rest} = split_at(tokens, error.location)
+
+    case {error.fix_code, Enum.take(before, -2), rest} do
+      {_, _, [{:ident, {line, _}, _word}, {_, {line, _}, _value} | _]} ->
+        true
+
+      {":", [value, {:ident, {line, _}, _word}], _} ->
+        match?({^line, _}, token_position(value)) and
+          elem(value, 0) not in [:lbrace, :lparen, :comma]
+
+      {missing, _, [_word, {kind, _} | _]} ->
+        token_text(kind) == missing
+
+      _ ->
+        false
+    end
+  end
+
+  defp before_foreign_word?(_replacement, _tokens), do: false
+
+  # The tokens of the program after the edit of the error
+  defp edited(tokens, %Error{span: span} = error) do
+    {from, to} =
+      case error.edit_kind do
+        :insert_before -> {span.start, span.start}
+        :insert_after -> {span.end, span.end}
+        :replace -> {span.start, span.end}
+      end
+
+    {before, _} = split_at(tokens, from)
+    {_, rest} = split_at(tokens, to)
+    {:ok, new} = Skein.Lexer.tokenize(error.fix_code)
+
+    before ++
+      for(token <- new, elem(token, 0) != :eof, do: put_elem(token, 1, {from.line, from.col})) ++
+      rest
+  end
+
+  # The tokens before a place, and the rest
+  defp split_at(tokens, %{line: line, col: col}),
+    do: Enum.split_while(tokens, &(token_position(&1) < {line, col}))
 
   # A file holds one module or one agent, so nothing may follow it. Without this check
   # the rest of the file would be left out, and nobody would know.
@@ -131,9 +313,8 @@ defmodule Skein.Parser do
   # Module
   # ------------------------------------------------------------------
 
-  defp parse_module(tokens, file) do
-    with {:ok, {line, col}, rest} <- expect(:module, tokens, file),
-         {:ok, name, rest} <- expect_upper_ident(rest, file),
+  defp parse_module([{:module, {line, col}} | rest], file) do
+    with {:ok, name, rest} <- expect_upper_ident(rest, file),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
          {:ok, declarations, rest} <- parse_declarations(rest, file, []),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
@@ -146,6 +327,27 @@ defmodule Skein.Parser do
 
       {:ok, ast, rest}
     end
+  end
+
+  defp parse_module([{:upper_ident, _, _} | _] = tokens, file), do: expect(:module, tokens, file)
+
+  defp parse_module(tokens, file) do
+    form = "module Name { ... }"
+
+    {hint, fix_code} =
+      case other_declaration(tokens) do
+        {hint, nil} -> {hint, nil}
+        _ -> {"A file holds one module or one agent, and all code is in it: #{form}", form}
+      end
+
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message: "Expected 'module', got #{describe_token(tokens)}",
+      fix_hint: hint,
+      fix_code: fix_code,
+      span: token_span(tokens),
+      fix_changes: if(fix_code, do: :code)
+    })
   end
 
   # ------------------------------------------------------------------
@@ -241,11 +443,16 @@ defmodule Skein.Parser do
   end
 
   defp parse_agent_body(tokens, file, _acc) do
-    unexpected_token_error(
-      tokens,
-      file,
-      "an agent body element (capability, state, enum Phase, on, fn)"
-    )
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message:
+        "Expected a part of an agent (capability, state, enum Phase, on, fn), got " <>
+          describe_token(tokens),
+      fix_hint:
+        "An agent holds capabilities, one 'state', one 'enum Phase', 'on' handlers and " <>
+          "functions. Any other declaration goes into a module, next to the agent",
+      span: token_span(tokens)
+    })
   end
 
   # Parse agent event handler: on start(...) -> { ... } or on phase(Phase.X) -> { ... }
@@ -413,37 +620,26 @@ defmodule Skein.Parser do
     parse_agent(tokens, file)
   end
 
-  defp parse_declaration([{token_type, {line, col}} | _], file) do
-    {:error,
-     [
-       %Error{
-         code: "E0001",
-         severity: :error,
-         message:
-           "Unexpected token #{inspect(token_type)}, expected a declaration (fn, type, enum, capability, handler, tool, test, scenario, golden, supervisor, agent)",
-         location: %{file: file, line: line, col: col},
-         fix_hint: "Add a valid declaration keyword",
-         fix_code: "fn name() -> Type { ... }",
-         fix_changes: :code
-       }
-     ]}
+  defp parse_declaration(tokens, file) do
+    {hint, fix_code} =
+      other_declaration(tokens) ||
+        {"Begin with one of these words, or put the code into a fn", "fn name() -> Type { ... }"}
+
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message:
+        "Expected a declaration (fn, type, enum, capability, handler, tool, test, scenario, " <>
+          "golden, supervisor, agent), got #{describe_token(tokens)}",
+      fix_hint: hint,
+      fix_code: fix_code,
+      span: token_span(tokens),
+      fix_changes: if(fix_code, do: :code)
+    })
   end
 
-  defp parse_declaration([{token_type, {line, col}, _} | _], file) do
-    {:error,
-     [
-       %Error{
-         code: "E0001",
-         severity: :error,
-         message:
-           "Unexpected token #{inspect(token_type)}, expected a declaration (fn, type, enum, capability, handler, tool, test, scenario, golden, supervisor)",
-         location: %{file: file, line: line, col: col},
-         fix_hint: "Add a valid declaration keyword",
-         fix_code: "fn name() -> Type { ... }",
-         fix_changes: :code
-       }
-     ]}
-  end
+  defp other_declaration([{:ident, _, word} | _]), do: @other_declarations[word]
+  defp other_declaration([{word, _} | _]), do: @other_declarations[Atom.to_string(word)]
+  defp other_declaration(_tokens), do: nil
 
   # ------------------------------------------------------------------
   # Capability declaration
@@ -477,6 +673,18 @@ defmodule Skein.Parser do
               {:error, _} = error ->
                 fix_changes_rules(error)
             end
+
+          # `capability http.out "api.example.com"`
+          [{token, at, value} | _] when token in [:string, :upper_ident] ->
+            target = if match?([literal: _], value), do: inspect(value[:literal]), else: "..."
+
+            single_error(at, file, %Error{
+              code: "E0001",
+              message: "The target of a capability is written in parentheses",
+              fix_hint: "Write capability #{kind}(#{target})",
+              fix_code: "capability #{kind}(#{target})",
+              fix_changes: :rules
+            })
 
           _ ->
             cap = %AST.Capability{
@@ -1217,6 +1425,7 @@ defmodule Skein.Parser do
          {:ok, _lparen, rest} <- expect(:lparen, rest, file),
          {:ok, params, rest} <- parse_params(rest, file),
          {:ok, _rparen, rest} <- expect(:rparen, rest, file),
+         :ok <- expect_return_type(name, rest, file),
          {:ok, _arrow, rest} <- expect(:arrow, rest, file),
          {:ok, return_type, rest} <- parse_type_expr(rest, file),
          {:ok, body, rest} <- parse_block(rest, file) do
@@ -1236,6 +1445,19 @@ defmodule Skein.Parser do
   # Parameters
   # ------------------------------------------------------------------
 
+  defp expect_return_type(name, [{:lbrace, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected '->' and the type that '#{name}' gives, got '{'",
+      fix_hint: "Write the type of the last expression before the '{': -> Type",
+      fix_code: "-> Type",
+      span: token_span(tokens),
+      fix_changes: :code
+    })
+  end
+
+  defp expect_return_type(_name, _tokens, _file), do: :ok
+
   defp parse_params([{:rparen, _} | _] = tokens, _file) do
     {:ok, [], tokens}
   end
@@ -1245,7 +1467,8 @@ defmodule Skein.Parser do
   end
 
   defp parse_params_list(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+    with :ok <- expect_name_before_type(tokens, file),
+         {:ok, name, rest} <- expect_lower_ident(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, type, rest} <- parse_type_expr(rest, file) do
       param = %AST.Field{
@@ -1259,6 +1482,14 @@ defmodule Skein.Parser do
         [{:comma, _} | rest2] ->
           parse_params_list(rest2, file, [param | acc])
 
+        [{:eq, at} | _] ->
+          single_error(at, file, %Error{
+            code: "E0001",
+            message: "The parameter '#{name}' cannot have a default value",
+            fix_hint: "Remove the '=' and the value after it. Every call gives all arguments",
+            span: token_span(rest)
+          })
+
         _ ->
           {:ok, Enum.reverse([param | acc]), rest}
       end
@@ -1269,10 +1500,17 @@ defmodule Skein.Parser do
   # Type expressions
   # ------------------------------------------------------------------
 
-  defp parse_type_expr([{:upper_ident, {line, col}, name} | rest], file) do
-    # Check for parameterized type: Type[A, B]
+  # `type T { a: b: Int }`: the type is missing, and this is the name of the next field
+  defp parse_type_expr([{:ident, _, _}, {:colon, _} | _] = tokens, file),
+    do: unexpected_token_error(tokens, file, "a type name")
+
+  # No type starts with a small letter. The analyzer knows all types, so it says which one is
+  # meant (E0024).
+  defp parse_type_expr([{kind, {line, col}, name} | rest], file)
+       when kind in [:upper_ident, :ident] do
+    # Check for parameterized type: Type[A, B]. For the lexer `list` in `list[Int]` is a value.
     case rest do
-      [{:lbracket, _} | rest2] ->
+      [{bracket, _} | rest2] when bracket in [:lbracket, :lbracket_after_value] ->
         case parse_type_params(rest2, file, []) do
           {:ok, params, rest3} ->
             type = %AST.TypeRef{
@@ -1286,6 +1524,14 @@ defmodule Skein.Parser do
           {:error, _} = error ->
             error
         end
+
+      [{:lt, at} | _] ->
+        single_error(at, file, %Error{
+          code: "E0001",
+          message: "Expected '[' after the type '#{name}', got '<'",
+          fix_hint: "Write [ and ] around the types in it, as in List[Int], and not < and >",
+          span: token_span(rest)
+        })
 
       _ ->
         type = %AST.TypeRef{
@@ -1359,7 +1605,8 @@ defmodule Skein.Parser do
   end
 
   defp parse_fields(tokens, file, acc, expect_name) do
-    with {:ok, name, rest} <- expect_name.(tokens, file),
+    with :ok <- expect_name_before_type(tokens, file),
+         {:ok, name, rest} <- expect_name.(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, type, rest} <- parse_type_expr(rest, file),
          {:ok, annotations, rest} <- parse_annotations(rest, file) do
@@ -1454,6 +1701,7 @@ defmodule Skein.Parser do
       fix_hint:
         "Remove the arrow and its list. If these are the phases of an agent, move them " <>
           "into the agent, as its 'enum Phase'",
+      fix_changes: :rules,
       span: token_span(tokens)
     })
   end
@@ -1466,6 +1714,10 @@ defmodule Skein.Parser do
     with {:ok, _lbracket, rest} <- expect(:lbracket, rest, file),
          do: parse_transition_targets(rest, file, [])
   end
+
+  defp parse_optional_transitions([{sign, _} | _] = tokens, file, :agent)
+       when sign in [:colon, :eq],
+       do: expect(:arrow, tokens, file)
 
   defp parse_optional_transitions(rest, _file, _owner), do: {:ok, [], rest}
 
@@ -2614,6 +2866,11 @@ defmodule Skein.Parser do
   # Postfix: call f(...), field access x.y
   # ------------------------------------------------------------------
 
+  # `req.json`, `msg.json` or `llm.json`
+  defguardp is_json(expr)
+            when is_struct(expr, AST.FieldAccess) and expr.field == "json" and
+                   is_struct(expr.subject, AST.Identifier)
+
   defp parse_postfix_expr(tokens, file) do
     case parse_primary(tokens, file) do
       {:ok, expr, rest} ->
@@ -2623,11 +2880,6 @@ defmodule Skein.Parser do
         error
     end
   end
-
-  # `req.json`, `msg.json` or `llm.json`
-  defguardp is_json(expr)
-            when is_struct(expr, AST.FieldAccess) and expr.field == "json" and
-                   is_struct(expr.subject, AST.Identifier)
 
   # `method!(args)` and `method?(args)`, as in Elixir. In Skein the sign comes after the
   # call, `method(args)!`, and the error says so. On a new line, `!` and `?` belong to
@@ -2716,7 +2968,8 @@ defmodule Skein.Parser do
 
   # A call with a type: expr[T](args...), as in llm.json[T](...). On a new line, `[`
   # starts a list, which is the next expression (spec §3.12).
-  defp parse_postfix_chain(expr, [{:lbracket, {bl, bc}}, {:upper_ident, _, _} | _] = tokens, file) do
+  defp parse_postfix_chain(expr, [{:lbracket, {bl, bc}}, {kind, _, _} | _] = tokens, file)
+       when kind == :upper_ident or (kind == :ident and is_json(expr)) do
     if line_initial?({bl, bc}) do
       {:ok, expr, tokens}
     else
@@ -3019,6 +3272,9 @@ defmodule Skein.Parser do
     end
   end
 
+  defp parse_args([{:ident, _, _}, {:eq, _} | _] = [_name | rest], file, _acc),
+    do: expect(:colon, rest, file)
+
   defp parse_args(tokens, file, acc) do
     case parse_expression(tokens, file) do
       {:ok, expr, rest} ->
@@ -3069,8 +3325,8 @@ defmodule Skein.Parser do
   end
 
   # Record literal: TypeName { field: expr, ... }, or TypeName {}. The brace is that of
-  # a record if it is empty or `name:` follows. So `match Upper { arm -> ... }` stays a
-  # match.
+  # a record if it is empty or `name:` follows, or `name =`, which is an error. So
+  # `match Upper { arm -> ... }` stays a match.
   defp parse_primary(
          [{:upper_ident, {line, col}, name}, {:lbrace, _}, {:rbrace, _} | rest],
          file
@@ -3085,10 +3341,11 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary(
-         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {:colon, _} | _] =
+         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {sign, _} | _] =
            [_upper, _lbrace | after_brace],
          file
-       ) do
+       )
+       when sign in [:colon, :eq] do
     case parse_map_entries(after_brace, file, []) do
       {:ok, fields, rest} ->
         record = %AST.RecordLit{
@@ -3225,12 +3482,66 @@ defmodule Skein.Parser do
     end
   end
 
+  defp parse_primary([{:fn, at}, {:lparen, _} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got 'fn'",
+      fix_hint: @no_lambda,
+      span: token_span(tokens)
+    })
+  end
+
+  defp parse_primary([{:ampersand, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected the name of a fn after '&'",
+      fix_hint:
+        "Only a fn of this module can be passed on: &name. For an effect or a function of the " <>
+          "standard library, call it in such a fn",
+      span: token_span(tokens)
+    })
+  end
+
   # A reserved word where a value has to be. If nothing after it belongs to its construct,
   # it is meant as the name of a field, or as a call.
   defp parse_primary([{word, at} | rest] = tokens, file) when word in @reserved do
     if stands_alone?(at, rest) or (word == :stop and not match?([{:colon, _} | _], rest)),
       do: reserved_word_error(Atom.to_string(word), at, file, @called[word]),
       else: unexpected_token_error(tokens, file, "an expression")
+  end
+
+  defp parse_primary([{:eq, {line, col} = at}, {:gt, {line, next}} | _], file)
+       when next == col + 1 do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '=>'",
+      fix_hint: "An arm of a match has a '->': pattern -> value. " <> @no_lambda,
+      span: Error.span(line, col, 2)
+    })
+  end
+
+  # `a ? b : c`, where the `?` alone hands on an Err
+  defp parse_primary([{:colon, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got ':'",
+      fix_hint:
+        "To choose between two values, write match condition { true -> a false -> b }. A ':' " <>
+          "stands only after the name of a field, a parameter or an argument",
+      span: token_span(tokens)
+    })
+  end
+
+  # `x = 5`: a name without its `let`, a field, or a question
+  defp parse_primary([{:eq, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '='",
+      fix_hint:
+        "A new name starts with 'let': let name = value. A field in braces has a ':', as in " <>
+          "{ name: value }. To compare two values, write '=='. No name gets a second value",
+      span: token_span(tokens)
+    })
   end
 
   defp parse_primary(tokens, file) do
@@ -3407,6 +3718,24 @@ defmodule Skein.Parser do
     {:ok, {line, col}, rest}
   end
 
+  # What other languages write in this place: `a = 1` for a field, `f(): Int` for the type
+  # of a function, and `1 => "one"` in a match
+  defp expect(:colon, [{:eq, at} | _], file), do: replacement_error(":", "=", at, file)
+  defp expect(:arrow, [{:colon, at} | _], file), do: replacement_error("->", ":", at, file)
+
+  defp expect(:arrow, [{:eq, {line, col} = at}, {:gt, {line, next}} | _], file)
+       when next == col + 1,
+       do: replacement_error("->", "=>", at, file)
+
+  defp expect(:eq, [{:colon, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected '=', got ':'",
+      fix_hint: "Remove the ':' and the type: a 'let' takes the type of its value",
+      span: token_span(tokens)
+    })
+  end
+
   defp expect(expected, tokens, file) do
     {line, col} = token_location(tokens)
     expected_text = token_text(expected)
@@ -3425,6 +3754,18 @@ defmodule Skein.Parser do
          fix_changes: :code
        }
      ]}
+  end
+
+  defp replacement_error(right, wrong, {line, col} = at, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected '#{right}', got '#{wrong}'",
+      fix_hint: "Write '#{right}' here, and not '#{wrong}'",
+      fix_code: right,
+      span: Error.span(line, col, String.length(wrong)),
+      edit_kind: :replace,
+      fix_changes: :code
+    })
   end
 
   defp expect_lower_ident([{:ident, _, name} | rest], _file) do
@@ -3462,6 +3803,25 @@ defmodule Skein.Parser do
        }
      ]}
   end
+
+  # `int count` and `Int count`. In `count int` the ':' is missing, but nobody can tell here
+  # which of two small words is the type.
+  defp expect_name_before_type(
+         [{kind, {line, _} = at, first}, {:ident, {line, _}, second}, next | _],
+         file
+       )
+       when kind in [:ident, :upper_ident] and elem(next, 0) != :colon do
+    example = if kind == :upper_ident, do: "#{second}: #{first}", else: "count: Int"
+
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected a name, a ':' and a type, got '#{first} #{second}'",
+      fix_hint: "The name comes first, then its type, as in #{example}",
+      span: Error.span(line, elem(at, 1), String.length(first))
+    })
+  end
+
+  defp expect_name_before_type(_tokens, _file), do: :ok
 
   # The name of a field, with a ':' after it. A reserved word means nothing there, so it
   # is a name like any other: `type` and `match` are common keys of JSON.
@@ -3521,34 +3881,32 @@ defmodule Skein.Parser do
   # Syntax errors are labelled as fixes to the code. Inside a capability or the
   # phase graph even a missing bracket is a fix to the rules (see `Skein.Error`).
   defp fix_changes_rules({:error, errors}) do
-    {:error, Enum.map(errors, &if(&1.fix_code, do: %{&1 | fix_changes: :rules}, else: &1))}
+    {:error, Enum.map(errors, &%{&1 | fix_changes: :rules})}
   end
 
   defp token_location([{_, {line, col}} | _]), do: {line, col}
   defp token_location([{_, {line, col}, _} | _]), do: {line, col}
   defp token_location(_), do: {0, 0}
 
-  # The span of the token, or only its start if its length is not known: the lexer keeps
-  # the value of a number or a string, and not how it was written.
-  defp token_span([{kind, {line, col}, name} | _])
-       when kind in [:ident, :upper_ident] and is_binary(name) do
-    Error.span(line, col, String.length(name))
-  end
-
-  defp token_span([{_, {line, col}, _} | _]), do: Error.point(line, col)
-
-  defp token_span([{:eof, {line, col}} | _]), do: Error.point(line, col)
-
-  defp token_span([{type, {line, col}} | _]) do
-    Error.span(line, col, String.length(token_text(type)))
+  # The span of the token, or only its start if its length is not known
+  defp token_span([token | _]) do
+    {line, col} = token_position(token)
+    Error.span(line, col, token_length(token))
   end
 
   defp token_span(_), do: nil
 
+  # 0 if it is not known: the lexer keeps the value of a number or a string, and not how it
+  # was written.
+  defp token_length({kind, _at, name}) when kind in [:ident, :upper_ident],
+    do: String.length(name)
+
+  defp token_length({_kind, _at, _value}), do: 0
+  defp token_length({:eof, _at}), do: 0
+  defp token_length({kind, _at}), do: String.length(token_text(kind))
+
   defp describe_token([{:eof, _} | _]), do: "end of file"
-  defp describe_token([{:lbracket_after_value, _} | _]), do: "'lbracket'"
-  defp describe_token([{type, _} | _]), do: "'#{type}'"
-  defp describe_token([{type, _, _} | _]), do: "'#{type}'"
+  defp describe_token([token | _]), do: shown_token(token)
   defp describe_token(_), do: "unknown"
 
   # The text of a token as a program has it, for a fix.
@@ -3593,11 +3951,14 @@ defmodule Skein.Parser do
     end
   end
 
-  defp example_fix_code("an expression"), do: "value"
   defp example_fix_code("a pattern"), do: "_"
   defp example_fix_code("a type name"), do: "TypeName"
   defp example_fix_code("a variant name"), do: "VariantName"
   defp example_fix_code("a route string"), do: "\"/path\""
+  defp example_fix_code("a queue name string"), do: "\"queue_name\""
+  defp example_fix_code("a topic name string"), do: "\"topic_name\""
+  defp example_fix_code("a cron string"), do: "\"0 * * * *\""
+  defp example_fix_code("a trace file string"), do: "\"trace.json\""
   defp example_fix_code("a description string"), do: "\"description\""
   defp example_fix_code("a test description string"), do: "\"description\""
   defp example_fix_code("a scenario description string"), do: "\"description\""
@@ -3616,9 +3977,6 @@ defmodule Skein.Parser do
   defp example_fix_code("'start' or 'phase' after 'on'"),
     do: "on start(param: Type) -> { ... }"
 
-  defp example_fix_code("an agent body element (capability, state, enum Phase, on, fn)"),
-    do: "on start(param: Type) -> { ... }"
-
   defp example_fix_code("a tool section (description, input, output, errors, implement)"),
     do: "input { field: Type }"
 
@@ -3630,7 +3988,7 @@ defmodule Skein.Parser do
   defp example_fix_code("a nested 'capability' or an 'implement' block"),
     do: "implement(...) -> Type { ... }"
 
-  defp example_fix_code(expected), do: expected
+  defp example_fix_code(_expected), do: nil
 
   defp meta_from_tokens([{_, {line, col}} | _], file), do: %{line: line, col: col, file: file}
   defp meta_from_tokens([{_, {line, col}, _} | _], file), do: %{line: line, col: col, file: file}
@@ -3651,11 +4009,11 @@ defmodule Skein.Parser do
          severity: :error,
          message: "Expected #{expected}, got #{describe_token(tokens)}",
          location: %{file: file, line: line, col: col},
-         fix_hint: "Expected #{expected}",
+         fix_hint: "Write #{expected} here",
          fix_code: fix_code,
          span: token_span(tokens),
          edit_kind: edit_kind,
-         fix_changes: :code
+         fix_changes: if(fix_code, do: :code)
        }
      ]}
   end

@@ -39,7 +39,10 @@ defmodule Skein.Error do
       phase graph of an agent.
     * `:code`: it edits anything else. What the program may do stays the same.
 
-  Every error with a `fix_code` has a label, and an error without one has none.
+  Every error with a `fix_code` has a label. An error without one is labelled
+  `:rules` when its `fix_hint` tells the reader to change a rule. Without a label the
+  hint is about the code.
+
   A tool may apply `:code` fixes freely. It must not apply a `:rules` fix unless
   a person approves: the rule may be exactly what should stop this program.
   """

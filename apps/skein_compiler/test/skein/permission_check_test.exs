@@ -220,10 +220,7 @@ defmodule Skein.PermissionCheckTest do
 
   test "nothing written in an annotation runs, so it needs no capability" do
     source = "module M { type T { id: Uuid @primary @default(uuid.new()) } }"
-    refute "E0012" in codes(source)
-
-    declared = "module M { capability uuid type T { id: Uuid @primary @default(uuid.new()) } }"
-    assert "W0002" in codes(declared)
+    assert codes(source) == ["E0025"]
   end
 
   test "an agent's capabilities and its module's add up" do
@@ -286,9 +283,10 @@ defmodule Skein.PermissionCheckTest do
     end
 
     test "a URL without a host says so, because no declaration can help" do
-      for url <- ["api.stripe.com/v1/refunds", "/v1/refunds", "", "https:///x"] do
+      for url <- ["api.stripe.com/v1/refunds", "/v1/refunds", "", "https:///x"],
+          capability <- [~s|capability http.out("api.stripe.com")|, "capability http.out", ""] do
         source =
-          ~s|module M { capability http.out("api.stripe.com") fn f() -> Result[HttpResponse, HttpError] { http.get("#{url}") } }|
+          ~s|module M { #{capability} fn f() -> Result[HttpResponse, HttpError] { http.get("#{url}") } }|
 
         assert [error] = diagnostics(source)
         assert error.code == "E0013"

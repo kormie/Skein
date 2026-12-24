@@ -92,7 +92,7 @@ defmodule Skein.Analyzer.SupervisorChecks do
 
   defp unknown_agent_error(%AST.Child{target: target, meta: meta}, supervisor, env) do
     names = agent_names(env)
-    suggestion = Analyzer.suggest_name(target, names)
+    suggestion = Analyzer.similar_name(target, names)
 
     # A name that is only similar can be a wrong guess, so the list is always there.
     guess = if suggestion, do: "Did you mean '#{suggestion}'? ", else: ""
@@ -135,7 +135,7 @@ defmodule Skein.Analyzer.SupervisorChecks do
   end
 
   defp unknown_option_error(%AST.NamedArg{name: name, meta: meta}, target, params, env) do
-    suggestion = Analyzer.suggest_name(name, params ++ ["restart"])
+    suggestion = Analyzer.similar_name(name, params ++ ["restart"])
 
     hint =
       if params == [],

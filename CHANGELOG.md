@@ -491,6 +491,32 @@
   `Instant.parse` give them. So an id in capitals finds its record.
 - **Fixed: `{ ... } |> tool.call(Shop.Buy)` crashed the compiler.** It says now that the name of the
   tool comes first.
+- **Changed: hints lead to a program that compiles.** The advice for an `Option` or a `Result` in the wrong
+  place, for an `Err` in a function that gives a plain value, for a comparison of two types, for an effect
+  without its parentheses and for the name of a tool now says what to write, with the names of your program
+  where the compiler knows them.
+- **Added: advice for habits of other languages.** `return`, `if`, `for`, `null`, `throw`, `try`, `await`,
+  `print`, `struct`, `def`, `import`, `new P(...)`, `List<Int>`, `a ? b : c`, `fn(n) -> n`, a default value and a
+  `//` comment each say what Skein uses instead. `and`, `or`, `not`, `when`, `do`, `end`, `case`, `mut`, `with`,
+  `:` or `=>` for `->`, and `=` for `:` have a fix that an editor can apply.
+- **Fixed: far guesses.** The compiler offers another name only if it is similar to yours. For a type it has an
+  exact edit only for a clear slip, or for a known name such as `int`, `str` or `Boolean`. For any other unknown
+  type it says how to declare it. Before, a safe edit could turn `Customer` into `Bool`, and the program compiled.
+- **Changed: a type with a small letter is an unknown type** (E0024, before E0001), and all of them are
+  reported at once.
+- **Fixed: a name that does not exist is not called an effect.** `http.fetch` and `process.env` are E0010, with
+  the list of what exists.
+- **Fixed: a hint that changes a rule says so**, also when it has no code to paste. `fix_changes` is `"rules"`,
+  and plain output has a `note:` line, except in a syntax error.
+- **Fixed: an edit is offered only if it helps.** An edit of a syntax error is exact only if the rest of the line
+  is right after it. A missing word such as `module` goes in with a space behind it.
+- **Changed: a URL without a host, or with a host that no capability can name, is a compile error** (E0013),
+  whatever the module declares. The error is about the URL and does not propose a capability.
+- **Fixed: second errors.** An unknown type causes no further type errors. An unknown type at the end of a
+  function (E0037) and an unused capability (W0002) are not shown when they may only be the result of another
+  error.
+- Syntax errors show the text that they found (`got 'x'`) and not the name of the token (`got 'ident'`). The
+  refusal of a model lists the model names that a call can use.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

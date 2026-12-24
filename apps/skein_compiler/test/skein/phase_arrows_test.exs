@@ -87,14 +87,14 @@ defmodule Skein.PhaseArrowsTest do
 
   test "a list of phases has only names in it, and another ']' is no help" do
     for {list, got} <- [
-          {"Done, 5", "int"},
-          {"done", "ident"},
-          {~s|"Done"|, "string"},
-          {"Done (", "lparen"},
-          {"Step.Done", "dot"}
+          {"Done, 5", "a number"},
+          {"done", "'done'"},
+          {~s|"Done"|, "a string"},
+          {"Done (", "'('"},
+          {"Step.Done", "'.'"}
         ] do
       assert {:error, [%{code: "E0001"} = error]} = graph(agent("Work -> [#{list}]\nDone -> []"))
-      assert error.message == "Expected the name of a phase or ']', got '#{got}'"
+      assert error.message == "Expected the name of a phase or ']', got #{got}"
       assert error.fix_hint == "Write the names of phases, with commas: [Review, Done]"
       assert error.fix_code == nil
     end

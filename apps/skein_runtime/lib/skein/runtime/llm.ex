@@ -279,23 +279,21 @@ defmodule Skein.Runtime.Llm do
         {:error, "Model capability 'model(...)' not declared. LLM calls blocked."}
 
       caps ->
-        # The capability has a provider and a model, or only a model.
-        match =
-          Enum.any?(caps, fn cap ->
+        # The capability has a provider and a model, or only a model. Only the model is
+        # the name that a call uses.
+        allowed =
+          Enum.map(caps, fn cap ->
             case cap.params do
-              [] -> true
-              [single] -> single == model
-              [_provider, declared_model | _] -> declared_model == model
+              [] -> :any
+              [single] -> single
+              [_provider, declared_model | _] -> declared_model
             end
           end)
 
-        if match do
+        if :any in allowed or model in allowed do
           :ok
         else
-          declared =
-            caps
-            |> Enum.map(fn cap -> Enum.join(cap.params, "/") end)
-            |> Enum.join(", ")
+          declared = Enum.join(allowed, ", ")
 
           {:error, "Model '#{model}' not declared in capabilities. Declared models: #{declared}"}
         end

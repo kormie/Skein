@@ -127,7 +127,10 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
-| `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
+| `E0001` | Missing token | Inserts the missing token, if the code goes on behind it |
+| `E0001` | `:` or `=>` where `->` belongs, or `=` where `:` belongs | Writes the right one |
+| `E0001`, `E0010` | A word of another language, such as `and`, `not`, `when`, `do` or `mut` | Writes what Skein has instead, or removes it |
+| `E0024` | Misspelled type, or a name such as `int` or `Boolean` | Writes the name of the type |
 | `E0001` | Comma between statements or between the arms of a `match` | Removes the comma |
 | `E0001` | `req.json[T]` or `msg.json[T]` without `()` | Adds the `()` |
 | `E0001` | Step of a pipe without its parentheses | Adds `()` |

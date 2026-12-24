@@ -145,7 +145,7 @@ defmodule Skein.TypeParameterTest do
 
   test "two types for a call that takes one" do
     source = ~s|module M { fn f() -> Int { llm.json[Int, Int]("m", "s", "i")! } }|
-    assert [%{code: "E0001", message: "Expected ']', got 'comma'"}] = errors(source)
+    assert [%{code: "E0001", message: "Expected ']', got ','"}] = errors(source)
   end
 
   property "any number of parameters but the right one is an error" do
