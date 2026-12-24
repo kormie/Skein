@@ -377,6 +377,8 @@ module Status {
 
 The keys of a `Map` whose type is not known are written the way the program holds them (`in_transit`).
 
+A function has no JSON form. It is no `Json`, and it cannot be stored, published, logged or sent: that is error E0020. Call the function, and pass on what it gives.
+
 The compiler cannot check such a value against a record type either. If a function that takes a `Game` gets a map literal through `memory.get` or a message, the program compiles, and crashes when the function reads a field. Store or publish `Game { ... }` there, not `{ ... }`.
 
 ## How Types Are Represented in the AST

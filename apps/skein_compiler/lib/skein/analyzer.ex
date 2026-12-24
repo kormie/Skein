@@ -477,9 +477,8 @@ defmodule Skein.Analyzer do
   # middle, the rest would move to the wrong place.
   @effect_optional_params Skein.EffectABI.effect_optional_params()
 
-  # The parameters of every effect, with their types. A payload is `:dynamic`. The `work`
-  # of a process or a timer is a function without parameters, and `on_chunk` of llm.stream
-  # gets the text of the chunk.
+  # The parameters of every effect, with their types. The `work` of a process or a timer is a
+  # function without parameters, and `on_chunk` of llm.stream gets the text of the chunk.
   @effect_params Skein.EffectABI.effect_params()
 
   defp resolve_named_args(%AST.Call{} = call, env) do
@@ -1174,9 +1173,9 @@ defmodule Skein.Analyzer do
         not Arguments.fits?(actual, expected) do
       %Error{
         code: "E0020",
-        severity: :error,
+        severity: mismatch_severity(actual),
         message:
-          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_given(actual, expected)}",
         location: location_from_meta(meta, env.file),
         fix_hint:
           "Pass a #{format_type(expected)} value for '#{param_name}'"
@@ -1188,6 +1187,10 @@ defmodule Skein.Analyzer do
   end
 
   @tool_name_hint "The name of a tool comes first, as in tool.call(Shop.Buy, { ... })"
+
+  # A function runs with the permissions of its module. So one that comes from another module
+  # as a value cannot be called.
+  @other_module_hint "If code of another module has to run, make it a tool there and use tool.call"
 
   # The input of a tool that the compiler knows
   defp tool_input_errors("tool", "call", [_, %AST.ToolRef{} = tool], [{first, _}, _], meta, env) do
@@ -2732,9 +2735,9 @@ defmodule Skein.Analyzer do
                     [
                       %Error{
                         code: "E0020",
-                        severity: :error,
+                        severity: mismatch_severity(actual),
                         message:
-                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{needed}, got #{format_type(actual)}",
+                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{needed}, got #{format_given(actual, expected)}",
                         location: location_from_meta(meta, env.file),
                         fix_hint:
                           "Pass a value of type #{needed}"
@@ -3118,10 +3121,24 @@ defmodule Skein.Analyzer do
 
   # The fields of an event are ordinary expressions. An emit has no value itself,
   # and `AgentChecks.check_emit_positions/2` rejects one where a value is needed.
-  def infer_type(%AST.Emit{fields: fields} = node, env) do
+  def infer_type(%AST.Emit{event_name: event, fields: fields, meta: meta} = node, env) do
     results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
     note_types(node, Enum.map(results, &elem(&1, 0)))
-    {:unknown, Enum.flat_map(results, &elem(&1, 1))}
+
+    field_errors =
+      for {{name, value}, {type, _errors}} <- Enum.zip(fields, results),
+          not Arguments.fits?(type, :json) do
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "Field '#{name}' of the event '#{event}' expects Json, got #{format_type(type)}",
+          location: location_from_meta(Map.get(value, :meta) || meta, env.file),
+          fix_hint: mismatch_hint("Pass data", type, :json, env)
+        }
+      end
+
+    {:unknown, Enum.flat_map(results, &elem(&1, 1)) ++ field_errors}
   end
 
   # Record literal: TypeName { field: expr, ... }. An unknown field, a missing field
@@ -3310,23 +3327,38 @@ defmodule Skein.Analyzer do
   defp variable_call_result(name, var_type, args_results, meta, env) do
     args_errors = Enum.flat_map(args_results, &elem(&1, 1))
 
-    if permissive_type?(var_type) do
-      {:unknown, args_errors}
-    else
-      {:unknown,
-       args_errors ++
-         [
-           %Error{
-             code: "E0020",
-             severity: :error,
-             message:
-               "'#{name}' is a #{format_type(var_type)}, not a function — it cannot be called",
-             location: location_from_meta(meta, env.file),
-             fix_hint: "Bind a function value with '&fn_name' before calling it",
-             fix_code: nil
-           }
-         ]}
-    end
+    {message, hint} =
+      if permissive_type?(var_type),
+        do:
+          {"'#{name}' cannot be called: only a function of this module can, and the type of " <>
+             "this value is not known", "Call a function by its name. " <> @other_module_hint},
+        else:
+          {"'#{name}' is a #{format_type(var_type)}, not a function — it cannot be called",
+           "Bind a function value with '&fn_name' before calling it"}
+
+    {:unknown,
+     args_errors ++
+       [
+         %Error{
+           code: "E0020",
+           severity: mismatch_severity(var_type),
+           message: message,
+           location: location_from_meta(meta, env.file),
+           fix_hint: hint,
+           fix_code: nil
+         }
+       ]}
+  end
+
+  # A value without a type may be there only because of another error
+  defp mismatch_severity(:unknown), do: :if_alone
+  defp mismatch_severity({:widened, _, _}), do: :if_alone
+  defp mismatch_severity(_type), do: :error
+
+  defp format_given(actual, expected) do
+    if match?({:fn, _, _}, expected) and permissive_type?(actual),
+      do: "a value whose type is not known",
+      else: format_type(actual)
   end
 
   # Suggestion hint for an unresolved fn reference/call.
@@ -3404,6 +3436,9 @@ defmodule Skein.Analyzer do
 
       expected == {:user_type, "ToolName"} ->
         @tool_name_hint
+
+      match?({:fn, _, _}, expected) and permissive_type?(actual) ->
+        "Pass a function of this module, as in &name. #{@other_module_hint}"
 
       expected == :string and is_map_key(@writers, actual) ->
         "#{usual}. #{@writers[actual]}(value) gives its text"
@@ -4095,8 +4130,8 @@ defmodule Skein.Analyzer do
   defp unify_types(t, t), do: t
   defp unify_types(:unknown, t), do: t
   defp unify_types(t, :unknown), do: t
-  defp unify_types(:dynamic, t), do: t
-  defp unify_types(t, :dynamic), do: t
+  defp unify_types(:dynamic, t), do: known_part(t)
+  defp unify_types(t, :dynamic), do: known_part(t)
 
   defp unify_types({:fields, %{} = a}, {:fields, %{} = b}),
     do: {:fields, Library.merge_fields(a, b)}
@@ -4105,8 +4140,8 @@ defmodule Skein.Analyzer do
   defp unify_types({:map, _, {:fields, _} = a}, {:fields, _} = b), do: unify_types(a, b)
   defp unify_types({:fields, {:tool, _, _}}, {:fields, _}), do: :dynamic
   defp unify_types({:fields, _}, {:fields, {:tool, _, _}}), do: :dynamic
-  defp unify_types({:fields, _}, t), do: t
-  defp unify_types(t, {:fields, _}), do: t
+  defp unify_types({:fields, _}, t), do: known_part(t)
+  defp unify_types(t, {:fields, _}), do: known_part(t)
   defp unify_types({:widened, _, _} = widened, _), do: widened
   defp unify_types(_, {:widened, _, _} = widened), do: widened
   defp unify_types({:list, a}, {:list, b}), do: {:list, unify_or_unknown(a, b)}
@@ -4126,6 +4161,11 @@ defmodule Skein.Analyzer do
   end
 
   defp unify_types(_, _), do: :incompatible
+
+  # What is known about a value that is a `type`, or came from outside and can be anything.
+  # To take it for a `type` is right, because the running program checks data where it
+  # counts. But it does not check where a function comes from.
+  defp known_part(type), do: if(Arguments.fits?(type, :json), do: type, else: :dynamic)
 
   defp unify_or_unknown(a, b) do
     case unify_types(a, b) do
@@ -4213,9 +4253,9 @@ defmodule Skein.Analyzer do
   def types_compatible?(_, {:var, _}), do: true
   def types_compatible?({:fields, _}, _), do: true
   def types_compatible?(_, {:fields, _}), do: true
-  # Everything in Skein is a JSON value, so any type fits Json. The other way round
-  # needs a decode (req.json[T] or llm.json[T]).
-  def types_compatible?(_, :json), do: true
+  # Every value but a function has a JSON form, so any other type fits Json. The other way
+  # round needs a decode (req.json[T] or llm.json[T]).
+  def types_compatible?(type, :json), do: Arguments.fits?(type, :json)
   def types_compatible?(a, a), do: true
 
   def types_compatible?({:list, a}, {:list, b}), do: types_compatible?(a, b)

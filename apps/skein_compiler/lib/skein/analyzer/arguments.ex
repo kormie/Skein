@@ -17,26 +17,32 @@ defmodule Skein.Analyzer.Arguments do
   @doc """
   Whether a value of the type `given` can be handed to a call that needs `expected`.
 
-  This is a little more strict than `Analyzer.types_compatible?/2`. A function is not `Json`,
-  because it has no JSON form (spec §4.4). And the whole output of a tool is an object, so a
-  program that needs one of its fields has to say which. The name of a tool can be a `String`
-  that the program got from somewhere.
+  This is a little more strict than `Analyzer.types_compatible?/2`. The whole output of a tool
+  is an object, so a program that needs one of its fields has to say which. And where a
+  function belongs, a value whose type is not known does not fit. It could be a function of
+  another module, which would run with the permissions of that module. The name of a tool can
+  be a `String` that the program got from somewhere.
   """
   @spec fits?(Analyzer.skein_type(), Analyzer.skein_type()) :: boolean()
   def fits?(given, :json), do: data?(given)
   def fits?(:string, {:user_type, "ToolName"}), do: true
-
-  def fits?({:fields, _} = type, expected),
-    do: not whole_output?(type) or object?(expected)
-
-  def fits?({kind, given}, {kind, expected}) when kind in [:list, :set, :option],
-    do: fits?(given, expected)
 
   # A function gets what the call hands to it, and gives what the call needs
   def fits?({:fn, takes, gives}, {:fn, gets, needs}) when length(takes) == length(gets) do
     Enum.all?(Enum.zip(gets, takes), fn {got, taken} -> fits?(got, taken) end) and
       fits?(gives, needs)
   end
+
+  def fits?(_given, {:fn, _, _}), do: false
+
+  def fits?({:fields, _} = type, expected),
+    do: not whole_output?(type) or object?(expected)
+
+  # `[]` and `None` hold nothing, so they fit
+  def fits?({kind, :unknown}, {kind, _}) when kind in [:list, :set, :option], do: true
+
+  def fits?({kind, given}, {kind, expected}) when kind in [:list, :set, :option],
+    do: fits?(given, expected)
 
   def fits?(given, expected), do: Analyzer.types_compatible?(given, expected)
 

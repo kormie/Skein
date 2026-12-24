@@ -132,7 +132,7 @@ defmodule Skein.EffectABI do
       scoped: :namespace,
       params: [
         %{name: "key", type: :string, optional: false},
-        %{name: "value", type: :dynamic, optional: false}
+        %{name: "value", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :dynamic, {:user_type, "MemoryError"}},
@@ -299,7 +299,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, {:user_type, "PublishError"}},
@@ -314,7 +314,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, {:user_type, "PublishError"}},
@@ -331,7 +331,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "key", type: :string, optional: false},
-        %{name: "value", type: :dynamic, optional: false}
+        %{name: "value", type: :json, optional: false}
       ],
       named_args: true,
       return: :dynamic,
@@ -346,7 +346,7 @@ defmodule Skein.EffectABI do
       scoped: :label,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, :dynamic},

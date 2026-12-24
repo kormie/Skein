@@ -368,11 +368,16 @@ defmodule Skein.Analyzer.Library do
 
   @doc """
   The type of the values of a map. For a literal with values of several types that is
-  `Json`, and for `{}` it is not known.
+  `Json`, or `:dynamic` if one of them is a function. For `{}` it is not known.
   """
   @spec value_type(Analyzer.skein_type()) :: Analyzer.skein_type()
-  def value_type(type),
-    do: type |> value_types() |> Enum.reduce(:unknown, &(in_common(&1, &2) || :json))
+  def value_type(type) do
+    type
+    |> value_types()
+    |> Enum.reduce(:unknown, fn a, b ->
+      in_common(a, b) || if(json?(a) and json?(b), do: :json, else: :dynamic)
+    end)
+  end
 
   @doc "The types of the values of a map. A literal can have several."
   @spec value_types(Analyzer.skein_type()) :: [Analyzer.skein_type()]
@@ -433,7 +438,8 @@ defmodule Skein.Analyzer.Library do
 
   @doc """
   The type of a place that holds an `a` and a `b`, or nil if there is none. `Json` holds
-  everything, a value of any type stays one, and the element of `[]` says nothing.
+  everything but a function, a value of any type stays one, and the element of `[]` says
+  nothing.
   """
   @spec common(Analyzer.skein_type(), Analyzer.skein_type()) :: Analyzer.skein_type() | nil
   def common(same, same), do: same
@@ -446,13 +452,15 @@ defmodule Skein.Analyzer.Library do
   def common(a, b) do
     cond do
       open?(a) or open?(b) or Arguments.whole_output?(a) or Arguments.whole_output?(b) -> :dynamic
-      a == :json or b == :json -> :json
+      a == :json or b == :json -> if json?(a) and json?(b), do: :json
       literal?(a) and literal?(b) -> common_literal(a, b)
       literal?(a) -> if Analyzer.types_compatible?(a, b), do: b
       literal?(b) -> if Analyzer.types_compatible?(b, a), do: a
       true -> common_parts(a, b)
     end
   end
+
+  defp json?(type), do: Arguments.fits?(type, :json)
 
   # The same, where a String and an Email or a Url go together
   defp in_common(a, b), do: common(a, b) || common(texts(a), texts(b))

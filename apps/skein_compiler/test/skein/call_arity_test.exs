@@ -10,7 +10,7 @@ defmodule Skein.CallArityTest do
   use ExUnit.Case, async: true
 
   # A module that may call everything. `x` has a type that the compiler does not know, so
-  # it fits every parameter.
+  # it fits every parameter that is not a function.
   defp program(call) do
     """
     module CallArity {
@@ -35,6 +35,13 @@ defmodule Skein.CallArityTest do
         implement { Ok({ price: 1 }) }
       }
       fn add(a: Int, b: Int) -> Int { a + b }
+      fn work() -> Json { 1 }
+      fn change(a: Json) -> Json { a }
+      fn change_option(a: Json) -> Option[Json] { List.first([a]) }
+      fn change_result(a: Json) -> Result[Json, Json] { Ok(a) }
+      fn fold(a: Json, b: Json) -> Json { [a, b] }
+      fn check(a: Json) -> Bool { a == 1 }
+      fn check_both(a: Json, b: Json) -> Bool { a == b }
       agent Clerk {
         enum Phase { Work -> [] }
         on start(a: Int) -> { transition(Phase.Work) }
@@ -66,10 +73,20 @@ defmodule Skein.CallArityTest do
         do: {module, function, arity}
   end
 
+  # A function of the program for a parameter of this type, and `x` for every other one
+  defp argument({:fn, [], _}), do: "&work"
+  defp argument({:fn, [_], :bool}), do: "&check"
+  defp argument({:fn, [_], {:option, _}}), do: "&change_option"
+  defp argument({:fn, [_], {:result, _, _}}), do: "&change_result"
+  defp argument({:fn, [_], _}), do: "&change"
+  defp argument({:fn, [_, _], :bool}), do: "&check_both"
+  defp argument({:fn, [_, _], _}), do: "&fold"
+  defp argument(_type), do: "x"
+
   # The first argument of a tool call is a name, and the second one of a resume is a phase.
-  defp call(name, count) do
+  defp call(name, count, types) do
     args =
-      case {name, List.duplicate("x", count)} do
+      case {name, for(index <- 1..count//1, do: types |> Enum.at(index - 1) |> argument())} do
         {name, [_ | rest]} when name in ["tool.call", "tool.schema"] -> ["Shop.Price" | rest]
         {"Clerk.resume", [id, _ | rest]} -> [id, "Phase.Work" | rest]
         {_name, args} -> args
@@ -81,9 +98,9 @@ defmodule Skein.CallArityTest do
   end
 
   # Refused, and by nothing but the number
-  defp assert_takes(name, counts) do
+  defp assert_takes(name, counts, types \\ []) do
     for count <- 0..5 do
-      call = call(name, count)
+      call = call(name, count, types)
 
       if count in counts do
         assert errors(call) == [], call
@@ -107,7 +124,12 @@ defmodule Skein.CallArityTest do
   test "of an effect" do
     for %{ns: namespace, method: method, params: params} <- Skein.EffectABI.entries() do
       required = Enum.count(params, &(not &1.optional))
-      assert_takes("#{namespace}.#{method}", required..length(params))
+
+      assert_takes(
+        "#{namespace}.#{method}",
+        required..length(params),
+        Enum.map(params, & &1.type)
+      )
     end
   end
 
@@ -139,7 +161,8 @@ defmodule Skein.CallArityTest do
       for {function, arity} <- name.__info__(:functions),
           # The compiler has no such call: they are effects, `uuid.new()` and `instant.now()`
           {module, function} not in [{"Uuid", :new}, {"Instant", :now}],
-          do: assert_takes("#{module}.#{function}", [arity])
+          %{params: types} = Skein.Analyzer.Library.signatures()[module]["#{function}"],
+          do: assert_takes("#{module}.#{function}", [arity], types)
     end
   end
 
@@ -159,7 +182,7 @@ defmodule Skein.CallArityTest do
 
     # These have a syntax of their own, or say it in other words
     for name <- ~w(SoldOut.from assert idempotent stop transition suspend emit), count <- 0..5 do
-      call = call(name, count)
+      call = call(name, count, [])
       assert errors(call) != [] or missing_functions(call) == [], call
     end
   end

@@ -221,18 +221,20 @@ defmodule Skein.Analyzer.Patterns do
   defp variants(_type, _env), do: nil
 
   # The variants that a name can mean, alone or after its type (`Paid` or `Order.Paid`). If
-  # the type of the value is not known, that is any variant that the program knows.
+  # the type of the value is not known, that is any variant that the program knows. What is
+  # in a value that can be anything can be anything too.
   defp candidates(name, type, env) do
     if open?(type) do
+      inside = if type == :unknown or match?({:widened, _, _}, type), do: :unknown, else: :dynamic
       enums = for enum <- Map.keys(env.enums), do: {:enum, enum}
-      tool_errors = for error <- env.tool_error_names, do: {error, error, [{"cause", :unknown}]}
+      tool_errors = for error <- env.tool_error_names, do: {error, error, [{"cause", inside}]}
 
       [{:option, :unknown}, {:result, :unknown, :unknown} | enums]
       |> Enum.flat_map(&variants(&1, env))
       |> Enum.concat(tool_errors)
       |> Enum.filter(&named?(&1, name))
       |> Enum.map(fn {owner, variant, fields} ->
-        {owner, variant, Enum.map(fields, fn {field, _type} -> {field, :unknown} end)}
+        {owner, variant, Enum.map(fields, fn {field, _type} -> {field, inside} end)}
       end)
     else
       Enum.filter(variants(type, env) || [], &named?(&1, name))

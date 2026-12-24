@@ -27,7 +27,9 @@ two of them, it is a `String`.
 
 A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
 `Json` that comes out of a list, a map or an `Option`. If such a value has another type than the
-function takes, the program crashes when it uses the value.
+function takes, the program crashes when it uses the value. Where a function belongs, only a function
+of your module fits, as in `&shout`. A value of unknown type could be a function of another module, and
+would run with the permissions of that module.
 
 ## String
 

@@ -126,7 +126,7 @@
         {
           "name": "value",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"MemoryError\"}}",
@@ -380,7 +380,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, {:user_type, \"PublishError\"}}",
@@ -404,7 +404,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, {:user_type, \"PublishError\"}}",
@@ -428,7 +428,7 @@
         {
           "name": "value",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": ":dynamic",
@@ -452,7 +452,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, :dynamic}",
