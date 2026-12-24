@@ -67,11 +67,11 @@ invokes it and matches on `Ok`/`Err`, so a bare value is a compile error
 (`E0020`). `Ok({ ... })` payloads are checked field-by-field against the
 declared `output { ... }` shape.
 
-When the tool is called, the runtime checks the arguments against the `input`
+When the tool is called, the runtime checks the input against the `input`
 block, and the result against the `output` block. What does not fit is an
 `Err(ToolError.ValidationError(tool, violations))` for the caller. This catches
-what the compiler cannot see, such as a number below its `@min`. A field that the
-tool does not declare is no error, and it is left out.
+what the compiler [cannot see](#what-the-input-has-to-be), such as a number below its
+`@min`. A field that the tool does not declare is no error then, and it is left out.
 
 ### Dotted Names
 
@@ -192,6 +192,33 @@ module AgentService {
 The name of a tool is not a value, so no variable can hold it. A name that is known only when the program runs is a text: after `let name = "CreateRefund"`, write `tool.call(name, input)`. The capability is then checked when the program runs.
 
 A tool finds the same `memory` whoever calls it. It does not see the [memory of an agent](/Skein/language/agents/#memory) that calls it, so pass it what it needs.
+
+### What the Input Has to Be
+
+The compiler compares the input with the `input` block of the tool, like the fields of a record. For the `CreateRefund` above these are errors (E0020):
+
+```skein
+tool.call(CreateRefund, { customer_id: "c1" })                          -- 'amount' is missing
+tool.call(CreateRefund, { customer_id: "c1", amount: 5, amout: 5 })     -- no field 'amout'
+tool.call(CreateRefund, { customer_id: "c1", amount: req.body })        -- 'amount' is an Int
+tool.call(CreateRefund, req)                                            -- a request is not the input
+```
+
+- A field with the type `Option[T]` can be left out. It takes a `T` or an `Option[T]`.
+- A record can be the input too, if it has the fields. It may have more of them.
+- For a field with a record type, a map literal with the right fields will do.
+- A `String`, an `Email` and a `Url` do for each other.
+- Text is not a number or an id: use `Int.parse(text)` or `Uuid.parse(text)` first.
+- If the input can be one of several maps, as in the arms of a `match`, each of them has to fit.
+- If the tool is in another file, its types are compared by what is in them.
+
+An enum of another file cannot be named. Declare one with the same variants in your own file, and give a value of it. Yours may have fewer variants than the one of the tool, but no other ones. If the enum of the tool has no variant with data, the name of a variant as a string will do too: `{ size: "Small" }`.
+
+`skein build`, `skein test` and `skein run` know the tools of all files of the project. `skein compile` and the editor look at one file, and know only the tools in it.
+
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. It does not know the names in a `Map[String, Json]` that comes from a function either, or the text in a variable. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
+
+What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)` is an error (E0020), and `add(result.total, 1)` is not.
 
 ### Capability Required
 

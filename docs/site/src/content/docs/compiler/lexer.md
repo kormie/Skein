@@ -115,6 +115,7 @@ Uppercase identifiers start with `[A-Z]` and may contain `[a-zA-Z0-9_]`.
 :lparen     # (
 :rparen     # )
 :lbracket   # [
+:lbracket_after_value  # [ directly behind a value, as in xs[0]
 :rbracket   # ]
 :comma      # ,
 :dot        # .

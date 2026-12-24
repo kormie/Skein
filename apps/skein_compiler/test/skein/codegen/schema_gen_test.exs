@@ -113,6 +113,37 @@ defmodule Skein.CodeGen.SchemaGenTest do
                %{"type" => "object", "additionalProperties" => %{"type" => "integer"}}
     end
 
+    test "Map[K, Int] says in propertyNames which texts are a K" do
+      for {key, names} <- [
+            {"Uuid", %{"type" => "string", "format" => "uuid"}},
+            {"Instant", %{"type" => "string", "format" => "date-time"}},
+            {"Duration", %{"type" => "string", "format" => "duration"}},
+            {"Email", %{"type" => "string", "format" => "email"}},
+            {"Url", %{"type" => "string", "format" => "uri"}},
+            {"Int",
+             %{
+               "type" => "string",
+               "pattern" => "^(0|-?[1-9][0-9]*)$",
+               "x-skein-key" => "integer"
+             }},
+            {"Bool",
+             %{"type" => "string", "enum" => ["false", "true"], "x-skein-key" => "boolean"}}
+          ] do
+        assert SchemaGen.type_to_schema(type_ref("Map", [type_ref(key), type_ref("Int")])) == %{
+                 "type" => "object",
+                 "additionalProperties" => %{"type" => "integer"},
+                 "propertyNames" => names
+               }
+      end
+    end
+
+    test "Map[K, Int] says nothing about a key that has no text" do
+      for key <- [type_ref("Float"), type_ref("Json"), type_ref("Option", [type_ref("Int")])] do
+        assert SchemaGen.type_to_schema(type_ref("Map", [key, type_ref("Int")])) ==
+                 %{"type" => "object", "additionalProperties" => %{"type" => "integer"}}
+      end
+    end
+
     test "Option[String] -> string schema marked optional (required handled elsewhere)" do
       # A validator uses the type. The mark is for Skein's own decoder, which makes
       # Some or None of the value.

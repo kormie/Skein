@@ -182,7 +182,7 @@ defmodule Skein.StdlibCollectionsTest do
                  "module ListFlat { fn f(a: List[Int]) -> List[Int] { List.flatten(a) } }"
                )
 
-      assert message =~ "expected List[List[<dynamic>]], got List[Int]"
+      assert message =~ "expected List[List[T]], got List[Int]"
     end
   end
 

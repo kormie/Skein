@@ -13,6 +13,9 @@ defmodule Skein.Lexer do
   - Operators/delimiters: `{:op_name, {line, col}}`
   - End of file: `{:eof, {line, col}}`
 
+  A `[` is a `:lbracket`. If there is a value directly in front of it, as in `xs[0]`, it is a
+  `:lbracket_after_value`, because the tokens do not say where the space is.
+
   String tokens with interpolation are represented as a list of segments:
 
       {:string, {1, 1}, [
@@ -83,7 +86,7 @@ defmodule Skein.Lexer do
     case lex_string(rest, line, col + 1, []) do
       {:ok, segments, rest, end_line, end_col} ->
         token = {:string, {line, col}, segments}
-        do_tokenize(rest, end_line, end_col, [token | acc])
+        after_value(rest, end_line, end_col, [token | acc])
 
       {:error, error} ->
         {:error, [error]}
@@ -96,7 +99,7 @@ defmodule Skein.Lexer do
         {:error, [error]}
 
       {number_token, rest, new_col} ->
-        do_tokenize(rest, line, new_col, [number_token | acc])
+        after_value(rest, line, new_col, [number_token | acc])
     end
   end
 
@@ -138,12 +141,18 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 1, [{:eq, {line, col}} | acc])
   end
 
+  # Behind a value on the same line `!` belongs to it, as in `f(x)!`. Anywhere else it is
+  # the "not" of what comes next, which can be a list.
   defp do_tokenize(<<"!", rest::binary>>, line, col, acc) do
-    do_tokenize(rest, line, col + 1, [{:bang, {line, col}} | acc])
+    acc = [{:bang, {line, col}} | acc]
+
+    if ends_value?(tl(acc), line),
+      do: after_value(rest, line, col + 1, acc),
+      else: do_tokenize(rest, line, col + 1, acc)
   end
 
   defp do_tokenize(<<"?", rest::binary>>, line, col, acc) do
-    do_tokenize(rest, line, col + 1, [{:question, {line, col}} | acc])
+    after_value(rest, line, col + 1, [{:question, {line, col}} | acc])
   end
 
   defp do_tokenize(<<".", rest::binary>>, line, col, acc) do
@@ -171,7 +180,7 @@ defmodule Skein.Lexer do
   end
 
   defp do_tokenize(<<"}", rest::binary>>, line, col, acc) do
-    do_tokenize(rest, line, col + 1, [{:rbrace, {line, col}} | acc])
+    after_value(rest, line, col + 1, [{:rbrace, {line, col}} | acc])
   end
 
   defp do_tokenize(<<"(", rest::binary>>, line, col, acc) do
@@ -179,7 +188,7 @@ defmodule Skein.Lexer do
   end
 
   defp do_tokenize(<<")", rest::binary>>, line, col, acc) do
-    do_tokenize(rest, line, col + 1, [{:rparen, {line, col}} | acc])
+    after_value(rest, line, col + 1, [{:rparen, {line, col}} | acc])
   end
 
   defp do_tokenize(<<"[", rest::binary>>, line, col, acc) do
@@ -187,7 +196,7 @@ defmodule Skein.Lexer do
   end
 
   defp do_tokenize(<<"]", rest::binary>>, line, col, acc) do
-    do_tokenize(rest, line, col + 1, [{:rbracket, {line, col}} | acc])
+    after_value(rest, line, col + 1, [{:rbracket, {line, col}} | acc])
   end
 
   defp do_tokenize(<<"|", rest::binary>>, line, col, acc) do
@@ -244,13 +253,21 @@ defmodule Skein.Lexer do
         {:ident, {line, col}, name}
       end
 
-    do_tokenize(rest, line, new_col, [token | acc])
+    # Behind a dot a keyword is a name
+    if match?({:ident, _, _}, token) or name in ["true", "false"] or match?([{:dot, _} | _], acc),
+      do: after_value(rest, line, new_col, [token | acc]),
+      else: do_tokenize(rest, line, new_col, [token | acc])
   end
 
-  # Upper identifiers (type names, module names)
+  # Upper identifiers (type names, module names). Behind a dot it is a variant or a field.
+  # Without one it can be a type, which has its parameters in brackets.
   defp do_tokenize(<<c, _::binary>> = source, line, col, acc) when c in ?A..?Z do
     {name, rest, new_col} = lex_upper_ident(source, col)
-    do_tokenize(rest, line, new_col, [{:upper_ident, {line, col}, name} | acc])
+    token = {:upper_ident, {line, col}, name}
+
+    if match?([{:dot, _} | _], acc),
+      do: after_value(rest, line, new_col, [token | acc]),
+      else: do_tokenize(rest, line, new_col, [token | acc])
   end
 
   # A character that Skein does not use may be all that keeps the text behind it
@@ -287,6 +304,19 @@ defmodule Skein.Lexer do
        }
      ]}
   end
+
+  # The tokens from the end of a value on
+  defp after_value(<<"[", rest::binary>>, line, col, acc),
+    do: do_tokenize(rest, line, col + 1, [{:lbracket_after_value, {line, col}} | acc])
+
+  defp after_value(rest, line, col, acc), do: do_tokenize(rest, line, col, acc)
+
+  defp ends_value?([{:ident, {line, _col}, _name} | _], line), do: true
+
+  defp ends_value?([{kind, {line, _col}} | _], line),
+    do: kind in [:rparen, :rbracket, :rbrace, :bang, :question]
+
+  defp ends_value?(_acc, _line), do: false
 
   # --- String lexing ---
 

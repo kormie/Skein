@@ -284,11 +284,11 @@ defmodule Skein.RequestTypeTest do
   describe "a value of the wrong type has a hint that says what to write," do
     # Each place that takes a value, with the usual hint for it
     @places [
-      {"twice(VALUE)", "Pass a Int value for 'x'"},
-      {"{ let g = &twice g(VALUE) }", "Pass a Int value"},
+      {"twice(VALUE)", "Pass an Int value for 'x'"},
+      {"{ let g = &twice g(VALUE) }", "Pass an Int value"},
       {"Int.max(1, VALUE)", "Pass a value of type Int"},
       {~s|Order { product_id: "p", quantity: VALUE }|, "Provide a Int for 'quantity'"},
-      {"Size.Exact(VALUE)", "Pass a Int for 'grams'"},
+      {"Size.Exact(VALUE)", "Pass an Int for 'grams'"},
       {"store.visits.get(VALUE)", "Pass a Uuid value for 'id'"},
       {"trace.annotate(VALUE, 1)", "Pass a String value for 'key'"}
     ]
@@ -332,7 +332,9 @@ defmodule Skein.RequestTypeTest do
             {"String.length(VALUE)", "Pass a value of type String"},
             {~s|VALUE == "a"|, "Ensure operands have compatible types"},
             {~s|"a" != VALUE|, "Ensure operands have compatible types"}
-          ] do
+          ],
+          # In the library an Email and a Url do for a String
+          call != "String.length(VALUE)" or type not in ["Email", "Url"] do
         source =
           program("""
           type Stay { id: Uuid, at: Instant, long: Duration, by: Email, page: Url }

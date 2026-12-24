@@ -60,6 +60,8 @@ test "comparison operators" {
 }
 ```
 
+What stands behind `assert` is a `Bool`. `assert Int.parse("5")` is an error (E0020), because a `Result` is neither true nor false.
+
 A comparison without `assert` checks nothing. It is a compile error (E0053), because the test would pass whatever the comparison gives. A `Result` on a line of its own is one too, because the test would pass with an `Err`:
 
 ```skein

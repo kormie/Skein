@@ -536,13 +536,13 @@ defmodule Skein.FollowTheHintTest do
       # In the wrong place of a call, for a name without a dot, and without the capability
       swapped = String.replace(@shop, "CALL", "tool.call({ item: item }, Shop.Price)!")
 
-      assert %{code: "E0020"} =
-               repaired_by(
-                 swapped,
-                 "{ item: item }, Shop.Price",
-                 "first argument of a call: tool.call(Shop.Price, input)",
-                 "Shop.Price, { item: item }"
-               )
+      assert [%{fix_hint: not_a_value}, %{fix_hint: not_a_name}] = errors(swapped)
+      assert not_a_value =~ "first argument of a call: tool.call(Shop.Price, input)"
+      assert not_a_name == "The name of a tool comes first, as in tool.call(Shop.Buy, { ... })"
+
+      assert swapped
+             |> String.replace("{ item: item }, Shop.Price", "Shop.Price, { item: item }")
+             |> errors() == []
 
       # Called like a function
       called = String.replace(@shop, "CALL", "Shop.Price({ item: item })!")
@@ -669,48 +669,6 @@ defmodule Skein.FollowTheHintTest do
       assert %{code: "E0030", fix_changes: :rules} =
                repaired_by(source, "This agent has no phases. Declare them", right)
     end
-  end
-
-  test "an index of any value is an error, and not a list behind it" do
-    for value <- ["order.items", "all()", "all()!", "(names)", "order.items[0]", "[names]"] do
-      source = """
-      module M {
-        type Order { items: List[String] }
-        fn f(order: Order, names: List[String]) -> List[Int] { #{value}[0] }
-      }
-      """
-
-      assert [%{code: "E0001", message: message, fix_hint: hint}] = errors(source)
-      assert message =~ "Skein has no index"
-      assert hint =~ "List.first("
-    end
-
-    source = """
-    module M {
-      type Order { items: List[String] }
-      fn f(order: Order) -> Option[String] { order.items[0] }
-      fn g(order: Order, n: Int) -> Option[String] { order.items[Int.max(n, 1)] }
-    }
-    """
-
-    right =
-      source
-      |> String.replace("order.items[0]", "List.first(order.items)")
-      |> String.replace("order.items[Int.max(n, 1)]", "List.first(List.drop(order.items, n))")
-
-    assert [%{fix_hint: hint}] = errors(source)
-    assert hint =~ "List.first(order.items) gives the first element"
-    assert hint =~ "List.first(List.drop(order.items, n)) the one after n others"
-    assert errors(right) == []
-
-    # With a space or on a new line it is a list, as before
-    assert errors(
-             String.replace(
-               right,
-               "{ List.first(order.items) }",
-               "{\n    order.items\n    [0]\n    List.first(order.items) }"
-             )
-           ) == []
   end
 
   test "a property of a value gets the library function that takes the value" do

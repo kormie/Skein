@@ -87,7 +87,6 @@ defmodule Skein.Parser do
 
   defp parse_file(tokens, file) do
     register_line_initial_tokens(tokens)
-    register_close_brackets(tokens)
 
     parsed =
       case tokens do
@@ -309,21 +308,6 @@ defmodule Skein.Parser do
       _ -> false
     end
   end
-
-  # Notes each `[` that comes right behind another token, as in `names[0]` and `all()[0]`.
-  # With a space before it, or on a new line, a `[` starts a list.
-  defp register_close_brackets(tokens) do
-    close =
-      for [before, {:lbracket, {line, col}}] <- Enum.chunk_every(tokens, 2, 1, :discard),
-          token_position(before) == {line, col - token_length(before)},
-          into: MapSet.new(),
-          do: {line, col}
-
-    Process.put(:skein_parser_close_brackets, close)
-  end
-
-  defp close_bracket?(at),
-    do: MapSet.member?(Process.get(:skein_parser_close_brackets, MapSet.new()), at)
 
   # ------------------------------------------------------------------
   # Module
@@ -1524,9 +1508,9 @@ defmodule Skein.Parser do
   # meant (E0024).
   defp parse_type_expr([{kind, {line, col}, name} | rest], file)
        when kind in [:upper_ident, :ident] do
-    # Check for parameterized type: Type[A, B]
+    # Check for parameterized type: Type[A, B]. For the lexer `list` in `list[Int]` is a value.
     case rest do
-      [{:lbracket, _} | rest2] ->
+      [{bracket, _} | rest2] when bracket in [:lbracket, :lbracket_after_value] ->
         case parse_type_params(rest2, file, []) do
           {:ok, params, rest3} ->
             type = %AST.TypeRef{
@@ -2972,6 +2956,16 @@ defmodule Skein.Parser do
     end
   end
 
+  # The lexer cannot tell `List[0]` from a type
+  defp parse_postfix_chain(
+         %AST.Identifier{name: name, meta: %{line: line, col: name_col}} = expr,
+         [{:lbracket, {line, col} = at} | rest],
+         file
+       )
+       when col == name_col + byte_size(name) do
+    parse_postfix_chain(expr, [{:lbracket_after_value, at} | rest], file)
+  end
+
   # A call with a type: expr[T](args...), as in llm.json[T](...). On a new line, `[`
   # starts a list, which is the next expression (spec §3.12).
   defp parse_postfix_chain(expr, [{:lbracket, {bl, bc}}, {kind, _, _} | _] = tokens, file)
@@ -2983,34 +2977,144 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_postfix_chain(expr, [{:lbracket, at} | _] = tokens, file) do
-    if close_bracket?(at), do: index_error(expr, tokens, file), else: {:ok, expr, tokens}
+  defp parse_postfix_chain(expr, [{:lbracket_after_value, at} | rest] = tokens, file) do
+    typed_call? =
+      match?({:ok, _type, [{:rbracket, _}, {:lparen, _} | _]}, parse_type_expr(rest, file))
+
+    cond do
+      typed_call? -> parse_type_param_postfix(expr, tokens, file)
+      not is_json(expr) -> bracket_after_value_error(expr, rest, at, file)
+      match?([{:upper_ident, _, _} | _], rest) -> parse_type_param_postfix(expr, tokens, file)
+      true -> json_without_type_error(expr, rest, at, file)
+    end
   end
 
   defp parse_postfix_chain(expr, rest, _file) do
     {:ok, expr, rest}
   end
 
-  # `names[0]`, `order.items[0]` or `all()[0]`
-  defp index_error(expr, tokens, file) do
-    name = dotted_name(expr)
+  # As the start of a list the bracket would begin the next expression, and
+  # `req.headers["host"]` would be all the headers. So it is an error (spec §3.12).
+  defp bracket_after_value_error(expr, rest, {line, col}, file) do
+    value = source_text(expr) || "value"
+    {hint, fix_code} = instead_of_bracket(value, key_in_bracket(rest, file))
+    message = "Skein has no '#{value}[...]': '[' cannot stand directly behind a value"
 
-    what =
-      if name, do: "'#{name}[...]' does not", else: "'[...]' right behind a value does not"
-
-    single_error(token_location(tokens), file, %Error{
-      code: "E0001",
-      message: "#{what} read an element: Skein has no index",
-      fix_hint:
-        "List.first(#{name || "list"}) gives the first element of a list as an Option, " <>
-          "List.first(List.drop(#{name || "list"}, n)) the one after n others, and " <>
-          "Map.get(#{name || "map"}, key) the value of a key in a map",
-      span: token_span(tokens)
-    })
+    {:error, [bracket_error(message, hint, fix_code, {line, col}, file)]}
   end
 
+  # `req.json["name"]`, as if `json` were the body and not a function that reads it
+  defp json_without_type_error(%AST.FieldAccess{subject: %{name: name}}, rest, at, file) do
+    call = if name == "llm", do: "llm.json[T](model, system, input)", else: "#{name}.json[T]()"
+
+    hint =
+      with %AST.StringLit{segments: [{:literal, field}]} <- key_in_bracket(rest, file),
+           true <- field_name?(field) do
+        "Write #{call} with a type in the place of T that has the field '#{field}'. The field " <>
+          "is read from what that gives, as in body.#{field}"
+      else
+        _ -> "Write #{call} with a type in the place of T, or with Json for any JSON"
+      end
+
+    message = "'#{name}.json[...]' has a type in its brackets, and nothing else"
+    {:error, [bracket_error(message, hint, call, at, file)]}
+  end
+
+  defp key_in_bracket(rest, file) do
+    case parse_expression(rest, file) do
+      {:ok, key, [{:rbracket, _} | _]} -> key
+      _ -> nil
+    end
+  end
+
+  defp bracket_error(message, hint, fix_code, {line, col}, file) do
+    %Error{
+      code: "E0001",
+      severity: :error,
+      message: message,
+      location: %{file: file, line: line, col: col},
+      fix_hint: hint,
+      fix_code: fix_code,
+      fix_changes: if(fix_code, do: :code),
+      span: Error.span(line, col, 1)
+    }
+  end
+
+  # What to write in the place of `value[key]`, and how it looks if that is certain
+  defp instead_of_bracket(_value, nil),
+    do: {"If a list starts here, put a space or a line break in front of it", nil}
+
+  defp instead_of_bracket(value, %AST.StringLit{segments: [{:literal, name}]} = key) do
+    text = source_text(key)
+    call = "Map.get(#{value}, #{text || "key"})"
+    hint = "A map is read with #{call}, which gives an Option"
+
+    if field_name?(name),
+      do: {"#{hint}. A field of a record is #{value}.#{name}", nil},
+      else: {hint, if(text, do: call)}
+  end
+
+  defp instead_of_bracket(value, key) do
+    text = source_text(key) || "key"
+    from_map = "Map.get(#{value}, #{text})"
+
+    case key do
+      %AST.IntLit{value: 0} ->
+        {both_ways("list", "List.first(#{value})", "map", from_map), nil}
+
+      %AST.IntLit{} ->
+        from_list = "List.first(List.drop(#{value}, #{text}))"
+        {both_ways("list", from_list, "map", from_map), nil}
+
+      %AST.UnaryOp{op: :negate, operand: %AST.IntLit{value: 1}} ->
+        {both_ways("list", "List.last(#{value})", "map", from_map), nil}
+
+      %AST.UnaryOp{op: :negate, operand: %AST.IntLit{value: from_end}} when from_end > 1 ->
+        from_list = "List.first(List.drop(List.reverse(#{value}), #{from_end - 1}))"
+        {both_ways("list", from_list, "map", from_map), nil}
+
+      # A variant, which can be a key but not a number
+      %AST.FieldAccess{field: <<c, _::binary>>} when c in ?A..?Z ->
+        {"A map is read with #{from_map}, which gives an Option", from_map}
+
+      _ ->
+        from_list = "List.first(List.drop(#{value}, #{text}))"
+        {both_ways("map", from_map, "list", from_list), nil}
+    end
+  end
+
+  defp field_name?(text), do: text =~ ~r/\A[a-z_][A-Za-z0-9_]*\z/
+
+  defp both_ways(one, read_one, other, read_other),
+    do:
+      "A #{one} is read with #{read_one}, and a #{other} with #{read_other}. Both give an Option"
+
+  # A short expression as the program has it. nil for one that is longer than a hint can hold.
+  defp source_text(%AST.Identifier{name: name}), do: name
+  defp source_text(%AST.IntLit{value: value}), do: Integer.to_string(value)
+
+  defp source_text(%AST.StringLit{segments: [{:literal, text}]}) do
+    escaped =
+      text
+      |> String.replace(["\\", "\""], &("\\" <> &1))
+      |> String.replace("\n", "\\n")
+      |> String.replace("\t", "\\t")
+      |> String.replace("${", "\\${")
+
+    # A program has no other escapes
+    if not (escaped =~ ~r/[[:cntrl:]]/), do: ~s("#{escaped}")
+  end
+
+  defp source_text(%AST.FieldAccess{subject: subject, field: field}),
+    do: if(text = source_text(subject), do: "#{text}.#{field}")
+
+  defp source_text(%AST.UnaryOp{op: :negate, operand: %AST.IntLit{} = number}),
+    do: "-#{source_text(number)}"
+
+  defp source_text(_expr), do: nil
+
   defp parse_type_param_postfix(expr, tokens, file) do
-    [{:lbracket, _} | rest] = tokens
+    [_lbracket | rest] = tokens
 
     case parse_type_expr(rest, file) do
       {:ok, type_ref, [{:rbracket, {rb_line, _}}, {:lparen, {line, col}} | rest2]}
@@ -3046,17 +3150,10 @@ defmodule Skein.Parser do
 
       other ->
         # After `.json` this can only be a type, so say what is wrong with it. After
-        # anything else it may be no type at all, as in `names[Int.max(a, b)]`.
-        cond do
-          match?(%AST.FieldAccess{field: "json"}, expr) ->
-            with {:ok, _type, rest} <- other, do: expect(:rbracket, rest, file)
-
-          close_bracket?(token_location(tokens)) ->
-            index_error(expr, tokens, file)
-
-          true ->
-            {:ok, expr, tokens}
-        end
+        # anything else it may be no type at all, and then the chain stops.
+        if match?(%AST.FieldAccess{field: "json"}, expr),
+          do: with({:ok, _type, rest} <- other, do: expect(:rbracket, rest, file)),
+          else: {:ok, expr, tokens}
     end
   end
 
@@ -3301,6 +3398,10 @@ defmodule Skein.Parser do
         error
     end
   end
+
+  # Behind something that takes no brackets at all, such as the `}` of a `match`
+  defp parse_primary([{:lbracket_after_value, at} | rest], file),
+    do: bracket_after_value_error(nil, rest, at, file)
 
   # tool as primary expression (for tool.call, tool.list, tool.schema)
   defp parse_primary([{:tool, {line, col}} | [{:dot, _} | _] = rest], file) do
@@ -3814,6 +3915,7 @@ defmodule Skein.Parser do
   defp token_text(:lparen), do: "("
   defp token_text(:rparen), do: ")"
   defp token_text(:lbracket), do: "["
+  defp token_text(:lbracket_after_value), do: "["
   defp token_text(:rbracket), do: "]"
   defp token_text(:arrow), do: "->"
   defp token_text(:colon), do: ":"

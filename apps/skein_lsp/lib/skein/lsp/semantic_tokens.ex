@@ -167,6 +167,7 @@ defmodule Skein.Lsp.SemanticTokens do
               :lparen,
               :rparen,
               :lbracket,
+              :lbracket_after_value,
               :rbracket,
               :colon,
               :comma,
