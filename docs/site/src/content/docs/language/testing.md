@@ -196,7 +196,7 @@ Four capabilities take a stand-in:
 | `uuid` | `implement() -> Uuid` |
 | `instant` | `implement() -> Instant` |
 
-A stand-in answers for the host or model that it names. For several, write one for each. A stand-in that no call uses is a compile error (E0052), so a slip in the name of a host cannot hide.
+A stand-in answers for the host or model that it names. For several, write one for each: the compiler tells you which one you forgot (E0028). A stand-in that no call uses is a compile error too (E0052), so a slip in the name of a host cannot hide.
 
 Without a stand-in, `uuid`, `instant` and `model` have a fixed answer in a test, and an HTTP call fails the test. `skein test --allow-live http.out:weather.example` lets it through.
 

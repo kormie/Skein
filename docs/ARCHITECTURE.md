@@ -370,17 +370,18 @@ envelopes of the tools inside it. The test function runs the whole body in
 `CapabilityStack.with_envelope/2`. `Tool.call` pushes the envelope that the active one has for the
 tool while the tool runs. Only the top of the stack counts, so a tool never uses a stand-in from
 outside its envelope. A tool without an envelope is refused, and so is a call to a host or model that
-has no stand-in while others have one. Each
-nondeterministic/external effect resolves in order: **(1)** a scenario `implement`
-provider in the active envelope → **(2)** replay (golden trace) → **(3)** the deterministic
-test-runner default (Wave 3) → **(4)** live (only if explicitly allowed) → **(5)** a structured
-failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
-`Skein.Runtime.Http`, both consulting the stack first; in production the stack is empty. `Skein.Runtime.Http` follows redirects itself, so every hop passes the capability
-check and these same steps. Each hop is one request over a connection of its own
-(`Skein.Runtime.Http.Exchange`, on Mint), which is never sent again. The analyzer
-follows each scenario and each tool through the functions they use, and rejects a scenario that
-does not declare the tools it calls and what they use, or that declares something no call can use (`Skein.Analyzer.Scenarios`, E0028 and E0052); `implement` providers and `test` bodies must be pure
-(E0029). The earlier process-dictionary override (`Skein.Runtime.Dependencies`) is retired.
+has no stand-in while others have one. Each nondeterministic/external effect resolves in order:
+**(1)** a scenario `implement` provider in the active envelope → **(2)** replay (golden trace) →
+**(3)** the deterministic test-runner default → **(4)** live (only if explicitly allowed) → **(5)** a
+structured failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
+`Skein.Runtime.Http`, both consulting the stack first; in production the stack is empty.
+`Skein.Runtime.Http` follows redirects itself, so every hop passes the capability check and these same
+steps. Each hop is one request over a connection of its own (`Skein.Runtime.Http.Exchange`, on Mint),
+which is never sent again. The analyzer follows each scenario and each tool through the functions they
+use, and rejects a scenario that lacks a declaration it needs (E0028), or that declares something no
+call can use (E0052, only when the module has no other error). Both are in `Skein.Analyzer.Scenarios`.
+`implement` providers and `test` bodies must be pure (E0029). The earlier process-dictionary override
+(`Skein.Runtime.Dependencies`) is retired.
 
 **Test-runner default policy (`Skein.Runtime.TestPolicy`, #283).** The `skein test` runner installs a
 process-scoped policy around each scenario/golden, supplying resolution step **(3)** above. With no
@@ -395,9 +396,9 @@ never leaks. Outside the runner (production `skein run`) the policy is inactive 
 straight to live.
 
 **Context propagation to spawned work (`Skein.Runtime.SpawnContext`).** The capability stack and
-the test policy live in the process dictionary, which does not cross a process boundary, so `process.spawn` and `timer` task bodies would otherwise lose the
-context and silently fall back to live/default resolution. `SpawnContext.bind/1` captures both in
-the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
+the test policy live in the process dictionary, which does not cross a process boundary, so
+`process.spawn` and `timer` task bodies would otherwise lose the context and silently fall back to
+live/default resolution. `SpawnContext.bind/1` captures both in the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
 the spawned body before it runs; `Skein.Runtime.Process` and `Skein.Runtime.Timer` bind every user
 work body at the spawn/schedule point. In production the captured context is empty, so the wrapper is a
 no-op. Golden `Replay` is intentionally **not** propagated: its recorded-event cursor is consumed on

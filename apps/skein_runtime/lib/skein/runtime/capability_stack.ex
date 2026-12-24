@@ -109,7 +109,8 @@ defmodule Skein.Runtime.CapabilityStack do
   - `{:not_for, targets}`: there are stand-ins of this kind, but only for these
     other targets. The caller must refuse, with `LiveEffectError.no_stand_in/3`. The
     scenario meant to answer such calls, and a default answer would hide that it did
-    not. It does not apply to a target that `--allow-live` names.
+    not. The compiler reports that as E0028 when it can see the call. It does not
+    apply to a target that `--allow-live` names.
   """
   @spec resolve(String.t(), String.t() | nil) ::
           {:implement, provider()} | :no_provider | {:not_for, [String.t()]}

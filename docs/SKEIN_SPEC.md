@@ -483,7 +483,9 @@ which of them answers is never a question.
 **What must be declared (`E0028`).** Every tool that a scenario calls has an envelope. The envelope
 declares each host and model that the tool uses, each tool that it calls, and `uuid` and `instant`.
 A call counts wherever it is written, also in the functions of the module that the scenario or the tool
-uses. The effects that a scenario has itself need no declaration.
+uses. The effects that a scenario has itself need no declaration, with one exception: if it has a
+stand-in for a host or a model, it declares each other host or model that it calls. Only `llm.embed`
+needs none, because it does not ask a stand-in.
 
 **What is declared must count (`E0052`).** A capability or an envelope that no call can use is an error.
 A test would otherwise pass without the thing that its text says it depends on. It is an error when:
@@ -495,14 +497,15 @@ A test would otherwise pass without the thing that its text says it depends on. 
 - it is an envelope that does not name its tool;
 - it is inside a capability that is not `tool.use`.
 
-A call to a host, model or tool that the program computes may be for any of them. So may the calls of a
-tool of another module, which the compiler does not see.
+A call that does not name its host, model or tool itself, but gets it from a variable, may be for any of
+them. So may the calls of a tool of another module, which the compiler does not see. The error waits until
+the module has no other one, because a call with a mistake in its name looks as if it were not there.
 
 A capability without an `implement` block gets the default of the test runner (below). A default never
 takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
-one that is not declared next to them fails the test. A tool without an envelope does too. That
-happens only where the compiler cannot see the call: in a tool of another module, or with a host,
-model or tool name that the program computes.
+one that is not declared next to them fails the test. A tool without an envelope does too. Where the
+compiler sees the call, it has already refused it (`E0028`). It does not see the calls of a tool of
+another module, or which host, model or tool a variable names.
 
 There is no `via` form: a `via` after a capability is rejected with a fix that points at the
 envelope.
@@ -1332,7 +1335,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0025 | Type | error | Constraint annotation on wrong type |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
-| E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, or the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses (§3.10) |
+| E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition |
 | E0031 | Agent | warning | Unreachable phase |

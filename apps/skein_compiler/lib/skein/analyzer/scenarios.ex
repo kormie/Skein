@@ -11,7 +11,9 @@ defmodule Skein.Analyzer.Scenarios do
   E0028: something is not declared. Every tool that a scenario calls has an
   envelope, and the envelope declares each host and model that the tool uses, each
   tool that it calls, and `uuid` and `instant`. The effects that a scenario has
-  itself need no declaration, because a test has a safe default for them.
+  itself need no declaration, because a test has a safe default for them. Only a
+  scenario with a stand-in for one host or model declares the others that it calls:
+  the runtime refuses those, so that a default does not pass for a stand-in.
 
   E0052: something is declared but can have no effect. No call is for it, another
   one answers the same calls, or it is in a place where nothing reads it. The
@@ -28,9 +30,6 @@ defmodule Skein.Analyzer.Scenarios do
   # test, so nothing has to stand in for them.
   @declared_for_tools ["http.out", "model", "uuid", "instant", "tool.use"]
 
-  # The kinds that a stand-in can be written for. For any other, E0038 says so.
-  @with_stand_ins Skein.EffectABI.provider_contracts() |> Map.keys()
-
   # A call in the program that needs a capability. `target` is what it goes to: a
   # host, a model, a tool, a table and so on.
   @typep call :: %{
@@ -44,12 +43,13 @@ defmodule Skein.Analyzer.Scenarios do
   # A tool of another module calls we do not know what.
   @typep user :: {tool :: String.t() | nil, [call()] | :unknown}
 
-  # A scenario or an envelope: who runs in it, and what it declares.
+  # A scenario or an envelope: who runs in it, what it declares, and for each user the
+  # tools that are running around it, whoever calls it.
   @typep level :: %{
            users: [user()],
            declared: [AST.Capability.t()],
            meta: AST.meta(),
-           inside: [String.t()]
+           around: %{(String.t() | nil) => [String.t() | nil]}
          }
 
   # One declaration for one target. `capability http.out("a", "b")` is two of them.
@@ -64,11 +64,12 @@ defmodule Skein.Analyzer.Scenarios do
   @doc """
   Checks every scenario among the declarations of a module.
 
-  `declared_well?` is false when a capability in the program is already reported as
-  wrong in itself. Whether it has an effect is then not worth a second error.
+  `rest_is_right?` is false when the module has other errors. E0052 then waits until
+  they are gone. A call with a mistake in its name is not seen here, and it would be
+  the wrong advice to remove the stand-in that was written for it.
   """
   @spec check([struct()], map(), boolean()) :: [Error.t()]
-  def check(declarations, env, declared_well?) do
+  def check(declarations, env, rest_is_right?) do
     context = %{
       functions: for(%AST.Fn{} = function <- declarations, into: %{}, do: named(function)),
       tools: for(%AST.ToolDecl{} = tool <- declarations, into: %{}, do: named(tool)),
@@ -76,32 +77,31 @@ defmodule Skein.Analyzer.Scenarios do
     }
 
     for %AST.Scenario{} = scenario <- declarations,
-        error <- check_scenario(scenario, declared_well?, context),
+        error <- check_scenario(scenario, rest_is_right?, context),
         do: error
   end
 
   defp named(%AST.Fn{name: name, body: body}), do: {name, body}
   defp named(%AST.ToolDecl{name: name, implement: body}), do: {name, body}
 
-  defp check_scenario(scenario, declared_well?, context) do
+  defp check_scenario(scenario, rest_is_right?, context) do
     level = %{
       users: [{nil, calls(%{scenario | capabilities: []}, context)}],
       declared: scenario.capabilities || [],
       meta: scenario.meta,
-      inside: []
+      around: %{nil => []}
     }
 
     context = Map.put(context, :everyone, everyone(level.users, context))
     {undeclared, idle} = check_level(level, context)
-    idle = if declared_well?, do: idle, else: []
 
-    errors =
-      Enum.map(idle, &idle_error(&1, context)) ++
-        for(
-          missing <- undeclared,
+    undeclared_errors =
+      for missing <- undeclared,
           not Enum.any?(idle, &explains?(&1, missing)),
           do: undeclared_error(missing, context.env)
-        )
+
+    idle_errors = if rest_is_right?, do: Enum.map(idle, &idle_error(&1, context)), else: []
+    errors = idle_errors ++ undeclared_errors
 
     Enum.sort_by(errors, &{&1.location.line, &1.location.col})
   end
@@ -119,7 +119,7 @@ defmodule Skein.Analyzer.Scenarios do
 
     {undeclared, idle_inside} = Enum.unzip(inside)
 
-    {undeclared(level) ++ Enum.concat(undeclared),
+    {undeclared(level, counting, context.env) ++ Enum.concat(undeclared),
      idle ++ misplaced(level) ++ Enum.concat(idle_inside)}
   end
 
@@ -129,8 +129,20 @@ defmodule Skein.Analyzer.Scenarios do
       users: for(tool <- tools, do: {tool, tool_calls(tool, context)}),
       declared: capability.nested || [],
       meta: capability.meta,
-      inside: tools ++ level.inside
+      around: Map.new(tools, &{&1, around(&1, level)})
     }
+  end
+
+  # The tools that are running whenever this one is called at this level. If several
+  # can call it, it is not certain that a given one of them is.
+  defp around(tool, level) do
+    level.users
+    |> Enum.filter(fn {_caller, calls} ->
+      calls == :unknown or
+        Enum.any?(calls, &(&1.kind == "tool.use" and &1.target in [:unknown, {:written, tool}]))
+    end)
+    |> Enum.map(fn {caller, _calls} -> [caller | level.around[caller]] end)
+    |> Enum.reduce(fn some, others -> Enum.filter(others, &(&1 in some)) end)
   end
 
   # ------------------------------------------------------------------
@@ -225,14 +237,24 @@ defmodule Skein.Analyzer.Scenarios do
   # E0028: called, but not declared
   # ------------------------------------------------------------------
 
-  defp undeclared(level) do
+  defp undeclared(level, counting, env) do
     parts = parts(level)
+    stood_in_for = for %{kind: kind, capability: %{implement: %{}}} <- counting, do: kind
 
     for {tool, calls} when is_list(calls) <- level.users,
+        calls = Enum.filter(calls, &must_be_declared?(tool, &1, level, stood_in_for)),
         call <- Enum.uniq_by(calls, &{&1.kind, comparable(&1)}),
-        must_be_declared?(tool, call, level),
         not Enum.any?(parts, &for_call?(&1, call)),
+        not refused_by_module?(call, env),
         do: %{tool: tool, call: call, level: level}
+  end
+
+  # Then E0013 or E0014 says so, and the target may be a typing mistake.
+  defp refused_by_module?(call, env) do
+    declared =
+      env.capabilities |> Enum.filter(&(&1.kind == call.kind)) |> Enum.flat_map(&parts_of/1)
+
+    declared != [] and not Enum.any?(declared, &(&1.target == nil or for_call?(&1, call)))
   end
 
   defp comparable(%{kind: "http.out", target: {:written, host}}), do: String.downcase(host)
@@ -240,16 +262,21 @@ defmodule Skein.Analyzer.Scenarios do
 
   # There is no name to declare when only the running program knows the tool. It then
   # fails if the tool has no envelope.
-  defp must_be_declared?(_tool, %{kind: "tool.use", target: :unknown}, _level), do: false
+  defp must_be_declared?(_tool, %{kind: "tool.use", target: :unknown}, _level, _), do: false
 
-  # A tool that calls itself keeps the envelope it has.
-  defp must_be_declared?(_tool, %{kind: "tool.use", target: {:written, called}}, level),
-    do: called not in level.inside
+  # A tool that calls itself, also through another one, keeps the envelope it has.
+  defp must_be_declared?(tool, %{kind: "tool.use", target: {:written, called}}, level, _),
+    do: called not in [tool | level.around[tool]]
 
-  defp must_be_declared?(nil, _call, _level), do: false
-  defp must_be_declared?(_tool, %{kind: kind}, _level), do: kind in @declared_for_tools
+  # No stand-in is asked for an embedding, so none is missed
+  defp must_be_declared?(nil, %{name: "llm.embed"}, _level, _), do: false
+  defp must_be_declared?(nil, %{kind: kind}, _level, stood_in_for), do: kind in stood_in_for
+  defp must_be_declared?(_tool, %{kind: kind}, _level, _), do: kind in @declared_for_tools
 
-  defp undeclared_error(%{tool: nil, call: %{target: {:written, called}} = call} = missing, env) do
+  defp undeclared_error(
+         %{tool: nil, call: %{kind: "tool.use", target: {:written, called}} = call} = missing,
+         env
+       ) do
     %Error{
       code: "E0028",
       severity: :error,
@@ -259,6 +286,29 @@ defmodule Skein.Analyzer.Scenarios do
       location: Analyzer.location_from_meta(missing.level.meta, env.file),
       fix_hint: "Declare a tool envelope and control the effects '#{called}' exercises",
       fix_code: "capability tool.use(#{called}) {\n  -- the effects that this tool uses\n}",
+      fix_changes: :rules
+    }
+  end
+
+  defp undeclared_error(%{tool: nil, call: %{kind: kind} = call, level: level}, env) do
+    {:written, called} = call.target
+    word = word(kind)
+
+    stand_ins =
+      for %{kind: ^kind, capability: %{implement: %{}}, target: target} <- parts(level),
+          do: "'#{target}'"
+
+    %Error{
+      code: "E0028",
+      severity: :error,
+      message:
+        "Scenario calls #{word} '#{called}', but its stand-in is only for " <>
+          Enum.join(stand_ins, " and ") <> Effects.via(call.via),
+      location: Analyzer.location_from_meta(level.meta, env.file),
+      fix_hint:
+        "Declare this #{word} in the scenario too, with an 'implement' block, or without " <>
+          "one for the default of the test runner",
+      fix_code: declaration(call, env),
       fix_changes: :rules
     }
   end
@@ -318,10 +368,6 @@ defmodule Skein.Analyzer.Scenarios do
 
     {Enum.reverse(counting), Enum.reverse(idle)}
   end
-
-  defp reason(%{kind: kind, capability: %{implement: %{}}}, _earlier, _level, _context)
-       when kind not in @with_stand_ins,
-       do: nil
 
   defp reason(%{kind: "tool.use", target: nil}, _earlier, _level, _context), do: :names_no_tool
 

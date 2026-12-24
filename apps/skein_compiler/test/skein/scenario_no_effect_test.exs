@@ -75,7 +75,7 @@ defmodule Skein.ScenarioNoEffectTest do
           {"a stand-in for a call in given",
            ~s|#HOST(a.example) given { n: a() } expect { assert n == 200 }|},
           {"a stand-in for one of several calls",
-           ~s|#HOST(a.example) expect { assert a() == b() }|},
+           ~s|#HOST(a.example) capability http.out("b.example") expect { assert a() == b() }|},
           {"a host in upper case", ~s|#HOST(A.example) expect { assert a() == 200 }|},
           {"a host that the program computes",
            ~s|#HOST(c.example) expect { assert any("c.example") == 200 }|},
@@ -149,6 +149,12 @@ defmodule Skein.ScenarioNoEffectTest do
       assert error.message =~ "the scenario makes no call to host 'a.example'"
       assert error.fix_hint =~ "Tool 'Net.A' makes that call"
       assert error.fix_hint =~ "into 'capability tool.use(Net.A) { ... }'"
+
+      # Without it the scenario has no stand-in, so its own call to a host is fine
+      no_effect(
+        "#{host("a.example")} capability tool.use(Net.A) { capability uuid } " <>
+          "expect { assert run() == b() }"
+      )
     end
 
     test "is told to go out of the envelope if the scenario makes the call" do
@@ -250,7 +256,7 @@ defmodule Skein.ScenarioNoEffectTest do
     end
   end
 
-  property "of the declared hosts, exactly those that nothing calls are refused" do
+  property "the hosts that are declared are those that are called" do
     hosts = ["a.example", "b.example", "c.example", "d.example"]
 
     check all(
@@ -259,16 +265,14 @@ defmodule Skein.ScenarioNoEffectTest do
             in_tool? <- boolean()
           ) do
       calls = Enum.map_join(called, " ", &~s|let _r = http.get("https://#{&1}/")|)
-      declarations = fn hosts -> Enum.map_join(hosts, " ", &host/1) end
+      declarations = Enum.map_join(declared, " ", &host/1)
 
       {in_tool, scenario} =
-        if in_tool? do
-          # Everything that the tool calls must be declared (E0028)
-          envelope = declarations.(Enum.uniq(declared ++ called))
-          {calls, "capability tool.use(T) { #{envelope} } expect { let _r = tool.call(T, {}) }"}
-        else
-          {"", "#{declarations.(declared)} expect { #{calls} assert 1 == 1 }"}
-        end
+        if in_tool?,
+          do:
+            {calls,
+             "capability tool.use(T) { #{declarations} } expect { let _r = tool.call(T, {}) }"},
+          else: {"", "#{declarations} expect { #{calls} assert 1 == 1 }"}
 
       source = """
       module M {
@@ -279,16 +283,65 @@ defmodule Skein.ScenarioNoEffectTest do
       }
       """
 
-      idle =
-        Enum.map(errors(source), &{&1.code, List.last(Regex.run(~r/host '(.*?)'/, &1.message))})
+      found =
+        for error <- errors(source) do
+          [_, host] = Regex.run(~r/(?:host '|http.out\(")(.*?)['"]/, error.message)
+          {error.code, host}
+        end
 
-      assert Enum.sort(idle) == (declared -- called) |> Enum.map(&{"E0052", &1}) |> Enum.sort()
+      expected =
+        case {declared -- called, called -- declared} do
+          # A scenario without any stand-in gets the defaults of a test
+          {[], _} when declared == [] and not in_tool? -> []
+          {[], missing} -> Enum.map(missing, &{"E0028", &1})
+          # The stand-in for the wrong host is why the right one is missing
+          {idle, _} -> Enum.map(idle, &{"E0052", &1})
+        end
+
+      assert Enum.sort(found) == Enum.sort(expected)
+    end
+  end
+
+  describe "a mistake in the program is one error, and not a second one here" do
+    for {name, wrong, scenario, code} <- [
+          {"the name of a function", {"SCENARIO", "SCENARIO"},
+           ~s|#MODEL(large) expect { assert larg() == "x" }|, "E0010"},
+          {"the name of an effect", {"llm.chat(", "llm.chatt("},
+           ~s|#MODEL(large) expect { assert large() == "x" }|, "E0010"},
+          {"a model, with a stand-in for the right one", {~s|chat("large"|, ~s|chat("larg"|},
+           ~s|#MODEL(large) expect { assert large() == "x" }|, "E0013"},
+          {"a model that another call has right",
+           {"SCENARIO",
+            ~s|} fn again() -> String { llm.chat("larg", "s", "i")! } scenario "t" { SCENARIO|},
+           ~s|#MODEL(large) expect { assert large() == again() }|, "E0013"},
+          {"a host in a tool", {~s|"https://a.example/"|, ~s|"https://aa.example/"|},
+           ~s|capability tool.use(Net.A) { #HOST(a.example) capability uuid } expect { assert run() == 200 }|,
+           "E0013"},
+          {"the name of a tool", {"tool.call(Net.A, { x: 1 })", "tool.call(Net.AA, { x: 1 })"},
+           ~s|capability tool.use(Net.A) { #HOST(a.example) capability uuid } expect { assert run() == 200 }|,
+           "E0014"}
+        ] do
+      test name do
+        {right, wrong} = unquote(wrong)
+        text = Regex.replace(~r/#HOST\((.*?)\)/, unquote(scenario), fn _, host -> host(host) end)
+        text = Regex.replace(~r/#MODEL\((.*?)\)/, text, fn _, model -> model(model) end)
+
+        source =
+          @module
+          |> String.replace(right, wrong)
+          |> String.replace(~s|scenario "s" { } |, "")
+          |> String.replace("SCENARIO", text)
+
+        found = Enum.reject(errors(source), &(&1.code == "E0037"))
+        assert Enum.map(found, & &1.code) == [unquote(code)]
+      end
     end
   end
 
   test "a declaration that is wrong in itself is one error" do
     for {wrong, code} <- [
           {~s|capability memory.kv("n") { implement() -> String { "x" } }|, "E0038"},
+          {~s|capability tool.use(Net.A) { implement() -> String { "x" } }|, "E0038"},
           {~s|capability http.out("*.example")|, "E0048"},
           {~s|capability banana("x")|, "E0044"}
         ] do

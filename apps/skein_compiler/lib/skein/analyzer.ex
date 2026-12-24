@@ -37,7 +37,7 @@ defmodule Skein.Analyzer do
   - E0025: Constraint annotation on wrong type
   - E0026: Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support)
   - E0027: Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and +/-/* arithmetic)
-  - E0028: A tool or an effect in a scenario is not declared (a called tool has no `tool.use(T)` envelope, or the envelope lacks an effect that the tool has)
+  - E0028: A tool or an effect in a scenario is not declared (a called tool has no `tool.use(T)` envelope, the envelope lacks an effect that the tool has, or the scenario calls a host or model that its stand-ins are not for)
   - E0029: Effect call in a pure context (a `test` body, or a scenario `implement` provider block), reached directly or transitively through local fn calls/references — effects belong in a `scenario`, and providers must be pure
 
   ### Agent (E003x)
@@ -449,9 +449,6 @@ defmodule Skein.Analyzer do
     # Pass 2e: Type-check tool `implement` bodies (#253)
     errors = errors ++ check_tool_implement_inference(ast.declarations, env)
 
-    # Pass 2f: What each scenario declares against what its code does.
-    errors = errors ++ Scenarios.check(ast.declarations, env, declaration_errors == [])
-
     # Pass 2g: Purity of `test` bodies and scenario `implement` providers (#273)
     # — `test` is for pure unit tests (effects belong in `scenario`); provider
     # `implement` blocks must be pure.
@@ -500,6 +497,11 @@ defmodule Skein.Analyzer do
     # duplicate diagnostics)
     non_agent_decls = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ check_schema_type_params(non_agent_decls ++ test_views, env)
+
+    # Pass 11: What each scenario declares against what its code does. This is last,
+    # because a mistake in a call is reported above, and its scenario is then right.
+    rest_is_right? = not Enum.any?(errors, &(&1.severity == :error))
+    errors = errors ++ Scenarios.check(ast.declarations, env, rest_is_right?)
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
