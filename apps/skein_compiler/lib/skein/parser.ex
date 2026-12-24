@@ -2974,9 +2974,14 @@ defmodule Skein.Parser do
     %AST.Identifier{name: name, meta: %{line: line, col: col, file: file}}
   end
 
-  defp interpolation_expr_to_ast({:field_access, subject, field}, file) do
+  defp interpolation_expr_to_ast({:field_access, subject, {line, col}, field}, file) do
     subject_ast = interpolation_expr_to_ast(subject, file)
-    %AST.FieldAccess{subject: subject_ast, field: field, meta: subject_ast.meta}
+
+    %AST.FieldAccess{
+      subject: subject_ast,
+      field: field,
+      meta: %{line: line, col: col, file: file}
+    }
   end
 
   # ------------------------------------------------------------------

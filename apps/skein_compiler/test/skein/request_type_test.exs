@@ -128,7 +128,10 @@ defmodule Skein.RequestTypeTest do
             {"req.Body", "req.body"},
             {"req.id", "req.params.id"},
             {"req.params.idd", "req.params.id"},
-            {"req.params.ID", "req.params.id"}
+            {"req.params.ID", "req.params.id"},
+            {~s|"ü ${req.param.id} y"|, ~s|"ü ${req.params.id} y"|},
+            {~s|"${req.path} ${req.params.idd}"|, ~s|"${req.path} ${req.params.id}"|},
+            {~s|"${req.pathh}"|, ~s|"${req.path}"|}
           ] do
         source = handler("respond.json(200, #{written})")
         assert [%{code: "E0020", fix_changes: :code} = error] = errors(source), written

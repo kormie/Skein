@@ -514,7 +514,7 @@ defmodule Skein.Lexer do
     case rest do
       <<c, _::binary>> when c in ?a..?z or c == ?_ ->
         {name, rest2, new_col} = lex_lower_ident(rest, col + 1)
-        dot_expr = {:field_access, left_token, name}
+        dot_expr = {:field_access, left_token, {line, col + 1}, name}
         lex_interpolation_dot(rest2, line, new_col, dot_expr)
 
       _ ->
