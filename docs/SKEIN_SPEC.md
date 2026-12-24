@@ -325,9 +325,11 @@ and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent [transition_decl] ["(" field* ")"]
-transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
+variant     = UpperIdent ["(" field* ")"]
 ```
+
+Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
+an error (`E0001`).
 
 A variant is a snake_case atom in the compiled program, so two variants of one
 enum may not share a name, nor have names that become the same atom, such as
@@ -378,8 +380,11 @@ failed on is not delivered to it a second time.
 
 ```
 agent       = "agent" UpperIdent "{" agent_body "}"
-agent_body  = (capability | state_decl | enum_decl | on_handler | fn_decl)*
+agent_body  = (capability | state_decl | phases | on_handler | fn_decl)*
 state_decl  = "state" "{" field* "}"
+phases      = "enum" "Phase" "{" (phase [","])* "}"
+phase       = UpperIdent ["->" "[" (UpperIdent ("," UpperIdent)*)? "]"]
+              -- the phases that the agent may go to from this one
 on_handler  = "on" on_trigger "(" params ")" "->" block
 on_trigger  = "start" | "phase" "(" UpperIdent "." UpperIdent ")"
 ```
@@ -1555,7 +1560,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |

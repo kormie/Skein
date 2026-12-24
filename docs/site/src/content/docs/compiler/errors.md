@@ -153,7 +153,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
+| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | error | Invalid string: unterminated literal, expression inside `${...}` interpolation, empty interpolation (`${}`), or unterminated interpolation |
 | E0003 | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 

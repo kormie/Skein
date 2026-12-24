@@ -201,7 +201,7 @@ defmodule Skein.Parser do
 
   defp parse_agent_body([{:enum, at}, {:upper_ident, _, "Phase"} | _] = tokens, file, acc) do
     with :ok <- once(acc.phases, "enum Phase", "agent", at, file),
-         {:ok, enum_decl, rest} <- parse_enum_decl(tokens, file) do
+         {:ok, enum_decl, rest} <- parse_enum_decl(tokens, file, :agent) do
       parse_agent_body(rest, file, %{acc | phases: enum_decl})
     else
       {:error, _} = error -> fix_changes_rules(error)
@@ -321,7 +321,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_declaration([{:enum, _} | _] = tokens, file) do
-    parse_enum_decl(tokens, file)
+    parse_enum_decl(tokens, file, :module)
   end
 
   defp parse_declaration([{:capability, _} | _] = tokens, file) do
@@ -1380,10 +1380,11 @@ defmodule Skein.Parser do
   # Enum declaration
   # ------------------------------------------------------------------
 
-  defp parse_enum_decl([{:enum, {line, col}} | rest], file) do
+  # `owner` is what the enum is in. In an agent it is `enum Phase`, the only one with arrows.
+  defp parse_enum_decl([{:enum, {line, col}} | rest], file, owner) do
     with {:ok, name, rest} <- expect_upper_ident(rest, file),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
-         {:ok, variants, rest} <- parse_variants(rest, file, []),
+         {:ok, variants, rest} <- parse_variants(rest, file, owner, []),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
       enum_decl = %AST.EnumDecl{
         name: name,
@@ -1396,62 +1397,77 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_variants([{:rbrace, _} | _] = tokens, _file, acc) do
+  defp parse_variants([{:rbrace, _} | _] = tokens, _file, _owner, acc) do
     {:ok, Enum.reverse(acc), tokens}
   end
 
-  defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, acc) do
-    {transitions, rest} = parse_optional_transitions(rest, file)
+  defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, owner, acc) do
+    with {:ok, transitions, rest} <- parse_optional_transitions(rest, file, owner) do
+      {fields, rest} =
+        case rest do
+          [{:lparen, _} | rest2] ->
+            case parse_variant_fields(rest2, file, []) do
+              {:ok, fields, rest3} -> {fields, rest3}
+              {:error, _} -> {[], rest}
+            end
 
-    {fields, rest} =
-      case rest do
-        [{:lparen, _} | rest2] ->
-          case parse_variant_fields(rest2, file, []) do
-            {:ok, fields, rest3} -> {fields, rest3}
-            {:error, _} -> {[], rest}
-          end
+          _ ->
+            {[], rest}
+        end
 
-        _ ->
-          {[], rest}
-      end
+      variant = %AST.Variant{
+        name: name,
+        fields: fields,
+        transitions: transitions,
+        meta: %{line: line, col: col, file: file}
+      }
 
-    variant = %AST.Variant{
-      name: name,
-      fields: fields,
-      transitions: transitions,
-      meta: %{line: line, col: col, file: file}
-    }
-
-    rest |> skip_comma() |> parse_variants(file, [variant | acc])
+      rest |> skip_comma() |> parse_variants(file, owner, [variant | acc])
+    end
   end
 
-  defp parse_variants(tokens, file, _acc) do
+  defp parse_variants([{:arrow, at} | _] = tokens, file, :module, [_ | _]) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message:
+        "This arrow has no meaning: only the phases of an agent have arrows, and this is " <>
+          "not the 'enum Phase' of an agent",
+      fix_hint:
+        "Remove the arrow and its list. If these are the phases of an agent, move them " <>
+          "into the agent, as its 'enum Phase'",
+      span: token_span(tokens)
+    })
+  end
+
+  defp parse_variants(tokens, file, _owner, _acc) do
     unexpected_token_error(tokens, file, "a variant name")
   end
 
-  defp parse_optional_transitions([{:arrow, _}, {:lbracket, _} | rest], file) do
-    parse_transition_targets(rest, file, [])
+  defp parse_optional_transitions([{:arrow, _} | rest], file, :agent) do
+    with {:ok, _lbracket, rest} <- expect(:lbracket, rest, file),
+         do: parse_transition_targets(rest, file, [])
   end
 
-  defp parse_optional_transitions(rest, _file) do
-    {[], rest}
-  end
+  defp parse_optional_transitions(rest, _file, _owner), do: {:ok, [], rest}
 
   defp parse_transition_targets([{:rbracket, _} | rest], _file, acc) do
-    {Enum.reverse(acc), rest}
+    {:ok, Enum.reverse(acc), rest}
   end
 
   defp parse_transition_targets([{:comma, _} | rest], file, acc) do
     parse_transition_targets(rest, file, acc)
   end
 
+  # A name with an arrow after it is the next phase, so the list should have ended before.
+  defp parse_transition_targets([{:upper_ident, _, _name}, {:arrow, _} | _] = tokens, file, _acc) do
+    expect(:rbracket, tokens, file)
+  end
+
   defp parse_transition_targets([{:upper_ident, _, name} | rest], file, acc) do
     parse_transition_targets(rest, file, [name | acc])
   end
 
-  defp parse_transition_targets(rest, _file, acc) do
-    {Enum.reverse(acc), rest}
-  end
+  defp parse_transition_targets(tokens, file, _acc), do: expect(:rbracket, tokens, file)
 
   defp parse_variant_fields([{:rparen, _} | rest], _file, acc) do
     {:ok, Enum.reverse(acc), rest}

@@ -86,7 +86,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
       errors =
         check!("""
         module M {
-          enum Status { Active -> [] }
+          enum Status { Active }
 
           fn f() -> Status { Activ() }
         }
