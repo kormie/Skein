@@ -17,9 +17,9 @@ The Skein runtime (`skein_runtime`) provides the libraries that compiled Skein c
 - **Memory** -- scoped KV storage with namespace isolation via `Skein.Runtime.Memory`
 - **LLM client** -- provider-agnostic LLM calls with schema-constrained JSON via `Skein.Runtime.Llm`
 - **HTTP server** -- Bandit + Plug HTTP server for serving Skein handlers
-- **Unified event store** -- a single append-only event log for all trace spans, user events, memory state changes, and annotations via `Skein.Runtime.EventStore`
+- **Event log** -- one log for what the program does: effects, handlers, agents, and its own events, via `Skein.Runtime.EventStore`
 
-The runtime is an OTP application that starts automatically when Skein code is loaded.
+The runtime is an OTP application. `skein run` and `skein test` start it before they load your code.
 
 ## Runtime Modules
 
@@ -252,13 +252,12 @@ Every operation:
 1. Validates `memory.kv` capability for the target namespace
 2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, key}` (a single static table — namespace strings are never converted to atoms)
 3. Records a trace span with timing and outcome via the unified EventStore
-4. Each mutation (put/delete) also emits a `:state_change` event for audit and replay
+4. A put or a delete also leaves a `:state_change` event
 5. Returns `{:ok, _}` or `{:error, _}`
 
-Memory state can be reconstructed from the event stream:
+`rebuild_from_events/1` works out from those events what a namespace held. It sees only the events that are still in the log:
 
 ```elixir
-# Rebuild state from :state_change events (event-sourced)
 Skein.Runtime.Memory.rebuild_from_events("sessions")
 #=> %{"user_id" => "u-123", "session" => "s-456"}
 ```
@@ -267,7 +266,7 @@ The values are in JSON form, because that is how the event log holds them.
 
 ### `Skein.Runtime.Llm`
 
-Provider-agnostic LLM client. Provides unstructured chat, schema-constrained JSON, and streaming endpoints. Uses a pluggable backend system for testing and production.
+Calls a model, for text, for JSON that fits a type, for text in pieces, or for an embedding. A backend does the call, and `skein.toml` chooses it.
 
 **API:**
 
@@ -276,10 +275,10 @@ Skein.Runtime.Llm.chat("claude-opus-4-8", "You are helpful", "What is 2+2?", cap
 #=> {:ok, "4"}
 
 Skein.Runtime.Llm.json("claude-opus-4-8", "Evaluate refund", input, schema, capabilities)
-#=> {:ok, %{"action" => "approve", "amount" => 100}}
+#=> {:ok, %{action: "approve", amount: 100}}
 
 Skein.Runtime.Llm.stream("claude-opus-4-8", "Be helpful", "Hello", on_chunk_fn, capabilities)
-#=> {:ok, "Hello, world!"}  (chunks delivered to on_chunk_fn as they arrive)
+#=> {:ok, "Hello, world!"}
 
 Skein.Runtime.Llm.embed("voyage-3-large", "some text", capabilities)
 #=> {:ok, [0.013, -0.027, ...]}  (vector dimensionality depends on the model)
@@ -287,14 +286,14 @@ Skein.Runtime.Llm.embed("voyage-3-large", "some text", capabilities)
 
 Every operation:
 1. Validates `model` capability for the requested model
-2. Dispatches to the active backend (defaults to `TestBackend` for deterministic testing)
-3. For `json/5`, parses the response as JSON and validates structure
-4. For `stream/5`, delivers each chunk to the callback, then returns the assembled text
+2. Asks the backend. Without one in `skein.toml`, that is `TestBackend`
+3. For `json/5`, parses the response as JSON and checks it against the schema
+4. For `stream/5`, waits for the whole answer, then calls the callback with each chunk in order
 5. Records a trace span with the model, the prompt, the answer or error, timing, and outcome
-6. Returns `{:ok, _}` or `{:error, <LlmError ABI tuple>}` — the frozen matchable form (C2/#297), e.g. `{:provider_error, code, message}`; internal `%Llm.Error{}` structs are converted at the public boundary
+6. Returns `{:ok, _}` or `{:error, error}`, where `error` is one of the tuples below
 
-**Production backends** (selected via the `[llm]` profile in skein.toml):
-- `Skein.Runtime.Llm.AnthropicBackend` -- Anthropic Messages API (the production default)
+**Backends** for the `[llm]` section of `skein.toml`:
+- `Skein.Runtime.Llm.AnthropicBackend` -- Anthropic Messages API
 - `Skein.Runtime.Llm.OpenAiCompatibleBackend` -- any OpenAI-compatible `/chat/completions` server (local model servers, Voyage AI embeddings)
 - `Skein.Runtime.Llm.BedrockBackend` -- Amazon Bedrock Converse API (SigV4-signed, with `model_map` remapping to Bedrock model IDs)
 
@@ -304,9 +303,9 @@ Every operation:
 
 Custom backends implement the `Skein.Runtime.Llm.Backend` behaviour.
 
-**Error ABI (`LlmError`, C2/#297)** — what compiled Skein sees, matchable as `Err(LlmError.<Variant>(…))`:
+**Errors.** An `LlmError` variant in a Skein pattern matches one of these tuples:
 
-| ABI form | Skein variant | Description |
+| Tuple | Skein variant | Description |
 |------|------|-------------|
 | `{:parse_failed, raw, expected_type, parse_error}` | `ParseFailed` | Response couldn't be parsed as expected type |
 | `{:refused, reason}` | `Refused` | LLM refused to generate a response |
@@ -317,12 +316,11 @@ Custom backends implement the `Skein.Runtime.Llm.Backend` behaviour.
 | `{:provider_error, code, message}` | `ProviderError` | Provider returned an error |
 | `{:denied, reason}` | `Denied` | Capability/scope denial |
 
-Internally the backends use `Skein.Runtime.Llm.Error` structs; `Llm.Error.to_abi/1`
-converts at the public boundary.
+A backend returns a `Skein.Runtime.Llm.Error` struct, and `Llm.Error.to_abi/1` makes the tuple.
 
 ### `Skein.Runtime.Server`
 
-A production-grade HTTP server powered by Bandit + Plug that serves compiled Skein handlers.
+The HTTP server, built on Bandit and Plug. It listens on 127.0.0.1. It also starts the declared supervisors, and registers the schedule, queue and topic handlers.
 
 **API:**
 
@@ -332,10 +330,9 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 ```
 
 **Features:**
-- Bandit HTTP server with concurrent request handling
-- Plug-based router built dynamically from compiled handler metadata (`Skein.Runtime.Router`)
-- Routes requests to handler functions via `Skein.Runtime.Handler`
-- JSON response encoding with proper content-type headers
+- One process per connection, so requests of different clients run at the same time
+- A router made from the `__handlers__/0` of the module (`Skein.Runtime.Router`)
+- Several modules behind one port, with `modules: [...]` in place of `module:`
 - A 500 response and a log entry for a handler that crashes or ends in an `Err`
 
 ### `Skein.Runtime.Request`
@@ -358,11 +355,13 @@ Skein.Runtime.Request.json(req_map, json_schema)
 
 ### `Skein.Runtime.EventStore`
 
-Unified append-only event log for the entire runtime. All trace spans, user events (`event.log`), memory state changes, and annotations flow through a single ETS ordered set (`:skein_events`).
+The event log. Everything that the program does is written to one ETS table, `:skein_events`, in the order in which it happened. The table keeps the newest 100,000 events; `config :skein_runtime, :event_store_max_events` changes the number.
 
-The in-memory log is size-bounded: once it grows past the configured maximum (`config :skein_runtime, :event_store_max_events`, default 100,000), the oldest events are evicted on append.
+`skein run` also writes every event to `<project>/.skein/events.db`, a SQLite file, and reads the file back when it starts, so a service sees what it did before a restart. `skein run --no-persist` does not. In Elixir, `Skein.Runtime.EventStore.Persistence.enable(db_path)` does the same.
 
-Durable persistence is **opt-in** ([#299](https://github.com/kormie/Skein/issues/299)): `Skein.Runtime.EventStore.Persistence.enable(db_path)` — which `skein run` calls by default, writing to `<project>/.skein/events.db` (`skein run --no-persist` opts out) — makes every ordinary append also write the event asynchronously to SQLite and reloads previously persisted events into the ETS log on startup, so a restarted service sees its history. ETS eviction never deletes persisted rows: SQLite keeps the full history beyond the in-memory bound. Persisted events round-trip through JSON, so a reloaded event is not bit-identical to the original (unknown keys and non-`kind`-like atom values come back as strings); the exact reloaded shape is pinned in the `Persistence` moduledoc and FROZEN as of the Wave F gate (#332, frozen vectors in `event_store_snapshot_test.exs`) — shapes only gain fields within a major. Without `enable/1` the log is in-memory only and nothing survives a restart.
+- The file keeps all events, also those that the table has dropped.
+- The program does not wait for the file. If the VM crashes, the last events may not be in it.
+- An event that is read back has gone through JSON, so some of its atoms are strings now. The docs of `Skein.Runtime.EventStore.Persistence` say which.
 
 **API:**
 
@@ -371,13 +370,10 @@ Durable persistence is **opt-in** ([#299](https://github.com/kormie/Skein/issues
 Skein.Runtime.EventStore.append(%{kind: :http, method: :get, url: "/api"})
 #=> :ok (auto-assigns id, timestamp, wall_time, _key)
 
-# Log a user event (compiled event.log() calls target this).
-# The first argument is the stream label, threaded in by the compiler
-# from the module's scoped capability event.log(stream) declaration
-# (nil when the declaration is parameterless).
+# What event.log("user.login", ...) in a program calls. The first argument is
+# the stream that `capability event.log(...)` names, or nil.
 Skein.Runtime.EventStore.log(nil, "user.login", %{user: "alice"}, capabilities)
-#=> {:ok, "user.login"} (Skein contract: Result[String, String] — a
-#   scope-label denial is {:error, reason})
+#=> {:ok, "user.login"}
 
 # Query by kind or any field
 Skein.Runtime.EventStore.query(kind: :user_event)
@@ -408,7 +404,8 @@ Skein.Runtime.EventStore.clear()
 | `:idempotent` | `idempotent(key)` | A handler was skipped, because a run with its `key` had succeeded |
 | `:annotation` | `trace.annotate(key, value)` | Key-value markers |
 | `:user_event` | `event.log(name, data)`, agent `emit` | User-defined structured events; agent emits carry `agent`/`instance_id`/`phase` tags |
-| `:state_change` | `memory.put` / `memory.delete` | Memory mutation audit trail with key/value data |
+| `:state_change` | `memory.put` / `memory.delete` | The key and its new value |
+| `:supervisor` | A `supervisor` that gives up | Its name and the reason |
 
 Every event carries: `id` (unique hex), `timestamp` (monotonic microseconds, comparable only until the next restart), `wall_time` (microseconds since the Unix epoch), `kind`, and kind-specific fields. Events from before a restart sort before every event after it.
 
@@ -418,7 +415,7 @@ An event also says which run it belongs to: `run` is the id of the request, mess
 
 ### `Skein.Runtime.Trace`
 
-Timing and instrumentation facade over `EventStore`. All effect wrappers (HTTP, Memory, LLM, etc.) call `Trace.with_span` to record spans with automatic timing.
+Writes effects to the event log. Each effect (HTTP, memory, LLM, and so on) runs inside `Trace.with_span`, which measures it.
 
 **API:**
 
@@ -458,7 +455,7 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.SupervisorHost` | Starts an OTP supervisor for each `supervisor` declaration, with its agents, and says why when one gives up |
 | `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |
 | `Skein.Runtime.Dynamic` | Field access on a value whose type the compiler does not know, such as a response body |
-| `Skein.Runtime.EventStore.Persistence` | Opt-in SQLite write-through for the event log (C6) — enabled by default under `skein run` |
+| `Skein.Runtime.EventStore.Persistence` | Writes the event log to a SQLite file. `skein run` turns it on |
 
 ## How Compiled Code Uses the Runtime
 
@@ -501,8 +498,6 @@ Where `Capabilities` is a literal list built from the module's `capability` decl
 
 ## Dependencies
 
-The runtime manages its external dependencies carefully:
-
 | Dependency | Purpose |
 |-----------|---------|
 | `mint` | HTTP client for `http.*` |
@@ -512,10 +507,4 @@ The runtime manages its external dependencies carefully:
 | `bandit` | HTTP server |
 | `plug` | Web framework |
 | `ecto_sql`, `ecto_sqlite3` | SQLite, for saving the event log |
-
-## Test Coverage
-
-The runtime has comprehensive test coverage:
-- **Property tests** (StreamData) covering capability host matching, wildcard behavior, URL extraction, store operations, request validation, tool operations, LLM streaming, memory KV operations, queue dispatch, schedule cron parsing, and trace recording
-- **Stateful property tests** (PropCheck) modeling memory, queue, schedule, and agent lifecycle as abstract state machines with random command sequences
-- **Unit tests** covering agents, HTTP client, capability enforcement, handler dispatch, router, store operations, memory, LLM client, Bandit HTTP server, queue dispatch, schedule dispatch, trace recording, and replay engine
+| `aws_credentials` | Finding AWS credentials for the Bedrock backend. Started only when that backend needs it |

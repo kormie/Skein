@@ -5,7 +5,7 @@ description: Declaring and building stateful AI agents in Skein with phases, tra
 
 ## Overview
 
-Agents are Skein's core construct for building **stateful, phase-driven AI services**. An agent is a state machine where each phase can call LLMs, invoke tools, read/write memory, emit events, and transition to the next phase. At runtime, agents compile to OTP `gen_statem` processes — battle-tested Erlang state machines with built-in supervision and fault tolerance.
+Agents are Skein's core construct for building **stateful, phase-driven AI services**. An agent is a state machine where each phase can call LLMs, invoke tools, read/write memory, emit events, and transition to the next phase. At runtime, an agent is an Erlang process, a `gen_statem` of OTP.
 
 Agents are designed for workflows like:
 - Evaluating a refund request by analyzing a ticket, deciding eligibility, and issuing the refund
@@ -332,7 +332,7 @@ on phase(Phase.Decide) -> {
 on phase(Phase.Generate) -> {
   let data = memory.get("data")!
   let result = llm.stream("claude-opus-4-8", "Generate a report", data)
-  -- chunks are delivered to the runtime callback; result is the assembled text
+  -- the whole text. With `&some_fn` as a last argument, that function gets each piece
 }
 ```
 
@@ -382,8 +382,6 @@ on phase(Phase.Approved) -> {
   transition(Phase.Done)
 }
 ```
-
-Events accumulate in the agent's event log across all phase transitions.
 
 An `emit` has no value. It goes on a line of its own, or at the end of a `match` arm whose value is not used. Anywhere else it is an error (E0020).
 
@@ -666,6 +664,6 @@ test "a review waits for a person" do
 end
 ```
 
-For deterministic testing, the LLM client uses a pluggable backend system. In tests, `Skein.Runtime.Llm.TestBackend` returns canned responses, ensuring agent phase transitions are deterministic and reproducible.
+From Elixir, too, a model call gets a fixed answer unless you choose a backend: `Skein.Runtime.Llm.TestBackend` answers.
 
 See [Testing](/Skein/language/testing/) for the full testing guide.

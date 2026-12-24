@@ -611,10 +611,9 @@ capability is an error, because nothing would ever call it. Provider bodies are 
 and must be pure, transitively: an effect reached through a local helper fn is the same `E0029` as a
 direct call.
 
-**Test-runner default policy.** `skein test` runs every `scenario`/`golden` under a conservative
-effect policy so offline tests are deterministic and never reach the network by accident. For an
-effect with no `implement` provider and no recorded trace, the resolution order is
-`implement → replay → test-default → live`:
+**Test-runner default policy.** Under `skein test`, a `scenario` or `golden` gives the same result
+in every run and never reaches the network by accident. An effect is answered by the first of these
+that has an answer: `implement → replay → test-default → live`. The defaults are:
 
 | Effect | Default under `skein test` |
 |---|---|
@@ -622,17 +621,15 @@ effect with no `implement` provider and no recorded trace, the resolution order 
 | `instant` | deterministic, stepping +1 s from `2026-01-01T00:00:00Z` |
 | `model` (LLM) | a deterministic test backend (or a golden replay); a *live* backend is blocked |
 | `http.out` | **blocked** |
-| `store` / `memory` / `event.log` | scenario-local state, reset before each test (never leaks) |
+| `store` / `memory` / `event.log` | empty at the start of each test |
 
-A blocked live effect (`http.out`, or a live `model` backend) raises a structured error
-(`Skein.Runtime.LiveEffectError`) that fails the test — it is never returned as an `Err` a program
-could swallow. Blocked-live failures are
-deliberately outside `Result` handling, so no error-handling code path can turn "this test tried to
-reach the network" into a value the program tolerates. Live effects are opt-in via the
-repeatable CLI flag `skein test --allow-live <effect>[:<scope>]`: `--allow-live http.out:api.stripe.com`
-permits exactly that host, a scopeless `--allow-live model` permits every model, and the gatable
-effect tokens are `http.out`, `model`, `uuid`, `instant`. Outside `skein test` (i.e. `skein run` in
-production) no policy is active and effects resolve straight to live.
+A blocked live effect (`http.out`, or a live `model` backend) raises
+`Skein.Runtime.LiveEffectError` and fails the test. It is never an `Err`, so no code in the program
+can take "this test tried to reach the network" for an ordinary failure and go on. The flag
+`skein test --allow-live <effect>[:<scope>]`, which can be given more than once, allows a live
+effect: `--allow-live http.out:api.stripe.com` allows exactly that host, and `--allow-live model`
+every model. The effects that it takes are `http.out`, `model`, `uuid` and `instant`. Under
+`skein run` there are no defaults, and every effect is live.
 
 **Golden tests.** `golden "..." from trace "<file>" { ... }` runs its body against the recording
 of an earlier run, which `skein trace --golden <file>` takes out of the event log (§6.10). A
@@ -1372,15 +1369,18 @@ all handlers of a node share, so two handlers of one queue or topic need differe
 
 ### 6.10 Trace and Event Store
 
-All runtime events — effect spans, the runs of handlers, the lives of agents (§6.8), trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
+Everything that a running program does is written to one event log: its effects, the runs of
+its handlers, the lives of its agents (§6.8), its annotations, its own events (`event.log`) and the
+changes of its memory. The log in memory keeps the newest 100,000 events. `skein run` also writes
+all of them to `.skein/events.db` in the project, where `skein trace` reads them.
 
 An effect that runs leaves an event, with what was called and how it ended. What a program
 writes itself (`emit`, `event.log`, `trace.annotate`) is there as it was written, and
 `idempotent` leaves an event when it skips a handler. The events of `http.*`, `llm.*` and
 `tool.call` also have what was sent and what came back, because a golden test (§3.10) needs
-both. Two things are left out on purpose. The headers of a request can hold a password. The records of `store.*` and the
-messages of `queue.publish` and `topic.publish` are of no use to a golden test, and the log
-should not be one more copy of the data.
+both. Two things are left out on purpose. The headers of a request can hold a password. The
+records of `store.*` and the messages of `queue.publish` and `topic.publish` are of no use to a
+golden test, and the log should not be one more copy of the data.
 
 A **run** is everything that one HTTP request, message, tick of a schedule or firing of a
 timer caused, with the agents and tasks that it started. Its events have the same `run`.
@@ -1390,15 +1390,14 @@ trace.annotate(key: String, value: String) -> ()             -- add metadata to 
 event.log(name: String, data: T) -> Result[String, String]   -- record structured user event
 ```
 
-`trace.annotate` requires no capability and cannot fail (`()` lowers to a
-bare value; no `!`/`?` applies). `event.log` requires
-`capability event.log(...)` — the capability parameter names the stream
-the events are recorded to (a scoped capability label, §3.2); the call
-carries only the event name and data. Like the other scoped effects, a
-scope-label denial is an `Err` visible to the program (the `Ok` payload is
-the event name).
+`trace.annotate` needs no capability and cannot fail, so it has no `Result` and takes no
+`!` or `?`. `event.log` needs `capability event.log(...)`. The parameter of the capability
+names the stream that the events go to (a scoped capability label, §3.2), so a call has only
+the name of the event and the data. `Ok` holds the name of the event. A stream that is not
+declared is an `Err`.
 
-Memory mutations (`memory.put`, `memory.delete`) automatically emit `:state_change` events, making memory state reconstructable from the event stream. The log holds every value in its JSON form (§4.4).
+`memory.put` and `memory.delete` also leave a `:state_change` event with the key and the new
+value. The log holds every value in its JSON form (§4.4).
 
 ### 6.11 Background Work
 

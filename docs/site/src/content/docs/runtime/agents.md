@@ -87,7 +87,7 @@ The capabilities of an agent are built into each effect call that it makes. Unli
 
 ### Nesting Inside Modules
 
-Agents can be declared inside a module (the spec section 8.4 shape):
+Agents can be declared inside a module:
 
 ```skein
 module RefundService {
@@ -109,9 +109,8 @@ A nested agent compiles to its own BEAM module namespaced under the parent
 apply to it in addition to its own. An agent can also have a file of its own. Then
 only Elixir code can start it.
 
-Agents never declare `type` blocks of their own — nesting is *the* way to use
-named types from an agent. The derived JSON Schema flows into `llm.json[T]`
-requests made from nested agent handlers.
+An agent has no `type` blocks of its own, so an agent that needs a named type, for
+`llm.json[T]` say, goes inside the module that declares it.
 
 ### Transition Validation (E0030)
 
@@ -265,7 +264,7 @@ An agent that is killed, or that still runs when the service stops, has no time 
 
 ## Memory Integration
 
-Agents use `memory.kv` for scoped key-value storage that persists across phase transitions:
+What one phase leaves for a later one goes into `memory.kv`. It is lost when the VM stops:
 
 ```skein
 agent SessionTracker {
@@ -290,11 +289,11 @@ agent SessionTracker {
 }
 ```
 
-The namespace comes from the scoped `capability memory.kv(namespace)` declaration (at most one per agent) -- call sites pass only the key, and the compiler threads the namespace into every generated runtime call. Memory is backed by a single shared ETS table (`:skein_memory`) keyed by `{namespace, key}` -- namespaces are never separate tables. Inside agents, keys are additionally prefixed with the agent name and instance id, so concurrent instances never collide.
+The namespace comes from `capability memory.kv(namespace)`, of which an agent has at most one, so a call has only the key. All memory is in one ETS table, `:skein_memory`, with `{namespace, key}` as the key. In an agent the runtime puts the name and the id of the agent in front of the key, so two agents of the same kind never see each other's memory.
 
 ## LLM Integration
 
-Agents can call LLM models for decision-making. Schema-constrained `llm.json[T]` needs a named type, and agents never declare `type` blocks of their own -- so an agent that wants structured output is nested inside the module that declares the type (see [Nesting Inside Modules](#nesting-inside-modules) above):
+`llm.json[T]` needs a named type, so this agent is [inside a module](#nesting-inside-modules):
 
 ```skein
 module ClassifyService {
@@ -337,4 +336,4 @@ module ClassifyService {
 }
 ```
 
-The LLM client uses a pluggable backend system. In tests, `Skein.Runtime.Llm.TestBackend` returns deterministic responses. In production, calls are served by the shipped `AnthropicBackend`, `OpenAiCompatibleBackend`, or `BedrockBackend` (selected via the `[llm]` profile in skein.toml); custom backends implement the `Skein.Runtime.Llm.Backend` behaviour.
+The `[llm]` section of `skein.toml` says which backend answers. Without one, `Skein.Runtime.Llm.TestBackend` gives a fixed answer. See [`Skein.Runtime.Llm`](/Skein/runtime/overview/#skeinruntimellm).

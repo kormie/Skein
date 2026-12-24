@@ -72,8 +72,8 @@ Each `test` declaration compiles to:
 ```elixir
 mod.__tests__()
 #=> [
-#   %{description: "add returns correct sum", fn: :__test_0__},
-#   %{description: "double works", fn: :__test_1__}
+#   %{description: "add returns correct sum", fn: :__test_0__, kind: :test},
+#   %{description: "double works", fn: :__test_1__, kind: :test}
 # ]
 
 mod.__test_0__()
@@ -95,10 +95,10 @@ mix skein.test my_project
 (`mix skein.compile` only compiles a file — it never runs tests.)
 
 The test runner:
-1. Walks `test/` and `src/` directories for `.skein` files
-2. Compiles each file (skipping files with compile errors)
-3. Discovers test declarations via `__tests__/0`
-4. Runs each test function and reports aggregate results
+1. Finds the `.skein` files in `src/` and `test/`
+2. Compiles and loads all of them, `src/` first, so a test can call the tools of every module. A file that does not compile is reported, and the others go on
+3. Runs the tests that `__tests__/0` of each module lists, one after the other
+4. Reports the totals
 
 ```
 Tests: 4 passed, 1 failed (5 total)
@@ -453,15 +453,4 @@ for them and gives them no answers.
 
 ## Test Kind Field
 
-All three test forms (`test`, `scenario`, `golden`) compile to `__test_N__/0` functions and appear in `__tests__/0` metadata. Each entry includes a `:kind` field:
-
-```elixir
-mod.__tests__()
-#=> [
-#   %{description: "unit test", fn: :__test_0__, kind: :test},
-#   %{description: "scenario", fn: :__test_1__, kind: :scenario},
-#   %{description: "trace check", fn: :__test_2__, kind: :golden}
-# ]
-```
-
-The CLI test runner uses this field to report which type of test passed or failed.
+A `scenario` and a `golden` compile to `__test_N__/0` functions too. In `__tests__/0` their `:kind` is `:scenario` and `:golden`. `skein test --json` prints it with each result.
