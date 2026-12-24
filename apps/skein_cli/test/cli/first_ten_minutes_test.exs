@@ -118,6 +118,15 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     {status, body}
   end
 
+  defp post(http_port, path, body) do
+    request = {~c"http://127.0.0.1:#{http_port}#{path}", [], ~c"application/json", body}
+
+    {:ok, {{_, status, _}, _headers, answer}} =
+      :httpc.request(:post, request, [], body_format: :binary)
+
+    {status, answer}
+  end
+
   defp free_port do
     {:ok, socket} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(socket)
@@ -183,10 +192,7 @@ defmodule Skein.CLI.FirstTenMinutesTest do
 
     printed =
       with_service(tmp, tmp, http_port, [example], fn ->
-        url = ~c"http://127.0.0.1:#{http_port}/ask/s1"
-        body = ~s({"question":"a private question"})
-        request = {url, [], ~c"application/json", body}
-        assert {:ok, {{_, 200, _}, _, _}} = :httpc.request(:post, request, [], [])
+        assert {200, _} = post(http_port, "/ask/s1", ~s({"question":"a private question"}))
       end)
 
     assert printed =~ "no LLM is configured"
@@ -196,31 +202,79 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert trace =~ "[llm] chat claude-opus-4-8 ok"
   end
 
-  test "the model demo on the front page of the docs", %{tmp_dir: tmp} do
-    [_, demo] =
-      "../../../../docs/site/src/content/docs/index.mdx"
-      |> Path.expand(__DIR__)
-      |> File.read!()
-      |> String.split("## LLM Demo")
+  # What the README and the front page of the docs show has to stay true.
+  @repository Path.expand("../../../..", __DIR__)
+  @example "examples/refund_agent.skein"
 
-    [_, source] = Regex.run(~r/```skein\n(.*?)```/s, demo)
-    [_, args] = Regex.run(~r/^skein run (.+)$/m, demo)
-    [_, path] = Regex.run(~r{^curl http://localhost:4000(/\S+)$}m, demo)
-    [_, trace_args] = Regex.run(~r/^skein (trace .+)$/m, demo)
-    [shown_trace] = Regex.run(~r/^Traces .*?(?=```)/ms, demo)
+  test "what the README tells a visitor to try", %{tmp_dir: tmp} do
+    readme = read("README.md")
+    [_, file] = Regex.run(~r{^curl \S+ https://\S+/main/(\S+)$}m, readme)
+    [_, run] = Regex.run(~r/^skein run (.+)$/m, readme)
+    [_, path, body] = Regex.run(~r/^curl -X POST localhost:4000(\S+) -d '(.+)'$/m, readme)
+    [_, approve] = Regex.run(~r{^curl -X POST localhost:4000(\S+/ID/\S+)$}m, readme)
 
-    File.write!(Path.join(tmp, "demo.skein"), source)
+    File.cp!(Path.join(@repository, file), Path.join(tmp, Path.basename(file)))
     http_port = free_port()
 
-    with_service(tmp, tmp, http_port, String.split(args), fn ->
-      assert {200, _} = get(http_port, path)
-    end)
+    with_service(tmp, tmp, http_port, String.split(run), fn ->
+      assert {202, answer} = post(http_port, path, body)
+      %{"id" => id} = Jason.decode!(answer)
+      assert {202, _} = post(http_port, String.replace(approve, "ID", id), "")
 
-    assert {trace, 0} = skein(tmp, tmp, String.split(trace_args))
-    assert without_times(trace) == without_times(shown_trace)
+      assert {trace, 0} = skein(tmp, tmp, ["trace"])
+      assert trace =~ "[llm] chat claude-opus-4-8 ok"
+      assert trace =~ "[agent] resume RefundAgent ok"
+      assert trace =~ "[user_event] RefundIssued"
+    end)
   end
 
-  defp without_times(trace), do: Regex.replace(~r/\S+Z |\(\S+ms\)/, trace, "")
+  for page <- ["README.md", "docs/site/src/content/docs/index.mdx"] do
+    test "#{page}: the change that is refused, and what skein says", %{tmp_dir: tmp} do
+      page = read(unquote(page))
+      [diff] = blocks(page, "diff")
+      ["$ skein " <> shown] = blocks(page, "text")
+      [command, output] = String.split(shown, "\n", parts: 2)
+      ["compile", file] = String.split(command)
+
+      File.write!(Path.join(tmp, file), @example |> read() |> apply_diff(diff))
+      assert skein(tmp, tmp, ["compile", file]) == {output, 1}
+    end
+
+    test "#{page}: the programs", %{tmp_dir: tmp} do
+      for block <- blocks(read(unquote(page)), "skein") do
+        if block =~ ~r/\Amodule /m do
+          File.write!(Path.join(tmp, "shown.skein"), block)
+          assert {tests, 0} = skein(tmp, tmp, ["test", "shown.skein"])
+          refute tests =~ ~r/warning|0 passed/i
+        else
+          assert unindented(read(@example)) =~ unindented(block)
+        end
+      end
+    end
+  end
+
+  defp read(path), do: File.read!(Path.join(@repository, path))
+
+  defp blocks(page, language) do
+    for [_, block] <- Regex.scan(~r/^```#{language}\n(.*?)^```$/ms, page), do: block
+  end
+
+  defp unindented(text), do: Regex.replace(~r/^ +/m, text, "")
+
+  # Every added line goes after the line that is above it in the diff.
+  defp apply_diff(source, diff) do
+    diff
+    |> String.split("\n", trim: true)
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.reduce(source, fn
+      [before, "+" <> added], source ->
+        [head, rest] = String.split(source, String.trim(before) <> "\n")
+        head <> String.trim(before) <> "\n" <> added <> "\n" <> rest
+
+      _unchanged, source ->
+        source
+    end)
+  end
 
   test "--help after any command prints its usage and does nothing else", %{tmp_dir: tmp} do
     assert {usage, 0} = skein(tmp, tmp, ["new", "should-not-exist", "--help"])
