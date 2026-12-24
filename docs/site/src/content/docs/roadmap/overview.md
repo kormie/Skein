@@ -28,8 +28,11 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 
 ### Language and types
 
-- A phase limits the order of steps, not what a step may do. Code in a `Review` phase can call
-  the refund tool.
+- A phase limits the order of steps, not what a step may do. Code in an `Analyze` phase can call
+  the refund tool. The wait for a person is ordinary code too, and nothing checks that it is there.
+- `on start` may enter any phase, so an agent can begin in the last one. Any code in the module may
+  call `resume`: Skein cannot tell a person from a timer, and does not record who approved.
+- A module that may call a tool is not told what the tool touches.
 - A model never picks a tool by itself. `llm.*` returns text or typed JSON, and your code calls
   the tools. The tool schemas are there. The loop is not.
 - A target in a variable (`let host = ...`) is checked only when the program runs. So are the
@@ -47,10 +50,13 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 ### Running a program
 
 - Store tables, `memory.kv`, queues, timers and agents live in memory, on one node. A restart
-  loses them. Only the event log can be saved, and it holds prompts and responses as plain text.
+  loses them. Only the event log is saved. It holds prompts and responses as plain text, and
+  `--no-persist` turns it off.
 - `idempotent(key)` lets one run for each key succeed, on one node, for one hour. A failed run frees
   its key, so a retry can repeat a step that another service already did. That is not "exactly once".
-- Nothing is tried again by itself. A message whose handler failed is gone.
+- Nothing is tried again by itself. A message whose handler failed is gone, and an agent that a
+  program started is not started again after a crash.
+- There is no login. Whoever can reach an HTTP handler can call it, also one that approves.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
   topics or timers, and no test controls the order of messages.
 - `http.out` names a host, not a path, a method or a port.
