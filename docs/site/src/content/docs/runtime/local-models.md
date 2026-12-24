@@ -37,13 +37,13 @@ your code declares a `model` capability, `skein run` says so at startup.
 `--env` flag, then the `SKEIN_ENV` environment variable:
 
 ```bash
-# Dev traffic served by the local server — zero source edits
-SKEIN_ENV=dev skein test
-skein test --env dev
-
-# Production: Anthropic, exactly as declared
-skein run
+skein run --env dev                       # calls go to the local server
+skein run                                 # calls go to Anthropic
+skein test --env dev --allow-live model   # tests call the local server too
 ```
+
+Without `--allow-live model`, `skein test` calls no server, a local one neither. A call
+without a [stand-in](/Skein/language/testing/#scenario-tests) fails its test.
 
 ## The OpenAI-compatible backend
 
@@ -63,9 +63,9 @@ llama.cpp, and vLLM. Details:
   final address as `base_url`
 
 Capability checks and tracing are unchanged: every call is still checked
-against the declared `model(...)` capability, and each llm trace span
-records which `backend` and `base_url` served it, so a trace never
-leaves you guessing whether you burned tokens.
+against the declared `model(...)` capability. The event of a call in
+`.skein/events.db` says which `backend` and `base_url` served it.
+`skein trace` does not show them.
 
 ## Embeddings
 
@@ -114,6 +114,6 @@ model_map = { "claude-opus-4-8" = "mlx-community/Qwen3-30B" }
 ```
 
 ```bash
-SKEIN_ENV=dev skein test     # local, free
+SKEIN_ENV=dev skein run      # local, free
 skein run                    # Anthropic, as declared
 ```

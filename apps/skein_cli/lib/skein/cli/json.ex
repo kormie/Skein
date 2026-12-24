@@ -14,7 +14,8 @@ defmodule Skein.CLI.Json do
   Of an event only the fields in `@trace_span_fields` are printed. An event can hold
   other things too (tuples, pids, ...) that have no place in JSON. The
   prompts, answers and bodies of calls are not in it. `:reason` and `:error` are text
-  of the program or the runtime, and can quote some of that data.
+  of the program or the runtime, and can quote some of that data. The error of a model or
+  a tool is only its name.
   """
 
   alias Skein.Error
@@ -54,7 +55,8 @@ defmodule Skein.CLI.Json do
     |> Enum.reduce(%{}, fn key, acc ->
       case field(span, key) do
         nil -> acc
-        # The error of a model or a tool can hold the whole answer.
+        # The error of a model or a tool, which can hold the whole answer. Its name cannot.
+        %{"type" => type} when key == :error -> Map.put(acc, key, type)
         payload when is_map(payload) -> acc
         value -> Map.put(acc, key, scalar(value))
       end

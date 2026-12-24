@@ -15,7 +15,7 @@ This regularity is a deliberate design choice for agent-writability -- an LLM th
 
 ## Modules
 
-Modules are the top-level organizational unit. Every Skein file contains a single module:
+Modules are the top-level organizational unit. A Skein file contains one module (or one [agent](/Skein/language/agents/)):
 
 ```skein
 module Hello {
@@ -59,6 +59,8 @@ fn example(x: Int) -> Int {
   result
 }
 ```
+
+These words are reserved, so nothing can have them as its name, a field neither: `module`, `fn`, `let`, `match`, `type`, `enum`, `handler`, `agent`, `tool`, `capability`, `supervisor`, `test`, `scenario`, `golden`, `on`, `emit`, `transition`, `stop`, `suspend`, `true`, `false`, `implement` and `idempotent`.
 
 ## Match Expressions
 

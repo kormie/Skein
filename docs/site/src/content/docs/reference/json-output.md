@@ -197,7 +197,7 @@ carry are omitted, so every span kind renders without a fixed key set; only
 | `supervisor` | string | The supervisor that started the agent. |
 | `phase` / `to` | string | **Agents.** The phase that the agent was in, and the one it went to. |
 | `reason` | string | What a suspended agent waits for, or why a supervisor gave up. |
-| `error` | string | Why it failed, as text. Omitted for a model or a tool that answered with an error, because that is data. |
+| `error` | string | Why it failed, as text. For a model or a tool that answered with an error, only the name of the error, such as `InvalidSchema`, because the rest can hold data. |
 
 With `--golden <file>`, `spans` has the whole run, newest first, and `data.golden` is the
 path of the file that was written.

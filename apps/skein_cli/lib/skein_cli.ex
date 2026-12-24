@@ -404,8 +404,7 @@ defmodule Skein.CLI do
     [llm]
     backend = "anthropic"
 
-    # Serve llm.* calls from a local model server in dev
-    # (SKEIN_ENV=dev skein test, or skein test --env dev):
+    # Serve llm.* calls from a local model server with skein run --env dev:
     # [env.dev.llm]
     # backend = "openai_compatible"
     # base_url = "http://localhost:10240/v1"

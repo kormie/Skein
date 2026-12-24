@@ -40,13 +40,13 @@ module SemanticSearch {
     answer
   }
 
-  -- HTTP endpoint to index a document
-  handler http POST "/index" (req) -> {
-    respond.json(200, "indexed")
+  -- HTTP endpoint to index a document. `search` below reads the one with the key doc_1.
+  handler http POST "/index/:key" (req) -> {
+    respond.json(200, index(req.params.key, req.body))
   }
 
   -- HTTP endpoint to search
   handler http GET "/search/:query" (req) -> {
-    respond.json(200, "results")
+    respond.json(200, search(req.params.query))
   }
 }

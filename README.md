@@ -3,7 +3,7 @@
 [![CI](https://github.com/kormie/Skein/actions/workflows/ci.yml/badge.svg)](https://github.com/kormie/Skein/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**An experiment: a small language that says what an AI agent's code may do, and refuses the rest.**
+**An experiment: a small language for services with AI agents. A program says what it may do, and the rest is refused.**
 
 > **Status: exploratory.** I built Skein to find out what a language should check when a model writes the code. Coding agents wrote [most of it](docs/history/README.md), under my direction. It runs and it is tested. Nothing about it is stable, please don't run a business on it, and it has [known holes](#what-it-does-not-do).
 
@@ -47,7 +47,7 @@ The whole agent, with its HTTP routes, is [`examples/refund_agent.skein`](exampl
 
 ## Try it
 
-> The last release, 0.5.0, is too old for this page. Until there is a newer one, [build `skein` from source](https://kormie.github.io/Skein/contributing/development/#building-a-standalone-binary).
+> The last release, 0.5.0, is too old for this page. Until there is a newer one, use a clone of this repository, with Elixir 1.19 and Erlang/OTP 28. After `mix deps.get`, run `mix skein.run examples/refund_agent.skein`, `mix skein.trace` and `mix skein.compile examples/refund_agent.skein` in place of the commands below. Or [build the binary](https://kormie.github.io/Skein/contributing/development/#building-a-standalone-binary).
 
 There are binaries for Linux and macOS. You need nothing else, and no API key.
 
@@ -65,7 +65,7 @@ curl -X POST localhost:4000/refunds/ID/approve
 skein trace
 ```
 
-The trace, newest first, tells you what happened. Here it is without the times, the ids and the HTTP lines:
+The trace, newest first, tells you what happened. These are its main lines, without the times and the ids:
 
 ```text
 [agent] RefundAgent finished in Refund
@@ -113,8 +113,8 @@ module Triage {
     }
     expect {
       match triage(Ticket { text: "The basement is flooding" }) {
-        Ok(_) -> assert false
-        Err(_) -> assert true
+        Err(LlmError.InvalidSchema(_)) -> assert true
+        _ -> assert false
       }
     }
   }
@@ -131,12 +131,12 @@ The two `capability` lines are all that this module may do: take HTTP requests a
 |---|---|---|
 | Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | refuses a `resume` without an arrow |
 | What the code may touch: `capability http.out("api.stripe.com")`, a table, a model, a tool | anything you did not declare, if the call itself names it | checks every call again, and every redirect |
-| The types of requests, model answers and tool inputs | code that reads a field they don't have | checks the data against the JSON Schema made from the type |
-| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP that has no stand-in, and gives fixed answers for a model and the clock |
+| Types, also those of requests, model answers and tool inputs | code where the types don't fit | checks the data against the JSON Schema made from the type |
+| In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and stops the clock |
 
 What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must do the same.
 
-A note for language people: I say "capability" because everyone does. These are declared permissions. You can't hold one, pass it on or give it up.
+A note for language people: what Skein calls a capability is a declared permission. You can't hold one, pass it on or give it up.
 
 ## What it does not do
 
@@ -156,22 +156,22 @@ The [roadmap](docs/ROADMAP.md) lists more, and there will be others.
 
 I expected to learn about language features. Mostly I learned about being wrong while every light is green.
 
-1. **Loosening a rule is not a fix.** My compiler offered it as one, and my benchmark took the offer. One of its 12 green programs was the compiler handing out a permission. Without that it is 11 of 12.
+1. **Loosening a rule is not a fix.** In my [benchmark](https://kormie.github.io/Skein/reference/writability-benchmark/) a model writes 12 small programs. All 12 compiled in the end, one of them only because the compiler handed out a permission. So it is 11 of 12.
 2. **A state graph controls order, not power.** I thought the four lines were the safety. The safety is the code in `Review` that waits, and the graph only makes sure that you pass it.
 3. **Checks can agree with each other and all be wrong.** On 1 July I changed how `?` works, and from then on a false `assert` after a `?` passed. The next day I declared the language frozen, with every test green. The suite had 53 programs that must be refused, and none with a false `assert` after a `?`.
 4. **"I don't know" must never mean "it's fine".** Four parts of the compiler each looked for effects, and each skipped some syntax without a word.
-5. **When a model makes the same mistake every time, look at the language first.** The same three benchmark tasks fail the first try in all six saved runs. In one, the model writes `Some("Alex")`. Skein lets you match on `Some` but not write it. That is Skein's mistake, not the model's.
+5. **When a model makes the same mistake every time, look at the language first.** The same three benchmark tasks fail the first try in all six runs whose answers I kept. In one, the model writes `Some("Alex")`. Skein lets you match on `Some` but not write it. That is Skein's mistake, not the model's.
 
 ## Related work
 
 Skein isn't the first at any of this, and I found most of these after I built it.
 
-- **[Rattle](https://github.com/anthropics/rattle)** (Anthropic) starts from the same belief: when models write the code, something outside the model must be able to refuse it. Rattle proves what a program's contracts promise. Skein proves nothing. It checks what a program may touch, and which step may follow which. Skein began in February 2026, and Rattle became public that December.
+- **[Rattle](https://github.com/anthropics/rattle)** (Anthropic) is also made for a time when models write most of the code. It proves what a program's contracts promise, and a contract can limit what the program touches. Skein proves nothing. It checks declared names, and which step may follow which. Skein began in February 2026, and Rattle became public that December.
 - **[Concordat](https://arxiv.org/abs/2610.37461)** is a Python library that limits which tools each step may use, which Skein can't. **[Etas](https://arxiv.org/abs/2607.17780)** and **[Hirð](https://github.com/no-materials/hird)** are languages that check effects more deeply.
 - **[LangGraph](https://docs.langchain.com/oss/python/langgraph/graph-api)** saves its state while it waits for a person. Skein doesn't.
 - **[Koka](https://koka-lang.github.io/koka/doc/book.html)** puts effects in the types of functions, where Skein has a list per module.
 - **[Finitomata](https://hexdocs.pm/finitomata/fsm.md)** checks the graph at compile time and each step at run time, in plain Elixir.
-- **[NIL](https://research.ibm.com/publications/nil-an-integrated-language-and-system-for-distributed-programming)** (IBM, 1983) had isolated processes and compile-time checks on state.
+- **[NIL](https://research.ibm.com/publications/nil-an-integrated-language-and-system-for-distributed-programming)** (IBM, 1983) had isolated processes, and checked typestate at compile time.
 
 [Related work](docs/RELATED_WORK.md) has about thirty more, with what each does better.
 
@@ -182,7 +182,7 @@ You don't need to read the whole repo. Pick the one that annoys you most.
 1. **You build agents.** Suppose only the `Refund` step could send money, which Skein can't enforce, and a model decides when to enter it. What does that buy you? What would have to be true about entering the step before you trusted it?
 2. **You build compilers or coding agents.** A compiler refuses code that a model wrote. Should the error ever offer the edit that loosens the rule? If so, how should it be marked?
 3. **You write Erlang or Elixir.** An agent dies halfway through a payment. In Skein a supervisor starts it again from the beginning, or nobody does. What should "restart" mean, and who has to write that down: the supervisor, the state graph or the payment service?
-4. **You design languages.** How would you show a reviewer, in one line, that version two of a program may do more than version one?
+4. **You design languages.** A new `capability` line stands out in a diff. Deleting the wait in `Review` looks like any other edit. How would you show a reviewer, in one line, that version two of a program may do more than version one?
 5. **You'd rather not have a new language.** What would you add to a macro over `gen_statem` before you trusted its step check? Is there a point where you need more than that?
 
 ## Where to tell me

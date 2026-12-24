@@ -135,7 +135,7 @@ defmodule Skein.ExamplesTest do
         Compiler.compile_file(Path.join(project_root(), "examples/hello_http.skein"))
 
       result = mod.__handler_1__(%{params: %{name: "World"}})
-      assert {:respond_json, 200, "hello"} = result
+      assert {:respond_json, 200, "Hello, World!"} = result
     end
 
     test "echo handler returns the request body" do
@@ -503,17 +503,19 @@ defmodule Skein.ExamplesTest do
       assert response =~ "The sky is blue"
     end
 
-    test "has HTTP handler metadata" do
+    test "a document that one request indexes is in the answer to another" do
       Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
 
       {:module, mod} =
         Compiler.compile_file(Path.join(project_root(), "examples/semantic_search.skein"))
 
-      handlers = mod.__handlers__()
-      assert length(handlers) == 2
+      index = %{params: %{key: "doc_1"}, body: "The sea is green"}
+      assert {:respond_json, 200, "indexed"} = mod.__handler_0__(index)
 
-      sources = Enum.map(handlers, & &1.source)
-      assert Enum.all?(sources, &(&1 == :http))
+      assert {:respond_json, 200, answer} =
+               mod.__handler_1__(%{params: %{query: "What color is the sea?"}})
+
+      assert answer =~ "The sea is green"
     end
   end
 
@@ -585,6 +587,20 @@ defmodule Skein.ExamplesTest do
 
       assert span
       assert span[:group] == "maintenance"
+
+      Skein.Runtime.Timer.reset_all()
+      Skein.Runtime.Trace.clear()
+    end
+
+    test "the id that starts the recurring check also stops it" do
+      {:module, mod} =
+        Compiler.compile_file(Path.join(project_root(), "examples/background_tasks.skein"))
+
+      assert {:respond_json, 202, %{"timer" => id}} = mod.__handler_2__(%{})
+      assert [_waiting] = :ets.lookup(:skein_runtime_timers, id)
+
+      assert {:respond_json, 200, "stopped"} = mod.__handler_3__(%{params: %{timer: id}})
+      assert [] = :ets.lookup(:skein_runtime_timers, id)
 
       Skein.Runtime.Timer.reset_all()
       Skein.Runtime.Trace.clear()

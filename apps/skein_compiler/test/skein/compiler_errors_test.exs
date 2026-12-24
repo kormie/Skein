@@ -163,6 +163,20 @@ defmodule Skein.CompilerErrorsTest do
       assert error.fix_hint =~ "does not use semicolons"
     end
 
+    test "a reserved word as a name: the error says that it is one" do
+      for word <- Skein.Lexer.keywords() -- ["true", "false"],
+          source <- [
+            "module M { fn f() -> Int { let #{word} = 1 2 } }",
+            "module M { fn #{word}() -> Int { 1 } }",
+            "module M { fn f(#{word}: Int) -> Int { 1 } }",
+            "module M { type T { #{word}: Int } }"
+          ] do
+        assert {:error, [error]} = Compiler.compile_string(source)
+        assert error.message == "Expected a name, got '#{word}', which is a reserved word"
+        assert error.fix_hint == "Use another name"
+      end
+    end
+
     test "'return' errors explain last-expression semantics" do
       source = """
       module Returner {

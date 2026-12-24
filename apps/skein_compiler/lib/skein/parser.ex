@@ -2975,6 +2975,22 @@ defmodule Skein.Parser do
     {:ok, name, rest}
   end
 
+  @reserved Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
+
+  defp expect_lower_ident([{word, {line, col}} | _] = tokens, file) when word in @reserved do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "Expected a name, got '#{word}', which is a reserved word",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Use another name",
+         span: token_span(tokens)
+       }
+     ]}
+  end
+
   defp expect_lower_ident(tokens, file) do
     {line, col} = token_location(tokens)
 

@@ -131,6 +131,8 @@ type User {
 }
 ```
 
+There is no short form for a copy with one field changed. Write the record out again, with the new value.
+
 Enum types define variants with optional associated data:
 
 ```skein

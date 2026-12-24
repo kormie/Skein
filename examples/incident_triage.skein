@@ -9,8 +9,6 @@ agent IncidentTriage {
 
   state {
     alert_id: String
-    severity: String
-    summary: String
   }
 
   enum Phase {
