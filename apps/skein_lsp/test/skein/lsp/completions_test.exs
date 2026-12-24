@@ -143,6 +143,7 @@ defmodule Skein.Lsp.CompletionsTest do
       items = Completions.complete(nil, "", %Position{line: 0, character: 0})
       details = Map.new(items, &{&1.label, &1.detail})
 
+      assert details["Duration"] =~ "whole seconds"
       assert details["List"] =~ "List[T]"
       assert details["Map"] =~ "Map[K, V]"
       assert details["Set"] =~ "Set[T]"

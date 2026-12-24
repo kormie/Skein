@@ -49,6 +49,14 @@ defmodule Skein.Lsp.HoverProviderTest do
       assert String.contains?(hover.contents.value, "64-bit")
     end
 
+    test "says that a Duration is in seconds" do
+      source = "module M {\n  fn wait(d: Duration) -> Duration { d }\n}"
+
+      hover = HoverProvider.hover(parse_source(source), source, %Position{line: 1, character: 14})
+
+      assert hover.contents.value =~ "(whole seconds)"
+    end
+
     test "shows a type the way it is written" do
       source = """
       module Hello {

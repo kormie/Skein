@@ -113,7 +113,7 @@ defmodule Skein.Lsp.Completions do
       {"Bool", "Boolean (true | false)"},
       {"Uuid", "UUID (RFC 4122)"},
       {"Instant", "UTC timestamp"},
-      {"Duration", "Duration in milliseconds"},
+      {"Duration", "Duration in whole seconds"},
       {"Email", "Validated email address"},
       {"Url", "Validated URL"},
       {"Option", "Optional value: Option[T] is Some(T) | None"},
