@@ -360,6 +360,7 @@ module TimerService {
 
 - `timer.after(delay_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
 - `timer.interval(interval_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
+- A delay below 0, an interval below 1 and a time above 10^12 milliseconds are an `Err`
 - `timer.cancel(timer_ref)` returns `Result[String, String]` -- idempotent; `Ok` carries the ref back, `Err` is a scope-label denial
 
 All three require a `capability timer(...)` declaration.

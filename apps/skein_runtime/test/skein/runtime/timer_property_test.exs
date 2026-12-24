@@ -35,6 +35,27 @@ defmodule Skein.Runtime.TimerPropertyTest do
     end
   end
 
+  property "a time that a timer cannot wait is an Err that says so, and never a crash" do
+    any_time = one_of([integer(-10..10), integer(-(10 ** 30)..(10 ** 30)), member_of([10 ** 12])])
+    all_groups = [%{kind: "timer", params: []}]
+
+    check all(ms <- any_time, work <- member_of([[], [fn -> :ok end]])) do
+      for {name, least} <- [after: 0, interval: 1] do
+        result = apply(Timer, name, [nil, ms, "task"] ++ work ++ [all_groups])
+
+        if ms in least..(10 ** 12) do
+          assert {:ok, ref} = result
+          assert {:ok, ^ref} = Timer.cancel(nil, ref, all_groups)
+        else
+          assert {:error, message} = result
+          assert message =~ "timer.#{name}"
+          assert message =~ "from #{least} to"
+          assert message =~ "got #{ms}"
+        end
+      end
+    end
+  end
+
   property "all timer refs are unique" do
     check all(count <- integer(2..10)) do
       Timer.reset_all()

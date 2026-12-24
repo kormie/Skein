@@ -1713,7 +1713,9 @@ timer.cancel(ref: String) -> Result[String, String]
 
 `timer.cancel` is idempotent: cancelling an unknown or already-fired ref
 still succeeds, and `Ok` carries the ref back. `Err` is a scope-label
-denial, exactly as for `timer.after`/`timer.interval`.
+denial, exactly as for `timer.after`/`timer.interval`. These two also give
+an `Err` for a time that no timer can wait: `delay_ms` is 0 or more,
+`every_ms` is 1 or more, and both are at most 10^12, about 31 years.
 
 The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler puts it into each call and it appears on the trace span.
