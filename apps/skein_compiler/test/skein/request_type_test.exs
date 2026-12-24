@@ -14,7 +14,10 @@ defmodule Skein.RequestTypeTest do
     capability http.in
     capability queue.consume
     capability model("anthropic", "m")
+    capability store.table("visits", Visit)
     type Order { product_id: String quantity: Int @min(1) }
+    type Visit { id: Uuid @primary at: Instant }
+    enum Size { Exact(grams: Int) Any }
     fn twice(x: Int) -> Int { x * 2 }
     fn shout(text: String) -> String { String.upcase(text) }
   """
@@ -245,6 +248,57 @@ defmodule Skein.RequestTypeTest do
       assert error.fix_hint =~ "req.params.id"
 
       assert %{code: "E0020"} = only_error(~s|respond.json(200, Map.get(req, "body"))|)
+    end
+  end
+
+  describe "a value of the wrong type has a hint that says what to write," do
+    # Each place that takes a value, with the usual hint for it
+    @places [
+      {"twice(VALUE)", "Pass a Int value for 'x'"},
+      {"{ let g = &twice g(VALUE) }", "Pass a Int value"},
+      {"Int.max(1, VALUE)", "Pass a value of type Int"},
+      {~s|Order { product_id: "p", quantity: VALUE }|, "Provide a Int for 'quantity'"},
+      {"Size.Exact(VALUE)", "Pass a Int for 'grams'"},
+      {"store.visits.get(VALUE)", "Pass a Uuid value for 'id'"},
+      {"trace.annotate(VALUE, 1)", "Pass a String value for 'key'"}
+    ]
+
+    test "for a parameter of the route where its number or its Uuid is needed" do
+      for {place, usual} <- @places, not (usual =~ "String") do
+        error =
+          only_error("respond.json(200, #{String.replace(place, "VALUE", "req.params.id")})")
+
+        type = if usual =~ "Uuid", do: "Uuid", else: "Int"
+
+        assert error.fix_hint ==
+                 "#{usual}. #{type}.parse(text) reads one from a String, and gives a Result"
+      end
+    end
+
+    test "for the output of a tool" do
+      source =
+        program(
+          "tool T.Count { input { text: String } output { n: Int } implement { Ok({ n: text }) } }"
+        )
+
+      assert [%{code: "E0020", fix_hint: hint}] = errors(source)
+
+      assert hint ==
+               "Provide a Int for 'n'. Int.parse(text) reads one from a String, and gives a Result"
+    end
+
+    test "for a whole request" do
+      for {place, _usual} <- @places do
+        error = only_error("respond.json(200, #{String.replace(place, "VALUE", "req")})")
+        assert error.fix_hint =~ "Pass the parts that are needed, such as req.body"
+      end
+    end
+
+    test "and only the usual one if nothing reads the type from a text" do
+      for {place, usual} <- @places do
+        error = only_error("respond.json(200, #{String.replace(place, "VALUE", "[1]")})")
+        assert error.fix_hint == usual
+      end
     end
   end
 

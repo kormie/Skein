@@ -1099,7 +1099,9 @@ defmodule Skein.Analyzer do
                 "Type mismatch in store.#{table}.#{method}: parameter '#{param_name}' expects " <>
                   "#{format_type(expected_type)}, got #{format_type(actual_type)}",
               location: location_from_meta(meta, env.file),
-              fix_hint: argument_hint(actual_type, expected_type, param_name, env),
+              fix_hint:
+                "Pass a #{format_type(expected_type)} value for '#{param_name}'"
+                |> mismatch_hint(actual_type, expected_type, env),
               fix_code: nil
             }
           ]
@@ -1424,7 +1426,9 @@ defmodule Skein.Analyzer do
               message:
                 "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
               location: location_from_meta(meta, env.file),
-              fix_hint: argument_hint(actual, expected, param_name, env),
+              fix_hint:
+                "Pass a #{format_type(expected)} value for '#{param_name}'"
+                |> mismatch_hint(actual, expected, env),
               fix_code: "#{namespace}.#{method}(#{param_name}: value)",
               fix_changes: :code
             }
@@ -2238,7 +2242,9 @@ defmodule Skein.Analyzer do
                   message:
                     "Tool '#{tool}' output field '#{fname}' expects #{format_type(expected)}, got #{format_type(vtype)}",
                   location: location_from_meta(meta, env.file),
-                  fix_hint: "Provide a #{format_type(expected)} for '#{fname}'",
+                  fix_hint:
+                    "Provide a #{format_type(expected)} for '#{fname}'"
+                    |> mismatch_hint(vtype, expected, env),
                   fix_code: nil
                 }
               ]
@@ -2920,8 +2926,8 @@ defmodule Skein.Analyzer do
                           "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{format_type(expected)}, got #{format_type(actual)}",
                         location: location_from_meta(meta, env.file),
                         fix_hint:
-                          Requests.whole_value_hint(actual, env) ||
-                            "Pass a value of type #{format_type(expected)}",
+                          "Pass a value of type #{format_type(expected)}"
+                          |> mismatch_hint(actual, expected, env),
                         fix_code: nil
                       }
                     ]
@@ -3373,7 +3379,9 @@ defmodule Skein.Analyzer do
                       message:
                         "Field '#{fname}' of '#{name}' expects #{format_type(expected)}, got #{format_type(vtype)}",
                       location: location_from_meta(meta, env.file),
-                      fix_hint: "Provide a #{format_type(expected)} for '#{fname}'",
+                      fix_hint:
+                        "Provide a #{format_type(expected)} for '#{fname}'"
+                        |> mismatch_hint(vtype, expected, env),
                       fix_code: nil
                     }
                   ]
@@ -3475,7 +3483,9 @@ defmodule Skein.Analyzer do
                 message:
                   "Argument #{index} to '#{name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                 location: location_from_meta(meta, env.file),
-                fix_hint: "Pass a #{format_type(expected)} value",
+                fix_hint:
+                  "Pass a #{format_type(expected)} value"
+                  |> mismatch_hint(actual, expected, env),
                 fix_code: nil
               }
             ]
@@ -3547,7 +3557,9 @@ defmodule Skein.Analyzer do
           message:
             "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
           location: location_from_meta(meta, env.file),
-          fix_hint: argument_hint(actual, expected, param_name, env),
+          fix_hint:
+            "Pass a #{format_type(expected)} value for '#{param_name}'"
+            |> mismatch_hint(actual, expected, env),
           fix_code: "#{name}(#{param_name}: value)",
           fix_changes: :code
         }
@@ -3560,26 +3572,23 @@ defmodule Skein.Analyzer do
                into: %{},
                do: {type, "#{module}.parse"}
 
-  # What to pass for a parameter that got a value of another type. A parameter of a route is
-  # a String, and a function often needs the Uuid or the Int in it.
-  defp argument_hint(actual, expected, param_name, env) do
+  # The hint for a value of another type than the one that is needed. `usual` is enough for
+  # most. But a parameter of a route is a String, and a program often needs the Uuid or the
+  # Int in it.
+  defp mismatch_hint(usual, actual, expected, env) do
     whole = Requests.whole_value_hint(actual, env)
-    usual = "Pass a #{format_type(expected)} value for '#{param_name}'"
 
     cond do
       whole ->
         whole
 
       actual == :string and is_map_key(@parsers, expected) ->
-        usual <> ". " <> parse_hint(expected)
+        "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
 
       true ->
         usual
     end
   end
-
-  defp parse_hint(type),
-    do: "#{@parsers[type]}(text) reads one from a String, and gives a Result"
 
   defp optional_field?(%AST.Field{type: type}, env) do
     match?({:option, _}, resolve_type(type, env.types))
@@ -3802,7 +3811,9 @@ defmodule Skein.Analyzer do
                       message:
                         "Type mismatch in '#{enum_name}.#{variant_name}': field '#{field_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                       location: location_from_meta(meta, env.file),
-                      fix_hint: "Pass a #{format_type(expected)} for '#{field_name}'",
+                      fix_hint:
+                        "Pass a #{format_type(expected)} for '#{field_name}'"
+                        |> mismatch_hint(actual, expected, env),
                       fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
                       fix_changes: :code
                     }
