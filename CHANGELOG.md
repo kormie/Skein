@@ -341,6 +341,27 @@
   and in `on start`. Nothing checked them before.
 - `String[]`, and an annotation without its closing `)`, are syntax errors. They were read as
   `String`, and as no annotation.
+- **`!` and `?` after a piped call apply to the result of the pipe**, so `body |> parse()! |> save()!`
+  works. Before, it was refused with a wrong number of arguments.
+- **Changed: the right side of `|>` has to be a call.** `1 |> 5` and `x |> f` are syntax errors (E0001)
+  and no longer crash when the program runs. An operator after the call is an error too: write
+  `(x |> f()) + 1`.
+- **Changed: only the phases of an agent have arrows.** `Draft -> [Sent]` in any other enum is an
+  error (E0001). It was read and thrown away. A list of phases without its closing `]`, or with
+  anything but names in it, is an error as well.
+- **Changed: a capability with a parameter too many is an error (E0048):** a second label, as in
+  `memory.kv("a", "b")`, any parameter of `uuid` or `instant`, and a third one of `model` or
+  `store.table`.
+- **New error E0057: a handler that can never run.** This is a `handler schedule` with a wrong cron
+  expression (`99 * * * *`) or a day that never comes (`0 0 31 2 *`), or a `handler http` whose route
+  has white space, a control character, `?` or `#`.
+- **Changed: a step in a cron expression needs `*` or a range before it.** `0/15` ran once an hour,
+  and is now an error that says to write `0-59/15`.
+- A server does not start if it cannot register a schedule handler. Before, it started without the
+  handler and said nothing.
+- **New warning W0009: an arm of a `match` that never runs,** because an arm above it takes all its
+  values. If that arm is a plain name, the hint explains that a name in a pattern does not compare.
+- The VS Code snippets for `enum`, `fn` and pipes write code that parses.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
