@@ -255,7 +255,11 @@ defmodule Skein.Runtime.Store do
     fields = Map.new(record, fn {key, value} -> {to_string(key), value} end)
 
     Enum.all?(filters, fn {key, value} ->
-      Map.fetch(fields, to_string(key)) in [{:ok, value}, {:ok, {:some, value}}]
+      case Map.fetch(fields, to_string(key)) do
+        # Not a pattern: a Float can be the 5 that JSON has for 5.0
+        {:ok, stored} -> stored == value or stored == {:some, value}
+        :error -> false
+      end
     end)
   end
 
