@@ -12,7 +12,7 @@ example's notes.
 
 ## Running the examples
 
-**With the `skein` binary** (see [Getting Started](../README.md#getting-started)):
+**With the `skein` binary** (see [Getting Started](../README.md#try-it)):
 
 ```bash
 skein compile examples/hello.skein     # check one file

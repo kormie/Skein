@@ -29,7 +29,7 @@ case "$os" in
   Linux) os="linux" ;;
   Darwin) os="macos" ;;
   *) fail "unsupported OS '$os' — prebuilt binaries cover Linux and macOS.
-See https://github.com/$REPO#option-b-build-from-source for other platforms." ;;
+See https://kormie.github.io/Skein/contributing/development/ for other platforms." ;;
 esac
 
 arch=$(uname -m)

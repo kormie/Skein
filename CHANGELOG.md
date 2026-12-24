@@ -215,6 +215,16 @@
 - Two parameters with one name, one name twice in a pattern, two functions of one name in an agent, and one name twice in `given` are error E0011. Most of them printed the internals of the OTP compiler.
 - **New error E0054: reserved function name.** Names that start with `__`, `module_info`, and `start_link` where there is an agent belong to the compiled program.
 - The page about tests shows how to test with a stand-in.
+- **A new README.** It shows one program that the compiler refuses, how to run it, what is
+  checked and when, what is not, what the project taught its author, and five questions for
+  readers. A test takes the programs, the commands and the compiler output from the page and runs
+  them, so they stay true.
+- `docs/RELATED_WORK.md` lists about thirty-five projects and papers with the same ideas, and says
+  where each goes further.
+- The landing page and the overview of the docs site are rewritten. The menu has what you need to
+  write Skein first, and how Skein is made last.
+- The roadmap names more gaps: `on start` may enter any phase, any code may call `resume`, nothing
+  checks that a phase waits for a person, and there is no login.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
