@@ -7,6 +7,8 @@ defmodule Skein.Integration.MemoryLlmTest do
   alias Skein.Compiler
 
   setup do
+    backend = Skein.Runtime.Llm.get_backend()
+    on_exit(fn -> Skein.Runtime.Llm.set_backend(backend) end)
     Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
     Skein.Runtime.Trace.clear()
     :ok
