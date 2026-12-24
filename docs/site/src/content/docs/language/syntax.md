@@ -209,7 +209,7 @@ let ref = &my_function
 Skein has no `value[key]`. A key of a map is read with a function, and so is an element of a list. Both give an `Option`:
 
 ```skein
-let type = Map.get(req.headers, "content-type")
+let content_type = Map.get(req.headers, "content-type")
 let first = List.first(items)
 let third = List.first(List.drop(items, 2))
 ```

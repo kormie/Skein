@@ -319,7 +319,7 @@ This handler accepts the body below, matches the `Shipped` arm, and answers with
 - **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list or a map it is `null`, because an element cannot be absent.
 - **A `Result`** is `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}`.
 - **A `Duration`** is ISO 8601 text in whole seconds, such as `"PT30S"`.
-- **A `Uuid`** and **an `Instant`** are texts, and Skein reads them as `Uuid.parse` and `Instant.parse` give them: a `Uuid` in lower case, and an `Instant` in UTC. So two that are equal are equal in the program too, however the JSON writes them.
+- **A `Uuid`** and **an `Instant`** are texts, and Skein reads them as `Uuid.parse` and `Instant.parse` give them: a `Uuid` in lower case, and an `Instant` in UTC. So an id in capitals, or a time with another offset, is equal to the one that the program has. The digits of a fraction stay as they are: `12:00:00Z` and `12:00:00.000Z` are not equal with `==`.
 - **The key of a `Map`** is always a text in JSON, and Skein reads it as the type of the key. After `req.json[Map[Int, String]]()!`, the key `"12"` is `12`. A text that is not an `Int`, such as `"abc"`, does not get in. A record, a list, an `Option`, a variant with data and a `Float` cannot be a key in JSON, so `req.json[Map[Float, String]]()` is an error (E0020). Read a list of records instead.
 
 A name that is not a variant does not get in. With `"stage": "in_transit"` the answer is status 400 with this violation:

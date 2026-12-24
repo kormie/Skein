@@ -1007,7 +1007,7 @@ input, tool input and output, and the data in the event log.
 | `Set[T]` | array |
 | `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
 | `Uuid` | text. It is read as `Uuid.parse` gives it, in lower case |
-| `Instant` | ISO 8601 text. It is read as `Instant.parse` gives it, in UTC: `"2026-07-02T14:00:00+02:00"` is `"2026-07-02T12:00:00Z"` |
+| `Instant` | ISO 8601 text. It is read as `Instant.parse` gives it, in UTC: `"2026-07-02T14:00:00+02:00"` is `"2026-07-02T12:00:00Z"`. The digits of a fraction stay as they are |
 
 ```
 enum Stage { Packed InTransit }

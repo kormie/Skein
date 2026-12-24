@@ -1,7 +1,7 @@
 defmodule Skein.Integration.MapKeysFromJsonTest do
   @moduledoc """
   The keys of a JSON object are texts. For a `Map[K, V]` the runtime reads each as a `K`, so
-  that a program finds it, and the compiler refuses a `K` that no text stands for.
+  that a program finds it, and the compiler refuses a `K` that has no text, or several.
   """
   use ExUnit.Case, async: false
   use ExUnitProperties
@@ -183,7 +183,7 @@ defmodule Skein.Integration.MapKeysFromJsonTest do
              post(mod, [%{"places" => %{"x" => 5}}])
   end
 
-  describe "a key that no text stands for" do
+  describe "a key that does not have one text" do
     test "is an error where JSON is read" do
       for {key, name} <- [
             {"Place", "Place"},
@@ -198,13 +198,13 @@ defmodule Skein.Integration.MapKeysFromJsonTest do
             {"req.json[Box]()!", "req.json"},
             {"req.json[List[Option[Box]]]()!", "req.json"},
             {"req.json[Boxed]()!", "req.json"},
-            {"llm.json[Box](\"claude-sonnet-4-20250514\", \"s\", \"i\")!", "llm.json"}
+            {"llm.json[Box](\"a-model\", \"s\", \"i\")!", "llm.json"}
           ] do
         {:ok, %{errors: errors}} =
           Compiler.check_string("""
           module Stock {
             capability http.in
-            capability model("anthropic", "claude-sonnet-4-20250514")
+            capability model("anthropic", "a-model")
             enum Shape { Round Box(side: Int) }
             type Place { row: Int }
             type Box { places: Map[#{key}, Int], next: Option[Box] }
@@ -220,7 +220,7 @@ defmodule Skein.Integration.MapKeysFromJsonTest do
 
         assert error.message ==
                  "'#{called}' cannot read a Map[#{name}, Int]: a key in JSON is a text, and " <>
-                   "no text stands for #{if name =~ ~r/^[AEIO]/, do: "an", else: "a"} #{name}"
+                   "#{if name =~ ~r/^[AEIO]/, do: "an", else: "a"} #{name} does not have exactly one"
 
         assert error.fix_hint =~ "read a list of records"
       end

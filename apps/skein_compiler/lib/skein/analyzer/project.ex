@@ -31,8 +31,8 @@ defmodule Skein.Analyzer.Project do
 
   @doc """
   Finds what the files disagree about, in this order: modules and agents, tools, store
-  tables, routes, inputs of tools. `files` are in the order in which they are loaded. They only have to be
-  parsed, so there can be any mistake in them.
+  tables, routes, inputs of tools. `files` are in the order in which they are loaded. They
+  only have to be parsed, so there can be any mistake in them.
 
   `served` are the paths of the files whose routes one server answers for.
   """

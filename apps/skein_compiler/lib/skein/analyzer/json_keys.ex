@@ -2,9 +2,9 @@ defmodule Skein.Analyzer.JsonKeys do
   @moduledoc """
   Finds a `Map` in the `T` of `json[T]` whose keys cannot be read from JSON (E0020).
 
-  A key in JSON is a text. The runtime reads it as the type of the key
-  (`Skein.Runtime.JsonSchema`), and that works if one text stands for each value. A record,
-  a list or an enum with data has no text, and a `Float` has many: `1.5` and `1.50`.
+  A key in JSON is a text, and the runtime reads it as the type of the key
+  (`Skein.Runtime.JsonSchema`). A record, a list or an enum with data has no text, and a
+  `Float` has many: `1.5` and `1.50`.
   """
 
   alias Skein.Analyzer
@@ -27,7 +27,7 @@ defmodule Skein.Analyzer.JsonKeys do
             severity: :error,
             message:
               "'#{callee}' cannot read a #{Analyzer.format_type(map)}: a key in JSON is a text, " <>
-                "and no text stands for #{Analyzer.a_type(key)}",
+                "and #{Analyzer.a_type(key)} does not have exactly one",
             location: Analyzer.location_from_meta(meta, env.file),
             fix_hint:
               "Use a key that is a String, Int, Bool, Uuid, Instant, Duration, Email, Url or " <>
