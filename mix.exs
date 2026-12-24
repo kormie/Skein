@@ -95,15 +95,16 @@ defmodule Skein.MixProject do
   # The aliases route through Skein.CLI.Main.dispatch/1 — the same
   # printing and exit-code path as the standalone binary — so failures
   # are reported and exit non-zero instead of being silently discarded
-  # (issue #198).
+  # (issue #198). The trailing `--` hands every argument to Skein: without it
+  # `mix run` reads leading flags such as --help or --last as its own.
   defp aliases do
     [
-      "skein.compile": ["run -e 'Skein.CLI.Main.dispatch([\"compile\" | System.argv()])'"],
-      "skein.new": ["run -e 'Skein.CLI.Main.dispatch([\"new\" | System.argv()])'"],
-      "skein.build": ["run -e 'Skein.CLI.Main.dispatch([\"build\" | System.argv()])'"],
-      "skein.test": ["run -e 'Skein.CLI.Main.dispatch([\"test\" | System.argv()])'"],
-      "skein.run": ["run -e 'Skein.CLI.Main.dispatch([\"run\" | System.argv()])'"],
-      "skein.trace": ["run -e 'Skein.CLI.Main.dispatch([\"trace\" | System.argv()])'"],
+      "skein.compile": ["run -e 'Skein.CLI.Main.dispatch([\"compile\" | System.argv()])' --"],
+      "skein.new": ["run -e 'Skein.CLI.Main.dispatch([\"new\" | System.argv()])' --"],
+      "skein.build": ["run -e 'Skein.CLI.Main.dispatch([\"build\" | System.argv()])' --"],
+      "skein.test": ["run -e 'Skein.CLI.Main.dispatch([\"test\" | System.argv()])' --"],
+      "skein.run": ["run -e 'Skein.CLI.Main.dispatch([\"run\" | System.argv()])' --"],
+      "skein.trace": ["run -e 'Skein.CLI.Main.dispatch([\"trace\" | System.argv()])' --"],
       # Dev/release tooling, not part of the frozen `skein` CLI surface:
       # the agent-writability benchmark (#320), replay mode by default.
       "skein.bench": ["run -e 'Skein.CLI.Bench.main(System.argv())'"],

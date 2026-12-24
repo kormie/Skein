@@ -60,11 +60,11 @@ module Hello {
 }
 ```
 
-Compile and run — no Erlang or Elixir install required:
+Check the file — no Erlang or Elixir install required:
 
 ```bash
 skein compile hello.skein
-# → Compiled: Skein.User.Hello
+# → Checked Skein.User.Hello, wrote nothing.
 ```
 
 Scaffold a full project with tests, build everything, and start a server:
@@ -75,14 +75,19 @@ cd my-service
 skein build
 skein test
 skein run
+
+# in a second terminal
+curl http://localhost:4000/hello/World
+# → {"greeting":"Hello, World!"}
 ```
 
 ## LLM Demo — Real Claude Calls with Traces
 
-Skein modules can declare LLM capabilities and make type-checked, traced calls to Claude:
+Skein modules can declare LLM capabilities and make type-checked, traced calls to Claude. Save this as `demo.skein`:
 
 ```skein
 module Demo {
+  capability http.in
   capability model("anthropic", "claude-opus-4-8")
 
   fn greet(name: String) -> String {
@@ -92,19 +97,34 @@ module Demo {
   fn classify(text: String) -> String {
     llm.chat("claude-opus-4-8", "Answer with one word.", "Classify this as positive or negative: ${text}")!
   }
+
+  handler http GET "/greet/:name" (req) -> {
+    let greeting = greet(req.params.name)
+    respond.json(200, { greeting: greeting, sentiment: classify(greeting) })
+  }
 }
 ```
 
+A `skein.toml` next to it names the backend. Without it, every model call returns canned test text:
+
+```toml
+[llm]
+backend = "anthropic"
+```
+
 ```bash
-skein compile demo.skein
-# ...exercise the module (e.g. via skein test or a running service), then:
-skein trace --last 2 --kind llm
+export ANTHROPIC_API_KEY=sk-ant-...
+skein run demo.skein
+
+# in a second terminal
+curl http://localhost:4000/greet/Ada
+skein trace --kind llm
 ```
 
 ```
 Traces (2):
-  [llm] chat (1244ms)
-  [llm] chat (387ms)
+  2026-01-15T09:30:14.902Z [llm] chat claude-opus-4-8 ok (1244.0ms)
+  2026-01-15T09:30:12.076Z [llm] chat claude-opus-4-8 ok (387.0ms)
 ```
 
 Every LLM call is capability-gated (the module must declare `capability model(...)`), type-checked, and automatically traced with token usage.

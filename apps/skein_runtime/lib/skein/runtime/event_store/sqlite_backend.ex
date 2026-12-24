@@ -12,10 +12,13 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   event shape.
   """
 
-  alias Skein.Runtime.Repo
+  alias Exqlite.Sqlite3
   alias Skein.Runtime.EventStore
+  alias Skein.Runtime.Options
+  alias Skein.Runtime.Repo
 
   @table_name "skein_events"
+  @max_sqlite_integer 0x7FFF_FFFF_FFFF_FFFF
 
   # @table_name is interpolated into the SQL strings below, which is only
   # safe while it stays a static identifier. Fail the build if it is ever
@@ -84,7 +87,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   def persist(%{id: id, timestamp: timestamp} = event)
       when is_binary(id) and is_integer(timestamp) do
     kind = to_string(Map.get(event, :kind, "unknown"))
-    data = event |> Map.delete(:_key) |> encode_event()
+    data = encode_event(event)
 
     Ecto.Adapters.SQL.query!(
       Repo,
@@ -99,15 +102,81 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
 
   @doc """
   Loads all events from SQLite, oldest first.
+
+  The order is the order of insertion. Timestamps are monotonic per run, so they
+  cannot order events of different runs.
   """
   @spec load_all() :: [map()]
   def load_all do
     %{rows: rows} =
       Ecto.Adapters.SQL.query!(Repo, """
-      SELECT data FROM #{@table_name} ORDER BY timestamp ASC
+      SELECT data FROM #{@table_name} ORDER BY rowid ASC
       """)
 
     Enum.map(rows, fn [data] -> decode_event(data) end)
+  end
+
+  @doc """
+  Reads the newest events of the database file at `db_path`, newest first.
+
+  Uses a read-only connection of its own, not `Skein.Runtime.Repo`, so another
+  process can look at a database while a service writes to it, or after the
+  service has stopped. It never creates the file or changes an event in it.
+
+  Options:
+  - `:limit` (required) is the most events to return
+  - `:kind` keeps only events of this kind, given as a string. The limit counts
+    the events that are left.
+  """
+  @spec read_recent(String.t(), keyword()) :: {:ok, [map()]} | {:error, String.t()}
+  def read_recent(db_path, opts) when is_binary(db_path) do
+    sql = """
+    SELECT data FROM #{@table_name}
+    WHERE ?1 IS NULL OR kind = ?1
+    ORDER BY rowid DESC LIMIT ?2
+    """
+
+    limit = opts |> Keyword.fetch!(:limit) |> min(@max_sqlite_integer)
+
+    with {:ok, rows} <- read_only_query(db_path, sql, [Keyword.get(opts, :kind), limit]) do
+      {:ok, Enum.map(rows, fn [data] -> decode_event(data) end)}
+    end
+  end
+
+  @doc """
+  Lists the kinds of event that the database file at `db_path` holds, in
+  alphabetical order. Reads the file as `read_recent/2` does.
+  """
+  @spec kinds(String.t()) :: {:ok, [String.t()]} | {:error, String.t()}
+  def kinds(db_path) when is_binary(db_path) do
+    sql = "SELECT DISTINCT kind FROM #{@table_name} ORDER BY kind"
+
+    with {:ok, rows} <- read_only_query(db_path, sql, []) do
+      {:ok, List.flatten(rows)}
+    end
+  end
+
+  defp read_only_query(db_path, sql, params) do
+    with {:ok, conn} <- open_read_only(db_path) do
+      try do
+        with {:ok, statement} <- Sqlite3.prepare(conn, sql),
+             :ok <- Sqlite3.bind(statement, params),
+             {:ok, rows} <- Sqlite3.fetch_all(conn, statement) do
+          {:ok, rows}
+        else
+          {:error, reason} -> {:error, to_string(reason)}
+        end
+      after
+        Sqlite3.close(conn)
+      end
+    end
+  end
+
+  defp open_read_only(db_path) do
+    case Sqlite3.open(db_path, mode: :readonly) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason} -> {:error, to_string(reason)}
+    end
   end
 
   @doc """
@@ -129,6 +198,10 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   already present (so repeated loads — e.g. an idempotent
   `Persistence.enable/1` — never duplicate the log).
   Call on startup to restore state.
+
+  Loaded events are placed before every event of this run, in the order in which
+  they were written. Their own timestamps cannot do that: each run's monotonic
+  clock starts near the same value.
   """
   @spec load_into_ets() :: :ok
   def load_into_ets do
@@ -139,8 +212,11 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
       |> :ets.tab2list()
       |> MapSet.new(fn {_key, event} -> Map.get(event, :id) end)
 
+    before_this_run =
+      :erlang.convert_time_unit(:erlang.system_info(:start_time), :native, :microsecond) - 1
+
     for event <- load_all(), not MapSet.member?(existing_ids, event.id) do
-      key = {event.timestamp, System.unique_integer([:monotonic, :positive])}
+      key = {before_this_run, System.unique_integer([:monotonic, :positive])}
       enriched = Map.put(event, :_key, key)
       :ets.insert(:skein_events, {key, enriched})
     end
@@ -157,10 +233,19 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     :ok
   end
 
-  # Encode event map to JSON, converting atom keys/values for storage
-  defp encode_event(event) do
+  @doc """
+  An event as JSON text, without the internal `:_key`.
+
+  An optional field that is present is its bare value, and one that is absent is
+  left out. A tuple, such as an enum value with data, is a list. A value that JSON
+  has no form for is written as text, so that it does not cost the whole event.
+  """
+  @spec encode_event(map()) :: String.t()
+  def encode_event(event) when is_map(event) do
     event
-    |> stringify_atoms()
+    |> Map.delete(:_key)
+    |> Options.strip()
+    |> json_value()
     |> Jason.encode!()
   end
 
@@ -171,19 +256,27 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     |> atomize_event()
   end
 
-  defp stringify_atoms(map) when is_map(map) do
-    Map.new(map, fn
-      {k, v} when is_atom(k) -> {Atom.to_string(k), stringify_value(v)}
-      {k, v} -> {k, stringify_value(v)}
-    end)
+  # nil and booleans are native JSON values, never text.
+  defp json_value(v) when is_boolean(v) or is_nil(v) or is_number(v), do: v
+  defp json_value(v) when is_atom(v), do: Atom.to_string(v)
+  defp json_value(v) when is_binary(v), do: String.replace_invalid(v)
+  defp json_value(v) when is_list(v), do: Enum.map(v, &json_value/1)
+  defp json_value(v) when is_tuple(v), do: v |> Tuple.to_list() |> json_value()
+  defp json_value(%MapSet{} = v), do: v |> MapSet.to_list() |> json_value()
+
+  defp json_value(%_{} = v) do
+    if Jason.Encoder.impl_for(v) == Jason.Encoder.Any, do: inspect(v), else: v
   end
 
-  # nil and booleans are native JSON values — never stringify them.
-  defp stringify_value(v) when is_boolean(v) or is_nil(v), do: v
-  defp stringify_value(v) when is_atom(v), do: Atom.to_string(v)
-  defp stringify_value(v) when is_map(v), do: stringify_atoms(v)
-  defp stringify_value(v) when is_list(v), do: Enum.map(v, &stringify_value/1)
-  defp stringify_value(v), do: v
+  defp json_value(v) when is_map(v) do
+    Map.new(v, fn {key, value} -> {json_key(key), json_value(value)} end)
+  end
+
+  defp json_value(v), do: inspect(v)
+
+  defp json_key(key) when is_atom(key) or is_number(key), do: to_string(key)
+  defp json_key(key) when is_binary(key), do: String.replace_invalid(key)
+  defp json_key(key), do: inspect(key)
 
   # Convert known keys back to atoms
   @atom_keys ~w(id kind timestamp method operation namespace key value event stream data order outcome duration_us wall_time)

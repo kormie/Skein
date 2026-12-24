@@ -1,6 +1,8 @@
 defmodule Skein.CLI.RunTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureIO
+
   alias Skein.CLI
 
   @tmp_dir Path.expand("../../tmp/run_test", __DIR__)
@@ -101,6 +103,7 @@ defmodule Skein.CLI.RunTest do
 
       assert {:error, message} = CLI.run([tmp])
       assert message =~ "No handlers"
+      assert message =~ "capability http.in"
     end
 
     test "uses default port 4000 when not specified", %{tmp_dir: tmp, src_dir: src} do
@@ -144,6 +147,234 @@ defmodule Skein.CLI.RunTest do
     test "out-of-range --port returns a structured error", %{tmp_dir: tmp} do
       assert {:error, message} = CLI.run_config([tmp, "--port", "99999"])
       assert message =~ "--port"
+    end
+  end
+
+  test "a port that is in use is one plain sentence, and nothing starts", context do
+    write_service(context.src_dir, "Api")
+    {:ok, socket} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+    {:ok, port} = :inet.port(socket)
+
+    assert {:error, message} = CLI.run([context.tmp_dir, "--port", "#{port}"])
+    assert message =~ "Port #{port} is already in use."
+    assert message =~ "--port <port>"
+    refute File.exists?(Path.join(context.tmp_dir, ".skein"))
+  end
+
+  describe "files that do not compile" do
+    defp write_broken(src_dir) do
+      path = Path.join(src_dir, "broken.skein")
+
+      File.write!(path, """
+      module Broken {
+        capability http.in
+
+        handler http GET "/broken" (req) -> {
+          respond.json(200, nope(1))
+        }
+      }
+      """)
+
+      path
+    end
+
+    test "stop the service, also when other files are fine", %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "GoodApi")
+      path = write_broken(src)
+
+      assert {:error, {:compile_failed, [%{file: ^path, errors: [error]}]}} = CLI.run([tmp])
+      assert error.message =~ "nope"
+      refute File.exists?(Path.join(tmp, ".skein"))
+    end
+
+    test "carry the same diagnostics as skein build", %{tmp_dir: tmp, src_dir: src} do
+      write_broken(src)
+      {:ok, built} = CLI.build([tmp])
+      assert CLI.run_config([tmp]) == {:error, {:compile_failed, built.failed}}
+    end
+  end
+
+  describe "a single .skein file" do
+    test "is served on its own, with the current directory as the project", %{tmp_dir: tmp} do
+      write_service(tmp, "SoloApi")
+
+      File.cd!(tmp, fn ->
+        assert {:ok, config} = CLI.run_config(["soloapi.skein"])
+        assert config.modules == [Skein.User.SoloApi]
+        assert config.project_dir == File.cwd!()
+      end)
+    end
+
+    test "keeps its events in the current directory, where skein trace looks", %{tmp_dir: tmp} do
+      service_dir = Path.join(tmp, "elsewhere")
+      File.mkdir_p!(service_dir)
+      write_service(service_dir, "ElsewhereApi")
+
+      File.cd!(tmp, fn ->
+        capture_io(fn ->
+          args = ["elsewhere/elsewhereapi.skein", "--port", "#{get_free_port()}"]
+          assert {:ok, pid} = CLI.run(args)
+          GenServer.stop(pid)
+        end)
+
+        assert {:ok, %{count: 0}} = CLI.trace([])
+      end)
+
+      refute File.exists?(Path.join(service_dir, ".skein"))
+    end
+
+    test "of a project is served alone, with the tools of the other files loaded",
+         %{tmp_dir: tmp, src_dir: src} do
+      Skein.Runtime.Tool.clear_registry()
+      write_service(src, "ServedApi")
+
+      File.write!(Path.join(src, "tools.skein"), """
+      module FileTools {
+        capability http.in
+
+        handler http GET "/not-asked-for" (req) -> { respond.text(200, "no") }
+
+        tool FileTools.Double {
+          description: "Doubles an integer"
+          input { n: Int }
+          output { doubled: Int }
+          implement { Ok({ doubled: n + n }) }
+        }
+      }
+      """)
+
+      File.cd!(tmp, fn ->
+        assert {:ok, config} = CLI.run_config(["src/servedapi.skein"])
+        assert config.modules == [Skein.User.ServedApi]
+      end)
+
+      caps = [%{kind: "tool.use", params: ["FileTools.Double"]}]
+      assert {:ok, %{doubled: 8}} = Skein.Runtime.Tool.call("FileTools.Double", %{n: 4}, caps)
+    end
+
+    test "that the quickstart serves is an example with something to serve" do
+      root = Path.expand("../../../..", __DIR__)
+
+      page =
+        File.read!(Path.join(root, "docs/site/src/content/docs/getting-started/quickstart.md"))
+
+      assert [_, file] = Regex.run(~r/`skein run (\S+\.skein)`/, page)
+      assert {:ok, _config} = CLI.run_config([Path.join([root, "examples", file])])
+    end
+
+    test "that does not exist is named in the error" do
+      assert {:error, "File not found: no/such.skein"} = CLI.run_config(["no/such.skein"])
+    end
+  end
+
+  describe "startup notices" do
+    @model_module """
+    module ModelApi {
+      capability http.in
+      capability model("anthropic", "claude-opus-4-8")
+
+      handler http GET "/ask" (req) -> {
+        respond.text(200, llm.chat("claude-opus-4-8", "Be brief.", "Hello")!)
+      }
+    }
+    """
+
+    # The service never uses a model itself; only the agent in it does.
+    @model_agent """
+    module AgentPool {
+      supervisor Main {
+        child Asker
+      }
+
+      agent Asker {
+        capability model("anthropic", "claude-opus-4-8")
+
+        enum Phase {
+          Waiting -> []
+        }
+
+        on start() -> {
+          transition(Phase.Waiting)
+        }
+
+        on phase(Phase.Waiting) -> {
+          llm.chat("claude-opus-4-8", "Be brief.", "Hello")!
+        }
+      }
+    }
+    """
+
+    setup do
+      # Another test file may have left a real backend in place.
+      previous = Skein.Runtime.Llm.get_backend()
+      Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
+      on_exit(fn -> Skein.Runtime.Llm.set_backend(previous) end)
+    end
+
+    defp notices(args) do
+      assert {:ok, config} = CLI.run_config(args)
+      config.notices
+    end
+
+    test "say that model calls are canned when no LLM is configured",
+         %{tmp_dir: tmp, src_dir: src} do
+      for source <- [@model_module, @model_agent] do
+        File.write!(Path.join(src, "service.skein"), source)
+        assert [notice] = notices([tmp, "--no-persist"])
+        assert notice =~ "canned test text"
+        assert notice =~ "[llm]"
+        assert notice =~ "ANTHROPIC_API_KEY"
+        assert notice =~ Path.relative_to_cwd(Path.join(tmp, "skein.toml"))
+      end
+    end
+
+    test "do not mention models when an LLM is configured", %{tmp_dir: tmp, src_dir: src} do
+      File.write!(Path.join(src, "service.skein"), @model_module)
+
+      for backend <- ["anthropic", "test"] do
+        File.write!(Path.join(tmp, "skein.toml"), "[llm]\nbackend = \"#{backend}\"\n")
+        assert notices([tmp, "--no-persist"]) == []
+      end
+    end
+
+    test "do not mention models when no module declares one", %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "PlainApi")
+      assert notices([tmp, "--no-persist"]) == []
+    end
+
+    test "say in one line where prompts are stored and how to stop it",
+         %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "StoringApi")
+      assert [notice] = notices([tmp])
+      refute notice =~ "\n"
+      assert notice =~ Path.relative_to_cwd(Path.join([tmp, ".skein", "events.db"]))
+      assert notice =~ "prompts"
+      assert notice =~ "plain text"
+      assert notice =~ "--no-persist"
+    end
+
+    test "come with an error, not a crash, when events cannot be stored",
+         %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "ReadOnlyApi")
+      # A file in the place of the directory fails like a directory that is not writable.
+      File.write!(Path.join(tmp, ".skein"), "")
+
+      assert {:error, message} = CLI.run([tmp, "--port", "#{get_free_port()}"])
+      assert message =~ Path.join([tmp, ".skein", "events.db"])
+      assert message =~ "--no-persist"
+      refute message =~ "\\"
+    end
+
+    test "are printed when the service starts", %{tmp_dir: tmp, src_dir: src} do
+      write_service(src, "PrintingApi")
+
+      output =
+        capture_io(fn ->
+          assert {:ok, pid} = CLI.run([tmp, "--port", "#{get_free_port()}"])
+          GenServer.stop(pid)
+        end)
+
+      assert output =~ "--no-persist"
     end
   end
 

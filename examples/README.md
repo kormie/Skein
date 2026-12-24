@@ -15,8 +15,8 @@ example's notes.
 **With the `skein` binary** (see [Getting Started](../README.md#getting-started)):
 
 ```bash
-skein compile examples/hello.skein     # compile one file to BEAM
-skein run <project-dir>                # start a service (HTTP/queue/schedule handlers)
+skein compile examples/hello.skein     # check one file
+skein run examples/hello_http.skein    # serve one file (HTTP/queue/schedule handlers)
 ```
 
 **From a source checkout:**

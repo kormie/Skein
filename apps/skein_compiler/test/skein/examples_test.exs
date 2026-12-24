@@ -42,6 +42,50 @@ defmodule Skein.ExamplesTest do
   end
 
   # ------------------------------------------------------------------
+  # demo.exs (an Elixir script with Skein programs inside)
+  # ------------------------------------------------------------------
+
+  describe "demo.exs" do
+    # Every string literal that the script gives to the compiler.
+    defp demo_programs do
+      {_ast, programs} =
+        Path.join(project_root(), "examples/demo.exs")
+        |> File.read!()
+        |> Code.string_to_quoted!()
+        |> Macro.prewalk([], fn
+          {{:., _, [{:__aliases__, _, [:Skein, :Compiler]}, :compile_string]}, _, [source]} = node,
+          programs
+          when is_binary(source) ->
+            {node, [source | programs]}
+
+          node, programs ->
+            {node, programs}
+        end)
+
+      refute programs == [], "found no Skein program in demo.exs"
+      programs
+    end
+
+    test "every embedded program compiles without diagnostics" do
+      for source <- demo_programs() do
+        assert {:ok, %{errors: [], warnings: []}} = Compiler.check_string(source, "demo.exs")
+      end
+    end
+
+    test "greet and classify return the results that the script matches on" do
+      previous = Skein.Runtime.Llm.get_backend()
+      on_exit(fn -> Skein.Runtime.Llm.set_backend(previous) end)
+      Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
+
+      assert [source] = demo_programs()
+      assert {:module, mod} = Compiler.compile_string(source)
+      assert {:ok, greeting} = mod.greet("World")
+      assert {:ok, label} = mod.classify("I love this new programming language!")
+      assert is_binary(greeting) and is_binary(label)
+    end
+  end
+
+  # ------------------------------------------------------------------
   # hello.skein
   # ------------------------------------------------------------------
 

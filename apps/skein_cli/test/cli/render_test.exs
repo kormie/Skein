@@ -5,9 +5,7 @@ defmodule Skein.CLI.RenderTest do
   """
   use ExUnit.Case, async: true
 
-  alias Skein.CLI
   alias Skein.CLI.Render
-  alias Skein.Runtime.Trace
 
   describe "trace/1 (pure, byte-stable)" do
     test "renders http + llm spans to the exact golden string" do
@@ -37,6 +35,15 @@ defmodule Skein.CLI.RenderTest do
       assert Render.trace(%{count: 0, spans: []}) == "Traces (0):\n"
     end
 
+    test "says so when nothing is recorded, and when only other kinds are" do
+      assert Render.trace(%{count: 0, spans: [], kind: nil, kinds: []}) ==
+               "No events are recorded yet. Send the service a request, " <>
+                 "then run 'skein trace' again.\n"
+
+      assert Render.trace(%{count: 0, spans: [], kind: "LLM", kinds: ["handler", "llm"]}) ==
+               "No events of kind 'LLM'. The recorded kinds are: handler, llm.\n"
+    end
+
     test "a span missing method/url/status renders without crashing" do
       result = %{count: 1, spans: [%{kind: :uuid, duration_us: 100}]}
       assert Render.trace(result) == "Traces (1):\n  [uuid] (0.1ms)\n"
@@ -56,24 +63,34 @@ defmodule Skein.CLI.RenderTest do
     end
   end
 
-  describe "TTY/TUI seam: plain output is identical across modes" do
-    setup do
-      Trace.init()
-      Trace.clear()
-
-      Trace.record_span(%{kind: :http, method: :get, url: "/a", outcome: :ok, duration_us: 1000})
-      :ok
+  describe "build/1" do
+    defp build_result(fields) do
+      Map.merge(%{compiled: 0, errors: 0, modules: [], failed: []}, Map.new(fields))
     end
 
-    test "trace, --no-tui, and --interactive produce byte-identical rendered output" do
-      assert {:ok, plain} = CLI.trace([])
-      assert {:ok, no_tui} = CLI.trace(["--no-tui"])
-      assert {:ok, interactive} = CLI.trace(["--interactive"])
+    test "says that nothing was written, and how to write something" do
+      assert Render.build(build_result(compiled: 1)) ==
+               "Checked 1 module, wrote nothing. Use --output <dir> to write .beam files.\n"
 
-      rendered = Render.trace(plain)
-      assert rendered == Render.trace(no_tui)
-      assert rendered == Render.trace(interactive)
-      assert rendered =~ "[http] get /a ok (1.0ms)"
+      assert Render.build(build_result(compiled: 3)) =~ "Checked 3 modules, wrote nothing."
+    end
+
+    test "says what was written and where" do
+      written = [compiled: 2, beam_files: ["/out/a.beam", "/out/b.beam"], output_dir: "/out"]
+      assert Render.build(build_result(written)) == "Wrote 2 .beam files to /out.\n"
+
+      written = [compiled: 1, beam_files: ["/out/a.beam"], output_dir: "/out"]
+      assert Render.build(build_result(written)) == "Wrote 1 .beam file to /out.\n"
+    end
+
+    test "says how many files did not compile" do
+      assert Render.build(build_result(compiled: 2, errors: 1)) ==
+               "Checked 2 modules, wrote nothing. 1 file did not compile:\n"
+
+      partial = [compiled: 1, errors: 2, beam_files: ["/out/a.beam"], output_dir: "/out"]
+
+      assert Render.build(build_result(partial)) ==
+               "Wrote 1 .beam file to /out. 2 files did not compile:\n"
     end
   end
 end

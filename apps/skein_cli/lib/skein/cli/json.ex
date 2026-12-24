@@ -18,15 +18,15 @@ defmodule Skein.CLI.Json do
   and encoding are separate so the envelope structure can be asserted directly
   in tests without depending on byte-level JSON ordering.
 
-  Span maps are projected down to a fixed field set (`:kind`, `:method`,
-  `:url`, `:status`, `:outcome`, `:duration_us`) so arbitrary, non-JSON-
-  encodable payloads recorded on a live span (tuples, pids, ...) never leak
-  into — or break — the contract.
+  Span maps are projected down to a fixed field set (`:time`, `:kind`, `:method`,
+  `:target`, `:url`, `:status`, `:outcome`, `:duration_us`) so arbitrary,
+  non-JSON-encodable payloads recorded on a live span (tuples, pids, ...) never
+  leak into — or break — the contract.
   """
 
   alias Skein.Error
 
-  @trace_span_fields [:kind, :method, :url, :status, :outcome, :duration_us]
+  @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us]
 
   @doc """
   Renders an envelope map (from `compile/1`, `build/1`, `test/1`, `trace/1`) to

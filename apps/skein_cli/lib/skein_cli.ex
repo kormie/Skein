@@ -11,13 +11,15 @@ defmodule Skein.CLI do
   - `new` — Scaffold a new Skein project
   - `build` — Compile all .skein files in a project
   - `test` — Compile and run tests in a single .skein file
-  - `test_all` — Discover and run all tests across a project
+  - `test_all` — Discover and run all tests across a project or in one file
   - `run` — Start a Skein service with HTTP handlers
-  - `trace` — View recent trace spans
+  - `trace` — View the events that `run` recorded
   """
 
+  alias Skein.AST
   alias Skein.CLI.AgentsMd
   alias Skein.Compiler
+  alias Skein.Runtime.EventStore.{Persistence, SqliteBackend}
 
   # ------------------------------------------------------------------
   # compile — single file compilation
@@ -227,7 +229,8 @@ defmodule Skein.CLI do
     # BEAM crash dumps
     erl_crash.dump
 
-    # local runtime state (the saved event log)
+    # what `skein run` stores here, model prompts and responses included
+    .skein/
     *.db
     *.db-shm
     *.db-wal
@@ -292,15 +295,15 @@ defmodule Skein.CLI do
     _skein() {
       local -a commands
       commands=(
-        'compile:Compile a single .skein file'
+        'compile:Check one .skein file (writes nothing)'
         'new:Scaffold a new Skein project'
         'build:Compile all .skein files in a project'
-        'test:Run all tests in a project'
-        'run:Start the Skein service'
+        'test:Run the tests of a project or one file'
+        'run:Start the service of a project or one file'
         'agents:Create or refresh AGENTS.md'
         'mcp:Start the MCP server (stdio, for coding agents)'
         'lsp:Start the language server (stdio, for editors)'
-        'trace:View recent trace spans'
+        'trace:Show the newest events that skein run stored'
         'completions:Print a shell completion script'
         'version:Print version'
         'help:Show help'
@@ -313,7 +316,9 @@ defmodule Skein.CLI do
 
       case $words[2] in
         compile)
-          _files -g '*.skein'
+          _arguments \\
+            '--json[Machine-readable JSON output]' \\
+            '*:source file:_files -g "*.skein"'
           ;;
         new)
           _arguments \\
@@ -325,21 +330,32 @@ defmodule Skein.CLI do
         build)
           _arguments \\
             '--output[Write .beam files to directory]:output directory:_directories' \\
+            '--json[Machine-readable JSON output]' \\
             '*:project directory:_directories'
+          ;;
+        test)
+          _arguments \\
+            '*--allow-live[Let tests use a real effect]:effect:(http.out model uuid instant)' \\
+            '--env[Environment from skein.toml]:environment:' \\
+            '--json[Machine-readable JSON output]' \\
+            '*:project directory or file:_files -g "*.skein"'
           ;;
         run)
           _arguments \\
             '--port[Server port (default 4000)]:port:' \\
-            '--no-persist[Skip SQLite event persistence]' \\
-            '*:project directory:_directories'
+            '--no-persist[Do not store events]' \\
+            '--env[Environment from skein.toml]:environment:' \\
+            '*:project directory or file:_files -g "*.skein"'
           ;;
-        test|agents)
+        agents)
           _directories
           ;;
         trace)
           _arguments \\
-            '--last[Number of traces (default 10)]:count:' \\
-            '--kind[Filter by span kind]:kind:(http llm tool memory store queue topic schedule handler)'
+            '--last[Number of events (default 10)]:count:' \\
+            '--kind[Only events of this kind]:kind:(http llm tool memory store queue topic schedule handler)' \\
+            '--json[Machine-readable JSON output]' \\
+            '*:project directory:_directories'
           ;;
         completions)
           compadd zsh
@@ -460,8 +476,18 @@ defmodule Skein.CLI do
     # Run tests
     skein test
 
-    # Start the service
+    # Start the service on port 4000
     skein run
+    ```
+
+    Then, in another terminal:
+
+    ```bash
+    curl http://localhost:4000/hello/World
+    # {"greeting":"Hello, World!"}
+
+    # See what the service did
+    skein trace
     ```
 
     ## Testing
@@ -483,8 +509,15 @@ defmodule Skein.CLI do
 
     """
     module #{module_name} {
+      capability http.in
+
       fn hello(name: String) -> String {
         "Hello, ${name}!"
+      }
+
+      -- `skein run` serves this route: curl http://localhost:4000/hello/World
+      handler http GET "/hello/:name" (req) -> {
+        respond.json(200, { greeting: hello(req.params.name) })
       }
 
       -- Tools are how other modules and agents call into this one.
@@ -579,26 +612,29 @@ defmodule Skein.CLI do
   end
 
   defp build_in_memory(skein_files) do
-    {modules, failed} =
-      skein_files
-      |> Enum.reduce({[], []}, fn file, {mods, fails} ->
-        case Compiler.compile_file(file) do
-          {:module, mod} ->
-            register_tools(mod)
-            {[mod | mods], fails}
-
-          {:error, errors} ->
-            {mods, [%{file: file, errors: errors} | fails]}
-        end
-      end)
+    {compiled, failed} = compile_files(skein_files)
 
     {:ok,
      %{
-       compiled: length(modules),
+       compiled: length(compiled),
        errors: length(failed),
-       modules: Enum.reverse(modules),
-       failed: Enum.reverse(failed)
+       modules: Enum.map(compiled, fn {_file, mod} -> mod end),
+       failed: failed
      }}
+  end
+
+  # Compiles and loads every file and registers its tools. A file that does not
+  # compile does not stop the others.
+  defp compile_files(files) do
+    {compiled, failed} =
+      files
+      |> Enum.map(fn file -> {file, Compiler.compile_file(file)} end)
+      |> Enum.split_with(&match?({_file, {:module, _mod}}, &1))
+
+    compiled = Enum.map(compiled, fn {file, {:module, mod}} -> {file, mod} end)
+    Enum.each(compiled, fn {_file, mod} -> register_tools(mod) end)
+
+    {compiled, Enum.map(failed, fn {file, {:error, errors}} -> %{file: file, errors: errors} end)}
   end
 
   defp build_to_disk(skein_files, output_dir) do
@@ -686,6 +722,10 @@ defmodule Skein.CLI do
   `test/` exercise anything provided by a `src/` module, most
   importantly `tool.call` to a tool declared there.
 
+  Given a single `.skein` file instead of a project directory, only the tests of
+  that file run. If the file is part of the project in the current directory, all
+  of `src/` is still loaded first.
+
   Returns `{:ok, %{total: n, passed: n, failed: n, files: n, compile_errors: n,
   compile_failed: [...], results: [...]}}`. `compile_failed` carries the
   structured errors for each file that did not compile, so callers can
@@ -693,57 +733,35 @@ defmodule Skein.CLI do
   """
   @spec test_all([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def test_all(args) do
-    with {:ok, project_dir, opts} <- parse_project_args(args, test_flag_spec()),
-         project_dir = Path.expand(project_dir),
-         :ok <- apply_env_profile(project_dir, opts) do
+    with {:ok, path, opts} <- parse_project_args(args, test_flag_spec()),
+         {:ok, sources} <- find_sources(path, ["src", "test"]),
+         {:ok, _llm} <- apply_env_profile(sources.project_dir, opts) do
       allow_live = Keyword.get_values(opts, :allow_live)
 
-      skein_files =
-        (discover_skein_files(project_dir, "src") ++
-           discover_skein_files(project_dir, "test"))
-        |> Enum.uniq()
+      # Phase 1: compile and load everything before any test runs
+      {compiled, compile_failed} = compile_files(sources.load)
 
-      if skein_files == [] do
-        no_files_error(project_dir, ["src", "test"])
-      else
-        # Phase 1: compile and load everything before any test runs
-        {compiled, compile_failed} =
-          skein_files
-          |> Enum.reduce({[], []}, fn file, {compiled_acc, failed_acc} ->
-            case Compiler.compile_file(file) do
-              {:module, mod} ->
-                register_tools(mod)
-                {[{file, mod} | compiled_acc], failed_acc}
+      # Phase 2: run tests for the modules that compiled
+      all_results =
+        for {file, mod} <- compiled,
+            file in sources.targets,
+            result <- run_tests_for_file(mod, file, allow_live),
+            do: result
 
-              {:error, errors} ->
-                {compiled_acc, [%{file: file, errors: errors} | failed_acc]}
-            end
-          end)
+      passed = Enum.count(all_results, &(&1.status == :passed))
+      failed = Enum.count(all_results, &(&1.status == :failed))
+      files_tested = all_results |> Enum.map(& &1.file) |> Enum.uniq() |> length()
 
-        compiled = Enum.reverse(compiled)
-        compile_failed = Enum.reverse(compile_failed)
-
-        # Phase 2: run tests for the modules that compiled
-        all_results =
-          Enum.flat_map(compiled, fn {file, mod} ->
-            run_tests_for_file(mod, file, allow_live)
-          end)
-
-        passed = Enum.count(all_results, &(&1.status == :passed))
-        failed = Enum.count(all_results, &(&1.status == :failed))
-        files_tested = all_results |> Enum.map(& &1.file) |> Enum.uniq() |> length()
-
-        {:ok,
-         %{
-           total: length(all_results),
-           passed: passed,
-           failed: failed,
-           files: files_tested,
-           compile_errors: length(compile_failed),
-           compile_failed: compile_failed,
-           results: all_results
-         }}
-      end
+      {:ok,
+       %{
+         total: length(all_results),
+         passed: passed,
+         failed: failed,
+         files: files_tested,
+         compile_errors: length(compile_failed),
+         compile_failed: compile_failed,
+         results: all_results
+       }}
     end
   end
 
@@ -753,6 +771,13 @@ defmodule Skein.CLI do
 
   @doc """
   Compiles a Skein project and starts an HTTP server for any handlers found.
+
+  Given a single `.skein` file instead of a project directory, only that file is
+  served and the current directory is the project: its `skein.toml` applies and
+  events go to its `.skein/`. If the file is part of that project, the rest of
+  `src/` is loaded too, so the tools the file calls exist.
+
+  The service starts only if every file compiles.
 
   Declared `supervisor` trees boot as real OTP supervisors under the
   server (#325): each module's `__supervisors__/0` metadata is realized
@@ -768,108 +793,169 @@ defmodule Skein.CLI do
   - `--port <n>` — Port to listen on (default: 4000)
   - `--no-persist` — Skip SQLite event persistence (in-memory log only)
 
-  Returns `{:ok, pid}` where `pid` is the server process.
+  Prints the startup notices, then returns `{:ok, pid}` where `pid` is the server
+  process. Errors are those of `run_config/1`.
   """
-  @spec run([String.t()]) :: {:ok, pid()} | {:error, String.t()}
+  @spec run([String.t()]) :: {:ok, pid()} | {:error, term()}
   def run(args) do
-    case run_config(args) do
-      {:ok, config} ->
-        with :ok <- maybe_enable_persistence(config) do
-          Skein.Runtime.Server.start_link(modules: config.modules, port: config.port)
-        end
+    with {:ok, config} <- run_config(args),
+         :ok <- check_port(config.port),
+         :ok <- maybe_enable_persistence(config) do
+      Enum.each(config.notices, &IO.puts/1)
+      Skein.Runtime.Server.start_link(modules: config.modules, port: config.port)
+    end
+  end
 
-      {:error, _} = err ->
-        err
+  # Asked before anything starts, so that the answer is one sentence and not the
+  # crash report of a half-started service.
+  defp check_port(port) do
+    case :gen_tcp.listen(port, ip: {127, 0, 0, 1}, reuseaddr: true) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+
+      {:error, :eaddrinuse} ->
+        {:error,
+         "Port #{port} is already in use. Stop the program that uses it, " <>
+           "or choose another port with --port <port>."}
+
+      {:error, reason} ->
+        {:error, "Cannot listen on port #{port}: #{:inet.format_error(reason)}."}
     end
   end
 
   defp maybe_enable_persistence(%{persist: false}), do: :ok
 
   defp maybe_enable_persistence(%{project_dir: project_dir}) do
-    db_path = Path.join([project_dir, ".skein", "events.db"])
-    File.mkdir_p!(Path.dirname(db_path))
+    db_path = events_db_path(project_dir)
 
-    case Skein.Runtime.EventStore.Persistence.enable(db_path) do
+    case Persistence.enable(db_path) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        {:error, "Failed to enable event persistence at #{db_path}: #{inspect(reason)}"}
+        reason = if is_binary(reason), do: reason, else: inspect(reason)
+
+        {:error,
+         "Cannot store events in #{db_path}: #{reason}. " <>
+           "Use --no-persist to run without storing them."}
     end
   end
+
+  defp events_db_path(project_dir), do: Path.join([project_dir, ".skein", "events.db"])
 
   @doc """
   Parses run arguments and compiles the project, returning the config
   without starting the server. Useful for testing option parsing.
 
   Returns `{:ok, %{modules: mods, module: mod, port: n, project_dir: dir,
-  persist: bool}}` or `{:error, reason}`.
+  persist: bool, notices: [text]}}`, `{:error, {:compile_failed, failed}}` with the
+  same `failed` list as `build/1` when a file does not compile, or
+  `{:error, message}`. `notices` are the things the person who starts the service
+  should know: canned model answers, and what is stored where.
   """
-  @spec run_config([String.t()]) :: {:ok, map()} | {:error, String.t()}
+  @spec run_config([String.t()]) ::
+          {:ok, map()}
+          | {:error, String.t()}
+          | {:error, {:compile_failed, [%{file: String.t(), errors: term()}]}}
   def run_config(args) do
-    with {:ok, project_dir, opts} <- parse_project_args(args, run_flag_spec()) do
-      do_run_config(project_dir, opts)
+    with {:ok, path, opts} <- parse_project_args(args, run_flag_spec()),
+         {:ok, sources} <- find_sources(path, ["src"]),
+         {:ok, llm} <- apply_env_profile(sources.project_dir, opts),
+         {:ok, modules} <- service_modules(sources, path) do
+      persist = Keyword.get(opts, :persist, true)
+
+      {:ok,
+       %{
+         modules: modules,
+         module: hd(modules),
+         port: Keyword.get(opts, :port, 4000),
+         project_dir: sources.project_dir,
+         persist: persist,
+         notices: canned_model_notice(sources, llm) ++ stored_events_notice(sources, persist)
+       }}
     end
   end
 
-  defp do_run_config(project_dir, opts) do
-    project_dir = Path.expand(project_dir)
-    port = Keyword.get(opts, :port, 4000)
-    persist = Keyword.get(opts, :persist, true)
+  # Every module with handlers OR supervisors is mounted: HTTP routes are merged
+  # into one router, background (schedule/queue/topic) handlers register, and
+  # declared supervision trees boot under the server.
+  defp service_modules(sources, path) do
+    case compile_files(sources.load) do
+      {compiled, []} ->
+        modules = for {file, mod} <- compiled, file in sources.targets, serves?(mod), do: mod
+        if modules == [], do: nothing_to_serve_error(path), else: {:ok, modules}
 
-    with :ok <- apply_env_profile(project_dir, opts) do
-      do_run_config_compile(project_dir, port, persist)
+      {_compiled, failed} ->
+        {:error, {:compile_failed, failed}}
     end
   end
 
-  defp do_run_config_compile(project_dir, port, persist) do
-    skein_files = discover_skein_files(project_dir, "src")
+  defp serves?(mod) do
+    (function_exported?(mod, :__handlers__, 0) and mod.__handlers__() != []) or
+      (function_exported?(mod, :__supervisors__, 0) and mod.__supervisors__() != [])
+  end
 
-    if skein_files == [] do
-      no_files_error(project_dir, ["src"])
+  defp nothing_to_serve_error(path) do
+    {:error,
+     """
+     No handlers or supervisors found in #{Path.expand(path)}, so there is nothing to serve.
+     Add a handler to a module, for example:
+
+       capability http.in
+
+       handler http GET "/hello" (req) -> {
+         respond.text(200, "Hello!")
+       }\
+     """}
+  end
+
+  # Without a configured LLM the runtime answers model calls with fixed test text.
+  # That is right for `skein test`, but from a running service it looks real.
+  defp canned_model_notice(sources, :not_configured) do
+    if Skein.Runtime.Llm.get_backend() == Skein.Runtime.Llm.TestBackend and
+         Enum.any?(sources.load, &declares_model?/1) do
+      [
+        """
+        Note: no LLM is configured, so every model call returns canned test text.
+        To call a real model, add this to #{shown_path(sources, "skein.toml")} and set ANTHROPIC_API_KEY:
+
+          [llm]
+          backend = "anthropic"   # or "bedrock", "openai_compatible"
+        """
+      ]
     else
-      modules =
-        skein_files
-        |> Enum.reduce([], fn file, acc ->
-          case Compiler.compile_file(file) do
-            {:module, mod} ->
-              register_tools(mod)
-              [mod | acc]
-
-            {:error, _} ->
-              acc
-          end
-        end)
-        # compile order, not the reversed accumulator
-        |> Enum.reverse()
-
-      # Every module with handlers OR supervisors is mounted: HTTP routes
-      # are merged into one router, background (schedule/queue/topic)
-      # handlers register, and declared supervision trees boot under the
-      # server (#325), rather than picking a single module and 404-ing
-      # the rest (skein-testing#21).
-      service_modules =
-        Enum.filter(modules, fn mod ->
-          (function_exported?(mod, :__handlers__, 0) and mod.__handlers__() != []) or
-            (function_exported?(mod, :__supervisors__, 0) and mod.__supervisors__() != [])
-        end)
-
-      case service_modules do
-        [] ->
-          {:error, "No handlers or supervisors found in compiled modules"}
-
-        mods ->
-          {:ok,
-           %{
-             modules: mods,
-             module: hd(mods),
-             port: port,
-             project_dir: project_dir,
-             persist: persist
-           }}
-      end
+      []
     end
   end
+
+  defp canned_model_notice(_sources, :configured), do: []
+
+  # Compiled agents do not carry their capabilities, so this looks at the source.
+  # The file has just been compiled, so it can be read and parsed.
+  defp declares_model?(file) do
+    {:ok, tokens} = file |> File.read!() |> Skein.Lexer.tokenize()
+    {:ok, ast} = Skein.Parser.parse(tokens, file)
+
+    # A module keeps its capabilities among its declarations, an agent in a list.
+    top_level = [ast | Map.get(ast, :declarations, [])]
+
+    in_agents =
+      Enum.flat_map(top_level, &if(is_struct(&1, AST.Agent), do: &1.capabilities, else: []))
+
+    Enum.any?(top_level ++ in_agents, &match?(%AST.Capability{kind: "model"}, &1))
+  end
+
+  defp stored_events_notice(_sources, false), do: []
+
+  defp stored_events_notice(sources, true) do
+    [
+      "Events, including model prompts and responses, are stored as plain text in " <>
+        "#{shown_path(sources, ".skein/events.db")}. Use --no-persist to store nothing."
+    ]
+  end
+
+  defp shown_path(sources, name),
+    do: sources.project_dir |> Path.join(name) |> Path.relative_to_cwd()
 
   defp run_flag_spec do
     Map.merge(env_flag_spec(), %{
@@ -907,90 +993,113 @@ defmodule Skein.CLI do
 
   # Resolves the active environment (--env flag, then SKEIN_ENV) and
   # activates the project's skein.toml LLM profile for it. Absent
-  # config is fine; a broken profile is a structured error.
+  # config is fine, and the caller learns of it; a broken profile is a
+  # structured error.
   defp apply_env_profile(project_dir, opts) do
     env = Keyword.get(opts, :env) || System.get_env("SKEIN_ENV")
 
     case Skein.CLI.Config.apply_llm_profile(project_dir, env) do
-      {:ok, _description} -> :ok
-      :noop -> :ok
+      {:ok, _description} -> {:ok, :configured}
+      :noop -> {:ok, :not_configured}
       {:error, _message} = error -> error
     end
   end
 
   # ------------------------------------------------------------------
-  # trace — view recent trace spans
+  # trace — view the events that a service recorded
   # ------------------------------------------------------------------
 
   @doc """
-  Returns recent trace spans from the runtime trace store.
+  Returns the newest events that a service recorded, newest first.
+
+  `skein run` writes events to `<project>/.skein/events.db`. This reads that file,
+  read-only, so it works while the service runs and after it has stopped. The
+  project is the current directory unless a directory is given.
 
   Options:
-  - `--last <n>` — Number of traces to return (default: 10)
-  - `--kind <kind>` — Filter by span kind (e.g., "http", "llm", "tool")
+  - `--last <n>` — Number of events to return (default: 10)
+  - `--kind <kind>` — Only events of this kind (e.g., "http", "llm", "tool");
+    `--last` counts the events that are left
 
-  Returns `{:ok, %{spans: [...], count: n}}` or `{:error, reason}` for
-  malformed flag values.
+  Each span is the recorded event plus `:target`, what was called (a URL, a route,
+  a model, a table), and `:time`, the time of day in UTC, where the event has them.
+
+  Returns `{:ok, %{spans: [...], count: n, kind: kind, kinds: [...]}}`, where `:kind`
+  is the one that was asked for or `nil` and `:kinds` lists all that are recorded.
+  Returns `{:error, reason}` for malformed flags and for a project that has no
+  database.
   """
   @spec trace([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def trace(args) do
-    alias Skein.Runtime.Trace
+    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()) do
+      db_path = events_db_path(Path.expand(project_dir))
 
-    Trace.init()
+      if File.regular?(db_path) do
+        read_trace(db_path, Keyword.get(opts, :last, 10), opts[:kind])
+      else
+        {:error,
+         "No recorded events: there is no #{db_path}. If the project is somewhere else, " <>
+           "name it: skein trace <project-dir>. Otherwise start the service with 'skein run' " <>
+           "(without --no-persist), use it, then run 'skein trace' again."}
+      end
+    end
+  end
 
-    with {:ok, opts} <- parse_trace_args(args) do
-      limit = Keyword.get(opts, :last, 10)
-      kind_filter = Keyword.get(opts, :kind, nil)
+  defp read_trace(db_path, limit, kind) do
+    with {:ok, events} <- SqliteBackend.read_recent(db_path, limit: limit, kind: kind),
+         {:ok, kinds} <- SqliteBackend.kinds(db_path) do
+      spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
+      {:ok, %{spans: spans, count: length(spans), kind: kind, kinds: kinds}}
+    else
+      {:error, reason} -> {:error, "Cannot read #{db_path}: #{reason}"}
+    end
+  end
 
-      spans = Trace.recent_spans(max(limit, 1))
+  # What was called, under the name each kind of event has for it.
+  @target_keys ~w(url path model table name namespace queue topic cron task event key)
 
-      spans =
-        if kind_filter do
-          # Compare as strings rather than converting the filter to an atom:
-          # String.to_existing_atom/1 raises for unknown kinds, and
-          # String.to_atom/1 would mint atoms from user input.
-          Enum.filter(spans, &(Atom.to_string(&1.kind) == kind_filter))
-        else
-          spans
+  defp put_target(%{"child" => child, kind: :supervisor, event: what} = event) do
+    Map.merge(event, %{method: what, target: child})
+  end
+
+  defp put_target(event) do
+    # Events read back from the database have atom keys only for the fields the
+    # runtime knows; the others stay strings.
+    fields = Map.new(event, fn {key, value} -> {to_string(key), value} end)
+
+    case Enum.find_value(@target_keys, &fields[&1]) do
+      nil -> event
+      target -> Map.put(event, :target, target)
+    end
+  end
+
+  defp put_time(%{wall_time: wall_time} = event) when is_integer(wall_time) do
+    case DateTime.from_unix(wall_time, :microsecond) do
+      {:ok, time} ->
+        Map.put(event, :time, time |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601())
+
+      {:error, _reason} ->
+        event
+    end
+  end
+
+  defp put_time(event), do: event
+
+  # `--interactive` and `--no-tui` are accepted and change nothing: there is no
+  # interactive front end yet.
+  defp trace_flag_spec do
+    %{
+      "--last" => fn count ->
+        case Integer.parse(count) do
+          {count, ""} when count > 0 -> {:ok, {:last, count}}
+          _ -> {:error, "Invalid value for --last: '#{count}' (expected a positive integer)"}
         end
-
-      spans = Enum.take(spans, limit)
-
-      {:ok, %{spans: spans, count: length(spans)}}
-    end
+      end,
+      "--kind" => fn kind -> {:ok, {:kind, kind}} end,
+      "--interactive" => {:flag, {:interactive, true}},
+      "--no-tui" => {:flag, {:no_tui, true}}
+    }
   end
-
-  defp parse_trace_args(args), do: parse_trace_flags(args, [])
-
-  defp parse_trace_flags(["--last", n | rest], acc) do
-    case Integer.parse(n) do
-      {count, ""} when count > 0 ->
-        parse_trace_flags(rest, [{:last, count} | acc])
-
-      _ ->
-        {:error, "Invalid value for --last: '#{n}' (expected a positive integer)"}
-    end
-  end
-
-  defp parse_trace_flags(["--kind", kind | rest], acc) do
-    parse_trace_flags(rest, [{:kind, kind} | acc])
-  end
-
-  # TTY/TUI seam (#284): these are accepted everywhere but never change piped
-  # output — there is no TUI yet, so all paths render the plain byte-stable form.
-  # `--no-tui` / SKEIN_NO_TUI force plain explicitly; `--interactive` opts in to
-  # a TTY front-end if one exists. MCP/LSP/non-TTY never route through a TUI.
-  defp parse_trace_flags(["--interactive" | rest], acc),
-    do: parse_trace_flags(rest, [{:interactive, true} | acc])
-
-  defp parse_trace_flags(["--no-tui" | rest], acc),
-    do: parse_trace_flags(rest, [{:no_tui, true} | acc])
-
-  defp parse_trace_flags(["-" <> _ = flag | _], _acc),
-    do: {:error, "Unknown option: #{flag} (run 'skein help' for usage)"}
-
-  defp parse_trace_flags([arg | _], _acc), do: {:error, "Unexpected argument: #{arg}"}
-  defp parse_trace_flags([], acc), do: {:ok, acc}
 
   # ------------------------------------------------------------------
   # Shared helpers
@@ -1037,6 +1146,35 @@ defmodule Skein.CLI do
     end
   end
 
+  # Finds what `test` and `run` work on. A directory is a project. A single file
+  # belongs to the current directory. If it lies in the src/ or test/ of that
+  # directory it is part of the project there, and the rest of src/ is loaded with
+  # it, because the file may call tools that src/ declares.
+  #
+  # `load` lists every file to compile, `targets` those to test or to serve.
+  defp find_sources(path, subdirs) do
+    cond do
+      File.regular?(path) ->
+        file = Path.expand(path)
+        project_dir = File.cwd!()
+        project_files = Enum.flat_map(["src", "test"], &discover_skein_files(project_dir, &1))
+        others = if file in project_files, do: discover_skein_files(project_dir, "src"), else: []
+
+        {:ok, %{project_dir: project_dir, load: Enum.uniq(others ++ [file]), targets: [file]}}
+
+      Path.extname(path) == ".skein" and not File.dir?(path) ->
+        {:error, "File not found: #{path}"}
+
+      true ->
+        project_dir = Path.expand(path)
+
+        case Enum.flat_map(subdirs, &discover_skein_files(project_dir, &1)) do
+          [] -> no_files_error(project_dir, subdirs)
+          files -> {:ok, %{project_dir: project_dir, load: files, targets: files}}
+        end
+    end
+  end
+
   # Reports that no sources were found, pointing at stray top-level .skein
   # files when that's the likely cause (projects keep sources in src/).
   defp no_files_error(project_dir, searched_subdirs) do
@@ -1052,7 +1190,8 @@ defmodule Skein.CLI do
 
         {:error,
          "No .skein files found in #{searched} - found #{names} in the project root. " <>
-           "Skein projects keep sources in src/ (or compile a single file with 'skein compile <file>')"}
+           "Skein projects keep sources in src/. A single file works too: skein compile, " <>
+           "skein test and skein run take a .skein file."}
     end
   end
 

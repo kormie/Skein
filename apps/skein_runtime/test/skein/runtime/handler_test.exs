@@ -1,5 +1,6 @@
 defmodule Skein.Runtime.HandlerTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Skein.Runtime.Handler
 
@@ -33,6 +34,24 @@ defmodule Skein.Runtime.HandlerTest do
                  ["users", "1", "posts", "2"],
                  %{}
                )
+    end
+
+    property "a parameter is the text that the client percent-encoded" do
+      check all(text <- string(:utf8, min_length: 1)) do
+        segment = URI.encode(text, &URI.char_unreserved?/1)
+        assert Handler.match_route([":name"], [segment], %{}) == {:ok, %{name: text}}
+      end
+    end
+
+    test "a parameter that is not percent-encoded UTF-8 stays as it was sent" do
+      for segment <- ["100%", "%zz", "%FF"] do
+        assert Handler.match_route([":name"], [segment], %{}) == {:ok, %{name: segment}}
+      end
+    end
+
+    test "an encoded slash belongs to the parameter" do
+      handlers = [%{method: :get, route: "/files/:name", handler: :h}]
+      assert {:ok, _, %{name: "a/b"}} = Handler.find_handler(handlers, :get, "/files/a%2Fb")
     end
 
     test "no match when segment differs" do

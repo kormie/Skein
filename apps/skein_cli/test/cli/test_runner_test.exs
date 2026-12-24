@@ -21,6 +21,43 @@ defmodule Skein.CLI.TestRunnerTest do
     %{tmp_dir: @tmp_dir, src_dir: src_dir, test_dir: test_dir}
   end
 
+  describe "test_all/1 with a single .skein file" do
+    test "runs the tests of that file only", %{tmp_dir: tmp, test_dir: test_dir} do
+      for name <- ["One", "Two"] do
+        File.write!(Path.join(test_dir, "#{String.downcase(name)}.skein"), """
+        module Single#{name} {
+          test "from #{name}" { assert 1 == 1 }
+        }
+        """)
+      end
+
+      assert {:ok, result} = CLI.test_all([Path.join(test_dir, "one.skein")])
+      assert Enum.map(result.results, & &1.description) == ["from One"]
+
+      File.cd!(tmp, fn ->
+        assert {:ok, result} = CLI.test_all(["test/two.skein"])
+        assert Enum.map(result.results, & &1.description) == ["from Two"]
+      end)
+    end
+
+    test "loads the rest of src/ first when the file is part of the project",
+         %{tmp_dir: tmp} do
+      Skein.Runtime.Tool.clear_registry()
+      project_dir = Path.join(tmp, "single_file_app")
+      {:ok, _} = CLI.new([project_dir, "--no-git"])
+
+      File.cd!(project_dir, fn ->
+        assert {:ok, result} = CLI.test_all(["test/main_test.skein"])
+        assert %{total: 1, passed: 1, compile_errors: 0} = result
+        assert [%{kind: :scenario}] = result.results
+      end)
+    end
+
+    test "that does not exist is named in the error" do
+      assert {:error, "File not found: no/such.skein"} = CLI.test_all(["no/such.skein"])
+    end
+  end
+
   describe "test_all/1 (enhanced test runner)" do
     test "discovers and runs tests in test/ directory", %{tmp_dir: tmp, test_dir: test_dir} do
       File.write!(Path.join(test_dir, "math_test.skein"), """

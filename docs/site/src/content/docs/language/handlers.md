@@ -34,6 +34,8 @@ handler http METHOD "route" (param) -> {
 - **route**: A string path, optionally with `:param` segments for path parameters
 - **param**: The name bound to the request map
 
+A path parameter arrives percent-decoded: a request for `/hello/Ada%20Lovelace` on the route `/hello/:name` gives `req.params.name` the value `"Ada Lovelace"`.
+
 ### Request Map
 
 The handler parameter receives a map with:

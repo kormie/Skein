@@ -22,6 +22,7 @@ defmodule Skein.Runtime.Router do
 
   require Logger
 
+  alias Skein.Runtime.EventStore.SqliteBackend
   alias Skein.Runtime.Handler
   alias Skein.Runtime.Trace
 
@@ -129,19 +130,14 @@ defmodule Skein.Runtime.Router do
   # ------------------------------------------------------------------
 
   defp serve_traces(conn) do
-    traces = Trace.recent_spans(50)
-
-    traces_json =
-      traces
-      |> Enum.map(fn span ->
-        span
-        |> Map.drop([:_key])
-        |> Map.update(:timestamp, nil, &to_string/1)
-      end)
+    traces =
+      Trace.recent_spans(50)
+      |> Enum.map(fn span -> Map.update(span, :timestamp, nil, &to_string/1) end)
+      |> Enum.map_join(",", &SqliteBackend.encode_event/1)
 
     conn
     |> Plug.Conn.put_resp_content_type("application/json")
-    |> Plug.Conn.send_resp(200, Jason.encode!(Skein.Runtime.Options.strip(traces_json)))
+    |> Plug.Conn.send_resp(200, "[#{traces}]")
   end
 
   # ------------------------------------------------------------------

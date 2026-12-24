@@ -22,9 +22,13 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
     atom values come back as strings (`nil`/booleans are preserved as JSON
     null/booleans)
   - nested map data keeps its JSON shape: string keys throughout
-  - `id` and `timestamp` are the original values assigned at append time
+  - `id`, `timestamp` and `wall_time` are the original values assigned at
+    append time
   """
   use ExUnit.Case, async: false
+  use ExUnitProperties
+
+  import ExUnit.CaptureLog
 
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.EventStore.Persistence
@@ -197,6 +201,216 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
 
       # ...while SQLite retained the full history.
       assert length(SqliteBackend.load_all()) == 12
+    end
+  end
+
+  describe "several runs in one database" do
+    # Monotonic time starts again near the same value in every VM, so a row of an
+    # earlier run can carry a larger timestamp than anything this VM will ever make.
+    defp event_of_earlier_run(name, timestamp) do
+      %{id: "earlier-#{name}", kind: :user_event, event: name, timestamp: timestamp}
+    end
+
+    defp far_future, do: System.monotonic_time(:microsecond) + 1_000_000_000_000
+
+    test "an earlier run's events sort before this run's events", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+      SqliteBackend.persist(event_of_earlier_run("old", far_future()))
+      Persistence.disable()
+
+      assert :ok = Persistence.enable(db_path)
+      :ok = EventStore.append(%{kind: :user_event, event: "new"})
+
+      assert Enum.map(EventStore.recent(2), & &1.event) == ["new", "old"]
+      assert Enum.map(EventStore.all(), & &1.event) == ["new", "old"]
+      assert Enum.map(EventStore.snapshot(), & &1.event) == ["old", "new"]
+    end
+
+    test "a full log drops the earlier run's events first", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+      for n <- 1..3, do: SqliteBackend.persist(event_of_earlier_run("old#{n}", far_future() + n))
+      Persistence.disable()
+      assert :ok = Persistence.enable(db_path)
+
+      Application.put_env(:skein_runtime, :event_store_max_events, 3)
+      on_exit(fn -> Application.delete_env(:skein_runtime, :event_store_max_events) end)
+
+      :ok = EventStore.append(%{kind: :user_event, event: "new1"})
+      :ok = EventStore.append(%{kind: :user_event, event: "new2"})
+
+      assert Enum.map(EventStore.all(), & &1.event) == ["new2", "new1", "old3"]
+    end
+
+    property "every reader returns the order in which events were written", %{db_path: db_path} do
+      check all(
+              runs <- list_of(list_of(integer(), min_length: 1, max_length: 4), max_length: 5),
+              limit <- integer(1..25),
+              max_runs: 40
+            ) do
+        assert :ok = Persistence.enable(db_path)
+        SqliteBackend.clear()
+        EventStore.clear()
+
+        written =
+          for {timestamps, run} <- Enum.with_index(runs),
+              {timestamp, n} <- Enum.with_index(Enum.sort(timestamps)) do
+            name = "#{run}.#{n}"
+            SqliteBackend.persist(event_of_earlier_run(name, timestamp))
+            name
+          end
+
+        Persistence.disable()
+        assert :ok = Persistence.enable(db_path)
+
+        newest_first = Enum.reverse(written)
+        assert Enum.map(EventStore.all(), & &1.event) == newest_first
+        assert {:ok, events} = SqliteBackend.read_recent(db_path, limit: limit)
+        assert Enum.map(events, & &1.event) == Enum.take(newest_first, limit)
+      end
+    end
+  end
+
+  describe "wall-clock time" do
+    test "every event carries it, and it survives a restart", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+      before = System.system_time(:microsecond)
+      :ok = EventStore.append(%{kind: :http, method: :get, url: "/a"})
+      [event] = EventStore.recent(1)
+      assert event.wall_time in before..System.system_time(:microsecond)
+
+      assert :ok = Persistence.flush()
+      Persistence.disable()
+      EventStore.clear()
+      assert :ok = Persistence.enable(db_path)
+      assert [%{wall_time: reloaded}] = EventStore.recent(1)
+      assert reloaded == event.wall_time
+    end
+  end
+
+  test "writing events puts no SQL in the log", %{db_path: db_path} do
+    log =
+      capture_log(fn ->
+        assert :ok = Persistence.enable(db_path)
+        :ok = EventStore.append(%{kind: :llm, method: :chat, input: "a private prompt"})
+        assert :ok = Persistence.flush()
+        assert [%{kind: :llm}] = SqliteBackend.load_all()
+      end)
+
+    refute log =~ "a private prompt"
+    refute log =~ "skein_events"
+  end
+
+  describe "a value that JSON has no form for" do
+    test "is stored: enum values with data, optional fields, sets", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      stored = [
+        {{:b, "card 4111"}, ["b", "card 4111"]},
+        {{:some, "x"}, "x"},
+        {%{name: "Ada", nick: {:some, "a"}, age: :none}, %{"name" => "Ada", "nick" => "a"}},
+        {MapSet.new([1, 2]), [1, 2]},
+        {%{at: ~U[2026-01-15 09:30:12Z]}, %{"at" => "2026-01-15T09:30:12Z"}}
+      ]
+
+      log =
+        capture_log(fn ->
+          for {value, _json} <- stored do
+            :ok = EventStore.append(%{kind: :user_event, event: "e", data: value})
+          end
+
+          assert :ok = Persistence.flush()
+        end)
+
+      refute log =~ "4111"
+      assert Enum.map(SqliteBackend.load_all(), & &1.data) == Enum.map(stored, &elem(&1, 1))
+    end
+
+    test "does not break GET /__skein/traces" do
+      :ok = EventStore.append(%{kind: :user_event, event: "e", data: {:b, "x"}})
+
+      conn =
+        :get
+        |> Plug.Test.conn("/__skein/traces")
+        |> Skein.Runtime.Router.dispatch_multi([])
+
+      assert conn.status == 200
+      assert [%{"event" => "e", "data" => ["b", "x"]}] = Jason.decode!(conn.resp_body)
+    end
+
+    property "never costs the event", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      check all(data <- one_of([term(), constant(self()), constant(&Enum.map/2), binary()])) do
+        :ok = EventStore.append(%{kind: :user_event, event: "e", data: %{data => 1, v: data}})
+        [%{id: id}] = EventStore.recent(1)
+        assert :ok = Persistence.flush()
+        assert {:ok, [%{id: ^id}]} = SqliteBackend.read_recent(db_path, limit: 1)
+      end
+    end
+  end
+
+  describe "SqliteBackend.read_recent/2" do
+    setup %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      for n <- 1..4 do
+        kind = if rem(n, 2) == 0, do: :llm, else: :http
+        :ok = EventStore.append(%{kind: kind, method: :get, n: n})
+      end
+
+      assert :ok = Persistence.flush()
+      :ok
+    end
+
+    defp numbers({:ok, events}), do: Enum.map(events, & &1["n"])
+
+    test "returns the newest events first, up to the limit", %{db_path: db_path} do
+      assert numbers(SqliteBackend.read_recent(db_path, limit: 3)) == [4, 3, 2]
+    end
+
+    test "counts the limit after the kind filter", %{db_path: db_path} do
+      assert numbers(SqliteBackend.read_recent(db_path, limit: 2, kind: "http")) == [3, 1]
+      assert numbers(SqliteBackend.read_recent(db_path, limit: 2, kind: "no_such_kind")) == []
+    end
+
+    test "a limit that is larger than any SQLite integer returns everything",
+         %{db_path: db_path} do
+      limit = 99_999_999_999_999_999_999
+      assert numbers(SqliteBackend.read_recent(db_path, limit: limit)) == [4, 3, 2, 1]
+    end
+
+    test "SqliteBackend.kinds/1 lists the kinds that the file holds", %{db_path: db_path} do
+      assert SqliteBackend.kinds(db_path) == {:ok, ["http", "llm"]}
+      SqliteBackend.clear()
+      assert SqliteBackend.kinds(db_path) == {:ok, []}
+    end
+
+    test "reads while the service still has the database open, and sees later events",
+         %{db_path: db_path} do
+      assert length(numbers(SqliteBackend.read_recent(db_path, limit: 10))) == 4
+      :ok = EventStore.append(%{kind: :http, method: :get, n: 5})
+      assert :ok = Persistence.flush()
+      assert hd(numbers(SqliteBackend.read_recent(db_path, limit: 10))) == 5
+    end
+
+    test "reads after the service has stopped", %{db_path: db_path} do
+      Persistence.disable()
+      stop_repo()
+      assert numbers(SqliteBackend.read_recent(db_path, limit: 10)) == [4, 3, 2, 1]
+    end
+
+    test "a missing file is an error and is not created", %{db_path: db_path} do
+      missing = Path.join(Path.dirname(db_path), "nothing.db")
+      assert {:error, message} = SqliteBackend.read_recent(missing, limit: 10)
+      assert is_binary(message)
+      refute File.exists?(missing)
+    end
+
+    test "a file that is not an event database is an error", %{db_path: db_path} do
+      other = Path.join(Path.dirname(db_path), "other.db")
+      File.write!(other, "this is a plain text file, not a database, and it is long enough")
+      assert {:error, message} = SqliteBackend.read_recent(other, limit: 10)
+      assert is_binary(message)
     end
   end
 end

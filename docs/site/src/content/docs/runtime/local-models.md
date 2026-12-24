@@ -28,6 +28,9 @@ model_map = { "claude-opus-4-8" = "mlx-community/Qwen3-30B" }
 `model_map` remaps the model named in the capability declaration to
 whatever the local server hosts. Unmapped models pass through unchanged.
 
+Without an `[llm]` section, every model call returns canned test text. When
+your code declares a `model` capability, `skein run` says so at startup.
+
 ## Selecting an environment
 
 `skein run` and `skein test` resolve the active environment from the

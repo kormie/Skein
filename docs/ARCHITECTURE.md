@@ -402,7 +402,7 @@ All runtime events — effect spans, trace annotations, user-defined events, and
 
 ```elixir
 defmodule Skein.Runtime.EventStore do
-  # Append any event (auto-assigns id, timestamp, _key);
+  # Append any event (auto-assigns id, timestamp, wall_time, _key);
   # write-through-persists when Persistence is enabled
   @spec append(map()) :: :ok
   def append(event)
@@ -430,7 +430,7 @@ Event kinds:
 - `:user_event` — `event.log(name, data)` user-defined events
 - `:state_change` — memory mutation audit trail (put/delete with key/value data)
 
-Every event carries: `id` (unique hex), `timestamp` (monotonic µs), `kind`, and kind-specific fields.
+Every event carries: `id` (unique hex), `timestamp` (monotonic µs, comparable only within one run), `wall_time` (µs since the Unix epoch), `kind`, and kind-specific fields. Order across runs is the order in which events were written: events reloaded from an earlier run sort before every event of the current one. `SqliteBackend.read_recent/2` reads the newest events of a database file over a read-only connection of its own, which is how `skein trace` looks at a running or stopped service.
 
 Two modules provide domain-specific APIs on top of this store:
 - **`Skein.Runtime.Trace`** — timing/instrumentation facade (`with_span/2`, `annotate/2`, `recent_spans/1`). All effect wrappers (HTTP, LLM, etc.) call `Trace.with_span` which delegates to `EventStore.append`.
@@ -675,7 +675,7 @@ Outside this tree:
 
 ## 4. Build Output for a Compiled Skein Service
 
-`skein build <project> --output <dir>` compiles every `.skein` file under `src/` and writes one `.beam` file per generated module into the output directory (a source file with nested agents produces several):
+`skein build <project> --output <dir>` compiles every `.skein` file under `src/` and writes one `.beam` file per generated module into the output directory (a source file with nested agents produces several). Without `--output` it only checks the files:
 
 ```
 _build/beam/
@@ -684,7 +684,7 @@ _build/beam/
 └── ...
 ```
 
-That is the entire build artifact — there is no OTP release assembly (no `bin/` start scripts, no `releases/<vsn>/sys.config`, no `vm.args`). To run a service, `skein run <project>` compiles the project and starts the runtime in the foreground (Bandit HTTP server plus queue/schedule/timer dispatch). Packaging a self-contained OTP release around the compiled `.beam` files is future work, not a current capability.
+That is the entire build artifact — there is no OTP release assembly (no `bin/` start scripts, no `releases/<vsn>/sys.config`, no `vm.args`). To run a service, `skein run <project>` (or `skein run <file.skein>`) compiles the source, stops with the diagnostics if a file does not compile, and starts the runtime in the foreground (Bandit HTTP server plus queue/schedule/timer dispatch). Packaging a self-contained OTP release around the compiled `.beam` files is future work, not a current capability.
 
 ---
 

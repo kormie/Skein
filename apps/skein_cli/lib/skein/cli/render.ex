@@ -13,24 +13,71 @@ defmodule Skein.CLI.Render do
   @doc """
   Renders a trace result (`%{spans: [span], count: n}`) to plain text.
 
-  Each span is a map carrying any of `:kind`, `:method`, `:url`, `:status`,
-  `:outcome`, and `:duration_us` (string or atom keys both accepted). Missing
-  fields are simply omitted, so every EventStore kind renders without crashing.
-  The output ends with a trailing newline.
+  Each span is a map carrying any of `:time`, `:kind`, `:method`, `:target` (or
+  `:url`), `:status`, `:outcome`, and `:duration_us` (string or atom keys both
+  accepted). Missing fields are simply omitted, so every EventStore kind renders
+  without crashing. The output ends with a trailing newline.
+
+  A result without spans can say why: `:kinds` lists the kinds that are recorded,
+  and `:kind` is the one that was asked for.
   """
-  @spec trace(%{spans: [map()], count: non_neg_integer()}) :: String.t()
+  @spec trace(%{
+          required(:spans) => [map()],
+          required(:count) => non_neg_integer(),
+          optional(:kind) => String.t() | nil,
+          optional(:kinds) => [String.t()]
+        }) :: String.t()
+  def trace(%{spans: [], kinds: []}) do
+    "No events are recorded yet. Send the service a request, then run 'skein trace' again.\n"
+  end
+
+  def trace(%{spans: [], kinds: kinds, kind: kind}) when is_binary(kind) do
+    "No events of kind '#{kind}'. The recorded kinds are: #{Enum.join(kinds, ", ")}.\n"
+  end
+
   def trace(%{spans: spans, count: count}) do
     header = "Traces (#{count}):"
     lines = Enum.map(spans, &trace_line/1)
     Enum.join([header | lines], "\n") <> "\n"
   end
 
+  @doc """
+  Renders a `Skein.CLI.build/1` result to one line that says what was written.
+
+  When files did not compile the line ends with a colon, and the diagnostics
+  follow it.
+  """
+  @spec build(map()) :: String.t()
+  def build(result) do
+    written =
+      case result do
+        %{output_dir: dir, beam_files: files} ->
+          "Wrote #{count(length(files), ".beam file")} to #{dir}."
+
+        %{compiled: compiled} ->
+          "Checked #{count(compiled, "module")}, wrote nothing."
+      end
+
+    next =
+      cond do
+        result.errors > 0 -> " #{count(result.errors, "file")} did not compile:"
+        is_map_key(result, :output_dir) -> ""
+        true -> " Use --output <dir> to write .beam files."
+      end
+
+    written <> next <> "\n"
+  end
+
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(n, noun), do: "#{n} #{noun}s"
+
   defp trace_line(span) do
     parts =
       [
+        to_text(field(span, :time)),
         bracket(field(span, :kind)),
         to_text(field(span, :method)),
-        to_text(field(span, :url)),
+        to_text(field(span, :target) || field(span, :url)),
         status_arrow(field(span, :status)),
         to_text(field(span, :outcome)),
         duration(field(span, :duration_us))

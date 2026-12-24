@@ -154,6 +154,11 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
 
       normalized = Map.drop(found, [:id, :timestamp, :_key])
 
+      # Every event also gets a wall-clock time when it is appended, unless it
+      # brought its own. It comes back under an atom key with the same value.
+      assert is_integer(original.wall_time)
+      expected = Map.put_new(expected, :wall_time, original.wall_time)
+
       assert normalized == expected,
              "#{name}: the persisted-and-reloaded shape drifted from the frozen " <>
                "vector — persisted shapes only gain fields within a major " <>

@@ -33,10 +33,13 @@ defmodule Skein.Runtime.EventStore.Persistence do
   - `kind`/`method`/`operation`/`outcome` values are re-atomized; all
     other atom values come back as strings (`nil` and booleans are
     preserved as JSON null/booleans)
+  - an enum value with data comes back as a list, `["shipped", "ups"]`; a
+    present optional field as its bare value, and an absent one not at all
   - nested map data keeps its JSON shape (string keys throughout)
-  - `id` and `timestamp` are the original append-time values (note that
-    `timestamp` is a monotonic time from the previous VM run, so it is
-    only meaningful for ordering within that run's events)
+  - `id`, `timestamp` and `wall_time` are the original append-time values.
+    `timestamp` is a monotonic time from an earlier VM run, so it only orders
+    that run's own events. Order across runs is the order of insertion.
+    `wall_time` is missing on events written before it was recorded.
 
   These shapes are FROZEN as of the Wave F gate (#332): the frozen
   vectors in `event_store_freeze_test.exs` pin the reloaded map per
@@ -182,7 +185,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   defp ensure_repo(db_path, state) do
-    case Repo.start_link(database: db_path, pool_size: 1) do
+    case start_repo(db_path) do
       {:ok, _pid} ->
         :ok
 
@@ -208,10 +211,16 @@ defmodule Skein.Runtime.EventStore.Persistence do
       :exit, _ -> :ok
     end
 
-    case Repo.start_link(database: db_path, pool_size: 1) do
+    case start_repo(db_path) do
       {:ok, _pid} -> :ok
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # Every event is one INSERT that holds the whole event, prompts included, so
+  # Ecto's debug log of each query would print them all.
+  defp start_repo(db_path) do
+    Repo.start_link(database: db_path, pool_size: 1, log: false)
   end
 
   defp ensure_started do

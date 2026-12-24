@@ -32,15 +32,25 @@ defmodule Skein.CLI.CompletionsTest do
     end
   end
 
-  test "per-command flags are completed" do
+  test "every option in the help of a command is completed for that command" do
     {:ok, script} = CLI.completions(["zsh"])
-    assert script =~ "--output"
-    assert script =~ "--port"
-    assert script =~ "--last"
-    assert script =~ "--kind"
-    assert script =~ "--no-agents"
-    assert script =~ "--no-git"
-    assert script =~ "--backend"
+
+    for command <- Skein.CLI.Usage.commands(), {option, _description} <- command.options do
+      [flag | _value] = String.split(option)
+      [_, branch] = Regex.run(~r/^    #{command.name}\)\n(.*?);;/ms, script)
+
+      assert branch =~ "'#{flag}[" or branch =~ "'*#{flag}[",
+             "skein #{command.name} #{flag} is missing from the zsh completions"
+    end
+  end
+
+  test "a command that takes a .skein file completes one" do
+    {:ok, script} = CLI.completions(["zsh"])
+
+    for command <- Skein.CLI.Usage.commands(), command.args =~ "file.skein" do
+      [_, branch] = Regex.run(~r/^    #{command.name}\)\n(.*?);;/ms, script)
+      assert branch =~ "*.skein"
+    end
   end
 
   test "new --backend offers the recognized llm backends" do

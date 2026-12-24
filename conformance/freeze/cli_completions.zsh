@@ -6,15 +6,15 @@
 _skein() {
   local -a commands
   commands=(
-    'compile:Compile a single .skein file'
+    'compile:Check one .skein file (writes nothing)'
     'new:Scaffold a new Skein project'
     'build:Compile all .skein files in a project'
-    'test:Run all tests in a project'
-    'run:Start the Skein service'
+    'test:Run the tests of a project or one file'
+    'run:Start the service of a project or one file'
     'agents:Create or refresh AGENTS.md'
     'mcp:Start the MCP server (stdio, for coding agents)'
     'lsp:Start the language server (stdio, for editors)'
-    'trace:View recent trace spans'
+    'trace:Show the newest events that skein run stored'
     'completions:Print a shell completion script'
     'version:Print version'
     'help:Show help'
@@ -27,7 +27,9 @@ _skein() {
 
   case $words[2] in
     compile)
-      _files -g '*.skein'
+      _arguments \
+        '--json[Machine-readable JSON output]' \
+        '*:source file:_files -g "*.skein"'
       ;;
     new)
       _arguments \
@@ -39,21 +41,32 @@ _skein() {
     build)
       _arguments \
         '--output[Write .beam files to directory]:output directory:_directories' \
+        '--json[Machine-readable JSON output]' \
         '*:project directory:_directories'
+      ;;
+    test)
+      _arguments \
+        '*--allow-live[Let tests use a real effect]:effect:(http.out model uuid instant)' \
+        '--env[Environment from skein.toml]:environment:' \
+        '--json[Machine-readable JSON output]' \
+        '*:project directory or file:_files -g "*.skein"'
       ;;
     run)
       _arguments \
         '--port[Server port (default 4000)]:port:' \
-        '--no-persist[Skip SQLite event persistence]' \
-        '*:project directory:_directories'
+        '--no-persist[Do not store events]' \
+        '--env[Environment from skein.toml]:environment:' \
+        '*:project directory or file:_files -g "*.skein"'
       ;;
-    test|agents)
+    agents)
       _directories
       ;;
     trace)
       _arguments \
-        '--last[Number of traces (default 10)]:count:' \
-        '--kind[Filter by span kind]:kind:(http llm tool memory store queue topic schedule handler)'
+        '--last[Number of events (default 10)]:count:' \
+        '--kind[Only events of this kind]:kind:(http llm tool memory store queue topic schedule handler)' \
+        '--json[Machine-readable JSON output]' \
+        '*:project directory:_directories'
       ;;
     completions)
       compadd zsh
