@@ -2933,8 +2933,8 @@ defmodule Skein.Parser do
   end
 
   # Record literal: TypeName { field: expr, ... }, or TypeName {}. The brace is that of
-  # a record if it is empty or `name:` follows. So `match Upper { arm -> ... }` stays a
-  # match.
+  # a record if it is empty or `name:` follows, or `name =`, which is an error. So
+  # `match Upper { arm -> ... }` stays a match.
   defp parse_primary(
          [{:upper_ident, {line, col}, name}, {:lbrace, _}, {:rbrace, _} | rest],
          file
@@ -2949,10 +2949,11 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary(
-         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {:colon, _} | _] =
+         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {sign, _} | _] =
            [_upper, _lbrace | after_brace],
          file
-       ) do
+       )
+       when sign in [:colon, :eq] do
     case parse_map_entries(after_brace, file, []) do
       {:ok, fields, rest} ->
         record = %AST.RecordLit{
@@ -3091,6 +3092,18 @@ defmodule Skein.Parser do
     if stands_alone?(at, rest) or (word == :stop and not match?([{:colon, _} | _], rest)),
       do: reserved_word_error(Atom.to_string(word), at, file, @called[word]),
       else: unexpected_token_error(tokens, file, "an expression")
+  end
+
+  # `x = 5`: a name without its `let`, a field, or a question
+  defp parse_primary([{:eq, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '='",
+      fix_hint:
+        "A new name starts with 'let': let name = value. A field in braces has a ':', as in " <>
+          "{ name: value }. To compare two values, write '=='. No name gets a second value",
+      span: token_span(tokens)
+    })
   end
 
   defp parse_primary(tokens, file) do
@@ -3265,6 +3278,19 @@ defmodule Skein.Parser do
 
   defp expect(expected, [{expected, {line, col}} | rest], _file) do
     {:ok, {line, col}, rest}
+  end
+
+  # `a = 1` for a field, as in other languages
+  defp expect(:colon, [{:eq, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected ':', got '='",
+      fix_hint: "Write ':' here, and not '='",
+      fix_code: ":",
+      span: token_span(tokens),
+      edit_kind: :replace,
+      fix_changes: :code
+    })
   end
 
   defp expect(expected, tokens, file) do

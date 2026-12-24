@@ -1102,9 +1102,7 @@ defmodule Skein.AnalyzerTest do
   # ------------------------------------------------------------------
 
   describe "! operator validation" do
-    test "! on an unresolved call is rejected at the call site and the boundary" do
-      # E0010 for `get_value`, which nothing declares, and E0037 for returning a
-      # value of an unknown type
+    test "! on an unresolved call is rejected at the call site, and only there" do
       assert {:error, errors} =
                analyze("""
                module M {
@@ -1114,9 +1112,7 @@ defmodule Skein.AnalyzerTest do
                }
                """)
 
-      codes = Enum.map(errors, & &1.code)
-      assert "E0010" in codes
-      assert "E0037" in codes
+      assert ["E0010"] = Enum.map(errors, & &1.code)
     end
   end
 

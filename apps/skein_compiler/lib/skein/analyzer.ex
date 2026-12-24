@@ -2044,7 +2044,9 @@ defmodule Skein.Analyzer do
             message:
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
-            fix_hint: "Change the return type or fix the function body",
+            fix_hint:
+              "Change the return type or fix the function body"
+              |> mismatch_hint(actual_return, declared_return, env),
             fix_code: "-> #{type_template(actual_return)}",
             fix_changes: :code
           }
@@ -2070,11 +2072,12 @@ defmodule Skein.Analyzer do
       else: []
   end
 
+  # A value without a type often comes from a mistake that has an error of its own
   defp unverified_errors(:unknown, declared, meta, env) do
     [
       %Error{
         code: "E0037",
-        severity: :error,
+        severity: :if_alone,
         message:
           "Declared return type #{format_type(declared)} cannot be verified: " <>
             "the returned value's type is unknown at this public boundary",
@@ -2712,9 +2715,9 @@ defmodule Skein.Analyzer do
                severity: :error,
                message: "Operator '!' (unwrap) requires a Result type, got #{format_type(other)}",
                location: location_from_meta(meta, env.file),
-               fix_hint: "Use '!' only on Result values, or wrap the value in Result.ok()",
-               fix_code: "Result.ok(value)",
-               fix_changes: :code
+               fix_hint: no_result_hint("!", other),
+               fix_code: if(match?({:option, _}, other), do: "Option.unwrap(value, default)"),
+               fix_changes: if(match?({:option, _}, other), do: :code)
              }
            ]}
     end
@@ -2745,9 +2748,9 @@ defmodule Skein.Analyzer do
               message:
                 "Operator '?' (propagate) requires a Result type, got #{format_type(other)}",
               location: location_from_meta(meta, env.file),
-              fix_hint: "Use '?' only on Result values",
-              fix_code: "Result.ok(value)",
-              fix_changes: :code
+              fix_hint: no_result_hint("?", other),
+              fix_code: if(match?({:option, _}, other), do: "Option.unwrap(value, default)"),
+              fix_changes: if(match?({:option, _}, other), do: :code)
             }
           ]
       end
@@ -3630,19 +3633,66 @@ defmodule Skein.Analyzer do
       expected == :string and is_map_key(@writers, actual) ->
         "#{usual}. #{@writers[actual]}(value) gives its text"
 
+      fits_inside?(actual, expected) ->
+        "#{usual}. #{value_inside_hint(actual)}"
+
       true ->
         usual
     end
   end
 
+  defp fits_inside?({:option, type}, expected), do: types_compatible?(type, expected)
+  defp fits_inside?({:result, type, _}, expected), do: types_compatible?(type, expected)
+  defp fits_inside?(_type, _expected), do: false
+
+  # How a program gets at the value in an Option or a Result
+  defp value_inside_hint({:option, _}),
+    do:
+      "Take the value out of the Option first, with Option.unwrap(value, default) or a match " <>
+        "on Some and None"
+
+  defp value_inside_hint({:result, _, _}),
+    do: "Take the value out of the Result first, with '!' or '?', or with a match on Ok and Err"
+
+  defp no_result_hint(sign, {:option, _} = option),
+    do: "'#{sign}' is for a Result, and an Option has no Err. " <> value_inside_hint(option)
+
+  defp no_result_hint(sign, type),
+    do: "Remove the '#{sign}': it is for a Result, and #{format_type(type)} is never an Err"
+
+  # What says the same about two instants
+  @order_of_instants %{
+    <: "Instant.is_before(a, b)",
+    >: "Instant.is_after(a, b)",
+    >=: "!Instant.is_before(a, b)",
+    <=: "!Instant.is_after(a, b)"
+  }
+
+  defp comparison_hint(op, left, right, env) when is_map_key(@order_of_instants, op) do
+    usual = "'#{op}' compares only Int and Float"
+
+    case {left, right} do
+      {:instant, :instant} -> "#{usual}. For two instants write #{@order_of_instants[op]}"
+      {:duration, :duration} -> "#{usual}. Duration.to_seconds(value) gives an Int"
+      {:string, :string} -> "#{usual}. List.sort puts texts in order"
+      {left, right} when left in [:int, :float] -> mismatch_hint(usual, right, left, env)
+      {left, right} when right in [:int, :float] -> mismatch_hint(usual, left, right, env)
+      _ -> usual
+    end
+  end
+
   # A text and a value of another type are equal if the value has that text.
-  defp comparison_hint(op, left, right, env) do
+  defp comparison_hint(_op, left, right, env) do
     usual = "Ensure operands have compatible types"
     other = if left == :string, do: right, else: left
 
-    if op in [:==, :!=] and :string in [left, right],
-      do: mismatch_hint(usual, other, :string, env),
-      else: usual
+    if :string in [left, right] do
+      mismatch_hint(usual, other, :string, env)
+    else
+      # Either side can be the one that is an Option or a Result
+      with ^usual <- mismatch_hint(usual, left, right, env),
+           do: mismatch_hint(usual, right, left, env)
+    end
   end
 
   defp optional_field?(%AST.Field{type: type}, env) do
@@ -3734,6 +3784,9 @@ defmodule Skein.Analyzer do
     "A String has no fields. To use the fields of a JSON body, read it as a type first, " <>
       "with #{param}.json[T]()"
   end
+
+  defp no_field_hint({:option, _} = type, _field, _env), do: value_inside_hint(type)
+  defp no_field_hint({:result, _, _} = type, _field, _env), do: value_inside_hint(type)
 
   defp no_field_hint(_type, _field, _env),
     do: "Field access is only supported on user-defined types"
