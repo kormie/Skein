@@ -48,8 +48,10 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
-After a dot a reserved word is the name of a field like any other: `req.params.type` on the
-route `/:type` (§3.6).
+A reserved word is still the name of a field, because `type` and `match` are common keys of JSON:
+before a `:` in a `type`, a record, a map, an `emit` and the input and output of a tool, and after a
+dot. `Hook { type: "paid" }` has `hook.type`, and the route `/:type` has `req.params.type` (§3.6).
+A parameter, a field of `state` and the data of a variant cannot have such a name.
 
 > `resume` is not reserved. An agent is resumed with a call on its name,
 > `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
@@ -111,7 +113,7 @@ Number literals are unsigned; negative numbers use the prefix `-` operator
 (`-3`, `-1.5`), which is part of the expression grammar (§3.11), not the token.
 
 **Interpolation is typed.** `${...}` takes the types that have one obvious
-form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, and `Instant`. Any
+form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, `Instant`, `Email`, and `Url`. Any
 other type is a compile error (`E0020`) with a hint: a record, map, list,
 `&fn` reference, `Option`, `Result`, enum (it would show the name that the
 variant has in the compiled program), or `Duration` (it is a bare number when
@@ -330,7 +332,8 @@ module with an agent, which gets the functions of the module.
 
 ```
 type_decl   = "type" UpperIdent "{" field* "}"
-field       = lower_ident ":" type_expr annotation* [","]
+field       = field_name ":" type_expr annotation* [","]
+field_name  = lower_ident | keyword              -- §2.3
 annotation  = "@" lower_ident ["(" expr ")"]     -- the value is written out, see §4.2
 
 type_expr   = UpperIdent                              -- simple type: String, Int
@@ -340,7 +343,8 @@ type_expr   = UpperIdent                              -- simple type: String, In
 No two fields of a type have the same name, and a field has an annotation at most once
 (`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
 cannot have the name of a type of the language (`E0011`). Those are the built-in types
-(§4.1) and the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
+(§4.1), the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6), and
+`JsonError` (§3.6).
 
 `Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
 type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
@@ -351,7 +355,8 @@ JSON will do, it is `Json`.
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent ["(" field* ")"]
+variant     = UpperIdent ["(" plain_field* ")"]
+plain_field = lower_ident ":" type_expr annotation* [","]    -- no reserved word (§2.3)
 ```
 
 Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
@@ -399,8 +404,18 @@ error (`E0020`):
 | `method` | `String` | `"GET"`, `"POST"` and so on |
 | `path` | `String` | the path as it was sent, without the query |
 
-`req.json[T]()` reads the body as a `T`. It gives a `Result`: an `Err` if the body is not
-JSON or does not fit `T`. There are no query parameters: what comes after `?` in an address
+`req.json[T]()` reads the body as a `T`. It gives a `Result[T, JsonError]`: an `Err` if the
+body is not JSON or does not fit `T`.
+
+```
+type JsonError {
+  message: String            -- all violations as one text
+  violations: List[String]   -- one for each thing that is wrong: "age: expected integer"
+}
+```
+
+`Err(why) -> respond.json(400, { error: why })` sends it to the client. A `?` in place of the
+`match` answers 400 as well (below). There are no query parameters: what comes after `?` in an address
 does not reach the handler. The type of a request has no name in the language, so a function
 takes the parts of it that it needs.
 
@@ -425,7 +440,7 @@ one that crashed:
 
 | Kind | What happens |
 |---|---|
-| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is a `JsonError`, from `req.json[T]()` or made by the program: the answer is 400 with the body `{"error": "validation_failed", "violations": [...]}`. |
 | `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
 | `schedule` | The handler runs again at its next time. |
 | a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
@@ -439,7 +454,7 @@ failed on is not delivered to it a second time.
 ```
 agent       = "agent" UpperIdent "{" agent_body "}"
 agent_body  = (capability | state_decl | phases | on_handler | fn_decl)*
-state_decl  = "state" "{" field* "}"
+state_decl  = "state" "{" plain_field* "}"
 phases      = "enum" "Phase" "{" (phase [","])* "}"
 phase       = UpperIdent ["->" "[" (UpperIdent ("," UpperIdent)*)? "]"]
               -- the phases that the agent may go to from this one
@@ -465,9 +480,13 @@ there (`E0025`).
 
 An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
 handler for each phase (`E0011`). A handler for a phase that is not in `enum Phase` would
-never run, so it is an error too (`E0030`).
+never run, so it is an error too (`E0030`). A phase also never runs if `on start` does not
+go to it and no arrows lead to it from a phase that `on start` goes to. That is a warning
+(`E0031`). If `on start` suspends, a resume can go to any phase (§6.8), so none gets it.
 
-An agent is started and resumed with calls on its name (§6.8).
+An agent is started and resumed with calls on its name (§6.8), in the module that
+declares it. Another module can call a tool of that module which does it. An agent at
+the top level has no such module, so only Elixir code can start it, or the agent itself.
 
 ### 3.8 Tools
 
@@ -485,6 +504,9 @@ implement_block = "implement" block
 The blocks can be in any order, and each is there at most once (`E0001`). The
 description is a fixed text, without `${...}`. The whole program knows a tool by its name
 alone, so two modules cannot both have a tool `Refund` (`E0011`).
+
+The code in `implement` has each field of the input as a variable: `amount`, and not
+`input.amount`. Only a field whose name is a reserved word is read as `input.type`.
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -782,7 +804,7 @@ nobody knows. It holds prompts, answers and data as plain text.
 expr        = let_expr | match_expr | pipe_expr | emit_expr
             | transition_expr | lifecycle_expr | respond_expr | call_expr
             | binary_op | unary_op | field_access | literal | record_lit
-            | ident | fn_ref | block
+            | map_lit | ident | fn_ref | block
 
 let_expr      = "let" pattern "=" expr
 match_expr    = "match" expr "{" match_arm+ "}"
@@ -790,13 +812,14 @@ match_arm     = pattern [ "if" expr ] "->" expr
 pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a "!" or "?" after the call belongs to the whole pipe:
                 -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
-emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
+emit_expr     = "emit" UpperIdent "{" (field_name ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
-transition_expr = "transition" "(" expr ")"
-lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
-              | "idempotent" "(" expr ")"      -- handlers only (§6.9)
+transition_expr = "transition" "(" ["phase" ":"] "Phase" "." UpperIdent ")"
+lifecycle_expr  = "stop" "(" ")" | "suspend" "(" ["reason" ":"] expr ")"
+              | "idempotent" "(" ["key" ":"] expr ")"   -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
-record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
+record_lit    = UpperIdent "{" (field_name ":" expr)* "}"
+map_lit       = "{" (field_name ":" expr)* "}"
 call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
                 -- only json has a type_expr, and it always does (§3.4)
                 -- the "(" must be on the same line as the callee's final
@@ -823,7 +846,9 @@ Records are **nominal** and `TypeName { field: expr, ... }` is the one way to
 construct them. The literal is checked against the type's declaration: unknown
 fields, missing required fields, and per-field type mismatches are compile
 errors (`E0020`; an unknown type name is `E0024`). A plain `{ ... }` literal
-is a `Map`, never a record — it does not coerce to a nominal type. `Option`
+is a `Map`, never a record — it does not coerce to a nominal type. Its keys are names
+without quotes (`E0001`). `Map.put(map, "content-type", value)` puts any other text
+into a map as a key (§5.5). `Option`
 fields may be omitted (the constructed field is `None`); a present `Option[T]`
 field takes the bare inner `T` value, and presence implies `Some` — exactly as
 JSON decode treats a present optional field. There is no `Some(...)`
@@ -855,8 +880,9 @@ parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
 module/agent, for calls from an agent to the functions of its module, and for
-effect calls with documented signatures (section 6). The value before a `|>` is
-the first argument, so `x |> f(b: 2)` leaves only the others to name.
+the calls that have a signature in section 6, except `store.*`, `tool.call` and
+`tool.schema`. The value before a `|>` is the first argument, so `x |> f(b: 2)`
+leaves only the others to name.
 Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
@@ -981,8 +1007,9 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
   not tell `1` from `1.0`. An `Int` takes no other number. An `Option[T]` has a `T` as its default.
 - `@one_of` has at least one text, and none twice.
 - `@min` is not above `@max`, and the other annotations of a field allow its default.
-- `@primary` and `@unique` have no value, and are an error on a field of a tool, because no
-  table keeps it. On a type that no table keeps, they do nothing.
+- `@primary` and `@unique` have no value, and are an error on a field of a tool and on the data
+  of a variant, because these are no records of a table. On a type that no table keeps, they do
+  nothing.
 
 ### 4.3 Type Checking Rules
 
@@ -1019,6 +1046,7 @@ input, tool input and output, and the data in the event log.
 | `Map[K, V]` | object; a key that is an enum variant is written as its name |
 | `Set[T]` | array |
 | `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
+| `Float` | number; a whole number is read as a `Float` too, so `5` is 5.0 |
 
 ```
 enum Stage { Packed InTransit }
@@ -1037,7 +1065,14 @@ Order { id: "o1", first: Event.Placed, last: Event.Shipped("1Z", Stage.InTransit
 ```
 
 A name that is not a variant of the enum is a validation error, and the error
-lists the names that are.
+lists the names that are. An integer that is too large for a `Float` is a validation
+error too.
+
+A field that the type does not have is left out when JSON is read, and is no error. So a
+record has the fields of its type and no others. A `Map`, a `Json` and the body of an HTTP
+response have no declared fields, so they keep everything. No type says that a number in a
+`Json` or in such a body is a `Float`, so a `5` there is an `Int`. `response.body.price * 1.0`
+is a `Float` in any case.
 
 **When the type is not known.** The compiler does not know the type of a value
 that
@@ -1223,6 +1258,24 @@ Duration.to_seconds(d: Duration) -> Int
 Duration.to_string(d: Duration) -> String
 ```
 
+### 5.12 Email
+
+```
+Email.parse(s: String) -> Result[Email, String]
+Email.to_string(e: Email) -> String
+```
+
+### 5.13 Url
+
+```
+Url.parse(s: String) -> Result[Url, String]
+Url.to_string(u: Url) -> String
+```
+
+> `parse` takes the same texts as JSON that is read into the type (§4.4), and changes nothing in
+> them. A `Url` has a scheme: `https://example.com`. The effects take a URL as a `String`:
+> `http.get(Url.to_string(link.url))`.
+
 ---
 
 ## 6. Effects API
@@ -1339,10 +1392,6 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 
 ```
 -- Requires: capability memory.kv(namespace)
--- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
--- This provides per-instance isolation — concurrent agent instances never collide.
--- memory.list() returns unscoped key names (prefix stripped).
--- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1352,6 +1401,18 @@ enum MemoryError { NotFound Failed(reason: String) Denied(reason: String) }
 ```
 
 As everywhere, unwrap with the postfix operator: `memory.get("k")!`.
+
+**Whose memory.** Each running agent has a memory of its own, which no other code can read
+or list. All other code with the same namespace shares one: handlers, the functions that
+they call, and tools. In the event log, the name and the id of the agent are in front of
+its keys.
+
+- Work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent,
+  also after the agent has ended.
+- The `implement` block of a tool uses the shared memory, also when an agent calls the
+  tool. So a tool finds the same keys whoever calls it. What it has to know about its
+  caller goes into its input.
+- An agent that is started by another agent, a task, a timer or a tool has its own memory.
 
 ### 6.4 LLM
 
@@ -1410,7 +1471,7 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
+**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. A field that the tool does not declare is no error, and the tool does not get it (§4.4).
 
 **Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
 
@@ -1475,9 +1536,13 @@ ends without any of the three has forgotten what comes next:
 - If it ends with any other value, the agent stays in its phase and does nothing
   more. The log gets a warning that names the agent and the phase.
 
+The compiler checks that each `transition` in a phase follows an arrow of the phase graph
+(`E0030`), and the runtime checks it again. A step without an arrow would be a mistake of
+the compiler. It crashes the agent, and the log names the step.
+
 **Starting.** `start` takes the parameters of `on start`, by position or by name.
-`Ok` holds the instance id: the event log and the keys of the agent's memory
-(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+`Ok` holds the instance id, which is also on every event of the agent.
+`on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
 answer before the agent has asked a model anything. (In a test the call waits for the
 phases, §3.10.) The agent is not linked to the
@@ -1509,6 +1574,10 @@ id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 ```
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
+
+It belongs in the body of a handler of a module (§3.6). Anywhere else it is an error
+(`E0035`): in a function, a tool, an agent or a test. To start one agent for each key,
+put it in the handler that starts the agent.
 
 At most one run per key succeeds, on one node, until the key expires (after an
 hour, unless configured) or the VM restarts:
@@ -1693,17 +1762,17 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values (§4.3 rule 4) |
-| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool |
+| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool or the data of a variant |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | Agent | warning | Unreachable phase |
+| E0031 | Agent | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes (§3.7) |
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | Agent | error | `suspend()` outside agent handlers |
-| E0035 | Agent | error | `idempotent()` outside handler bodies |
+| E0035 | Agent | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler (§6.9) |
 | E0036 | Agent | error | `stop()` outside agent handlers |
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |

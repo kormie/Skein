@@ -60,7 +60,26 @@ fn example(x: Int) -> Int {
 }
 ```
 
-These words are reserved, so nothing can have them as its name, a field neither: `module`, `fn`, `let`, `match`, `type`, `enum`, `handler`, `agent`, `tool`, `capability`, `supervisor`, `test`, `scenario`, `golden`, `on`, `emit`, `transition`, `stop`, `suspend`, `true`, `false`, `implement` and `idempotent`.
+These words are reserved, so no variable, parameter or function can have them as its name: `module`, `fn`, `let`, `match`, `type`, `enum`, `handler`, `agent`, `tool`, `capability`, `supervisor`, `test`, `scenario`, `golden`, `on`, `emit`, `transition`, `stop`, `suspend`, `true`, `false`, `implement` and `idempotent`.
+
+A field can, because `type` and `match` are common keys of JSON. That goes for a type, a record, a map, an `emit` and the input and output of a tool:
+
+```skein
+type Hook {
+  id: String @primary
+  type: String
+}
+
+fn paid(id: String) -> Hook {
+  Hook { id: id, type: "paid" }
+}
+
+fn is_paid(hook: Hook) -> Bool {
+  hook.type == "paid"
+}
+```
+
+A key in a map literal has no quotes: `{ type: "mrkdwn", text: text }`. A key that is no name, such as `content-type`, goes in with `Map.put(map, "content-type", value)`.
 
 ## Match Expressions
 

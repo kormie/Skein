@@ -1,5 +1,5 @@
 defmodule Skein.StdlibTypesTest do
-  @moduledoc "Tests for Option, Result, Uuid, Instant, Duration stdlib modules (1d + 1e)"
+  @moduledoc "Tests for Option, Result, Uuid, Email, Url, Instant, Duration stdlib modules (1d + 1e)"
   use ExUnit.Case, async: false
   use ExUnitProperties
 
@@ -238,6 +238,111 @@ defmodule Skein.StdlibTypesTest do
 
       assert {:ok, _} = mod.check("550e8400-e29b-41d4-a716-446655440000")
       assert {:error, _} = mod.check("not-a-uuid")
+    end
+  end
+
+  # ---------------------------------------------------------------
+  # Email and Url stdlib
+  # ---------------------------------------------------------------
+  describe "Email and Url" do
+    @contact """
+    module Contact {
+      capability http.in
+      capability http.out("hooks.example")
+      capability store.table("users", User)
+
+      type User { email: Email @primary, name: String, site: Option[Url] }
+
+      fn email(text: String) -> Result[Email, String] { Email.parse(text) }
+      fn url(text: String) -> Result[Url, String] { Url.parse(text) }
+      fn email_text(email: Email) -> String { Email.to_string(email) }
+      fn url_text(url: Url) -> String { Url.to_string(url) }
+
+      fn is_ann(user: User) -> Bool { Email.to_string(user.email) == "ann@x.example" }
+
+      test "a record with both can be made" {
+        let ann = User {
+          email: Email.parse("ann@x.example")!
+          name: "Ann"
+          site: Url.parse("https://x.example/ann")!
+        }
+        assert is_ann(ann)
+        assert "${ann.name} <${ann.email}>" == "Ann <ann@x.example>"
+      }
+
+      handler http PUT "/users" (req) -> {
+        let _key = store.users.put(req.json[User]()?)!
+        respond.json(200, true)
+      }
+
+      handler http GET "/users/:email" (req) -> {
+        match Email.parse(req.params.email) {
+          Ok(email) -> respond.json(200, store.users.get(email)!)
+          Err(why) -> respond.json(400, { error: why })
+        }
+      }
+
+      fn ping(url: Url) -> Result[HttpResponse, HttpError] { http.get(Url.to_string(url)) }
+
+      scenario "a Url from a request can be fetched" {
+        capability http.out("hooks.example") {
+          implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+            Ok(HttpResponse { status: 200, body: req.url, headers: {} })
+          }
+        }
+        expect {
+          assert ping(Url.parse("https://hooks.example/a?b=1")!)!.body
+            == "https://hooks.example/a?b=1"
+        }
+      }
+    }
+    """
+
+    test "a program makes them, keeps them, finds them and sends them" do
+      mod = compile!(@contact)
+      Enum.each(mod.__tests__(), fn %{fn: name} -> apply(mod, name, []) end)
+
+      Skein.Runtime.Store.clear_all()
+      dispatch = &Skein.Runtime.Handler.dispatch(mod, &1, &2, [], &3)
+      ann = ~s({"email":"ann@x.example","name":"Ann","site":"https://x.example/"})
+      assert {:ok, 200, "true", :json} = dispatch.(:put, "/users", ann)
+      assert {:ok, 200, body, :json} = dispatch.(:get, "/users/ann@x.example", "")
+      assert Jason.decode!(body) == Jason.decode!(ann)
+
+      assert {:ok, 400, body, :json} = dispatch.(:get, "/users/ann", "")
+      assert Jason.decode!(body) == %{"error" => "invalid email address: ann"}
+      assert mod.url("x.example") == {:error, "invalid URL: x.example"}
+    end
+
+    # A text that `parse` takes is one that JSON may have, and the other way round
+    property "parse takes the texts that the JSON of the type has, and keeps them as they are" do
+      mod = compile!(@contact)
+      part = string([?a..?c, ?@, ?., ?\s, ?\n, ?:, ?/, ?%], max_length: 4)
+
+      text =
+        one_of([
+          string(:printable),
+          map({part, part, part}, fn {a, b, c} -> "#{a}@#{b}.#{c}" end),
+          map({part, part}, fn {a, b} -> "#{a}://#{b}" end)
+        ])
+
+      check all(text <- text, max_runs: 300) do
+        for {parse, to_text, format} <- [
+              {&mod.email/1, &mod.email_text/1, "email"},
+              {&mod.url/1, &mod.url_text/1, "uri"}
+            ] do
+          schema = %{"type" => "string", "format" => format}
+
+          case Skein.Runtime.JsonSchema.validate(text, schema) do
+            :ok ->
+              assert {:ok, value} = parse.(text)
+              assert to_text.(value) == text
+
+            {:error, _} ->
+              assert {:error, "invalid " <> _} = parse.(text)
+          end
+        end
+      end
     end
   end
 

@@ -47,6 +47,18 @@ defmodule Skein.Lsp.SemanticTokensTest do
       end
     end
 
+    test "a reserved word that names a field has the colour of a name" do
+      name = SemanticTokens.encode("title") |> Enum.at(3)
+
+      for word <- Skein.Lexer.keywords(), source <- ["#{word}: Int", "#{word} : Int"] do
+        assert [0, 0, _length, ^name, 0 | _] = SemanticTokens.encode(source)
+      end
+
+      for word <- Skein.Lexer.keywords() do
+        assert [_, _, _, _, _, 0, 6, _length, ^name, 0] = SemanticTokens.encode("event.#{word}")
+      end
+    end
+
     test "returns data in groups of 5" do
       source = """
       module Test {

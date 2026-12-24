@@ -126,6 +126,27 @@ defmodule Skein.ParserTerminationTest do
       assert [%AST.Let{name: "x", value: %AST.IntLit{value: 1}}, %AST.BinaryOp{op: :+}] = exprs
     end
 
+    test "a line-initial ( after a line that ends with ! or ? is one too" do
+      for {sign, op} <- [{"!", :unwrap}, {"?", :propagate}],
+          before <- ["Int.parse(s)", "s |> Int.parse()", "t.n", "n"],
+          comment <- ["", " -- and then"] do
+        exprs =
+          fn_body!("""
+          module M {
+            fn f(s: String) -> Result[Int, String] {
+              let n = #{before}#{sign}#{comment}
+              (n + 1) * 2
+            }
+          }
+          """)
+
+        assert [%AST.Let{value: value}, %AST.BinaryOp{op: :*, left: %AST.BinaryOp{op: :+}}] =
+                 exprs
+
+        assert Enum.any?(AST.walk(value), &match?(%AST.UnaryOp{op: ^op}, &1))
+      end
+    end
+
     test "a line-initial [ is a list literal, even when it opens with an upper identifier" do
       exprs =
         fn_body!("""

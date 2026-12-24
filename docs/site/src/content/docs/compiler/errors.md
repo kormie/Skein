@@ -208,7 +208,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values |
-| E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool |
+| E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool or the data of a variant |
 | E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
@@ -220,11 +220,11 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0030 | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | warning | Unreachable phase |
+| E0031 | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes |
 | E0032 | error | Phase handler missing |
 | E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | error | `suspend()` outside agent handlers |
-| E0035 | error | `idempotent()` outside handler bodies |
+| E0035 | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler |
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |

@@ -12,6 +12,7 @@ defmodule Skein.NamedArgsTest do
   alias Skein.AST
   alias Skein.Analyzer
   alias Skein.Compiler
+  alias Skein.EffectABI
   alias Skein.Lexer
   alias Skein.Parser
 
@@ -429,6 +430,23 @@ defmodule Skein.NamedArgsTest do
       assert error
       assert error.message =~ "not supported"
       assert error.fix_hint =~ "positional"
+    end
+
+    # The spec names these exceptions in section 3.11.
+    test "an effect takes names, except store.*, tool.call and tool.schema" do
+      effects = for %{params: [_ | _]} = e <- EffectABI.entries(), do: {e.ns, e.method, e.params}
+      stores = for m <- ~w(get put delete query), do: {"store.users", m, [%{name: "id"}]}
+
+      without_names =
+        for {namespace, method, params} <- effects ++ stores,
+            args = Enum.map_join(params, ", ", &"#{&1.name}: x"),
+            source = "module M { fn f(x: String) -> Int { #{namespace}.#{method}(#{args}) 1 } }",
+            Enum.any?(analyze_errors(source), &(&1.code == "E0026")),
+            do: "#{namespace}.#{method}"
+
+      assert without_names ==
+               ~w(tool.call tool.schema store.users.get store.users.put store.users.delete) ++
+                 ["store.users.query"]
     end
 
     test "unknown named argument on an effect call lists the effect's parameters" do

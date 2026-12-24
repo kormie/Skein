@@ -10,6 +10,7 @@ defmodule Skein.Runtime.Timer do
   use GenServer
 
   alias Skein.Runtime.Capability
+  alias Skein.Runtime.Memory
   alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
   alias Skein.Runtime.Trace
@@ -72,12 +73,12 @@ defmodule Skein.Runtime.Timer do
   def unquote(:after)(group, delay_ms, task, work, capabilities)
       when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and delay_ms >= 0 and
              is_binary(task) and is_function(work, 0) do
-    # `work` runs in another process, so it takes the stand-ins and the test policy of
-    # this one with it.
+    # `work` runs in another process, so it takes the memory, the stand-ins and the test
+    # policy of this one with it.
     apply(__MODULE__, :after, [
       group,
       delay_ms,
-      {:named_work, task, SpawnContext.bind(work)},
+      {:named_work, task, SpawnContext.bind(Memory.bind(work))},
       capabilities
     ])
   end
@@ -128,7 +129,8 @@ defmodule Skein.Runtime.Timer do
       when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and interval_ms > 0 and
              is_binary(task) and is_function(work, 0) do
     # As in `after/5`.
-    interval(group, interval_ms, {:named_work, task, SpawnContext.bind(work)}, capabilities)
+    bound = SpawnContext.bind(Memory.bind(work))
+    interval(group, interval_ms, {:named_work, task, bound}, capabilities)
   end
 
   @doc """

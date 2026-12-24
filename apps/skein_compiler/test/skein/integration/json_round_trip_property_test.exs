@@ -7,7 +7,8 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
 
     * what is written is valid for the derived schema, judged by a separate
       validator (below) that knows only standard JSON Schema keywords;
-    * reading it back gives the same value;
+    * reading it back gives the same value, also if a whole number has no decimal point
+      and if a record has fields that its type does not have;
     * a compiled program that reads the value and answers with it gives back the
       same JSON, and its `match` finds the variant.
   """
@@ -350,6 +351,71 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
       assert JsonSchema.decode(json, schema) == {:ok, value}
     end
   end
+
+  property "a Float is a float, however JSON writes it" do
+    check all({env, type, value} <- typed_value_gen(), max_runs: 200) do
+      schema = SchemaGen.type_to_schema(type, env)
+      # `+ 0.0` because JSON has no whole number that is -0.0
+      value = map_floats(value, &(Float.round(&1) + 0.0))
+      json = value |> JsonSchema.encode(schema) |> over_the_wire() |> map_floats(&trunc/1)
+
+      # Two maps with 1 and 1.0 in them are ==
+      assert {:ok, decoded} = JsonSchema.decode(json, schema)
+      assert decoded === value
+
+      # As a value of unknown type that a program puts into a record
+      assert {:ok, conformed} = value |> map_floats(&trunc/1) |> JsonSchema.conform(schema)
+      assert conformed === value
+    end
+  end
+
+  defp map_floats(value, change) when is_float(value), do: change.(value)
+  defp map_floats(list, change) when is_list(list), do: Enum.map(list, &map_floats(&1, change))
+  defp map_floats(%MapSet{} = set, change), do: MapSet.new(set, &map_floats(&1, change))
+
+  defp map_floats(%{} = map, change),
+    do: Map.new(map, fn {key, value} -> {key, map_floats(value, change)} end)
+
+  defp map_floats(tuple, change) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> map_floats(change) |> List.to_tuple()
+
+  defp map_floats(value, _change), do: value
+
+  property "a field that no type has is left out" do
+    check all({env, type, value} <- typed_value_gen(), max_runs: 200) do
+      schema = SchemaGen.type_to_schema(type, env)
+      json = value |> JsonSchema.encode(schema) |> over_the_wire() |> add_fields(schema, schema)
+
+      assert JsonSchema.decode(json, schema) == {:ok, value}
+    end
+  end
+
+  # Adds a field to each record in the JSON, and to the data of each variant. A Map has no
+  # fields: what is in it is data.
+  defp add_fields(json, %{"$ref" => "#/$defs/" <> name}, root),
+    do: add_fields(json, root["$defs"][name], root)
+
+  defp add_fields(json, %{"anyOf" => [inner, _null]}, root) when json != nil,
+    do: add_fields(json, inner, root)
+
+  defp add_fields(json, %{"oneOf" => branches}, root) do
+    branch = Enum.find(branches, &(&1["properties"]["type"]["const"] == json["type"]))
+    add_fields(json, branch, root)
+  end
+
+  defp add_fields(json, %{"properties" => properties}, root) do
+    json
+    |> Map.new(fn {name, value} -> {name, add_fields(value, properties[name], root)} end)
+    |> Map.put("undeclared", %{"id" => 1})
+  end
+
+  defp add_fields(json, %{"additionalProperties" => sub}, root),
+    do: Map.new(json, fn {key, value} -> {key, add_fields(value, sub, root)} end)
+
+  defp add_fields(json, %{"items" => items}, root) when is_list(json),
+    do: Enum.map(json, &add_fields(&1, items, root))
+
+  defp add_fields(json, _schema, _root), do: json
 
   property "checking a value that is already in program form leaves it alone" do
     check all({env, type, value} <- typed_value_gen()) do
