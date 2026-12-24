@@ -70,7 +70,8 @@ declared `output { ... }` shape.
 When the tool is called, the runtime checks the arguments against the `input`
 block, and the result against the `output` block. What does not fit is an
 `Err(ToolError.ValidationError(tool, violations))` for the caller. This catches
-what the compiler cannot see, such as a number below its `@min`.
+what the compiler cannot see, such as a number below its `@min`. A field that the
+tool does not declare is no error, and it is left out.
 
 ### Dotted Names
 

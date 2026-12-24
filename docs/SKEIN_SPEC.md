@@ -995,6 +995,7 @@ input, tool input and output, and the data in the event log.
 | `Map[K, V]` | object; a key that is an enum variant is written as its name |
 | `Set[T]` | array |
 | `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
+| `Float` | number; a whole number is read as a `Float` too, so `5` is 5.0 |
 
 ```
 enum Stage { Packed InTransit }
@@ -1013,7 +1014,12 @@ Order { id: "o1", first: Event.Placed, last: Event.Shipped("1Z", Stage.InTransit
 ```
 
 A name that is not a variant of the enum is a validation error, and the error
-lists the names that are.
+lists the names that are. An integer that is too large for a `Float` is a validation
+error too.
+
+A field that the type does not have is left out when JSON is read, and is no error. So a
+record has the fields of its type and no others. A `Map`, a `Json` and the body of an HTTP
+response have no declared fields, so they keep everything.
 
 **When the type is not known.** The compiler does not know the type of a value
 that
@@ -1386,7 +1392,7 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
+**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. A field that the tool does not declare is no error, and the tool does not get it (§4.4).
 
 **Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
 

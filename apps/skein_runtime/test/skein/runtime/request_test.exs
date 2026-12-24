@@ -22,7 +22,7 @@ defmodule Skein.Runtime.RequestTest do
       req = %{body: ~s({"email":"test@example.com","name":"Alice"})}
 
       assert {:ok, parsed} = Request.json(req, @user_schema)
-      # The fields of the type have atom keys, as a record has. Other fields keep strings.
+      # The fields of the type have atom keys, as a record has.
       assert parsed.email == "test@example.com"
       assert parsed.name == "Alice"
     end
@@ -161,7 +161,8 @@ defmodule Skein.Runtime.RequestTest do
       assert {:ok, _} = Request.json(req_ok, schema)
 
       req_int_ok = %{body: ~s({"price":10})}
-      assert {:ok, _} = Request.json(req_int_ok, schema)
+      assert {:ok, %{price: price}} = Request.json(req_int_ok, schema)
+      assert price === 10.0
 
       req_bad = %{body: ~s({"price":"free"})}
       assert {:error, _} = Request.json(req_bad, schema)
@@ -181,11 +182,11 @@ defmodule Skein.Runtime.RequestTest do
       assert {:error, _} = Request.json(req_bad, schema)
     end
 
-    test "allows extra fields not in schema" do
+    test "accepts a field that is not in the schema, and leaves it out" do
       req = %{body: ~s({"email":"test@example.com","name":"Alice","extra":"field"})}
 
-      assert {:ok, parsed} = Request.json(req, @user_schema)
-      assert parsed["extra"] == "field"
+      assert Request.json(req, @user_schema) ==
+               {:ok, %{email: "test@example.com", name: "Alice"}}
     end
 
     test "atomizes nested declared fields like the llm.json path" do

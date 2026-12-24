@@ -319,12 +319,15 @@ This handler accepts the body below, matches the `Shipped` arm, and answers with
 - **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list or a map it is `null`, because an element cannot be absent.
 - **A `Result`** is `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}`.
 - **A `Duration`** is ISO 8601 text in whole seconds, such as `"PT30S"`.
+- **A `Float`** is a number. A whole number is read as a `Float` too, so `5` is 5.0 in the program.
 
 A name that is not a variant does not get in. With `"stage": "in_transit"` the answer is status 400 with this violation:
 
 ```
 stage: must be one of "InTransit", "Packed", got "in_transit"
 ```
+
+**A field that the type does not have is left out** when JSON is read, and is no error. If a client adds `"is_admin": true` to the body above, `order` does not have it, so the program cannot store it or send it on by mistake. A `Map`, a `Json` and the body of an HTTP response have no declared fields, so they keep everything.
 
 ### When the type is not known
 
