@@ -3178,12 +3178,6 @@ defmodule Skein.Analyzer do
     infer_type(%{call | args: [left | args]}, env)
   end
 
-  def infer_type(%AST.Pipe{left: left, right: right}, env) do
-    {_left_type, left_errors} = infer_type(left, env)
-    {right_type, right_errors} = infer_type(right, env)
-    {right_type, left_errors ++ right_errors}
-  end
-
   # Enum variant without data: Status.Active. A variable with the name of the enum goes
   # first.
   def infer_type(

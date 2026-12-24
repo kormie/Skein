@@ -133,7 +133,7 @@ Respects precedence:
 data |> transform() |> validate()
 ```
 
-Produces a chain of `%AST.Pipe{}` nodes (left-associative).
+Produces a chain of `%AST.Pipe{}` nodes (left-associative). The right side of each is an `%AST.Call{}`: the parser refuses anything else. A `!` or `?` after a piped call wraps the whole pipe, so `data |> parse()!` is an `%AST.UnaryOp{op: :unwrap}` around an `%AST.Pipe{}`.
 
 ### Function Calls
 

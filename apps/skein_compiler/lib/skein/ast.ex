@@ -400,7 +400,7 @@ defmodule Skein.AST do
 
     @type t :: %__MODULE__{
             left: Skein.AST.expr(),
-            right: Skein.AST.expr(),
+            right: Skein.AST.Call.t(),
             meta: Skein.AST.meta()
           }
 

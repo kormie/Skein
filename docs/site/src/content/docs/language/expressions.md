@@ -247,8 +247,8 @@ calls from an agent to the functions of its module, and for effect calls with
 documented signatures (`llm.chat(model:, system:, input:)`,
 `memory.put(key:, value:)`, `http.post(url:, json:)`, and so on). In a pipe the
 value on the left is the first argument, and the others can have names:
-`"widget" |> describe(count: 3)`. To unwrap the result of a pipe, put the pipe in
-parentheses: `(url |> http.get())!`.
+`"widget" |> describe(count: 3)`. A `!` or `?` after a piped call applies to the
+whole pipe: `url |> http.get()!` is `http.get(url)!`.
 
 The analyzer resolves names against the callee's declared parameter names and
 rewrites the call into positional order at compile time, so there is no runtime

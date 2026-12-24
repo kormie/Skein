@@ -7,7 +7,7 @@ defmodule Skein.Parser do
 
   ## Operator Precedence (lowest to highest)
 
-  1. Pipe:        `|>`
+  1. Pipe:        `|>`, with a call on its right
   2. Logical OR:  `||`
   3. Logical AND: `&&`
   4. Equality:    `==`, `!=`
@@ -2097,33 +2097,103 @@ defmodule Skein.Parser do
   end
 
   # ------------------------------------------------------------------
-  # Pipe expression: expr |> expr |> expr ...
+  # Pipe expression: expr |> call |> call ...
   # ------------------------------------------------------------------
 
   defp parse_pipe_expr(tokens, file) do
-    case parse_or_expr(tokens, file) do
-      {:ok, left, [{:pipe, {line, col}} | rest]} ->
-        parse_pipe_rhs(rest, file, left, line, col)
+    with {:ok, left, rest} <- parse_or_expr(tokens, file), do: parse_pipe_steps(left, rest, file)
+  end
 
-      other ->
-        other
+  # A `!` or `?` after the call belongs to the whole pipe, so that a chain reads from left
+  # to right: `text |> parse()! |> save()!`.
+  defp parse_pipe_steps(left, [{:pipe, {line, col}} | rest], file) do
+    with {:ok, call, rest} <- parse_piped_call(rest, file),
+         pipe = %AST.Pipe{left: left, right: call, meta: %{line: line, col: col, file: file}},
+         {:ok, piped, rest} <- parse_unwrap_suffix(pipe, rest, file),
+         :ok <- expect_no_operator(rest, file) do
+      parse_pipe_steps(piped, rest, file)
     end
   end
 
-  defp parse_pipe_rhs(tokens, file, left, line, col) do
-    case parse_or_expr(tokens, file) do
-      {:ok, right, [{:pipe, {line2, col2}} | rest]} ->
-        pipe = %AST.Pipe{left: left, right: right, meta: %{line: line, col: col, file: file}}
-        parse_pipe_rhs(rest, file, pipe, line2, col2)
+  defp parse_pipe_steps(left, rest, _file), do: {:ok, left, rest}
 
-      {:ok, right, rest} ->
-        pipe = %AST.Pipe{left: left, right: right, meta: %{line: line, col: col, file: file}}
-        {:ok, pipe, rest}
+  defp parse_piped_call([{sign, _} | _] = tokens, file) when sign in [:bang, :minus],
+    do: not_a_call_error(nil, tokens, file)
 
-      {:error, _} = error ->
-        error
+  defp parse_piped_call(tokens, file) do
+    case parse_postfix_expr(tokens, file) do
+      {:ok, %AST.Call{}, _rest} = call -> call
+      {:ok, other, _rest} -> not_a_call_error(other, tokens, file)
+      {:error, _} = error -> error
     end
   end
+
+  defp not_a_call_error(right, tokens, file) do
+    error =
+      case {right, dotted_name(right)} do
+        {%AST.FnRef{name: name}, _} ->
+          uncalled_function("&" <> name, name)
+
+        {%{meta: %{line: line, col: col}}, name} when is_binary(name) ->
+          last = name |> String.split(".") |> List.last()
+
+          %{
+            uncalled_function(name, name)
+            | fix_code: "()",
+              span: Error.span(line, col, String.length(last)),
+              edit_kind: :insert_after,
+              fix_changes: :code
+          }
+
+        _ ->
+          %Error{
+            code: "E0001",
+            message: "The right side of '|>' has to be a call",
+            fix_hint:
+              "Write a call, such as 'String.trim()'. To go on with the result of a pipe, " <>
+                "put the pipe in parentheses"
+          }
+      end
+
+    single_error(token_location(tokens), file, error)
+  end
+
+  defp uncalled_function(written, name) do
+    %Error{
+      code: "E0001",
+      message: "The right side of '|>' has to be a call, and '#{written}' is not one",
+      fix_hint: "Write '#{name}()'. The value on the left is its first argument"
+    }
+  end
+
+  # `inc` or `String.trim`, and nil for what is not a name
+  defp dotted_name(%AST.Identifier{name: name}), do: name
+
+  defp dotted_name(%AST.FieldAccess{subject: subject, field: field}) do
+    if name = dotted_name(subject), do: "#{name}.#{field}"
+  end
+
+  defp dotted_name(_not_a_name), do: nil
+
+  @binary_operators [:or_or, :and_and, :eq_eq, :neq, :lt, :gt, :lte, :gte] ++
+                      [:plus, :minus, :star, :slash]
+
+  # `|>` binds loosest of all, so an operator here would be a part of the right side, which
+  # is a call and nothing else.
+  defp expect_no_operator([{operator, at} | _] = tokens, file)
+       when operator in @binary_operators do
+    text = token_text(operator)
+
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "'#{text}' cannot follow the call on the right of a '|>'",
+      fix_hint:
+        "To go on with the result, put the pipe in parentheses: (value |> f()) #{text} ...",
+      span: token_span(tokens)
+    })
+  end
+
+  defp expect_no_operator(_tokens, _file), do: :ok
 
   # ------------------------------------------------------------------
   # Logical OR: ||
