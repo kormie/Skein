@@ -16,24 +16,25 @@ Checked against the code on 23 December 2026.
 | The whole specification fits in a model's context (P2) | Kept | It is about 60 KB of text |
 | Named types produce JSON Schema, constraints included | Kept | One gap: a record inside a tool's `input` or `output` is described, and checked, only as an object |
 | Effects need a declared capability, and the clock and random IDs count as effects | Kept | The runtime checks every call. The compiler misses some: calls inside a tool's `implement` block, and calls whose result is used at once, such as `http.get(url)!.status` |
-| Agents are state machines, and the compiler checks every transition | Kept | It checks each `transition(...)` in a phase handler. Two gaps are known. `on start` may enter any phase. A handler that ends in a variant of your own enum called `Transition` moves the agent unchecked |
+| Agents are state machines, and the compiler checks every transition | Kept | It checks each `transition(...)` in a phase handler, wherever it is. `on start` may enter any phase. When somebody resumes an agent, the runtime checks the arrow |
 | Tools separate the contract from the implementation | Kept | `tool.schema` gives the contract as JSON Schema. Only Skein code calls tools: no model is told about them |
 | `Result` with `!`, `?` or `match`, and no other error path but a crash | Kept | |
 | Compiler errors are JSON with a hint and a suggested fix | Kept | Some errors have a hint but no fix |
 | The compiler rejects a call to an undeclared host or model | Changed | The host and the model name are checked when the call runs, which gives an `Err` |
 | Capabilities limit methods, paths, operations and cost, per handler | Changed | They are declared per module or agent, and none of those limits exist |
-| Agents have typed `state` | Changed | `state` can be declared, but nothing fills it, and reading a field crashes the agent. Agents keep their data in `memory` |
+| Agents have typed `state` | Changed | `state` holds the parameters of `on start`, and does not change after that. What an agent works out goes into `memory` |
 | Records are structural | Changed | Records are nominal: a plain map, or another record with the same fields, is not a `User` |
 | `${...}` takes any expression | Changed | It takes a name or a field path, and only simple values |
-| Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. A test cannot start an agent |
+| Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. It can start an agent, but cannot wait for its phases |
 | `llm.stream` gives a typed result | Changed | It gives plain text. The callback for each chunk was kept |
 | Replay in three modes: recorded, live and mixed | Changed | Recorded only, through `golden` tests |
 | Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is skipped, and the skip is recorded in the event log |
 | A crashed agent resumes from its last checkpoint | Changed | There are no checkpoints. Its supervisor starts it again from `on start`, as a new instance that cannot read what the old one stored |
 | Traces form a tree and carry cost, tenant and user | Changed | Traces are a flat list of events with timing, outcome and token counts |
 | Stored types produce a database schema and migrations | Dropped | `store` is in memory. Only the event log is saved to disk |
-| `resume` inside the language | Dropped | Elixir code can resume a suspended agent with `Skein.Runtime.Agent.resume/2` |
-| Starting agents from a handler, and `AgentPool` with a size limit | Dropped | An agent starts under a supervisor or from Elixir code |
+| `resume` inside the language | Changed | It is a call from outside the agent, `RefundAgent.resume(id, Phase.Refund)`. An agent cannot resume itself |
+| Starting agents from a handler | Kept | `RefundAgent.start(...)` returns the id of the agent |
+| `AgentPool` with a size limit | Dropped | |
 | Tool policies: approval, rate limits, allowed phases | Dropped | A `policy` block is a compile error |
 | Calling Erlang and Elixir with `extern`, and raw `behaviour` blocks | Dropped | |
 | Hot code upgrades, clustering, `skein deploy`, and tests or diagrams made from the phase graph | Dropped | |

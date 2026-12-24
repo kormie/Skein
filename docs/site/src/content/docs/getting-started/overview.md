@@ -75,7 +75,8 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - `on start(params)` and `on phase(Phase)` handlers
 - Compile-time phase transition validation
 - `transition(Phase)`, `stop()`, `suspend(reason)`, `emit(event)`, `state.field` access
-- `suspend(reason)` for human-in-the-loop workflows — the host resumes a suspended agent from outside via `Skein.Runtime.Agent.resume(pid, phase)`
+- Starting an agent from a handler, a function, a tool or another agent: `RefundAgent.start(ticket_id: "t-1")`
+- `suspend(reason)` for a person to decide, and `RefundAgent.resume(id, Phase.Refund)` to go on
 - `gen_statem`-based runtime with automatic phase handler dispatch
 
 **Runtime:**

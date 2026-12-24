@@ -48,9 +48,9 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
-> `resume` was de-reserved before the freeze (#301): there is no in-agent
-> `resume` construct (agents are resumed host-side, §6.8), so it is an
-> ordinary identifier.
+> `resume` is not reserved. An agent is resumed with a call on its name,
+> `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
+> identifier.
 
 **Contextual keywords.** The following words have meaning only inside their
 construct and are ordinary identifiers everywhere else (`let input = 1` is
@@ -343,6 +343,16 @@ agent (e.g. `llm.json[Decision]`), nest the agent inside the module that
 declares them; the module's types and capabilities apply to the nested agent
 (section 8.4). A nested agent compiles to its own BEAM module, namespaced
 under the parent.
+
+**State.** `state` lists the parameters of `on start` that every phase can
+read, as `state.ticket_id`. A field takes the value of the `on start` parameter
+with the same name, and must have the same type (`E0020`). A field without such a
+parameter can never have a value, so reading it is an error (`E0045`). `state`
+does not change while the agent runs: what one phase works out for a later one
+goes into `memory.kv`. The `fn`s of an agent do not see `state`; pass them what
+they need.
+
+An agent is started and resumed with calls on its name (§6.8).
 
 ### 3.8 Tools
 
@@ -643,10 +653,10 @@ spec change.
 
 1. All function parameters and return types must be explicitly annotated.
 2. `let` bindings infer their type from the right-hand side.
-3. `match` arms must all return the same type.
+3. `match` arms must all return the same type. An arm that leaves an agent handler with `transition`, `stop` or `suspend` has no value, so it does not count.
 4. `match` on a closed type — an enum, `Bool`, `Result` (`Ok`/`Err`), or `Option` (`Some`/`None`) — must cover every case or include a `_` wildcard; a non-exhaustive match is a compile error (`E0021`/`E0024`), not a runtime crash.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
-6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test.
+6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test. In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` threads the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
@@ -1081,27 +1091,66 @@ emit <EventName> { field: value, ... }
 ```
 
 `emit` is an **agent construct**: emitted events are tagged with the
-agent/instance/phase and flushed to the EventStore before the handler's
-result is acted on. Using `emit` in a module function, module handler, or
+agent/instance/phase. An event is in the event log as soon as its `emit` has
+run, so it stays there when the handler fails later. Using `emit` in a module function, module handler, or
 tool `implement` body is a compile error (`E0039`) — module code records
 events with `event.log(name, data)` (§6.10) instead.
 
 ### 6.8 Agent Lifecycle
 
 ```
--- Inside agents only
-transition(phase: Phase) -> ()
-stop() -> ()
-suspend(reason: String) -> ()
+-- Inside agent handlers only
+transition(phase: Phase)      -- go to another phase
+stop()                        -- end the agent
+suspend(reason: String)       -- wait until somebody resumes the agent
+
+-- In the module that declares the agent, and in the agents of that module
+-- Requires: capability process.spawn
+<Agent>.start(<the parameters of on start>) -> Result[String, String]
+<Agent>.resume(id: String, phase: Phase.<Name>) -> Result[String, String]
 ```
 
-There is no in-agent `resume` call. `suspend` hands control back to the
-host, and a suspended agent is resumed *from outside* by the host-side
-runtime API — `Skein.Runtime.Agent.resume(pid, next_phase)` — which
-moves the agent into the given phase. `resume` is **not** a reserved word
-(de-reserved by #301): it is an ordinary identifier in Skein source. A
-future in-agent resumption construct, if one ships, will pick its own
-surface (see the human-in-the-loop roadmap item).
+**Leaving a handler.** `transition`, `stop` and `suspend` leave the handler at
+once, from any place in an expression, the way `?` leaves a function. They have no
+value. Below, `text` is a `String`, and nothing after the `match` runs if the call
+fails:
+
+```
+let text = match llm.chat("claude-opus-4-8", "Summarize.", ticket) {
+  Ok(answer) -> answer
+  Err(_)     -> transition(Phase.Failed)
+}
+```
+
+Code that can never run because of this gets a warning (`W0003`). A handler that
+ends without any of the three has forgotten what comes next:
+
+- If it ends with an `Err`, also one that `?` passed up, the agent crashes, and the
+  reason holds the error. A supervisor sees the crash, and the log says why.
+- If it ends with any other value, the agent stays in its phase and does nothing
+  more. The log gets a warning that names the agent and the phase.
+
+**Starting.** `start` takes the parameters of `on start`, by position or by name.
+`Ok` holds the instance id: the event log and the keys of the agent's memory
+(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+says why it failed. The phases run after that, so a handler can start an agent and
+answer before the agent has asked a model anything. The agent is not linked to the
+code that started it, and it is never started again. An agent that must always be
+there belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
+handler is an error (`E0046`).
+
+**Resuming.** `resume` sends the suspended agent with this id on, in the given
+phase. The phase is written out as `Phase.Name`, and one that the agent does not
+declare is an error (`E0030`). When the call runs, the phase that suspended must
+have an arrow to it: a person has to follow the phase graph like the agent itself.
+An agent that `on start` suspended can go to any of its phases. It is an `Err`,
+with a reason, if the arrow is missing, if the agent is not suspended, or if no
+agent with this id is running, because it has finished or the service was
+restarted.
+
+Both calls are effects like `process.spawn` (§6.11): they are in the event log, and
+a `test` body cannot make them (`E0029`). Elixir code resumes an agent by process
+id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 
 ### 6.9 Idempotency
 
@@ -1152,7 +1201,8 @@ denial, exactly as for `timer.after`/`timer.interval`.
 The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler threads it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
-take down the caller.
+take down the caller. Starting or resuming an agent needs `process.spawn` too
+(§6.8).
 
 The optional `work` argument is a `&fn` reference to a zero-parameter
 function in the same module; the function runs inside the supervised

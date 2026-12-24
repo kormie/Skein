@@ -197,7 +197,7 @@ The `given` variables (`amount`, `rate`) are accessible in the `expect` block. T
 
 - Testing with explicit, named inputs for readability
 - BDD-style specifications where setup and assertions are cleanly separated
-- Agent behavior testing with structured initial state
+- Anything with effects, such as calling a tool or starting an agent. An agent that a scenario starts is stopped when the scenario ends, and the scenario cannot wait for its phases. See [Testing Agents](/Skein/language/agents/#testing-agents)
 
 ## Golden Tests
 

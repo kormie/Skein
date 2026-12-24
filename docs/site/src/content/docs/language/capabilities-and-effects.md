@@ -51,7 +51,7 @@ capability <namespace>.<kind>(<params>)
 | `topic.publish` | Publish to a named topic | Topic name |
 | `topic.consume` | Subscribe to a named topic | Topic name (not checked) |
 | `schedule.trigger` | Cron-based schedule handlers | Cron expression (optional, not checked) |
-| `process.spawn` | Spawn supervised processes | Pool name (optional) |
+| `process.spawn` | Background tasks, and starting and resuming agents | Pool name (optional) |
 | `timer` | One-shot and recurring timers | Timer namespace (optional) |
 | `event.log` | Structured event logging | Log namespace (optional) |
 | `uuid` | `uuid.new()` — capability-gated randomness | None |
@@ -329,6 +329,8 @@ module BackgroundWorker {
 ```
 
 Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash.
+
+Starting an agent with `RefundAgent.start(...)`, or resuming one, needs the same capability. See [Agents](/Skein/language/agents/#starting-an-agent).
 
 ### Timer Effects
 

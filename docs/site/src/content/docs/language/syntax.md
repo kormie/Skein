@@ -212,7 +212,6 @@ Agents are state machines with phases, transitions, and event-driven handlers:
 
 ```skein
 agent RefundBot {
-  capability memory.kv("sessions")
   capability model("anthropic", "claude-opus-4-8")
 
   state {
@@ -228,14 +227,11 @@ agent RefundBot {
   }
 
   on start(request_id: String, amount: Int) -> {
-    memory.put("request_id", request_id)
-    memory.put("amount", amount)
     transition(Phase.Review)
   }
 
   on phase(Phase.Review) -> {
-    let request_id = memory.get("request_id")!
-    let decision = llm.chat("claude-opus-4-8", "Evaluate this refund", request_id)!
+    let decision = llm.chat("claude-opus-4-8", "Evaluate this refund", state.request_id)!
     match decision {
       "approve" -> transition(Phase.Approved)
       _ -> transition(Phase.Denied)
@@ -243,8 +239,7 @@ agent RefundBot {
   }
 
   on phase(Phase.Approved) -> {
-    let amount = memory.get("amount")!
-    emit RefundApproved { amount: amount }
+    emit RefundApproved { amount: state.amount }
     transition(Phase.Done)
   }
 

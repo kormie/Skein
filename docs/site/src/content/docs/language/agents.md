@@ -58,7 +58,7 @@ Every agent must declare:
 | Element | Purpose |
 |---------|---------|
 | `capability` | Declares effects the agent may use (LLM, memory, HTTP, etc.) |
-| `state { ... }` | Declares the agent's state field schema (see [State](#state)) |
+| `state { ... }` | Names the start parameters that every phase can read (see [State](#state)) |
 | `fn` | Helper functions callable from within or outside the agent |
 
 ## Phase Enum and Transitions
@@ -86,11 +86,26 @@ The Skein analyzer validates transitions at compile time:
 
 ### Starting an Agent
 
-The `on start` handler runs once when the agent is created. It receives typed parameters and must transition to an initial phase (or stop). Start parameters are bindings local to the `on start` body — write anything later phases need to `memory.kv`:
+Call `start` on the name of the agent, with the parameters of its `on start` handler:
+
+```skein
+handler http POST "/orders/:id" (req) -> {
+  let id = OrderProcessor.start(order_id: req.params.id, amount: 100)!
+  respond.json(202, { id: id })
+}
+```
+
+This works in the functions, handlers and tools of the module that declares the agent, and in its agents. It needs `capability process.spawn`, and the arguments are checked like those of any call.
+
+`start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
+
+The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
+
+The `on start` handler runs once. It receives the parameters and goes to a first phase, or stops:
 
 ```skein
 agent OrderProcessor {
-  capability memory.kv("orders")
+  state { amount: Int }
 
   enum Phase {
     Validate -> [Process, Reject]
@@ -100,14 +115,12 @@ agent OrderProcessor {
   }
 
   on start(order_id: String, amount: Int) -> {
-    memory.put("order_id", order_id)
-    memory.put("amount", amount)
+    emit OrderReceived { order_id: order_id }
     transition(Phase.Validate)
   }
 
   on phase(Phase.Validate) -> {
-    let amount = memory.get("amount")!
-    match amount > 0 {
+    match state.amount > 0 {
       true -> transition(Phase.Process)
       false -> transition(Phase.Reject)
     }
@@ -143,23 +156,52 @@ on phase(Phase.Done) -> {
 
 ### Suspending and Resuming
 
-Call `suspend(reason)` to pause an agent for human-in-the-loop review or external input. The agent enters a `:suspended` state and waits until resumed externally:
+Call `suspend(reason)` when a person has to decide. The agent then does nothing until somebody resumes it:
 
 ```skein
-on phase(Phase.Failed) -> {
-  suspend("Requires human review")
+on phase(Phase.Review) -> {
+  suspend("Approve the refund for ticket ${state.ticket_id}?")
 }
 ```
 
-A suspended agent stays alive but does not execute any phase handlers until resumed from outside. This is the primary mechanism for pausing agent workflows that need human intervention.
+`resume` on the name of the agent sends it on. It takes the id that `start` returned, and the phase to go to:
 
-Resume from Elixir:
-
-```elixir
-Skein.Runtime.Agent.resume(pid, :analyze)
+```skein
+handler http POST "/refunds/:id/approve" (req) -> {
+  match RefundAgent.resume(req.params.id, Phase.Refund) {
+    Ok(id) -> respond.json(202, { id: id })
+    Err(why) -> respond.json(409, { error: why })
+  }
+}
 ```
 
-See [Runtime > Agents: Suspending and Resuming](/Skein/runtime/agents/#suspending-and-resuming) for the full runtime API (`is_suspended?/1`, `get_suspend_reason/1`, `resume/2`).
+A resume follows the phase graph like every other transition: `Review` must have an arrow to `Refund`. So the graph also says what a person may decide. A phase that the agent does not have is a compile error. The call returns an `Err` with a reason if the arrow is missing, if the agent is not suspended, or if no agent with this id is running. A suspended agent lives in the memory of the service, so it is gone after a restart.
+
+Like `start`, `resume` needs `capability process.spawn`.
+
+Elixir code resumes an agent by its process id, under the same rule. See [Runtime > Agents: Suspending and Resuming](/Skein/runtime/agents/#suspending-and-resuming).
+
+### Leaving a Handler
+
+`transition`, `stop` and `suspend` leave the handler at once, from any place in an expression. They have no value, so an arm of a `match` that ends in one does not have to agree with the other arms:
+
+```skein
+on phase(Phase.Analyze) -> {
+  let summary = match llm.chat("claude-opus-4-8", "Summarize.", state.ticket) {
+    Ok(text) -> text
+    Err(_) -> transition(Phase.Failed)
+  }
+  emit Summarized { summary: summary }
+  transition(Phase.Done)
+}
+```
+
+When the call fails, the agent goes to `Failed` and emits nothing. Code that can never run because of this gets a warning (W0003).
+
+Every handler should end in one of the three:
+
+- If it ends with an `Err`, also one that `?` passed up, the agent crashes and the log says why.
+- If it ends with any other value, the agent stays where it is and does nothing more. The log gets a warning that names the agent and the phase.
 
 ### Control Flow Summary
 
@@ -167,33 +209,31 @@ See [Runtime > Agents: Suspending and Resuming](/Skein/runtime/agents/#suspendin
 |-----------|---------|
 | `transition(Phase.X)` | Move to phase X and execute its handler |
 | `stop()` | Terminate the agent process normally |
-| `suspend(reason)` | Pause the agent for external input |
+| `suspend(reason)` | Wait until somebody resumes the agent |
 | `emit EventName { field: value }` | Record a domain event |
 
 ## State
 
-The `state` block declares the agent's typed state field schema. In 1.0 it is a **declaration only**: start parameters are not merged into the runtime state map (`get_state/1` returns `%{}`), and `transition(Phase.X)` takes exactly one argument — the target phase — so transitions cannot carry state updates either.
-
-The supported way to carry data across phases is `memory.kv`, the same pattern the canonical `examples/refund_agent.skein` uses — write in `on start`, read in phase handlers:
+`state` names the start parameters that every phase can read. A field gets the value of the `on start` parameter with the same name, and phases read it as `state.<field>`:
 
 ```skein
 agent RefundBot {
-  capability memory.kv("refunds")
+  state {
+    ticket_id: String
+  }
 
   enum Phase {
     Analyze -> [Done]
     Done -> []
   }
 
-  on start(ticket_id: Uuid, customer_id: String) -> {
-    memory.put("ticket_id", ticket_id)
-    memory.put("customer_id", customer_id)
+  on start(ticket_id: String, channel: String) -> {
+    emit Asked { channel: channel }
     transition(Phase.Analyze)
   }
 
   on phase(Phase.Analyze) -> {
-    let ticket_id = memory.get("ticket_id")!
-    let customer_id = memory.get("customer_id")!
+    emit Analyzing { ticket_id: state.ticket_id }
     transition(Phase.Done)
   }
 
@@ -202,6 +242,14 @@ agent RefundBot {
   }
 }
 ```
+
+The compiler checks it:
+
+- A field and its parameter have the same type. Anything else is an error (E0020).
+- A field without a parameter can never have a value. Reading it is an error (E0045), and the hint says to add it to `on start(...)`.
+- A parameter without a field, like `channel` above, is only there in `on start`.
+
+`state` does not change while the agent runs. What one phase works out for a later one goes into [memory](#memory). The `fn`s of an agent do not see `state`: pass them what they need.
 
 ## Capabilities
 
@@ -413,75 +461,101 @@ Skein.Agent.UtilAgent.add(3, 4)
 
 ## Complete Example: Refund Agent
 
+This is `examples/refund_agent.skein`. A model suggests, a person approves, and the phase graph enforces the order: no arrow leads from `Analyze` to `Refund`.
+
 ```skein
+-- refund_agent.skein
+-- A model suggests, a person approves, and the phase graph enforces the order.
+--
+--   POST /refunds { "id": "t-1", "details": "It arrived broken" }
+--     starts an agent for the ticket and answers with the id of the agent at once
+--   POST /refunds/:id/approve
+--     a person says yes to the agent with that id
+
 module Refunds {
-  type RefundDecision {
-    action: String @one_of(["approve", "deny"])
-    amount: Int @min(0)
+  capability http.in
+  capability process.spawn
+  capability store.table("tickets", Ticket)
+
+  type Ticket {
+    id: String @primary
+    details: String
   }
 
   agent RefundAgent {
     capability model("anthropic", "claude-opus-4-8")
-    capability memory.kv("refund_sessions")
-    capability tool.use(Stripe.CreateRefund)
 
-    enum Phase {
-      Analyze  -> [Refund, Done]
-      Refund   -> [Done, Failed]
-      Failed   -> [Analyze]
-      Done     -> []
+    state {
+      ticket_id: String
     }
 
-    on start(ticket_id: Uuid, customer_id: String) -> {
-      memory.put("ticket_id", ticket_id)
-      memory.put("customer_id", customer_id)
+    enum Phase {
+      Analyze -> [Review, Denied]
+      Review -> [Refund, Denied]
+      Refund -> []
+      Denied -> []
+    }
+
+    on start(ticket_id: String) -> {
       transition(Phase.Analyze)
     }
 
     on phase(Phase.Analyze) -> {
-      let ticket_id = memory.get("ticket_id")!
-      let decision = llm.json[RefundDecision](
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = llm.chat(
         "claude-opus-4-8",
-        "Decide if this ticket warrants a refund.",
-        ticket_id
+        "Is this refund warranted? Answer with one word: approve or deny.",
+        ticket.details
       )!
-      memory.put("decision_action", decision.action)
-      memory.put("decision_amount", decision.amount)
-      match decision.action {
-        "approve" -> transition(Phase.Refund)
-        "deny"    -> transition(Phase.Done)
+      match String.trim(advice) {
+        "deny" -> transition(Phase.Denied)
+        -- "approve", or an answer that is neither, goes to a person.
+        _ -> transition(Phase.Review)
       }
+    }
+
+    -- The model cannot get past this phase. Only a person can.
+    on phase(Phase.Review) -> {
+      suspend("Approve the refund for ticket ${state.ticket_id}?")
     }
 
     on phase(Phase.Refund) -> {
-      let ticket_id = memory.get("ticket_id")!
-      let customer_id = memory.get("customer_id")!
-      let amount = memory.get("decision_amount")!
-      let result = tool.call(Stripe.CreateRefund, {
-        customer_id: customer_id,
-        amount: amount
-      })
-      match result {
-        Ok(refund) -> {
-          emit RefundIssued { ticket_id: ticket_id, refund_id: refund.id }
-          transition(Phase.Done)
-        }
-        Err(e) -> {
-          emit RefundFailed { ticket_id: ticket_id, error: e }
-          transition(Phase.Failed)
-        }
-      }
+      emit RefundIssued { ticket_id: state.ticket_id }
+      stop()
     }
 
-    on phase(Phase.Failed) -> {
-      transition(Phase.Analyze)
-    }
-
-    on phase(Phase.Done) -> {
+    on phase(Phase.Denied) -> {
+      emit RefundDenied { ticket_id: state.ticket_id }
       stop()
     }
   }
+
+  handler http POST "/refunds" (req) -> {
+    let ticket = req.json[Ticket]()?
+    store.tickets.put(ticket)!
+    let id = RefundAgent.start(ticket_id: ticket.id)!
+    respond.json(202, { id: id })
+  }
+
+  -- To say no, resume the agent in Phase.Denied.
+  handler http POST "/refunds/:id/approve" (req) -> {
+    match RefundAgent.resume(req.params.id, Phase.Refund) {
+      Ok(id) -> respond.json(202, { id: id })
+      Err(why) -> respond.json(409, { error: why })
+    }
+  }
 }
+```
+
+Start it with `skein run examples/refund_agent.skein`, then ask for a refund and approve it:
+
+```bash
+curl -X POST localhost:4000/refunds \
+  -H "content-type: application/json" \
+  -d '{"id": "t-1", "details": "It arrived broken"}'
+# {"id":"0a1b..."}
+curl -X POST localhost:4000/refunds/0a1b.../approve
+skein trace --kind user_event
 ```
 
 ## Compilation
@@ -492,6 +566,7 @@ A top-level agent named `RefundAgent` compiles to `Elixir.Skein.Agent.RefundAgen
 |----------|---------|
 | `start_link/1` | Start the agent with initial params |
 | `__phases__/0` | Return phase metadata (variants and valid transitions) |
+| `__state_fields__/0` | Return the names of the `state` fields that `on start` fills |
 | `__enums__/0` | Return the JSON Schema of the `Phase` enum |
 | `__capabilities__/0` | Return declared capabilities |
 | `__start_handler__/2` | Execute the `on start(...)` handler |
@@ -500,23 +575,23 @@ A top-level agent named `RefundAgent` compiles to `Elixir.Skein.Agent.RefundAgen
 ### Using from Elixir
 
 ```elixir
-# Start the agent
-{:ok, pid} = Skein.Agent.Refunds.RefundAgent.start_link(%{
-  ticket_id: "ticket-123",
-  customer_id: "cust-456"
-})
+# Start the agent, linked to the calling process
+{:ok, pid} = Skein.Agent.Refunds.RefundAgent.start_link(%{ticket_id: "t-1"})
 
-# Query state (while agent is alive)
+# These answer while the agent is alive
 Skein.Runtime.Agent.get_phase(pid)
-#=> :analyze
+#=> :suspended
 
-# The runtime state map stays empty in 1.0 — agent data lives in memory.kv
 Skein.Runtime.Agent.get_state(pid)
-#=> %{}
+#=> %{ticket_id: "t-1"}
 
 # Emitted events are keyed by :event
 Skein.Runtime.Agent.get_events(pid)
-#=> [%{event: "RefundIssued", ticket_id: "ticket-123", refund_id: "ref_789"}]
+#=> []
+
+# The id that the event log and `RefundAgent.resume(id, ...)` use
+Skein.Runtime.Agent.instance_id(pid)
+#=> "0a1b..."
 ```
 
 ## Supervision
@@ -537,25 +612,59 @@ See [Supervisors](/Skein/language/supervisors/) for details.
 
 ## Testing Agents
 
-Agents are tested using Skein's built-in test constructs. Test blocks are module-level declarations, so they live inside a module:
+A Skein test can check two things about an agent.
+
+**What it decides.** Put the decision in a `fn`. A `test` can call it, because it has no effects:
 
 ```skein
-module RefundAgentTests {
-  test "refund agent approves valid refund" {
-    -- Unit tests can compile and start agents
-    assert true == true
+module Refunds {
+  enum Next { Ask  Deny }
+
+  fn next(advice: String) -> Next {
+    match String.trim(advice) {
+      "deny" -> Next.Deny
+      _ -> Next.Ask
+    }
   }
 
-  scenario "refund flow" {
-    given {
-      ticket_id: "t-123"
-      customer_id: "c-456"
-    }
-    expect {
-      assert ticket_id == "t-123"
-    }
+  test "an unclear answer goes to a person" {
+    assert next("approve, I think") == Next.Ask
+    assert next("deny") == Next.Deny
   }
 }
+```
+
+**That it starts.** Starting an agent is an effect, so it goes in a `scenario`. The agent gets the test model and the providers of the scenario, and the test runner stops it when the scenario ends:
+
+```skein
+module Reviews {
+  capability process.spawn
+
+  agent Review {
+    state { ticket_id: String }
+    enum Phase { Waiting -> [Closed]  Closed -> [] }
+
+    on start(ticket_id: String) -> { transition(Phase.Waiting) }
+    on phase(Phase.Waiting) -> { suspend("Close ${state.ticket_id}?") }
+    on phase(Phase.Closed) -> { stop() }
+  }
+
+  scenario "a review starts" {
+    expect { assert Result.is_ok(Review.start(ticket_id: "t-1")) }
+  }
+}
+```
+
+A scenario cannot wait for the phases that run after `on start`. To follow an agent through its phases, test it from Elixir. The agent answers a question when it has nothing left to do by itself, so the test needs no waiting:
+
+```elixir
+test "a review waits for a person" do
+  {:module, _reviews} = Skein.Compiler.compile_file("src/reviews.skein")
+  {:ok, pid} = Skein.Agent.Reviews.Review.start_link(%{ticket_id: "t-1"})
+
+  assert Skein.Runtime.Agent.get_suspend_reason(pid) == "Close t-1?"
+  assert Skein.Runtime.Agent.resume(pid, :closed) == :ok
+end
 ```
 
 For deterministic testing, the LLM client uses a pluggable backend system. In tests, `Skein.Runtime.Llm.TestBackend` returns canned responses, ensuring agent phase transitions are deterministic and reproducible.

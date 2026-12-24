@@ -49,9 +49,8 @@ scenario golden  on       emit     transition stop
 suspend true     false    implement  idempotent
 ```
 
-> `resume` is not reserved: agents are resumed host-side
-> (`Skein.Runtime.Agent.resume/2`), there is no in-agent `resume`
-> construct, and `resume` is an ordinary identifier in Skein source.
+> `resume` is not reserved. An agent is resumed with a call on its name,
+> `RefundAgent.resume(id, Phase.Refund)`, so `resume` is an ordinary identifier.
 
 Each keyword tokenizes to its corresponding atom: `"module"` becomes `{:module, {line, col}}`.
 
