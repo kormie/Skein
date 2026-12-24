@@ -818,7 +818,7 @@ expressions: the call with its `Result`, then `not flag`.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
-8. Pipe `|>` threads the left expression as the first argument to the right function call.
+8. Pipe `|>` passes the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
@@ -1380,7 +1380,7 @@ still succeeds, and `Ok` carries the ref back. `Err` is a scope-label
 denial, exactly as for `timer.after`/`timer.interval`.
 
 The pool/group capability parameter is a scoped capability label (§3.2):
-the compiler threads it into each call and it appears on the trace span.
+the compiler puts it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
 take down the caller. A task whose function returns an `Err` crashes with it
 (§3.6). Starting or resuming an agent needs `process.spawn` too (§6.8).
@@ -1402,8 +1402,8 @@ uuid.new() -> Uuid
 instant.now() -> Instant
 ```
 
-Generating a UUID and reading the wall clock are the two pieces of ambient
-nondeterminism Skein controls. They are **effects, not stdlib functions**: each
+A new UUID and the time differ between two runs of the same program. So
+`uuid.new()` and `instant.now()` are **effects, not stdlib functions**: each
 requires a capability, so a program's dependence on randomness or the clock is
 explicit, and each is **controllable** — live in production, deterministic under
 test overrides, and recorded/replayed under `Replay` so a trace that minted an
@@ -1411,7 +1411,8 @@ id or timestamp reproduces exactly. (The clock capability is named `instant`,
 not `clock`; the `timer` effect (§6.11) is Skein's sleeping/scheduling clock.)
 Unlike most effects these return their value directly rather than a `Result` —
 neither can fail — so no `!`/`?` is needed. The pure operations (`Uuid.parse`,
-`Instant.add`, `Instant.diff`, …) remain ambient stdlib (§5).
+`Instant.add`, `Instant.diff`, …) are part of the standard library (§5) and need
+no capability.
 
 ---
 

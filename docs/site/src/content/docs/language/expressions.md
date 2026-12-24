@@ -68,7 +68,7 @@ String interpolation compiles to `erlang:iolist_to_binary/1` over an iolist. For
 call 'erlang':'iolist_to_binary'([<<"Hello, ">>, V_name, <<"!">>])
 ```
 
-This approach handles mixed literal and dynamic segments efficiently.
+In Core Erlang, a variable of the program has `V_` in front of its name. See [Variable Naming](/Skein/compiler/codegen/#variable-naming).
 
 ## Binary Operations
 
@@ -181,7 +181,7 @@ fn is_active(s: Status) -> Bool {
 }
 ```
 
-Variant patterns compile to Core Erlang tuple patterns. For example, `Result.Ok(v)` becomes a pattern matching the tuple `{:ok, V}`.
+Variant patterns compile to Core Erlang tuple patterns. For example, `Result.Ok(v)` becomes a pattern matching the tuple `{:ok, V_v}`.
 
 ### Guards
 
@@ -258,27 +258,3 @@ cost — codegen only ever sees positional arguments. These are compile errors
 
 Patterns never use named arguments — `Event.Charge(amount: 5)` in a `match`
 arm is a parse error.
-
-## Variable Naming
-
-A Skein variable keeps its name in Core Erlang, with `V_` in front:
-
-| Skein | Core Erlang |
-|-------|-------------|
-| `x` | `V_x` |
-| `ticket_id` | `V_ticket_id` |
-
-## Unique Variables
-
-The code generator needs temporary variables for intermediate results (e.g., match subjects). These are generated using a process-local counter:
-
-```elixir
-# Generated names: _skein_0, _skein_1, _skein_2, ...
-defp gen_var do
-  counter = Process.get(:skein_var_counter, 0)
-  Process.put(:skein_var_counter, counter + 1)
-  String.to_atom("_skein_#{counter}")
-end
-```
-
-These variables are invisible to the Skein programmer.

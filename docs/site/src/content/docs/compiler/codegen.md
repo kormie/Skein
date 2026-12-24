@@ -260,14 +260,14 @@ The last expression becomes the body of the innermost `let`.
 
 ## Enum Variant Construction
 
-Variant constructors lower to the same shapes the pattern side matches:
+A variant becomes the same value that a pattern for it matches:
 
 | Skein expression | Core Erlang value |
 |------------------|-------------------|
 | `Status.Active`, bare `Active`, `Status.Active()` | `:active` (bare atom) |
 | `Status.Banned("spam")`, bare `Banned("spam")` | `{:banned, "spam"}` |
-| `Ok(x)` / `Err(e)` | `{:ok, X}` / `{:error, E}` |
-| `SearchError.from(e)` | `{:search_error, E}` |
+| `Ok(x)` / `Err(e)` | `{:ok, V_x}` / `{:error, V_e}` |
+| `SearchError.from(e)` | `{:search_error, V_e}` |
 
 Zero-field variants are **bare atoms**, not 1-tuples, so constructions
 round-trip through `match` arms (`Active -> ...` compiles to the atom
@@ -286,7 +286,7 @@ certain to have it. When the type of the subject is not known, as with the body 
 a response, the field may be stored under a string and may be missing:
 
 ```skein
-order.id      -- order: Order   ->  call 'erlang':'map_get'('id', Order)
+order.id      -- order: Order   ->  call 'erlang':'map_get'('id', V_order)
 r.body.id     -- type not known ->  call 'Elixir.Skein.Runtime.Dynamic':'field'(Body, 'id')
 ```
 
@@ -303,7 +303,7 @@ adds a call that converts it:
 respond.json(200, order)
 
 -- Compiles to:
-{'respond_json', 200, call 'Elixir.Skein.Runtime.JsonSchema':'encode'(Order, Schema)}
+{'respond_json', 200, call 'Elixir.Skein.Runtime.JsonSchema':'encode'(V_order, Schema)}
 ```
 
 `Schema` is derived from the type that the analyzer inferred for the value, and is
@@ -386,7 +386,7 @@ When the code generator encounters an effect call like `http.get(url)`, it gener
 http.get(url)
 
 -- Compiles to (Core Erlang):
-call 'Elixir.Skein.Runtime.Http':'get'(Url, Capabilities)
+call 'Elixir.Skein.Runtime.Http':'get'(V_url, Capabilities)
 ```
 
 The generator recognizes effect calls by pattern-matching on `Call{target: FieldAccess{subject: Identifier{name}, field}}` where `name` is a known effect namespace.
@@ -401,7 +401,7 @@ http.get(url)
 
 -- Compiles to:
 call 'Elixir.Skein.Runtime.Http':'get'(
-  Url,
+  V_url,
   [#{kind => "http.out", params => ["api.example.com"]}]
 )
 ```
@@ -430,10 +430,10 @@ HTTP calls follow the generic pattern -- the namespace maps to `Skein.Runtime.Ht
 http.post("https://api.example.com/data", body)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Http':'post'(Url, Body, Capabilities)
+call 'Elixir.Skein.Runtime.Http':'post'("https://api.example.com/data", V_body, Capabilities)
 ```
 
-`Body` is put in JSON form first. See [Writing JSON](#writing-json).
+The body is put in JSON form first. See [Writing JSON](#writing-json).
 
 ### Store effect compilation
 
@@ -443,7 +443,7 @@ Store effects have a three-level namespace: `store.<table>.<operation>`. The cod
 store.users.get(id)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Store':'get'("users", Id, Capabilities)
+call 'Elixir.Skein.Runtime.Store':'get'("users", V_id, Capabilities)
 ```
 
 `put` has two more arguments before the capabilities, `call 'Elixir.Skein.Runtime.Store':'put'("users", Record, Schema, Primary, Capabilities)`:
@@ -460,7 +460,7 @@ Memory effects extract the namespace from the `memory.kv(namespace)` capability 
 memory.put("user", user_id)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", UserId, Json, Capabilities)
+call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", V_user_id, Json, Capabilities)
 ```
 
 ### LLM effect compilation
@@ -472,7 +472,7 @@ LLM calls have special handling for each method:
 llm.chat("claude-opus-4-8", "System prompt", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", Input, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", V_input, Capabilities)
 ```
 
 **`llm.json[T]`** -- schema-constrained JSON. The type parameter is compiled into a JSON Schema literal using `SchemaGen`:
@@ -480,7 +480,7 @@ call 'Elixir.Skein.Runtime.Llm':'chat'("claude-opus-4-8", "System prompt", Input
 llm.json[Decision]("claude-opus-4-8", "Decide action", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'json'("claude-opus-4-8", "Decide action", Input, Schema, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'json'("claude-opus-4-8", "Decide action", V_input, Schema, Capabilities)
 ```
 
 Where `Schema` is the JSON Schema derived from the `Decision` type definition at compile time.
@@ -490,7 +490,7 @@ Where `Schema` is the JSON Schema derived from the `Decision` type definition at
 llm.stream("claude-opus-4-8", "Generate report", data)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", Data, NoOpCallback, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", V_data, NoOpCallback, Capabilities)
 ```
 
 **`llm.embed`** -- embedding vector:
@@ -498,12 +498,12 @@ call 'Elixir.Skein.Runtime.Llm':'stream'("claude-opus-4-8", "Generate report", D
 llm.embed("voyage-3-large", input)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Llm':'embed'("voyage-3-large", Input, Capabilities)
+call 'Elixir.Skein.Runtime.Llm':'embed'("voyage-3-large", V_input, Capabilities)
 ```
 
 ### Tool effect compilation
 
-Tool calls lower tool identifier references to string literals:
+The name of the tool becomes a text:
 
 ```skein
 tool.call(Stripe.CreateRefund, { amount: 100 })
@@ -557,7 +557,7 @@ The scoped effects — `process.spawn`, `timer.after`, `timer.interval`, `timer.
 process.spawn(task)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Process':'spawn'("workers", Task, Capabilities)
+call 'Elixir.Skein.Runtime.Process':'spawn'("workers", V_task, Capabilities)
 ```
 
 A capability without a name gives `nil`, and then the runtime checks only that there is a capability. If an agent and its module both declare one, the name is that of the agent.
