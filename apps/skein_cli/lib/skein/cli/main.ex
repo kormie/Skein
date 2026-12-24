@@ -94,6 +94,10 @@ defmodule Skein.CLI.Main do
 
   defp dispatch_command(["test" | rest]) do
     {json?, rest} = take_json_flag(rest)
+    # The result is what this prints. A warning, or the crash of an agent, is next to it,
+    # and that an agent waits for a person is no news in a test.
+    log_to_stderr()
+    Logger.configure(level: :warning)
     result = Skein.CLI.test_all(rest)
 
     if json? do
@@ -150,12 +154,7 @@ defmodule Skein.CLI.Main do
   defp dispatch_command(["mcp" | _]) do
     # The MCP server owns stdout — route logging to stderr so JSON-RPC
     # frames stay clean (same as the lsp subcommand).
-    :logger.remove_handler(:default)
-
-    :logger.add_handler(:default, :logger_std_h, %{
-      config: %{type: :standard_error},
-      formatter: Logger.default_formatter()
-    })
+    log_to_stderr()
 
     Skein.CLI.Mcp.serve()
     System.halt(0)
@@ -164,12 +163,7 @@ defmodule Skein.CLI.Main do
   defp dispatch_command(["lsp" | _]) do
     # The LSP owns stdout — route logging to stderr so protocol frames
     # stay clean.
-    :logger.remove_handler(:default)
-
-    :logger.add_handler(:default, :logger_std_h, %{
-      config: %{type: :standard_error},
-      formatter: Logger.default_formatter()
-    })
+    log_to_stderr()
 
     {:ok, _pid} = SkeinLsp.start()
     Process.sleep(:infinity)
@@ -206,6 +200,15 @@ defmodule Skein.CLI.Main do
   # ------------------------------------------------------------------
   # Output: plain (default) vs --json (#284)
   # ------------------------------------------------------------------
+
+  defp log_to_stderr do
+    :logger.remove_handler(:default)
+
+    :logger.add_handler(:default, :logger_std_h, %{
+      config: %{type: :standard_error},
+      formatter: Logger.default_formatter()
+    })
+  end
 
   # `--json` is presentation only: it never reaches the Skein.CLI command
   # functions (which return structured results regardless), so the same result
@@ -267,7 +270,9 @@ defmodule Skein.CLI.Main do
           loc -> " (#{loc})"
         end
 
-      IO.puts(:stderr, "  FAIL: #{r.description}#{location} — #{Map.get(r, :error, "unknown")}")
+      # The rest of a longer message is indented, so that it stays with its test.
+      error = r |> Map.get(:error, "unknown") |> String.replace("\n", "\n    ")
+      IO.puts(:stderr, "  FAIL: #{r.description}#{location} — #{error}")
     end
 
     if result.compile_errors > 0 do

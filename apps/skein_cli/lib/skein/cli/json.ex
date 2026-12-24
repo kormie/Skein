@@ -26,7 +26,8 @@ defmodule Skein.CLI.Json do
 
   alias Skein.Error
 
-  @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us]
+  @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us] ++
+                       [:run, :instance_id, :phase, :to, :reason, :error]
 
   @doc """
   Renders an envelope map (from `compile/1`, `build/1`, `test/1`, `trace/1`) to
@@ -45,11 +46,12 @@ defmodule Skein.CLI.Json do
   Builds the `skein.trace/v1` envelope from a `Skein.CLI.trace/1` result.
   """
   @spec trace({:ok, map()} | {:error, String.t()}) :: map()
-  def trace({:ok, %{spans: spans, count: count}}) do
-    envelope("skein.trace/v1", true, %{
-      spans: Enum.map(spans, &project_span/1),
-      count: count
-    })
+  def trace({:ok, %{spans: spans, count: count} = result}) do
+    data = %{spans: Enum.map(spans, &project_span/1), count: count}
+
+    # The file, when the run was saved for a golden test.
+    data = if result[:golden], do: Map.put(data, :golden, result.golden), else: data
+    envelope("skein.trace/v1", true, data)
   end
 
   def trace({:error, message}), do: error_envelope("skein.trace/v1", message)
@@ -59,6 +61,8 @@ defmodule Skein.CLI.Json do
     |> Enum.reduce(%{}, fn key, acc ->
       case field(span, key) do
         nil -> acc
+        # The error of a model or a tool can hold the whole answer.
+        payload when is_map(payload) -> acc
         value -> Map.put(acc, key, scalar(value))
       end
     end)

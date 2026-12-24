@@ -147,13 +147,13 @@ first). `ok` is `true` only when **no test failed and every file compiled**
 | `status` | string | `"passed"` or `"failed"`. |
 | `kind` | string | `"test"`, `"scenario"`, or `"golden"`. |
 | `file` | string | Source file the test came from. |
-| `error` | string | **Failures only.** The failure message — including the structured detail Skein's runner produces for a blocked live effect, an exhausted/mismatched replay trace, or an assertion mismatch. |
+| `error` | string | **Failures only.** The failure message — including the structured detail Skein's runner produces for a blocked live effect, a difference from the recording of a golden test, or an assertion mismatch. It can have more than one line. |
 | `location` | string | **Failures with a known site only.** `file:line` of the failing assertion. |
 
 ## skein trace
 
 Reports the newest events, newest first, that `skein run` stored in the
-project's `.skein/events.db`. `--kind` picks events first and `--last` counts
+project's `.skein/events.db`. `--kind` and `--run` pick events first and `--last` counts
 what is left. `ok` is `true` on a successful read (no matching events is success
 with `count: 0`). When the project has no `.skein/events.db`, the result is a
 [top-level error](#top-level-errors).
@@ -165,29 +165,38 @@ with `count: 0`). When the project has no `.skein/events.db`, the result is a
   "data": {
     "count": 2,
     "spans": [
-      { "time": "2026-01-15T09:30:14.902Z", "kind": "http", "method": "get", "target": "https://api.example.com/refunds", "url": "https://api.example.com/refunds", "status": 200, "outcome": "ok", "duration_us": 1500 },
-      { "time": "2026-01-15T09:30:14.871Z", "kind": "llm", "method": "chat", "target": "claude-opus-4-8", "outcome": "ok", "duration_us": 3200 }
+      { "time": "2026-01-15T09:30:14.902Z", "kind": "agent", "method": "suspend", "target": "RefundAgent", "run": "5b1f0c3a9d27e846", "instance_id": "8e4c51b0a7d94f3e8a1b6c2d9f0e7a35", "phase": "Review", "reason": "Approve the refund for ticket t-1?" },
+      { "time": "2026-01-15T09:30:14.871Z", "kind": "llm", "method": "chat", "target": "claude-opus-4-8", "outcome": "ok", "duration_us": 3200, "run": "5b1f0c3a9d27e846" }
     ]
   }
 }
 ```
 
-Each span is projected down to a **fixed field set** — `time`, `kind`,
-`method`, `target`, `url`, `status`, `outcome`, `duration_us` — so arbitrary recorded
-payloads never leak into (or break) the contract. Fields a given span does not
+Each span is projected down to a **fixed field set**, the one in the table below, so
+prompts, answers and other recorded data never leak into (or break) the contract. This
+output is for reading. A golden test needs the data, and `skein trace --golden <file>`
+writes a file for it. Fields a given span does not
 carry are omitted, so every span kind renders without a fixed key set; only
 `kind` is effectively always present.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `time` | string | When the event happened, in UTC (ISO 8601, milliseconds). Omitted for events that an older version stored without it. |
-| `kind` | string | Span kind: `handler`, `http`, `llm`, `tool`, `memory`, `store`, `uuid`, `instant`, ... |
-| `method` | string | e.g. `get`/`post` for http, `chat`/`json` for llm. Omitted when absent. |
-| `target` | string | What the event was about: a URL, a request path, a model, a table, a tool or a queue name. Omitted when absent. |
+| `kind` | string | Span kind: `handler`, `http`, `llm`, `tool`, `agent`, `memory`, `store`, `uuid`, `instant`, ... |
+| `method` | string | e.g. `get`/`post` for http, `chat`/`json` for llm. For an agent: `start`, `transition`, `suspend`, `resume`, `idle`, `stop` or `crash`. Omitted when absent. |
+| `target` | string | What the event was about: a URL, a request path, a model, a table, a tool, an agent or a queue name. Omitted when absent. |
 | `url` | string | Request URL. Omitted when absent. |
 | `status` | integer | HTTP status code. Omitted when absent. |
 | `outcome` | string | `ok` / `error`. Omitted when absent. |
 | `duration_us` | integer | Span duration in **microseconds**. Omitted when absent. |
+| `run` | string | The id of the run that the event is part of: everything that one request, message, tick of a schedule or timer caused. |
+| `instance_id` | string | The id of the agent or task that the event is about. |
+| `phase` / `to` | string | **Agents.** The phase that the agent was in, and the one it went to. |
+| `reason` | string | **Agents.** What the agent waits for. |
+| `error` | string | Why it failed. The errors of models and tools are data, and are omitted. |
+
+With `--golden <file>`, `spans` has the whole run, newest first, and `data.golden` is the
+file that was written.
 
 ## Diagnostic objects
 

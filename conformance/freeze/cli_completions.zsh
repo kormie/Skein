@@ -64,7 +64,9 @@ _skein() {
     trace)
       _arguments \
         '--last[Number of events (default 10)]:count:' \
-        '--kind[Only events of this kind]:kind:(http llm tool memory store queue topic schedule handler)' \
+        '--kind[Only events of this kind]:kind:(http llm tool agent memory store queue topic schedule handler)' \
+        '--run[Only one run]:path or id:' \
+        '--golden[Save one run for a golden test]:file:_files -g "*.json"' \
         '--json[Machine-readable JSON output]' \
         '*:project directory:_directories'
       ;;

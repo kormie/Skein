@@ -91,7 +91,17 @@ defmodule Skein.CLI.Usage do
       about: "Show the newest events that skein run stored",
       options: [
         {"--last <n>", ["Number of events (default: 10)"]},
-        {"--kind <kind>", ["Only this kind: handler, http, llm, tool, ..."]},
+        {"--kind <kind>", ["Only this kind: handler, http, llm, agent, ..."]},
+        {"--run <what>",
+         [
+           "Only one run: the path of a request, or an",
+           "agent id (default: the events of all runs)"
+         ]},
+        {"--golden <file>",
+         [
+           "Save one run for a golden test",
+           "(default: the newest, or the one of --run)"
+         ]},
         @json
       ]
     },

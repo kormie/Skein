@@ -40,7 +40,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - `handler schedule "cron-expr" () -> { ... }` -- schedule handler declarations
 - `test "description" { ... }` -- inline test declarations
 - `scenario "description" { given { ... } expect { ... } }` -- scenario tests
-- `golden "description" from trace "file" { ... }` -- golden trace tests
+- `golden "description" from trace "file" { ... }` -- tests against the recording of an earlier run
 - `agent Name { ... }` -- agent state machines with phases and handlers
 - `tool Name.Action { ... }` -- typed tool declarations with `input`/`output` schemas, the cross-module call seam
 - `supervisor Name { ... }` -- supervision trees with `child` entries, restart policies, strategy, and `max_restarts`
@@ -96,7 +96,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - Bandit + Plug HTTP server with `req.json[T]` body validation
 - Trace recording with timing, outcome, and token usage metadata
 - Token counts (input and output) on every model call in the trace
-- Replay engine for deterministic trace playback in tests
+- Golden tests: `skein trace --golden` saves what a run did, and the test does it again with the recorded answers
 
 **CLI tooling:**
 
@@ -105,7 +105,7 @@ The compilation pipeline is fully operational. You can write `.skein` files with
 - `skein build [dir]` -- compile all `.skein` files in a project's `src/` tree, and write `.beam` files with `--output <dir>`
 - `skein test [dir|file.skein]` -- discover and run all tests across `src/` and `test/` directories, or those of one file
 - `skein run [dir|file.skein]` -- compile and start a server for the handlers of a project or of one file
-- `skein trace [dir]` -- show the newest events that `skein run` stored, with `--last` and `--kind` filters
+- `skein trace [dir]` -- show the newest events that `skein run` stored, with `--last`, `--kind` and `--run` filters, or save one run for a golden test with `--golden`
 - `skein agents [dir]` -- create or refresh `AGENTS.md` in an existing project
 - `skein mcp` -- MCP server over stdio, so coding agents can check a program and look things up in the spec and the docs
 - `skein lsp` -- language server over stdio, for editor integrations

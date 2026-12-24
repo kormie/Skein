@@ -327,6 +327,32 @@ defmodule Skein.CLI.TestRunnerTest do
       assert test_result.kind == :golden
     end
 
+    test "finds the recording of a golden test in the project, wherever it is started",
+         %{tmp_dir: tmp, src_dir: src_dir} do
+      File.mkdir_p!(Path.join(tmp, "traces"))
+
+      File.write!(Path.join(tmp, "traces/hello.json"), """
+      [{"kind": "http", "url": "https://example.com/x", "status": 200, "response_body": "hi"}]
+      """)
+
+      File.write!(Path.join(src_dir, "golden.skein"), """
+      module GoldenPath {
+        capability http.out("example.com")
+
+        golden "the recorded answer" from trace "traces/hello.json" {
+          assert http.get("https://example.com/x")!.body == "hi"
+        }
+      }
+      """)
+
+      assert {:ok, %{passed: 1, failed: 0}} = CLI.test_all([tmp])
+
+      # A file on its own belongs to the project that it is started in.
+      for args <- [[], ["src/golden.skein"]] do
+        assert {:ok, %{passed: 1, failed: 0}} = File.cd!(tmp, fn -> CLI.test_all(args) end)
+      end
+    end
+
     test "runs mixed test/scenario/golden and aggregates results", %{
       tmp_dir: tmp,
       test_dir: test_dir

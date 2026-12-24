@@ -10,6 +10,8 @@ defmodule Skein.CLI.Render do
   TUI.
   """
 
+  alias Skein.Runtime.Agent
+
   @doc """
   Renders a trace result (`%{spans: [span], count: n}`) to plain text.
 
@@ -18,15 +20,28 @@ defmodule Skein.CLI.Render do
   accepted). Missing fields are simply omitted, so every EventStore kind renders
   without crashing. The output ends with a trailing newline.
 
+  What an agent did is a sentence (`Skein.Runtime.Agent.describe_event/1`).
+
   A result without spans can say why: `:kinds` lists the kinds that are recorded,
-  and `:kind` is the one that was asked for.
+  and `:kind` is the one that was asked for. A result with `:golden` says what was
+  saved to that file.
   """
   @spec trace(%{
           required(:spans) => [map()],
           required(:count) => non_neg_integer(),
           optional(:kind) => String.t() | nil,
-          optional(:kinds) => [String.t()]
+          optional(:kinds) => [String.t()],
+          optional(:golden) => String.t(),
+          optional(:saved) => pos_integer()
         }) :: String.t()
+  def trace(%{golden: file, saved: saved, spans: spans}) do
+    """
+    Saved this run to #{file}. A golden test needs #{saved} of its #{count(length(spans), "event")}:
+    #{spans |> Enum.reverse() |> Enum.map_join("\n", &trace_line/1)}
+    The file holds prompts, answers and data as plain text. Read it before you commit it.
+    """
+  end
+
   def trace(%{spans: [], kinds: []}) do
     "No events are recorded yet. Send the service a request, then run 'skein trace' again.\n"
   end
@@ -72,19 +87,23 @@ defmodule Skein.CLI.Render do
   defp count(n, noun), do: "#{n} #{noun}s"
 
   defp trace_line(span) do
-    parts =
-      [
-        to_text(field(span, :time)),
-        bracket(field(span, :kind)),
-        to_text(field(span, :method)),
-        to_text(field(span, :target) || field(span, :url)),
-        status_arrow(field(span, :status)),
-        to_text(field(span, :outcome)),
-        duration(field(span, :duration_us))
-      ]
-      |> Enum.reject(&(&1 == nil))
+    what =
+      if to_text(field(span, :kind)) == "agent",
+        do: [Agent.describe_event(span)],
+        else: call(span)
 
-    "  " <> Enum.join(parts, " ")
+    parts = [to_text(field(span, :time)), bracket(field(span, :kind)) | what]
+    "  " <> (parts |> Enum.reject(&(&1 == nil)) |> Enum.join(" "))
+  end
+
+  defp call(span) do
+    [
+      to_text(field(span, :method)),
+      to_text(field(span, :target) || field(span, :url)),
+      status_arrow(field(span, :status)),
+      to_text(field(span, :outcome)),
+      duration(field(span, :duration_us))
+    ]
   end
 
   defp bracket(nil), do: "[?]"

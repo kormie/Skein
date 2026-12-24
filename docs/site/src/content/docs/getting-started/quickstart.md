@@ -191,7 +191,9 @@ Traces (1):
   2026-01-15T09:30:12.076Z [handler] get /hello/World ok (4.5ms)
 ```
 
-`skein trace --kind llm` shows only the model calls.
+`skein trace --kind llm` shows only the model calls, and `skein trace --run /hello/World`
+everything that happened in one request. `skein trace --golden <file>` saves such a run for
+a [golden test](/Skein/language/testing/#golden-tests).
 
 The events hold prompts, model responses and other data as plain text. The
 scaffolded `.gitignore` keeps `.skein/` out of git, and `skein run --no-persist`
@@ -238,7 +240,11 @@ Options:
                                 prompts and responses, go to .skein/events.db)
   run --env <name>              LLM profile from skein.toml (or set SKEIN_ENV)
   trace --last <n>              Number of events (default: 10)
-  trace --kind <kind>           Only this kind: handler, http, llm, tool, ...
+  trace --kind <kind>           Only this kind: handler, http, llm, agent, ...
+  trace --run <what>            Only one run: the path of a request, or an
+                                agent id (default: the events of all runs)
+  trace --golden <file>         Save one run for a golden test
+                                (default: the newest, or the one of --run)
   --json                        JSON output in a versioned, documented envelope
                                 (compile, build, test, trace)
 ```
