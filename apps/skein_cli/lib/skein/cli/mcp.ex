@@ -296,29 +296,30 @@ defmodule Skein.CLI.Mcp do
     cond do
       File.dir?(expanded) ->
         # Match skein test's discovery: src/ first, then test/
-        files =
-          Enum.flat_map(["src", "test"], fn dir ->
+        [src, test] =
+          for dir <- ["src", "test"] do
             expanded
             |> Path.join("#{dir}/**/*.skein")
             |> Path.wildcard()
             |> Enum.sort()
-          end)
+          end
 
-        if files == [] do
+        if src ++ test == [] do
           {:error, "No .skein files found in #{Path.join(expanded, "src")}/"}
         else
-          {:ok, check_files(files)}
+          # `skein run` serves the files in src/ together
+          {:ok, check_files(src ++ test, Compiler.check_project(src ++ test, src))}
         end
 
       File.regular?(expanded) ->
-        {:ok, check_files([expanded])}
+        {:ok, check_files([expanded], [])}
 
       true ->
         {:error, "No such file or directory: #{path}"}
     end
   end
 
-  defp check_files(files) do
+  defp check_files(files, disagreements) do
     results =
       Enum.map(files, fn file ->
         case Compiler.check_file(file) do
@@ -330,7 +331,10 @@ defmodule Skein.CLI.Mcp do
         end
       end)
 
-    errors = Enum.flat_map(results, & &1.errors) |> Enum.map(&normalize_error(&1, nil))
+    errors =
+      (disagreements ++ Enum.flat_map(results, & &1.errors))
+      |> Enum.map(&normalize_error(&1, nil))
+
     warnings = Enum.flat_map(results, & &1.warnings) |> Enum.map(&normalize_error(&1, nil))
 
     # ok stays errors-only — warnings must not flip agents into failure

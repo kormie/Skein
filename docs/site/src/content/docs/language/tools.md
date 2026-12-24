@@ -142,6 +142,8 @@ module, every tool it declares is registered automatically: its schemas, against
 the input and the output of each call are checked, and its `implement` block. Registration is idempotent: reloading a module
 overwrites its previous entries.
 
+The name is all that a call has, so two modules of a project cannot both have a tool `Refund` (E0011). A name that starts with the module, such as `Billing.Refund`, avoids that.
+
 From Elixir, you can register the tools of a module yourself:
 
 ```elixir

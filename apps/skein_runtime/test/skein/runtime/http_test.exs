@@ -235,7 +235,10 @@ defmodule Skein.Runtime.HttpTest do
                Http.get("http://localhost:#{port}/t", caps)
     end
 
-    test "outbound requests carry a default User-Agent header" do
+    test "outbound requests say which version of Skein they come from" do
+      project = File.read!(Path.expand("../../../../../mix.exs", __DIR__))
+      [_, version] = Regex.run(~r/version: "([^"]+)"/, project)
+
       {:ok, listen} = :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listen)
       parent = self()
@@ -258,7 +261,7 @@ defmodule Skein.Runtime.HttpTest do
       assert {:ok, %{status: 200}} = Http.get("http://localhost:#{port}/ua", caps)
 
       assert_receive {:request, request}, 5_000
-      assert String.downcase(request) =~ "user-agent: skein/"
+      assert request =~ "user-agent: skein/#{version}\r\n"
     end
   end
 

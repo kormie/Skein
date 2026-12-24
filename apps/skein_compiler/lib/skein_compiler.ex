@@ -9,6 +9,7 @@ defmodule Skein.Compiler do
   alias Skein.Lexer
   alias Skein.Parser
   alias Skein.Analyzer
+  alias Skein.Analyzer.Project
   alias Skein.CodeGen.CoreErlang
 
   @spec compile_file(String.t()) ::
@@ -91,6 +92,29 @@ defmodule Skein.Compiler do
           {:ok, %{errors: [Skein.Error.t()], warnings: [Skein.Error.t()]}}
   def check_string(source, path \\ "nofile") do
     check_source(source, path)
+  end
+
+  @doc """
+  Compares the files of a project with each other, in the order in which they will be
+  loaded. The other functions look at one file, and cannot see that two of them have a
+  module of one name, or disagree in another way (`Skein.Analyzer.Project` lists them).
+
+  `served` are the files whose HTTP handlers one server will answer for.
+
+  An error is at its place in the later of the two files. Do not load that file: it would
+  take the place of the other one. A file that cannot be read or parsed is left out,
+  because `compile_file/1` says what is wrong with it.
+  """
+  @spec check_project([String.t()], [String.t()]) :: [Skein.Error.t()]
+  def check_project(paths, served) do
+    files =
+      for path <- paths,
+          {:ok, source} <- [read_source(path)],
+          {:ok, tokens} <- [Lexer.tokenize(source)],
+          {:ok, program} <- [Parser.parse(tokens, path)],
+          do: {path, program}
+
+    Project.check(files, served)
   end
 
   defp check_source(source, path) do
