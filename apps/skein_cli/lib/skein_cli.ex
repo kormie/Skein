@@ -1371,10 +1371,14 @@ defmodule Skein.CLI do
       e ->
         %{description: desc, status: :failed, kind: kind, error: Exception.message(e)}
         |> put_failure_location(e)
+    catch
+      # Whatever ends one test, the others have results of their own.
+      thrown_or_exit, reason ->
+        error = Exception.format_banner(thrown_or_exit, reason, __STACKTRACE__)
+        %{description: desc, status: :failed, kind: kind, error: "The test broke off: #{error}"}
     after
-      # An agent that waits for a person waits for ever, and one that works would
-      # write its events into the next test.
-      Skein.Runtime.AgentSupervisor.stop_all()
+      # What a test started would write into the store and the event log of the next one.
+      Skein.Runtime.TestPolicy.stop_work()
     end
   end
 
