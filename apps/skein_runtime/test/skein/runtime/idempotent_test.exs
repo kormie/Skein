@@ -1,6 +1,7 @@
 defmodule Skein.Runtime.IdempotentTest do
   use ExUnit.Case, async: false
 
+  alias Skein.Runtime.EventStore
   alias Skein.Runtime.Idempotent
 
   setup do
@@ -27,6 +28,15 @@ defmodule Skein.Runtime.IdempotentTest do
       assert catch_throw(Idempotent.check!("key-a")) == {:idempotent_skip}
       assert catch_throw(Idempotent.check!("key-b")) == {:idempotent_skip}
     end
+  end
+
+  test "a run that is skipped says so in the event log, and one that goes on does not" do
+    EventStore.clear()
+    Idempotent.check!("logged")
+    assert EventStore.all() == []
+
+    catch_throw(Idempotent.check!("logged"))
+    assert [%{kind: :idempotent, method: :skip, key: "logged"}] = EventStore.all()
   end
 
   describe "run/2" do

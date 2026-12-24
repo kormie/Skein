@@ -15,6 +15,7 @@ defmodule Skein.Runtime.EventStore do
   - `:handler`, `:schedule`, and `:queue`, `:topic`, `:timer`, `:process` where a
     handler or a task ran — what came in, and how the work ended
   - `:agent` — a step in the life of an agent (`Skein.Runtime.Agent`)
+  - `:idempotent` — a handler was skipped, because its key is processed
   - `:annotation` — a `trace.annotate(key, value)` marker
   - `:user_event` — a `event.log(name, data)` user-defined event
   - `:state_change` — a memory mutation (put/delete) recording the data change

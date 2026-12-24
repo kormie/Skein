@@ -7,7 +7,7 @@ defmodule Skein.Runtime.Idempotent do
 
   - The first run claims the key and goes on.
   - If it succeeds, the key is processed: a later run is skipped, by throwing
-    `{:idempotent_skip}`.
+    `{:idempotent_skip}`. An event says so, because the run itself ends as `ok`.
   - If it fails, the key is free again, so that a retry does the work. The same
     goes for the first key of a run that is skipped at its second.
   - While it is still running, another run with the key fails with
@@ -29,6 +29,8 @@ defmodule Skein.Runtime.Idempotent do
   """
 
   use GenServer
+
+  alias Skein.Runtime.EventStore
 
   defmodule InProgressError do
     @moduledoc "Raised when another run with the same key has not finished yet."
@@ -107,11 +109,16 @@ defmodule Skein.Runtime.Idempotent do
     case claim(entry) do
       :ok when is_list(claims) -> Process.put(@claims, [entry | claims])
       claimed when claimed in [:ok, :ours] -> :ok
-      :processed -> throw({:idempotent_skip})
+      :processed -> skip(key)
       :running -> raise InProgressError, key: key
     end
 
     :ok
+  end
+
+  defp skip(key) do
+    EventStore.append(%{kind: :idempotent, method: :skip, key: key})
+    throw({:idempotent_skip})
   end
 
   # Handlers run at the same time. Each step that takes a key is atomic, and if
