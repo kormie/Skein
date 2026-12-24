@@ -918,9 +918,9 @@ So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
 expressions: the call with its `Result`, then `not flag`.
 
 A `[` directly behind a value, as in `xs[0]`, is an error (`E0001`) unless it holds the
-type of a call, `json[T]()`: a list has a space or a line break in front of it. The key
-of a map is read with `Map.get(m, "k")`, and an element of a list with the functions of
-§5.4.
+type of a call, `json[T]()`. A list that starts there has a space or a line break in front
+of it. The key of a map is read with `Map.get(m, "k")`, and an element of a list with the
+functions of §5.4.
 
 ---
 

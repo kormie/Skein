@@ -2662,9 +2662,12 @@ defmodule Skein.Parser do
     typed_call? =
       match?({:ok, _type, [{:rbracket, _}, {:lparen, _} | _]}, parse_type_expr(rest, file))
 
-    if typed_call? or is_json(expr),
-      do: parse_type_param_postfix(expr, tokens, file),
-      else: bracket_after_value_error(expr, rest, at, file)
+    cond do
+      typed_call? -> parse_type_param_postfix(expr, tokens, file)
+      not is_json(expr) -> bracket_after_value_error(expr, rest, at, file)
+      match?([{:upper_ident, _, _} | _], rest) -> parse_type_param_postfix(expr, tokens, file)
+      true -> json_without_type_error(expr, rest, at, file)
+    end
   end
 
   defp parse_postfix_chain(expr, rest, _file) do
@@ -2675,28 +2678,47 @@ defmodule Skein.Parser do
   # `req.headers["host"]` would be all the headers. So it is an error (spec §3.12).
   defp bracket_after_value_error(expr, rest, {line, col}, file) do
     value = source_text(expr) || "value"
+    {hint, fix_code} = instead_of_bracket(value, key_in_bracket(rest, file))
+    message = "Skein has no '#{value}[...]': '[' cannot stand directly behind a value"
 
-    key =
-      case parse_expression(rest, file) do
-        {:ok, key, [{:rbracket, _} | _]} -> key
-        _ -> nil
+    {:error, [bracket_error(message, hint, fix_code, {line, col}, file)]}
+  end
+
+  # `req.json["name"]`, as if `json` were the body and not a function that reads it
+  defp json_without_type_error(%AST.FieldAccess{subject: %{name: name}}, rest, at, file) do
+    call = if name == "llm", do: "llm.json[T](model, system, input)", else: "#{name}.json[T]()"
+
+    hint =
+      with %AST.StringLit{segments: [{:literal, field}]} <- key_in_bracket(rest, file),
+           true <- field_name?(field) do
+        "Write #{call} with a type in the place of T that has the field '#{field}'. The field " <>
+          "is read from what that gives, as in body.#{field}"
+      else
+        _ -> "Write #{call} with a type in the place of T, or with Json for any JSON"
       end
 
-    {hint, fix_code} = instead_of_bracket(value, key)
+    message = "'#{name}.json[...]' has a type in its brackets, and nothing else"
+    {:error, [bracket_error(message, hint, call, at, file)]}
+  end
 
-    {:error,
-     [
-       %Error{
-         code: "E0001",
-         severity: :error,
-         message: "Skein has no '#{value}[...]': '[' cannot stand directly behind a value",
-         location: %{file: file, line: line, col: col},
-         fix_hint: hint,
-         fix_code: fix_code,
-         fix_changes: if(fix_code, do: :code),
-         span: Error.span(line, col, 1)
-       }
-     ]}
+  defp key_in_bracket(rest, file) do
+    case parse_expression(rest, file) do
+      {:ok, key, [{:rbracket, _} | _]} -> key
+      _ -> nil
+    end
+  end
+
+  defp bracket_error(message, hint, fix_code, {line, col}, file) do
+    %Error{
+      code: "E0001",
+      severity: :error,
+      message: message,
+      location: %{file: file, line: line, col: col},
+      fix_hint: hint,
+      fix_code: fix_code,
+      fix_changes: if(fix_code, do: :code),
+      span: Error.span(line, col, 1)
+    }
   end
 
   # What to write in the place of `value[key]`, and how it looks if that is certain
@@ -2704,12 +2726,13 @@ defmodule Skein.Parser do
     do: {"If a list starts here, put a space or a line break in front of it", nil}
 
   defp instead_of_bracket(value, %AST.StringLit{segments: [{:literal, name}]} = key) do
-    call = "Map.get(#{value}, #{source_text(key)})"
+    text = source_text(key)
+    call = "Map.get(#{value}, #{text || "key"})"
     hint = "A map is read with #{call}, which gives an Option"
 
-    if name =~ ~r/\A[a-z_][A-Za-z0-9_]*\z/,
+    if field_name?(name),
       do: {"#{hint}. A field of a record is #{value}.#{name}", nil},
-      else: {hint, call}
+      else: {hint, if(text, do: call)}
   end
 
   defp instead_of_bracket(value, key) do
@@ -2727,6 +2750,10 @@ defmodule Skein.Parser do
       %AST.UnaryOp{op: :negate, operand: %AST.IntLit{value: 1}} ->
         {both_ways("list", "List.last(#{value})", "map", from_map), nil}
 
+      %AST.UnaryOp{op: :negate, operand: %AST.IntLit{value: from_end}} when from_end > 1 ->
+        from_list = "List.first(List.drop(List.reverse(#{value}), #{from_end - 1}))"
+        {both_ways("list", from_list, "map", from_map), nil}
+
       # A variant, which can be a key but not a number
       %AST.FieldAccess{field: <<c, _::binary>>} when c in ?A..?Z ->
         {"A map is read with #{from_map}, which gives an Option", from_map}
@@ -2737,6 +2764,8 @@ defmodule Skein.Parser do
     end
   end
 
+  defp field_name?(text), do: text =~ ~r/\A[a-z_][A-Za-z0-9_]*\z/
+
   defp both_ways(one, read_one, other, read_other),
     do:
       "A #{one} is read with #{read_one}, and a #{other} with #{read_other}. Both give an Option"
@@ -2745,8 +2774,17 @@ defmodule Skein.Parser do
   defp source_text(%AST.Identifier{name: name}), do: name
   defp source_text(%AST.IntLit{value: value}), do: Integer.to_string(value)
 
-  defp source_text(%AST.StringLit{segments: [{:literal, text}]}),
-    do: if(text =~ ~r/["\\\n\t$]/, do: nil, else: ~s("#{text}"))
+  defp source_text(%AST.StringLit{segments: [{:literal, text}]}) do
+    escaped =
+      text
+      |> String.replace(["\\", "\""], &("\\" <> &1))
+      |> String.replace("\n", "\\n")
+      |> String.replace("\t", "\\t")
+      |> String.replace("${", "\\${")
+
+    # A program has no other escapes
+    if not (escaped =~ ~r/[[:cntrl:]]/), do: ~s("#{escaped}")
+  end
 
   defp source_text(%AST.FieldAccess{subject: subject, field: field}),
     do: if(text = source_text(subject), do: "#{text}.#{field}")

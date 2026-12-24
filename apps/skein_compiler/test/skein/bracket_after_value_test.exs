@@ -55,6 +55,9 @@ defmodule Skein.BracketAfterValueTest do
              "Both give an Option"},
           {"let x = xs[-1]",
            "A list is read with List.last(xs), and a map with Map.get(xs, -1). Both give an Option"},
+          {"let x = xs[-2]",
+           "A list is read with List.first(List.drop(List.reverse(xs), 1)), and a map with " <>
+             "Map.get(xs, -2). Both give an Option"},
           {"let i = 1 let x = xs[i]",
            "A map is read with Map.get(xs, i), and a list with List.first(List.drop(xs, i)). " <>
              "Both give an Option"},
@@ -73,6 +76,68 @@ defmodule Skein.BracketAfterValueTest do
 
     assert refused!(~s|let h = req.headers["content-type"]|).fix_code ==
              ~s|Map.get(req.headers, "content-type")|
+  end
+
+  test "a key is written back as a program has it" do
+    for key <- [
+          ~S|"$ref"|,
+          ~S|"US$"|,
+          ~S|"say \"hi\""|,
+          ~S|"a\nb\tc"|,
+          ~S|"C:\\new"|,
+          ~S|"\${name}"|,
+          ~S|"key with spaces"|,
+          ~S|"Größe"|
+        ] do
+      error = refused!("let x = m[#{key}]")
+      assert error.fix_code == "Map.get(m, #{key})"
+      assert error.fix_hint == "A map is read with Map.get(m, #{key}), which gives an Option"
+      assert [] = errors("let x = #{error.fix_code}")
+    end
+
+    # There is no other way to write a carriage return
+    error = refused!("let x = m[\"a\rb\"]")
+    assert error.fix_hint == "A map is read with Map.get(m, key), which gives an Option"
+    assert error.fix_code == nil
+
+    assert refused!(~S|let x = m["a ${req.body}"]|).fix_hint =~ "Map.get(m, key)"
+  end
+
+  test "the element that a hint for a negative number finds is the right one" do
+    for {index, element} <- [{-1, 3}, {-2, 2}, {-3, 1}] do
+      [_, found] =
+        Regex.run(~r/read with (.*), and a map/, refused!("let x = xs[#{index}]").fix_hint)
+
+      {:module, mod} =
+        Compiler.compile_string("""
+        module Element#{abs(index)} {
+          fn found(xs: List[Int]) -> Option[Int] { #{found} }
+        }
+        """)
+
+      assert mod.found([1, 2, 3]) == {:some, element}
+    end
+  end
+
+  test "json has a type in its brackets" do
+    for {body, hint} <- [
+          {~s|let n = req.json["name"]|,
+           "Write req.json[T]() with a type in the place of T that has the field 'name'. " <>
+             "The field is read from what that gives, as in body.name"},
+          {~s|let n = req.json["content-type"]()|,
+           "Write req.json[T]() with a type in the place of T, or with Json for any JSON"},
+          {"let n = req.json[0]",
+           "Write req.json[T]() with a type in the place of T, or with Json for any JSON"},
+          {"let n = req.json[]()!",
+           "Write req.json[T]() with a type in the place of T, or with Json for any JSON"}
+        ] do
+      error = refused!(body)
+      assert error.message == "'req.json[...]' has a type in its brackets, and nothing else"
+      assert {body, error.fix_hint} == {body, hint}
+      assert error.fix_code == "req.json[T]()"
+    end
+
+    assert refused!(~s|let n = llm.json["name"]|).fix_code == "llm.json[T](model, system, input)"
   end
 
   test "behind every kind of value" do
