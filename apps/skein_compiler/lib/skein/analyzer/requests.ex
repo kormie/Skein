@@ -59,7 +59,7 @@ defmodule Skein.Analyzer.Requests do
   def json?(name, env) do
     case {env.variables[name], env[:handler]} do
       {@request, _handler} -> true
-      {:dynamic, %AST.Handler{param: ^name}} -> true
+      {:dynamic, %AST.Handler{param: ^name, source: source}} -> source != "http"
       _ -> false
     end
   end

@@ -428,6 +428,13 @@ defmodule Skein.RequestTypeTest do
       assert error.message == "'req.json' expects 0 argument(s), got 1"
     end
 
+    test "is for the request, and not for a value of any type with its name" do
+      body = ~s|let req = memory.get("k")! respond.json(200, req.json[Order]()!)|
+      source = program(~s|capability memory.kv("m") handler http GET "/" (req) -> { #{body} }|)
+      assert [%{code: "E0020", message: message}] = errors(source)
+      assert message =~ "json"
+    end
+
     test "goes with the request to another name" do
       order = ~s({"product_id": "p", "quantity": 2})
 
@@ -656,7 +663,9 @@ defmodule Skein.RequestTypeTest do
     ])
   end
 
-  property "a program that compiles never reads a part of the request that is not there" do
+  # These are not all the steps that there are. In `List.map([req], &f)`, for one, nothing
+  # compares the request with the parameter of `f`, nor any other value.
+  property "no program made of these steps compiles and then misses a part of its request" do
     check all(steps <- list_of(step(), max_length: 4), max_runs: 300) do
       lets = Enum.map_join(["req" | steps], "\n", &"let v = #{&1}")
       source = handler("#{lets}\nrespond.json(200, v)", "/a/:id/:type")
