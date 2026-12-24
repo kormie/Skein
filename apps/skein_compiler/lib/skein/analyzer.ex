@@ -370,6 +370,7 @@ defmodule Skein.Analyzer do
     own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ Names.check_duplicates(own_declarations, env)
     errors = errors ++ Names.check_routes(own_declarations, env)
+    errors = errors ++ Names.check_triggers(own_declarations, env)
     errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
 
     # Pass 1: Validate type and enum declarations, and each type that is written anywhere
@@ -411,6 +412,7 @@ defmodule Skein.Analyzer do
 
     # Pass 6: Unreachable code warnings
     errors = errors ++ check_unreachable(ast.declarations)
+    errors = errors ++ Warnings.check_unreachable_arms(own_declarations, env)
 
     # Pass 7: agent-only lifecycle calls (transition/suspend/stop/emit) outside
     # agent handlers, so codegen never sees these nodes on the module path
@@ -492,6 +494,7 @@ defmodule Skein.Analyzer do
 
     # Pass 6: Unreachable code warnings
     errors = errors ++ check_unreachable(all_decls)
+    errors = errors ++ Warnings.check_unreachable_arms([ast], env)
 
     # Pass 7: Capability checking
     errors = errors ++ Capabilities.check_capabilities(all_decls, env)
@@ -3079,12 +3082,6 @@ defmodule Skein.Analyzer do
   # right-hand call (spec section 4 rule 8), so check the desugared call.
   def infer_type(%AST.Pipe{left: left, right: %AST.Call{args: args} = call}, env) do
     infer_type(%{call | args: [left | args]}, env)
-  end
-
-  def infer_type(%AST.Pipe{left: left, right: right}, env) do
-    {_left_type, left_errors} = infer_type(left, env)
-    {right_type, right_errors} = infer_type(right, env)
-    {right_type, left_errors ++ right_errors}
   end
 
   # Enum variant without data: Status.Active. A variable with the name of the enum goes

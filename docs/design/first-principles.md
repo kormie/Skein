@@ -719,7 +719,7 @@ handler topic "incident.created" (msg) -> {
 ### 8.3 Schedule
 
 ```
-handler schedule "0 9 * * MON" (tick) -> {
+handler schedule "0 9 * * 1" (tick) -> {
   let report = generate_weekly_report()
   tool.call(Slack.PostMessage, { channel: "#ops", text: report })
 }

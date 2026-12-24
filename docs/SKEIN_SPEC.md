@@ -215,11 +215,10 @@ cap_kind    = "http.out" | "http.in" | "store.table" | "memory.kv"
             | "queue.publish" | "queue.consume" | "schedule.trigger"
             | "model" | "tool.use" | "process.spawn" | "timer"
             | "uuid" | "instant"
-cap_params  = (string | identifier | named_arg) ("," (string | identifier | named_arg))*
+cap_params  = (string | identifier) ("," (string | identifier))*
               -- tool.use params are dotted identifiers: tool.use(Stripe.CreateRefund)
               -- store.table takes the table name AND its record type: store.table("users", User)
               -- other capabilities use strings: model("anthropic", "claude-opus-4-8")
-named_arg   = lower_ident ":" expr
 identifier  = dotted_name
 ```
 
@@ -308,6 +307,10 @@ capability: nobody could read from the source what it allows. So is an empty nam
 `memory.kv("")`. The two exceptions are `tool.use`, which has the names of tools
 (anything else is an `E0048` as well), and `store.table` (`E0043`).
 
+One parameter too many is an `E0048` too. `uuid` and `instant` take none, a kind with a
+scope label takes at most one, and `model` and `store.table` take at most two. Every
+other kind takes any number of targets or notes.
+
 ### 3.3 Functions
 
 ```
@@ -344,9 +347,11 @@ type takes any. Another number is an error (`E0056`). So is a type parameter on 
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent [transition_decl] ["(" field* ")"]
-transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
+variant     = UpperIdent ["(" field* ")"]
 ```
+
+Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
+an error (`E0001`).
 
 A variant is a snake_case atom in the compiled program, so two variants of one
 enum may not share a name, nor have names that become the same atom, such as
@@ -367,6 +372,17 @@ handler_route = string
 The route is a fixed text, without `${...}` (`E0001`). For `http` it is a path, where
 `:id` is a parameter that the handler reads as `req.params.id`; for `queue` and `topic`
 it is a name, and for `schedule` a cron expression.
+
+A cron expression has five fields with spaces between them: minute, hour, day of the month,
+month and weekday (0 and 7 are Sunday). Each is a list, with commas, of `*`, `n`, `a-b`,
+`*/n` or `a-b/n`. A step has `*` or a range before it: `*/15`, not `0/15`. The time is UTC.
+If both the day of the month and the weekday are given, one of them is enough.
+
+A handler that can never run is an error (`E0057`). For `schedule` that is an expression
+that is wrong (`"99 * * * *"`) or names a day that never comes (`"0 0 31 2 *"`). For `http`
+it is a route with a character that the path of a request cannot have: white space, a
+control character, `?` or `#`. So `"/search?q=1"` is wrong, and `"/search"` answers a
+request whatever its query is.
 
 **Which handler runs.** Every handler of a queue, a topic or a time runs. Of the `http`
 handlers only one does: the first in the source with the method and the path of the
@@ -398,8 +414,11 @@ failed on is not delivered to it a second time.
 
 ```
 agent       = "agent" UpperIdent "{" agent_body "}"
-agent_body  = (capability | state_decl | enum_decl | on_handler | fn_decl)*
+agent_body  = (capability | state_decl | phases | on_handler | fn_decl)*
 state_decl  = "state" "{" field* "}"
+phases      = "enum" "Phase" "{" (phase [","])* "}"
+phase       = UpperIdent ["->" "[" (UpperIdent ("," UpperIdent)*)? "]"]
+              -- the phases that the agent may go to from this one
 on_handler  = "on" on_trigger "(" params ")" "->" block
 on_trigger  = "start" | "phase" "(" UpperIdent "." UpperIdent ")"
 ```
@@ -720,7 +739,9 @@ expr        = let_expr | match_expr | pipe_expr | emit_expr
 let_expr      = "let" pattern "=" expr
 match_expr    = "match" expr "{" match_arm+ "}"
 match_arm     = pattern [ "if" expr ] "->" expr
-pipe_expr     = expr "|>" call_expr
+pipe_expr     = expr "|>" call_expr ("!" | "?")*
+                -- a "!" or "?" after the call belongs to the whole pipe:
+                -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
 emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
 transition_expr = "transition" "(" expr ")"
@@ -743,6 +764,7 @@ block         = "{" expr* "}"
 
 args          = (arg ("," arg)*)?               -- positional args first, then named
 arg           = named_arg | expr
+named_arg     = lower_ident ":" expr
 pattern       = ident | pattern_literal | UpperIdent ["(" pattern* ")"]
              | "_"                               -- wildcard
 pattern_literal = int_literal | string_literal | "true" | "false"
@@ -808,6 +830,13 @@ Because a guarded arm only matches conditionally, it does not count toward
 exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
+
+The first arm that fits a value takes it. An arm that never runs, because one arm
+above it takes all its values, gets a warning (`W0009`): it is below `_` or a plain
+name, it is the second one for the same literal, or it is for a variant and the arm
+above takes all its data. Below `Ok(_)` an arm `Ok(1)` never runs, but below `Ok(1)`
+an arm `Ok(2)` does. An arm above that has a guard does not count. An arm that only
+several others cover together, such as `_` below `true` and `false`, gets no warning.
 
 `&&` and `||` stop as soon as the answer is known, in a guard and everywhere
 else. The left side is evaluated first. The right side is evaluated only when
@@ -908,7 +937,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
-8. Pipe `|>` passes the left expression as the first argument to the right function call.
+8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
@@ -1591,7 +1620,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
@@ -1630,16 +1659,18 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
-| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` (§3.2) |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
 | E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one (§3.4) |
+| E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
 | W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
+| W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data (§3.11) |
 
 ---
 

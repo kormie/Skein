@@ -7,7 +7,7 @@ defmodule Skein.Parser do
 
   ## Operator Precedence (lowest to highest)
 
-  1. Pipe:        `|>`
+  1. Pipe:        `|>`, with a call on its right
   2. Logical OR:  `||`
   3. Logical AND: `&&`
   4. Equality:    `==`, `!=`
@@ -201,7 +201,7 @@ defmodule Skein.Parser do
 
   defp parse_agent_body([{:enum, at}, {:upper_ident, _, "Phase"} | _] = tokens, file, acc) do
     with :ok <- once(acc.phases, "enum Phase", "agent", at, file),
-         {:ok, enum_decl, rest} <- parse_enum_decl(tokens, file) do
+         {:ok, enum_decl, rest} <- parse_enum_decl(tokens, file, :agent) do
       parse_agent_body(rest, file, %{acc | phases: enum_decl})
     else
       {:error, _} = error -> fix_changes_rules(error)
@@ -321,7 +321,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_declaration([{:enum, _} | _] = tokens, file) do
-    parse_enum_decl(tokens, file)
+    parse_enum_decl(tokens, file, :module)
   end
 
   defp parse_declaration([{:capability, _} | _] = tokens, file) do
@@ -1351,10 +1351,11 @@ defmodule Skein.Parser do
   # Enum declaration
   # ------------------------------------------------------------------
 
-  defp parse_enum_decl([{:enum, {line, col}} | rest], file) do
+  # `owner` is what the enum is in. In an agent it is `enum Phase`, the only one with arrows.
+  defp parse_enum_decl([{:enum, {line, col}} | rest], file, owner) do
     with {:ok, name, rest} <- expect_upper_ident(rest, file),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
-         {:ok, variants, rest} <- parse_variants(rest, file, []),
+         {:ok, variants, rest} <- parse_variants(rest, file, owner, []),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
       enum_decl = %AST.EnumDecl{
         name: name,
@@ -1367,14 +1368,13 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_variants([{:rbrace, _} | _] = tokens, _file, acc) do
+  defp parse_variants([{:rbrace, _} | _] = tokens, _file, _owner, acc) do
     {:ok, Enum.reverse(acc), tokens}
   end
 
-  defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, acc) do
-    {transitions, rest} = parse_optional_transitions(rest, file)
-
-    with {:ok, fields, rest} <- parse_optional_variant_fields(rest, file) do
+  defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, owner, acc) do
+    with {:ok, transitions, rest} <- parse_optional_transitions(rest, file, owner),
+         {:ok, fields, rest} <- parse_optional_variant_fields(rest, file) do
       variant = %AST.Variant{
         name: name,
         fields: fields,
@@ -1382,36 +1382,78 @@ defmodule Skein.Parser do
         meta: %{line: line, col: col, file: file}
       }
 
-      rest |> skip_comma() |> parse_variants(file, [variant | acc])
+      rest |> skip_comma() |> parse_variants(file, owner, [variant | acc])
     end
   end
 
-  defp parse_variants(tokens, file, _acc) do
+  defp parse_variants([{:arrow, at} | _] = tokens, file, :module, [_ | _]) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message:
+        "This arrow has no meaning: only the phases of an agent have arrows, and this is " <>
+          "not the 'enum Phase' of an agent",
+      fix_hint:
+        "Remove the arrow and its list. If these are the phases of an agent, move them " <>
+          "into the agent, as its 'enum Phase'",
+      span: token_span(tokens)
+    })
+  end
+
+  defp parse_variants(tokens, file, _owner, _acc) do
     unexpected_token_error(tokens, file, "a variant name")
   end
 
-  defp parse_optional_transitions([{:arrow, _}, {:lbracket, _} | rest], file) do
-    parse_transition_targets(rest, file, [])
+  defp parse_optional_transitions([{:arrow, _} | rest], file, :agent) do
+    with {:ok, _lbracket, rest} <- expect(:lbracket, rest, file),
+         do: parse_transition_targets(rest, file, [])
   end
 
-  defp parse_optional_transitions(rest, _file) do
-    {[], rest}
-  end
+  defp parse_optional_transitions(rest, _file, _owner), do: {:ok, [], rest}
 
   defp parse_transition_targets([{:rbracket, _} | rest], _file, acc) do
-    {Enum.reverse(acc), rest}
+    {:ok, Enum.reverse(acc), rest}
   end
 
   defp parse_transition_targets([{:comma, _} | rest], file, acc) do
     parse_transition_targets(rest, file, acc)
   end
 
+  # The next phase begins here, or the enum ends, so the list should have ended before.
+  defp parse_transition_targets([{:upper_ident, _, _name}, {:arrow, _} | _] = tokens, file, _acc),
+    do: expect(:rbracket, tokens, file)
+
+  defp parse_transition_targets([{token, _} | _] = tokens, file, _acc)
+       when token in [:rbrace, :eof],
+       do: expect(:rbracket, tokens, file)
+
+  # As it is written in `transition(Phase.Done)`
+  defp parse_transition_targets(
+         [{:upper_ident, {line, col}, "Phase"}, {:dot, _}, {:upper_ident, {line, at}, name} | _],
+         file,
+         _acc
+       ) do
+    single_error({line, col}, file, %Error{
+      code: "E0001",
+      message: "A list of phases has their names alone, and not 'Phase.#{name}'",
+      fix_hint: "Write '#{name}'",
+      fix_code: name,
+      span: Error.span(line, col, at - col + String.length(name)),
+      edit_kind: :replace,
+      fix_changes: :rules
+    })
+  end
+
   defp parse_transition_targets([{:upper_ident, _, name} | rest], file, acc) do
     parse_transition_targets(rest, file, [name | acc])
   end
 
-  defp parse_transition_targets(rest, _file, acc) do
-    {Enum.reverse(acc), rest}
+  defp parse_transition_targets(tokens, file, _acc) do
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message: "Expected the name of a phase or ']', got #{describe_token(tokens)}",
+      fix_hint: "Write the names of phases, with commas: [Review, Done]",
+      span: token_span(tokens)
+    })
   end
 
   defp parse_optional_variant_fields([{:lparen, _} | rest], file),
@@ -2063,33 +2105,103 @@ defmodule Skein.Parser do
   end
 
   # ------------------------------------------------------------------
-  # Pipe expression: expr |> expr |> expr ...
+  # Pipe expression: expr |> call |> call ...
   # ------------------------------------------------------------------
 
   defp parse_pipe_expr(tokens, file) do
-    case parse_or_expr(tokens, file) do
-      {:ok, left, [{:pipe, {line, col}} | rest]} ->
-        parse_pipe_rhs(rest, file, left, line, col)
+    with {:ok, left, rest} <- parse_or_expr(tokens, file), do: parse_pipe_steps(left, rest, file)
+  end
 
-      other ->
-        other
+  # A `!` or `?` after the call belongs to the whole pipe, so that a chain reads from left
+  # to right: `text |> parse()! |> save()!`.
+  defp parse_pipe_steps(left, [{:pipe, {line, col}} | rest], file) do
+    with {:ok, call, rest} <- parse_piped_call(rest, file),
+         pipe = %AST.Pipe{left: left, right: call, meta: %{line: line, col: col, file: file}},
+         {:ok, piped, rest} <- parse_unwrap_suffix(pipe, rest, file),
+         :ok <- expect_no_operator(rest, file) do
+      parse_pipe_steps(piped, rest, file)
     end
   end
 
-  defp parse_pipe_rhs(tokens, file, left, line, col) do
-    case parse_or_expr(tokens, file) do
-      {:ok, right, [{:pipe, {line2, col2}} | rest]} ->
-        pipe = %AST.Pipe{left: left, right: right, meta: %{line: line, col: col, file: file}}
-        parse_pipe_rhs(rest, file, pipe, line2, col2)
+  defp parse_pipe_steps(left, rest, _file), do: {:ok, left, rest}
 
-      {:ok, right, rest} ->
-        pipe = %AST.Pipe{left: left, right: right, meta: %{line: line, col: col, file: file}}
-        {:ok, pipe, rest}
+  defp parse_piped_call([{sign, _} | _] = tokens, file) when sign in [:bang, :minus],
+    do: not_a_call_error(nil, tokens, file)
 
-      {:error, _} = error ->
-        error
+  defp parse_piped_call(tokens, file) do
+    case parse_postfix_expr(tokens, file) do
+      {:ok, %AST.Call{}, _rest} = call -> call
+      {:ok, other, _rest} -> not_a_call_error(other, tokens, file)
+      {:error, _} = error -> error
     end
   end
+
+  defp not_a_call_error(right, tokens, file) do
+    error =
+      case {right, dotted_name(right)} do
+        {%AST.FnRef{name: name}, _} ->
+          uncalled_function("&" <> name, name)
+
+        {%{meta: %{line: line, col: col}}, name} when is_binary(name) ->
+          last = name |> String.split(".") |> List.last()
+
+          %{
+            uncalled_function(name, name)
+            | fix_code: "()",
+              span: Error.span(line, col, String.length(last)),
+              edit_kind: :insert_after,
+              fix_changes: :code
+          }
+
+        _ ->
+          %Error{
+            code: "E0001",
+            message: "The right side of '|>' has to be a call",
+            fix_hint:
+              "Write a call, such as 'String.trim()'. To go on with the result of a pipe, " <>
+                "put the pipe in parentheses"
+          }
+      end
+
+    single_error(token_location(tokens), file, error)
+  end
+
+  defp uncalled_function(written, name) do
+    %Error{
+      code: "E0001",
+      message: "The right side of '|>' has to be a call, and '#{written}' is not one",
+      fix_hint: "Write '#{name}()'. The value on the left is its first argument"
+    }
+  end
+
+  # `inc` or `String.trim`, and nil for what is not a name
+  defp dotted_name(%AST.Identifier{name: name}), do: name
+
+  defp dotted_name(%AST.FieldAccess{subject: subject, field: field}) do
+    if name = dotted_name(subject), do: "#{name}.#{field}"
+  end
+
+  defp dotted_name(_not_a_name), do: nil
+
+  @binary_operators [:or_or, :and_and, :eq_eq, :neq, :lt, :gt, :lte, :gte] ++
+                      [:plus, :minus, :star, :slash]
+
+  # `|>` binds loosest of all, so an operator here would be a part of the right side, which
+  # is a call and nothing else.
+  defp expect_no_operator([{operator, at} | _] = tokens, file)
+       when operator in @binary_operators do
+    text = token_text(operator)
+
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "'#{text}' cannot follow the call on the right of a '|>'",
+      fix_hint:
+        "To go on with the result, put the pipe in parentheses: (value |> f()) #{text} ...",
+      span: token_span(tokens)
+    })
+  end
+
+  defp expect_no_operator(_tokens, _file), do: :ok
 
   # ------------------------------------------------------------------
   # Logical OR: ||

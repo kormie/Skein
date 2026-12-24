@@ -11,7 +11,7 @@ defmodule Skein.Analyzer.Capabilities do
   - E0014: the same for a tool name
   - E0044: a declaration of a kind that does not exist, and E0048: one limited
     to a target that no call can ever name, or with a parameter that is not a
-    fixed text (both are checked before all other passes, see
+    fixed text or is one too many (all are checked before all other passes, see
     `resolve_declarations/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
@@ -63,6 +63,13 @@ defmodule Skein.Analyzer.Capabilities do
 
     program = as_intended(program, &intended_kind/1)
 
+    number_errors =
+      for declaration <- declarations_in(program),
+          error = too_many_parameters_error(declaration),
+          do: error
+
+    program = as_intended(program, &with_used_parameters/1)
+
     parameter_errors =
       for declaration <- declarations_in(program),
           parameter <- declaration.params,
@@ -70,7 +77,8 @@ defmodule Skein.Analyzer.Capabilities do
           do: error
 
     {as_intended(program, &intended_targets/1),
-     kind_errors ++ parameter_errors ++ second_record_type_errors(program)}
+     kind_errors ++
+       number_errors ++ parameter_errors ++ second_record_type_errors(program)}
   end
 
   defp declarations_in(program),
@@ -141,6 +149,62 @@ defmodule Skein.Analyzer.Capabilities do
       edit_kind: if(span, do: :replace),
       fix_changes: if(suggestion, do: :rules)
     }
+  end
+
+  # ------------------------------------------------------------------
+  # How many parameters a declaration can have
+  # ------------------------------------------------------------------
+
+  @one_label {1,
+              "All calls of a module or an agent use one label, so keep the one that they " <>
+                "should use. An agent in the module can declare another one for itself"}
+
+  # kind => the most parameters that it can use, and what to do about one more. The other
+  # kinds take any number: each parameter is one more target that is allowed, or a note for
+  # the reader, such as the path of `http.in`.
+  @most_parameters %{
+    "uuid" => {0, "Write it alone: capability uuid"},
+    "instant" => {0, "Write it alone: capability instant"},
+    "memory.kv" => @one_label,
+    "event.log" => @one_label,
+    "process.spawn" => @one_label,
+    "timer" => @one_label,
+    "model" => {2, "Write one declaration for each model: the provider, then the model"},
+    "store.table" =>
+      {2, "Write one declaration for each table: its name, then the type of its records"}
+  }
+
+  # nil if the declaration uses all its parameters.
+  defp too_many_parameters_error(%AST.Capability{kind: kind, params: params} = declaration) do
+    with {most, fix_hint} <- @most_parameters[kind],
+         [first_unused | _] <- Enum.drop(params, most) do
+      # Only without parameters is it clear what is left
+      fix_code = if most == 0, do: "capability #{kind}"
+
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message:
+          "Capability '#{kind}' takes " <>
+            Enum.at(["no parameter", "at most one parameter", "at most two parameters"], most) <>
+            ", got #{length(params)}",
+        location: Analyzer.location_from_meta(first_unused.meta, "unknown"),
+        fix_hint: fix_hint,
+        fix_code: fix_code,
+        span: if(fix_code, do: declaration.span),
+        edit_kind: if(fix_code, do: :replace),
+        fix_changes: if(fix_code, do: :rules)
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp with_used_parameters(%AST.Capability{kind: kind, params: params} = declaration) do
+    case @most_parameters[kind] do
+      {most, _fix_hint} -> %{declaration | params: Enum.take(params, most)}
+      nil -> declaration
+    end
   end
 
   # ------------------------------------------------------------------

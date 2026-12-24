@@ -87,7 +87,8 @@ Core forms:
 - `let x = expr` — single-assignment binding; type is inferred.
 - `match expr { Pattern -> expr ... }` — arms must cover all enum variants and
   all return the same type.
-- `expr |> fn_name(args)` — pipe.
+- `expr |> fn_name(args)` — pipe. The right side is always a call, and a `!` or
+  `?` after it applies to the result: `body |> parse()! |> save()!`.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
   `Err` to the caller (enclosing function must return `Result`). A handler has no
   caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.

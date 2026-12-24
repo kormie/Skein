@@ -153,7 +153,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
+| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | error | Invalid string: unterminated literal, expression inside `${...}` interpolation, empty interpolation (`${}`), or unterminated interpolation |
 | E0003 | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 
@@ -178,7 +178,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
 | E0044 | error | Unknown capability kind |
-| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` |
+| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use |
 | E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
@@ -230,6 +230,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
 | E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
 
+### Handler Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0057 | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` |
+
 ### Supervisor Errors
 
 | Code | Severity | Description |
@@ -260,3 +266,4 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
+| W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data |

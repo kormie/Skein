@@ -1611,12 +1611,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_expr(%{call | args: [left | args]}, scope)
   end
 
-  defp generate_expr(%AST.Pipe{left: left, right: right}, scope) do
-    left_expr = generate_expr(left, scope)
-    right_expr = generate_expr(right, scope)
-    :cerl.c_apply(right_expr, [left_expr])
-  end
-
   # Standard library call: Module.function(args) where Module is a stdlib module
   defp generate_expr(
          %AST.Call{

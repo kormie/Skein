@@ -39,14 +39,14 @@ defmodule Skein.Snapshots.DiagnosticsSnapshotTest do
 
     expected_errors =
       Enum.map(
-        [1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..48) ++ Enum.to_list(52..56),
+        [1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..48) ++ Enum.to_list(52..57),
         fn n ->
           "E" <> String.pad_leading(Integer.to_string(n), 4, "0")
         end
       )
 
     assert errors == expected_errors
-    assert warnings == ["W0001", "W0002", "W0003", "W0004"]
+    assert warnings == ["W0001", "W0002", "W0003", "W0004", "W0009"]
   end
 
   test "the fields of an error match the snapshot" do

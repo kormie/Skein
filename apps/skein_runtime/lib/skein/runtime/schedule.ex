@@ -14,23 +14,13 @@ defmodule Skein.Runtime.Schedule do
 
   ## Cron expressions
 
-  There are five fields: minute, hour, day of the month, month and weekday. The time is UTC.
-  Each field is a list, with commas, of `*`, `n`, `a-b`, `*/n` or `a-b/n`. Weekday 0 and 7
-  are both Sunday. If both the day of the month and the weekday are given, one of them is
-  enough, as cron does it.
+  `Skein.Cron` reads them, for the compiler too. The time is UTC. If both the day of the
+  month and the weekday are given, one of them is enough, as cron does it.
   """
 
   use GenServer
 
   alias Skein.Runtime.BackgroundHandler
-
-  @field_specs [
-    {:minute, 0, 59},
-    {:hour, 0, 23},
-    {:day, 1, 31},
-    {:month, 1, 12},
-    {:weekday, 0, 7}
-  ]
 
   @doc """
   Starts the process.
@@ -107,60 +97,13 @@ defmodule Skein.Runtime.Schedule do
     :ok
   end
 
-  @doc """
-  Splits a cron expression into its five fields.
-
-  ## Examples
-
-      iex> Skein.Runtime.Schedule.parse_cron("*/5 * * * *")
-      {:ok, %{minute: "*/5", hour: "*", day: "*", month: "*", weekday: "*"}}
-
-      iex> Skein.Runtime.Schedule.parse_cron("bad")
-      {:error, "Invalid cron expression: expected 5 space-separated fields"}
-  """
+  @doc "Splits a cron expression into its five fields. See `Skein.Cron.parse/1`."
   @spec parse_cron(String.t()) :: {:ok, map()} | {:error, String.t()}
-  def parse_cron(expr) when is_binary(expr) do
-    fields = String.split(expr, " ", trim: true)
+  defdelegate parse_cron(expression), to: Skein.Cron, as: :parse
 
-    case fields do
-      [minute, hour, day, month, weekday] ->
-        {:ok,
-         %{
-           minute: minute,
-           hour: hour,
-           day: day,
-           month: month,
-           weekday: weekday
-         }}
-
-      _ ->
-        {:error, "Invalid cron expression: expected 5 space-separated fields"}
-    end
-  end
-
-  @doc """
-  Prepares a cron expression for `cron_match?/2`. A field becomes `:any` for `*`, or the set
-  of its numbers.
-  """
+  @doc "Prepares a cron expression for `cron_match?/2`. See `Skein.Cron.compile/1`."
   @spec compile_cron(String.t()) :: {:ok, map()} | {:error, String.t()}
-  def compile_cron(expr) when is_binary(expr) do
-    with {:ok, fields} <- parse_cron(expr) do
-      @field_specs
-      |> Enum.reduce_while({:ok, %{}}, fn {key, min, max}, {:ok, acc} ->
-        case compile_field(Map.fetch!(fields, key), min, max) do
-          {:ok, matcher} ->
-            {:cont, {:ok, Map.put(acc, key, matcher)}}
-
-          {:error, reason} ->
-            {:halt, {:error, "Invalid cron field '#{key}': #{reason}"}}
-        end
-      end)
-      |> case do
-        {:ok, compiled} -> {:ok, normalize_weekday(compiled)}
-        error -> error
-      end
-    end
-  end
+  defdelegate compile_cron(expression), to: Skein.Cron, as: :compile
 
   @doc """
   If the handlers of this cron expression are due at this time.
@@ -261,96 +204,8 @@ defmodule Skein.Runtime.Schedule do
   end
 
   # ------------------------------------------------------------------
-  # Cron field compilation and matching
+  # Matching
   # ------------------------------------------------------------------
-
-  defp compile_field("*", _min, _max), do: {:ok, :any}
-
-  defp compile_field(field, min, max) do
-    field
-    |> String.split(",")
-    |> Enum.reduce_while({:ok, MapSet.new()}, fn term, {:ok, acc} ->
-      case compile_term(term, min, max) do
-        {:ok, values} -> {:cont, {:ok, MapSet.union(acc, values)}}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp compile_term(term, min, max) do
-    {base, step} =
-      case String.split(term, "/") do
-        [base] -> {base, 1}
-        [base, step] -> {base, step}
-        _ -> {term, :invalid}
-      end
-
-    with {:ok, step} <- parse_step(step),
-         {:ok, range_min, range_max} <- parse_base(base, min, max) do
-      {:ok, MapSet.new(range_min..range_max//1, & &1) |> step_filter(range_min, step)}
-    end
-  end
-
-  defp parse_step(1), do: {:ok, 1}
-
-  defp parse_step(step) when is_binary(step) do
-    case Integer.parse(step) do
-      {n, ""} when n >= 1 -> {:ok, n}
-      _ -> {:error, "invalid step '#{step}'"}
-    end
-  end
-
-  defp parse_step(:invalid), do: {:error, "too many '/' separators"}
-
-  defp parse_base("*", min, max), do: {:ok, min, max}
-
-  defp parse_base(base, min, max) do
-    case String.split(base, "-") do
-      [single] ->
-        with {:ok, n} <- parse_field_int(single, min, max) do
-          {:ok, n, n}
-        end
-
-      [from, to] ->
-        with {:ok, from_n} <- parse_field_int(from, min, max),
-             {:ok, to_n} <- parse_field_int(to, min, max) do
-          if from_n <= to_n do
-            {:ok, from_n, to_n}
-          else
-            {:error, "range '#{base}' is reversed"}
-          end
-        end
-
-      _ ->
-        {:error, "invalid range '#{base}'"}
-    end
-  end
-
-  defp parse_field_int(value, min, max) do
-    case Integer.parse(value) do
-      {n, ""} when n >= min and n <= max -> {:ok, n}
-      {n, ""} -> {:error, "value #{n} out of range #{min}-#{max}"}
-      _ -> {:error, "'#{value}' is not a number"}
-    end
-  end
-
-  defp step_filter(values, range_min, step) do
-    MapSet.filter(values, fn n -> rem(n - range_min, step) == 0 end)
-  end
-
-  # Weekday 7 is Sunday, same as 0.
-  defp normalize_weekday(%{weekday: :any} = compiled), do: compiled
-
-  defp normalize_weekday(%{weekday: weekdays} = compiled) do
-    normalized =
-      if MapSet.member?(weekdays, 7) do
-        weekdays |> MapSet.delete(7) |> MapSet.put(0)
-      else
-        weekdays
-      end
-
-    %{compiled | weekday: normalized}
-  end
 
   defp field_match?(:any, _value), do: true
   defp field_match?(values, value), do: MapSet.member?(values, value)

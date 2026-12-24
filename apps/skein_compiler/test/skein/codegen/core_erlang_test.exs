@@ -3,6 +3,12 @@ defmodule Skein.CodeGen.CoreErlangTest do
 
   alias Skein.Compiler
 
+  # Some tests here choose a backend, and the next file must not inherit it.
+  setup do
+    backend = Skein.Runtime.Llm.get_backend()
+    on_exit(fn -> Skein.Runtime.Llm.set_backend(backend) end)
+  end
+
   # Helper: compile a Skein source string and return the loaded module
   defp compile!(source) do
     case Compiler.compile_string(source) do

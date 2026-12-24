@@ -11,7 +11,7 @@
   "Function": {
     "prefix": "fn",
     "body": [
-      "fn ${1:name}(${2:params}) -> ${3:ReturnType} {",
+      "fn ${1:name}(${2:param: Type}) -> ${3:ReturnType} {",
       "  $0",
       "}"
     ],
@@ -151,12 +151,12 @@
     "prefix": "enum",
     "body": [
       "enum ${1:Name} {",
-      "  ${2:Variant1} -> [${3:Variant2}]",
-      "  ${3:Variant2} -> []",
+      "  ${2:Variant1}",
+      "  ${3:Variant2}(${4:field}: ${5:String})",
       "  $0",
       "}"
     ],
-    "description": "Define an enum with transitions"
+    "description": "Define an enum"
   },
   "Match Expression": {
     "prefix": "match",
@@ -282,7 +282,7 @@
   },
   "Pipe": {
     "prefix": "pipe",
-    "body": "${1:value}\n  |> ${0:function}",
+    "body": "${1:value}\n  |> ${2:function}($0)",
     "description": "Pipe operator chain"
   },
   "HTTP Module": {

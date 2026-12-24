@@ -144,6 +144,10 @@
       "category": "Warning",
       "severity": "warning"
     },
+    "W0009": {
+      "category": "Warning",
+      "severity": "warning"
+    },
     "E0030": {
       "category": "Agent",
       "severity": "error"
@@ -166,6 +170,10 @@
     },
     "E0023": {
       "category": "Type",
+      "severity": "error"
+    },
+    "E0057": {
+      "category": "Handler",
       "severity": "error"
     },
     "E0001": {

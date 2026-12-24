@@ -23,8 +23,9 @@ defmodule Skein.Runtime.Server do
   The server is the level above the supervisors, so it follows the rule of OTP: when one
   of them gives up, it ends too, with the reason
   `{:shutdown, {:supervisor_gave_up, message}}`. When one of them cannot start its agents,
-  `start_link/1` returns `{:error, {:shutdown, {:supervisor_failed, message}}}`. The
-  messages are for people.
+  `start_link/1` returns `{:error, {:shutdown, {:supervisor_failed, message}}}`. When a
+  schedule handler has a cron expression that is wrong, it returns
+  `{:error, {:shutdown, {:schedule_failed, message}}}`. The messages are for people.
   """
 
   use GenServer
@@ -75,9 +76,9 @@ defmodule Skein.Runtime.Server do
     Process.flag(:trap_exit, true)
 
     router = Router.build_multi(modules)
-    Enum.each(modules, &register_background_handlers/1)
 
-    with {:ok, supervisors} <- start_supervisors(modules),
+    with :ok <- register_background_handlers(modules),
+         {:ok, supervisors} <- start_supervisors(modules),
          {:ok, bandit_pid} <- start_http(router, port) do
       {:ok,
        %{
@@ -133,16 +134,25 @@ defmodule Skein.Runtime.Server do
   end
 
   # Schedule, queue and topic handlers have no route. Their own processes call them.
-  defp register_background_handlers(module) do
-    if function_exported?(module, :__handlers__, 0) do
-      Enum.each(module.__handlers__(), &register_background_handler(&1, module))
-    end
+  defp register_background_handlers(modules) do
+    handlers =
+      for module <- modules,
+          function_exported?(module, :__handlers__, 0),
+          handler <- module.__handlers__(),
+          do: {handler, module}
 
-    :ok
+    Enum.reduce_while(handlers, :ok, fn {handler, module}, :ok ->
+      with :ok <- register_background_handler(handler, module), do: {:cont, :ok}
+    end)
   end
 
+  # The compiler has checked the expression, but not that of a module from elsewhere
   defp register_background_handler(%{source: :schedule} = handler, module) do
-    Skein.Runtime.Schedule.register(handler.route, module, handler.handler)
+    with {:error, reason} <-
+           Skein.Runtime.Schedule.register(handler.route, module, handler.handler) do
+      message = "The handler of schedule #{inspect(handler.route)} can never run. #{reason}"
+      {:halt, {:error, {:shutdown, {:schedule_failed, message}}}}
+    end
   end
 
   defp register_background_handler(%{source: :queue} = handler, module) do

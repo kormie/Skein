@@ -147,6 +147,10 @@ Match arms can have:
 - **Enum variant patterns:** `Active`, `Status.Active` (matches atom variants)
 - **Enum variant with fields:** `Event.Charge(amt)` (destructures into bound variables)
 
+The first arm that fits a value takes it. An arm that never runs, because one arm above it takes all its values, gets a warning (W0009): it is below `_` or a plain name, it is the second one for the same literal, or it is for a variant and the arm above takes all its data. Below `Ok(_)` an arm `Ok(1)` never runs, but below `Ok(1)` an arm `Ok(2)` does. An arm above that has a guard does not count.
+
+A plain name in a pattern never compares. In `match a { b -> ... }`, `b` is a new name for the value of `a`. To compare, write a guard: `other if other == b -> ...`.
+
 ### Enum Variant Patterns
 
 Enum variants can be pattern matched with optional field destructuring:
@@ -247,8 +251,8 @@ calls from an agent to the functions of its module, and for effect calls with
 documented signatures (`llm.chat(model:, system:, input:)`,
 `memory.put(key:, value:)`, `http.post(url:, json:)`, and so on). In a pipe the
 value on the left is the first argument, and the others can have names:
-`"widget" |> describe(count: 3)`. To unwrap the result of a pipe, put the pipe in
-parentheses: `(url |> http.get())!`.
+`"widget" |> describe(count: 3)`. A `!` or `?` after a piped call applies to the
+whole pipe: `url |> http.get()!` is `http.get(url)!`.
 
 The analyzer resolves names against the callee's declared parameter names and
 rewrites the call into positional order at compile time, so there is no runtime
