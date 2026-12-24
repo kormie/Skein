@@ -1,7 +1,7 @@
 defmodule Skein.FunctionValueTest do
   @moduledoc """
   A function runs with the permissions of its module. So only a function of this module can be
-  called or handed over, and no function leaves the module as data (E0020).
+  called or handed over, and a function is no data (E0020).
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -177,13 +177,31 @@ defmodule Skein.FunctionValueTest do
           implement { Ok({ go: &id }) }
         }
         fn id(n: Int) -> Int { n }
-        fn hidden() -> Json { &id }
-        fn all() -> Map[String, Json] { { n: 1, go: &id } }
       }
       """
 
-      {:ok, %{errors: errors}} = Compiler.check_string(source)
-      assert [%{code: "E0020"}, %{code: "E0020"}, %{code: "E0020"}] = errors
+      assert {:ok, %{errors: [%{code: "E0020"}]}} = Compiler.check_string(source)
+
+      for {type, value, given} <- [
+            {"Json", "&id", "fn(Int) -> Int"},
+            {"Json", "{ go: &id }", "Map[String, fn(Int) -> Int]"},
+            {"Map[String, Json]", "{ n: 1, go: &id }", "Map[String, <dynamic>]"},
+            # Not `Map[String, Json]`, which is what the function has to give
+            {"Map[String, Json]", "{ n: j, go: &id }", "Map[String, <dynamic>]"},
+            {"List[Json]", "[&id]", "List[fn(Int) -> Int]"},
+            {"Option[Json]", "List.first([&id])", "Option[fn(Int) -> Int]"},
+            {"Result[Json, String]", "Ok([&id])", "Result[List[fn(Int) -> Int], <unknown>]"}
+          ] do
+        source = "module M { fn id(n: Int) -> Int { n } fn f(j: Json) -> #{type} { #{value} } }"
+        assert {:ok, %{errors: [error]}} = Compiler.check_string(source)
+
+        assert error.message ==
+                 "Function return type mismatch: expected #{type}, got #{given}"
+
+        assert error.fix_hint =~ "A function is not data"
+        # No program can write the type of a function
+        assert {error.fix_code, error.fix_changes} == {nil, nil}
+      end
     end
 
     test "an event of an agent has none" do

@@ -1815,8 +1815,8 @@ defmodule Skein.Analyzer do
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
             fix_hint: return_hint(hint, actual_return, declared_return, env),
-            fix_code: "-> #{type_template(actual_return)}",
-            fix_changes: :code
+            fix_code: return_fix(actual_return),
+            fix_changes: if(return_fix(actual_return), do: :code)
           }
         ]
       end
@@ -1824,14 +1824,25 @@ defmodule Skein.Analyzer do
     errors ++ return_errors
   end
 
-  defp return_hint(usual, {:fields, _} = output, needed, env),
-    do: mismatch_hint(usual, output, needed, env)
-
   defp return_hint(usual, {:result, given, _}, {:result, needed, _}, env) do
     if types_compatible?(given, needed), do: usual, else: return_hint(usual, given, needed, env)
   end
 
-  defp return_hint(usual, _actual, _declared, _env), do: usual
+  defp return_hint(usual, {kind, given}, {kind, needed}, env) when kind in [:list, :set, :option],
+    do: return_hint(usual, given, needed, env)
+
+  # The output of a tool, or something with a function in it
+  defp return_hint(usual, actual, declared, env) do
+    if match?({:fields, _}, actual) or not Arguments.fits?(actual, :json),
+      do: mismatch_hint(usual, actual, declared, env),
+      else: usual
+  end
+
+  # A `None` does not say of which type it is, and a function has no type that a program can write
+  defp return_fix({:option, :unknown}), do: nil
+
+  defp return_fix(type),
+    do: if(Arguments.fits?(type, :json), do: "-> #{type_template(type)}")
 
   # ------------------------------------------------------------------
   # What may cross a declared boundary
@@ -4591,6 +4602,7 @@ defmodule Skein.Analyzer do
   def format_type(:duration), do: "Duration"
   def format_type(:email), do: "Email"
   def format_type(:url), do: "Url"
+  def format_type({:option, :unknown}), do: "None"
   def format_type({:option, inner}), do: "Option[#{format_type(inner)}]"
   def format_type({:result, ok, err}), do: "Result[#{format_type(ok)}, #{format_type(err)}]"
   def format_type({:list, elem}), do: "List[#{format_type(elem)}]"

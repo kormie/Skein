@@ -437,6 +437,16 @@ defmodule Skein.CompleteMatchTest do
 
       assert ["E0020" | _] = for(error <- diagnostics(source), do: error.code)
     end
+
+    # The messages say `None`, and there is no type to propose
+    [arms, returned] =
+      diagnostics(
+        "module M { fn f(o: Option[String]) -> String { match o { None -> None Some(x) -> x } } }"
+      )
+
+    assert arms.message == "Match arm type mismatch: expected None, got String"
+    assert returned.message == "Function return type mismatch: expected String, got None"
+    assert {returned.fix_code, returned.fix_changes} == {nil, nil}
   end
 
   # The compiler does not know what a memory holds, see rule 4 in section 4.3 of the
