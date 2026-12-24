@@ -1389,18 +1389,24 @@ module BillingWorker {
 
 ### 8.4 Agent with LLM and Tools
 
+A model suggests, a person approves, and the phase graph enforces the order: no
+arrow leads from `Analyze` to `Refund`, so whatever the model answers, the refund
+goes out only after a `POST /refunds/:id/approve`.
+
 The agent is nested inside the module. It shares the module's types
-(`RefundDecision`) and the module-level capabilities (`model`,
-`store.table`) apply to it in addition to its own (`memory.kv`). `http.out`
-covers the request that the `Stripe.CreateRefund` tool makes. The agent
-compiles to its own BEAM module, `Skein.Agent.RefundService.RefundAgent`.
+(`RefundAdvice`), and the module-level capabilities (`store.table`,
+`tool.use`) apply to it in addition to its own (`model`, `memory.kv`).
+`http.out` covers the request that the `Stripe.CreateRefund` tool makes. The
+agent compiles to its own BEAM module,
+`Skein.Agent.RefundService.RefundAgent`.
 
 ```
 module RefundService {
-  capability model("anthropic", "claude-opus-4-8")
+  capability http.in
+  capability process.spawn
+  capability store.table("tickets", Ticket)
   capability tool.use(Stripe.CreateRefund)
   capability http.out("api.stripe.com")
-  capability store.table("tickets", Ticket)
 
   type Ticket {
     id: String @primary
@@ -1408,9 +1414,9 @@ module RefundService {
     subject: String
   }
 
-  type RefundDecision {
+  type RefundAdvice {
     action: String @one_of(["approve", "deny"])
-    amount: Int @min(0)
+    amount: Int @min(1)
     reason: String
   }
 
@@ -1442,88 +1448,78 @@ module RefundService {
     }
   }
 
-  supervisor Main {
-    child HttpServer { restart: permanent }
-    child AgentPool(RefundAgent) { max: 5000, restart: transient }
-    strategy: one_for_one
-    max_restarts: 10 per 60s
+  handler http POST "/tickets/:id/refund" (req) -> {
+    let id = RefundAgent.start(ticket_id: req.params.id)!
+    respond.json(202, { id: id })
   }
 
-  -- The refund agent: processes refund requests through multiple phases.
-  -- Module-level capabilities (model, store.table) apply here too.
+  handler http POST "/refunds/:id/approve" (req) -> {
+    match RefundAgent.resume(req.params.id, Phase.Refund) {
+      Ok(id)   -> respond.json(202, { id: id })
+      Err(why) -> respond.json(409, { error: why })
+    }
+  }
+
   agent RefundAgent {
+    capability model("anthropic", "claude-opus-4-8")
     capability memory.kv("refund_sessions")
 
     state {
       ticket_id: String
-      customer_id: String
     }
 
     enum Phase {
-      Analyze  -> [Refund, Done, Failed]
-      Refund   -> [Done, Failed]
-      Failed   -> [Analyze]
-      Done     -> []
+      Analyze -> [Review, Denied]
+      Review  -> [Refund, Denied]
+      Refund  -> [Review]
+      Denied  -> []
     }
 
-    on start(ticket_id: String, customer_id: String) -> {
-      memory.put("ticket_id", ticket_id)
-      memory.put("customer_id", customer_id)
+    on start(ticket_id: String) -> {
       transition(Phase.Analyze)
     }
 
     on phase(Phase.Analyze) -> {
-      let ticket_id = memory.get("ticket_id")!
-      let ticket = store.tickets.get(ticket_id)!
-
-      let decision = llm.json[RefundDecision](
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = llm.json[RefundAdvice](
         model: "claude-opus-4-8",
-        system: "Decide if this ticket warrants a refund. Return JSON.",
+        system: "Decide if this ticket warrants a refund, and of how many cents.",
         input: ticket
-      )
-
-      match decision {
-        Ok(d) -> {
-          memory.put("decision", d)
-          match d.action {
-            "approve" -> transition(Phase.Refund)
-            "deny"    -> transition(Phase.Done)
-          }
-        }
-        Err(e) -> {
-          emit AnalysisError { ticket_id: ticket_id }
-          transition(Phase.Failed)
-        }
+      )!
+      memory.put("advice", advice)
+      match advice.action {
+        "approve" -> transition(Phase.Review)
+        "deny"    -> transition(Phase.Denied)
       }
+    }
+
+    -- Only a person gets the agent past this phase, with a resume.
+    on phase(Phase.Review) -> {
+      let advice = memory.get("advice")!
+      suspend("Refund ${advice.amount} cents for ticket ${state.ticket_id}?")
     }
 
     on phase(Phase.Refund) -> {
-      let d = memory.get("decision")!
-      let customer_id = memory.get("customer_id")!
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = memory.get("advice")!
       let result = tool.call(Stripe.CreateRefund, {
-        customer_id: customer_id,
-        amount: d.amount
+        customer_id: ticket.customer_id,
+        amount: advice.amount
       })
-
       match result {
         Ok(refund) -> {
-          let tid = memory.get("ticket_id")!
-          emit RefundIssued { ticket_id: tid, refund_id: refund.id }
-          transition(Phase.Done)
+          emit RefundIssued { ticket_id: state.ticket_id, refund_id: refund.id }
+          stop()
         }
-        Err(e) -> {
-          let tid = memory.get("ticket_id")!
-          emit RefundFailed { ticket_id: tid }
-          transition(Phase.Failed)
+        Err(_) -> {
+          emit RefundFailed { ticket_id: state.ticket_id }
+          transition(Phase.Review)
         }
       }
     }
 
-    on phase(Phase.Failed) -> {
-      suspend("Requires human review")
-    }
-
-    on phase(Phase.Done) -> {
+    on phase(Phase.Denied) -> {
+      emit RefundDenied { ticket_id: state.ticket_id }
       stop()
     }
   }

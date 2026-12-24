@@ -1,66 +1,81 @@
 -- refund_agent.skein
--- An agent that processes refund requests through multiple phases.
--- Demonstrates agent lifecycle, phase transitions, memory, LLM integration,
--- and suspend/resume for human-in-the-loop review.
+-- A model suggests, a person approves, and the phase graph enforces the order.
+--
+--   POST /refunds { "id": "t-1", "details": "It arrived broken" }
+--     starts an agent for the ticket and answers with the id of the agent at once
+--   POST /refunds/:id/approve
+--     a person says yes to the agent with that id
 
-agent RefundAgent {
-  capability model("anthropic", "claude-opus-4-8")
-  capability memory.kv
+module Refunds {
+  capability http.in
+  capability process.spawn
+  capability store.table("tickets", Ticket)
 
-  state {
-    order_id: String
-    reason: String
-    amount: Int
+  type Ticket {
+    id: String @primary
+    details: String
   }
 
-  enum Phase {
-    Review -> [Approved, Denied, Failed]
-    Approved -> [Complete]
-    Denied -> [Complete]
-    Failed -> [Review]
-    Complete -> []
-  }
+  agent RefundAgent {
+    capability model("anthropic", "claude-opus-4-8")
 
-  on start(order_id: String) -> {
-    memory.put("order_id", order_id)
-    transition(Phase.Review)
-  }
+    state {
+      ticket_id: String
+    }
 
-  on phase(Phase.Review) -> {
-    let order = memory.get("order_id")!
-    trace.annotate("ticket_id", order)
-    let decision = llm.chat(
-      "claude-opus-4-8",
-      "Evaluate this refund request. Answer with exactly one word: approve or deny.",
-      order
-    )!
-    trace.annotate("decision", decision)
-    memory.put("decision", decision)
+    enum Phase {
+      Analyze -> [Review, Denied]
+      Review -> [Refund, Denied]
+      Refund -> []
+      Denied -> []
+    }
 
-    match String.trim(decision) {
-      "approve" -> transition(Phase.Approved)
-      "deny" -> transition(Phase.Denied)
-      _ -> transition(Phase.Failed)
+    on start(ticket_id: String) -> {
+      transition(Phase.Analyze)
+    }
+
+    on phase(Phase.Analyze) -> {
+      let ticket = store.tickets.get(state.ticket_id)!
+      let advice = llm.chat(
+        "claude-opus-4-8",
+        "Is this refund warranted? Answer with one word: approve or deny.",
+        ticket.details
+      )!
+      match String.trim(advice) {
+        "deny" -> transition(Phase.Denied)
+        -- "approve", or an answer that is neither, goes to a person.
+        _ -> transition(Phase.Review)
+      }
+    }
+
+    -- The model cannot get past this phase. Only a person can.
+    on phase(Phase.Review) -> {
+      suspend("Approve the refund for ticket ${state.ticket_id}?")
+    }
+
+    on phase(Phase.Refund) -> {
+      emit RefundIssued { ticket_id: state.ticket_id }
+      stop()
+    }
+
+    on phase(Phase.Denied) -> {
+      emit RefundDenied { ticket_id: state.ticket_id }
+      stop()
     }
   }
 
-  on phase(Phase.Approved) -> {
-    let order = memory.get("order_id")!
-    emit RefundApproved { order_id: order }
-    transition(Phase.Complete)
+  handler http POST "/refunds" (req) -> {
+    let ticket = req.json[Ticket]()?
+    store.tickets.put(ticket)!
+    let id = RefundAgent.start(ticket_id: ticket.id)!
+    respond.json(202, { id: id })
   }
 
-  on phase(Phase.Denied) -> {
-    let order = memory.get("order_id")!
-    emit RefundDenied { order_id: order }
-    transition(Phase.Complete)
-  }
-
-  on phase(Phase.Failed) -> {
-    suspend("Requires human review")
-  }
-
-  on phase(Phase.Complete) -> {
-    stop()
+  -- To say no, resume the agent in Phase.Denied.
+  handler http POST "/refunds/:id/approve" (req) -> {
+    match RefundAgent.resume(req.params.id, Phase.Refund) {
+      Ok(id) -> respond.json(202, { id: id })
+      Err(why) -> respond.json(409, { error: why })
+    }
   }
 }
