@@ -227,6 +227,8 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
   (`amount`, not `input.amount`) and must return the output shape wrapped
   in `Ok({ ... })`; `input`/`output` are contextual keywords only inside
   tool declarations.
+- There is no `m["key"]` or `xs[0]`. Write `Map.get(m, "key")` and `List.first(xs)`,
+  which give an `Option`, and `req.params.id` for a field.
 - `stop()` must be called with parentheses.
 - `on start` takes typed parameters (`on start(order_id: String)`), not a
   bare context argument.

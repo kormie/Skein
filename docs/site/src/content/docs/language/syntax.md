@@ -206,6 +206,16 @@ let city = user.address.city
 let ref = &my_function
 ```
 
+Skein has no `value[key]`. A key of a map is read with a function, and so is an element of a list. Both give an `Option`:
+
+```skein
+let type = Map.get(req.headers, "content-type")
+let first = List.first(items)
+let third = List.first(List.drop(items, 2))
+```
+
+A `[` directly behind a value is a syntax error (E0001). A list that starts there has a space or a line break in front of it.
+
 ## Blocks
 
 Blocks use braces. Always. No significant whitespace, no optional braces.

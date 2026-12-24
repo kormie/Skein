@@ -914,6 +914,11 @@ line-initial meaning:
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
 expressions: the call with its `Result`, then `not flag`.
 
+A `[` directly behind a value, as in `xs[0]`, is an error (`E0001`) unless it holds the
+type of a call, `json[T]()`: a list has a space or a line break in front of it. The key
+of a map is read with `Map.get(m, "k")`, and an element of a list with the functions of
+§5.4.
+
 ---
 
 ## 4. Type System
@@ -1681,7 +1686,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, a `[` directly behind a value (§3.12), and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
