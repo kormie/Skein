@@ -173,9 +173,39 @@ defmodule Skein.RequestTypeTest do
 
       assert error.message == "The route \"/a/:user-id\" has no parameter 'user'"
 
-      assert error.fix_hint ==
-               "A program cannot read ':user-id', because a name has only letters, digits " <>
-                 "and '_'. Call it ':user_id' in the route"
+      assert error.fix_hint == cannot_read("user-id", "user_id")
+
+      # What people try next, in the source and in a text, and then anything else
+      for {field, route, written, name} <- [
+            {"user_id", "/a/:user-id", "user-id", "user_id"},
+            {"userid", "/a/:user-id", "user-id", "user_id"},
+            {"userId", "/a/:id/:user-id", "user-id", "user_id"},
+            {"id", "/a/:user-id", "user-id", "user_id"},
+            {"first", "/a/:1st", "1st", "first"},
+            {"id", "/a/:", "", "id"}
+          ],
+          body <- [
+            "respond.json(200, req.params.FIELD)",
+            ~S|respond.json(200, "${req.params.FIELD}")|
+          ] do
+        error = only_error(String.replace(body, "FIELD", field), route)
+        assert %{code: "E0020", fix_code: nil, edit_kind: nil} = error
+        assert error.fix_hint == cannot_read(written, name)
+
+        renamed = String.replace(route, ":" <> written, ":" <> name)
+        assert errors(handler("respond.json(200, req.params.#{name})", renamed)) == []
+      end
+
+      # With one that can be read, the error lists them
+      for route <- ["/a/:user-id/:b", "/a/:1st/:b"] do
+        assert only_error("respond.json(200, req.params.zz)", route).fix_hint =~
+                 "Its parameters are: "
+      end
+    end
+
+    defp cannot_read(written, name) do
+      "A program cannot read ':#{written}': a name has only the letters A to Z, digits and '_', " <>
+        "and does not start with a digit. Call it ':#{name}' in the route"
     end
 
     test "is a header: they are in a map" do

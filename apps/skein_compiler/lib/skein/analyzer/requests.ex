@@ -170,19 +170,31 @@ defmodule Skein.Analyzer.Requests do
       similar = Analyzer.similar_name(field, readable) ->
         suggest(error, field, similar, meta)
 
-      # `req.params.user-id` is `req.params.user` minus `id`
-      cut = Enum.find(unreadable, &String.starts_with?(&1, field)) ->
+      meant = unreadable_parameter(field, unreadable, readable) ->
+        name = if name?(plain(meant)), do: plain(meant), else: field
+
         %{
           error
           | fix_hint:
-              "A program cannot read ':#{cut}', because a name has only letters, digits " <>
-                "and '_'. Call it ':#{String.replace(cut, ~r/[^A-Za-z0-9_]+/, "_")}' in the route"
+              "A program cannot read ':#{meant}': a name has only the letters A to Z, digits " <>
+                "and '_', and does not start with a digit. Call it ':#{name}' in the route"
         }
 
       true ->
         %{error | fix_hint: "Its parameters are: #{Enum.join(names, ", ")}"}
     end
   end
+
+  # A parameter that no program can read, if the program means it. `req.params.user-id` is
+  # `req.params.user` minus `id`, and `req.params.user_id` is what people try next.
+  defp unreadable_parameter(field, unreadable, readable) do
+    Enum.find(unreadable, fn name ->
+      String.starts_with?(name, field) or
+        Analyzer.similar_name(field, [plain(name)]) != nil
+    end) || if(readable == [], do: hd(unreadable))
+  end
+
+  defp plain(name), do: String.replace(name, ~r/[^A-Za-z0-9_]+/, "_")
 
   defp with_parameter(route, name), do: String.trim_trailing(route, "/") <> "/:" <> name
 
