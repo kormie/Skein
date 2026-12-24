@@ -54,7 +54,8 @@ defmodule Skein.Analyzer.Capabilities do
   Returns the errors, and the program with each mistake replaced by what its error
   suggests. The other checks work on that program, so one mistake is one error.
   Otherwise they would also report the capability as missing and offer to add a
-  second declaration, which can allow far more than the first.
+  second declaration, which can allow far more than the first. A target for which
+  there is no suggestion counts as any target, for the same reason.
   """
   @spec resolve_declarations(program) :: {program, [Error.t()]}
         when program: AST.Module.t() | AST.Agent.t()
@@ -72,7 +73,7 @@ defmodule Skein.Analyzer.Capabilities do
           error = target_error(declaration.kind, target),
           do: error
 
-    {as_intended(program, &intended_hosts/1), kind_errors ++ target_errors}
+    {as_intended(program, &intended_targets/1), kind_errors ++ target_errors}
   end
 
   defp declarations_in(program),
@@ -181,6 +182,10 @@ defmodule Skein.Analyzer.Capabilities do
         text =~ "*" ->
           {not_a_host(text), "There are no patterns: declare each host by its whole name"}
 
+        text =~ ~r/[^\x00-\x7F]/ ->
+          {not_a_host(text),
+           "Write an international name in its xn-- form, like \"xn--bcher-kva.example\""}
+
         true ->
           {not_a_host(text), ~s|Write the name of a host, like "api.example.com"|}
       end
@@ -213,31 +218,50 @@ defmodule Skein.Analyzer.Capabilities do
   defp fixed_text(_not_known_until_run_time), do: nil
 
   # A call goes to the host that its URL names, so this is what a URL can have there.
+  # An IPv6 address has nothing after it, such as `%eth0`.
   defp host?(text) do
     text =~ ~r/\A[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?\z/i or
-      match?({:ok, _}, text |> String.to_charlist() |> :inet.parse_ipv6strict_address())
+      (not (text =~ "%") and
+         match?({:ok, _}, text |> String.to_charlist() |> :inet.parse_ipv6strict_address()))
   end
 
-  # The host that was meant in a URL, or in one without its start.
+  # The host that was meant: the text itself, or the host of a URL, also of one that
+  # lacks its start. nil when that is not clear.
   defp host_in(nil), do: nil
 
   defp host_in(text) do
     text = String.trim(text)
-    %URI{host: host} = URI.parse(if text =~ "//", do: text, else: "https://" <> text)
-    if host && host?(host) && host not in ["http", "https"], do: host
+    if host?(text), do: text, else: host_in_url(text)
   end
 
-  defp intended_hosts(%AST.Capability{kind: "http.out", params: params} = capability) do
-    params =
-      Enum.map(params, fn param ->
-        host = param |> fixed_text() |> host_in()
-        if host, do: %{param | segments: [{:literal, host}]}, else: param
-      end)
+  defp host_in_url(text) do
+    url = URI.parse(if text =~ "//", do: text, else: "https://" <> text)
 
-    %{capability | params: params}
+    # Without its brackets, an IPv6 address would be cut at the first colon
+    if url.host && url.authority =~ ~r/\A(.*@)?(\[.*\]|[^:]*)(:\d*)?\z/ && host?(url.host) &&
+         url.host not in ["http", "https"],
+       do: url.host
   end
 
-  defp intended_hosts(capability), do: capability
+  defp intended_targets(%AST.Capability{kind: kind, params: params} = capability) do
+    intended =
+      for target <- limited_to(capability),
+          do: if(kind == "http.out", do: host_in(fixed_text(target)), else: fixed_text(target))
+
+    cond do
+      nil in intended ->
+        %{capability | params: []}
+
+      kind != "http.out" ->
+        capability
+
+      true ->
+        %{
+          capability
+          | params: Enum.zip_with(params, intended, &%{&1 | segments: [{:literal, &2}]})
+        }
+    end
+  end
 
   # ------------------------------------------------------------------
   # Pass 3: Capability checking

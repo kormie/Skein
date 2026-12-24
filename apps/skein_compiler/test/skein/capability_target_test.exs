@@ -91,14 +91,33 @@ defmodule Skein.CapabilityTargetTest do
     end
 
     test "keeps an IPv6 address, which is written without its brackets" do
-      place = @places[:module]
-      assert [error | _] = diagnostics(in_place(place, ~s|capability http.out("[::1]:8080")|))
-      assert %{code: "E0048", fix_code: ~s|"::1"|} = error
+      for address <- ["::1", "2001:db8::1", "fe80::1", "::ffff:10.0.0.1", "2001:DB8:0:0:0:0:0:1"] do
+        place =
+          String.replace(
+            @places[:module],
+            "api.example.com",
+            "[#{String.downcase(address)}]:8080"
+          )
 
-      refute "E0048" in Enum.map(
-               diagnostics(in_place(place, ~s|capability http.out("::1")|)),
-               & &1.code
-             )
+        right = in_place(place, ~s|capability http.out("#{address}")|)
+        assert diagnostics(right) == [], right
+
+        assert {:module, module} = Skein.Compiler.compile_string(right)
+        assert [%{kind: "http.out", params: [^address]}] = module.__capabilities__()
+
+        for written <- ["[#{address}]", "http://[#{address}]:8080/v1", " #{address}"] do
+          source = in_place(place, ~s|capability http.out("#{written}")|)
+          assert [%{code: "E0048"} = error] = diagnostics(source), source
+          assert Edit.apply_fix(source, error, allow: :rules) == {:ok, right}
+        end
+      end
+    end
+
+    test "is not half an IPv6 address" do
+      for written <- ["2001:db8::1/64", "https://2001:db8::1/", "2001:db8:::1", "fe80::1%eth0"] do
+        source = in_place(@places[:module], ~s|capability http.out("#{written}")|)
+        assert [%{code: "E0048", fix_code: nil}] = diagnostics(source), written
+      end
     end
   end
 
@@ -114,11 +133,13 @@ defmodule Skein.CapabilityTargetTest do
           {"https://", "like"},
           {"https:/api.example.com", "like"},
           {"api example com", "like"},
-          {"b\u00fccher.example", "like"},
+          {"b\u00fccher.example", "xn--"},
           {"a%2eexample", "like"}
         ] do
       source = in_place(place, ~s|capability http.out("#{written}")|)
-      assert %{} = error = Enum.find(diagnostics(source), &(&1.code == "E0048")), source
+      # Only this error: what the capability should allow is not known, so nothing
+      # offers to add another one for the call
+      assert [%{code: "E0048"} = error] = diagnostics(source), source
       assert %{fix_code: nil, edit_kind: nil, fix_changes: nil} = error
       assert error.fix_hint =~ hint, "#{written}: #{error.fix_hint}"
     end
@@ -138,21 +159,22 @@ defmodule Skein.CapabilityTargetTest do
   end
 
   test "a target that is not a fixed text is an error" do
-    for {kind, params, word} <- [
-          {"http.out", "api.example.com", "host"},
-          {"http.out", ~s|"${host}.example.com"|, "host"},
-          {"http.out", "443", "host"},
-          {"topic.publish", "orders", "topic"},
-          {"queue.publish", "jobs", "queue"},
-          {"model", "claude", "model"},
-          {"model", ~s|"anthropic", claude|, "model"}
-        ] do
-      assert %{} =
-               error =
-               "module M {\n  capability #{kind}(#{params})\n  fn f() -> Int { 1 }\n}"
-               |> diagnostics()
-               |> Enum.find(&(&1.code == "E0048"))
+    get = ~s|http.get("https://api.example.com/")|
 
+    for {kind, params, word, call} <- [
+          {"http.out", "api.example.com", "host", get},
+          {"http.out", ~s|"${host}.example.com"|, "host", get},
+          {"http.out", "443", "host", get},
+          {"http.out", ~s|"b.example", api|, "host", get},
+          {"topic.publish", "orders", "topic", ~s|topic.publish("orders", { a: 1 })|},
+          {"queue.publish", "jobs", "queue", ~s|queue.publish("jobs", { a: 1 })|},
+          {"model", "claude", "model", ~s|llm.chat("claude", "a", "b")|},
+          {"model", ~s|"anthropic", claude|, "model", ~s|llm.chat("claude", "a", "b")|}
+        ] do
+      source =
+        "module M {\n  capability #{kind}(#{params})\n  fn f() -> Int { let _r = #{call} 1 }\n}"
+
+      assert [%{code: "E0048"} = error] = diagnostics(source), source
       assert error.message =~ word
       assert error.fix_hint =~ "between quotes"
       assert error.fix_code == nil
@@ -180,7 +202,7 @@ defmodule Skein.CapabilityTargetTest do
 
   property "a declared host is accepted exactly when some call can match it" do
     pieces = ~w(https:// http:// // a b.example api.example.com A.Example localhost 10.0.0.1 [::1]
-                ::1 : :443 / /v1 ? # @ * . .. - _ % é) ++ [" "]
+                ::1 2001:db8::1 [2001:db8::1] : :443 / /v1 ? # @ * . .. - _ % é) ++ [" "]
 
     check all(text <- map(list_of(member_of(pieces), max_length: 4), &Enum.join/1)) do
       source =

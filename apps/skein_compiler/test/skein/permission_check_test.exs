@@ -414,6 +414,9 @@ defmodule Skein.PermissionCheckTest do
       }
       """)
 
+    # What the runtime checks against is what the source declares
+    assert Enum.map(module.__capabilities__(), & &1.params) == params_of_each
+
     # An allowed request gets a canned answer instead of the network.
     answer = fn _request -> {:ok, %{status: 200, body: %{}, headers: %{}}} end
 
@@ -424,7 +427,8 @@ defmodule Skein.PermissionCheckTest do
     end
   end
 
-  @hosts ["a.example", "b.example", "A.example", "localhost", "[::1]", "a.example.b.example"]
+  @hosts ["a.example", "b.example", "A.example", "localhost", "a.example.b.example"] ++
+           ["[::1]", "[2001:db8::1]"]
   # As they are declared: without the brackets that a URL needs
   @declared_hosts Enum.map(@hosts, &String.trim(&1, "[")) |> Enum.map(&String.trim(&1, "]"))
   @names ["orders", "Orders", "orders.new", "", " orders", "a\"b", "a\\b", "${x}", "é"]
