@@ -295,18 +295,10 @@ defmodule Skein.Runtime.Replay do
   end
 
   @doc """
-  In a golden test, calls `wait` and then raises what the agent or task that it waited
-  for did differently.
+  In a golden test, raises what an agent or a task has done differently up to now.
   """
-  @spec settle((-> term())) :: :ok
-  def settle(wait) do
-    with {table, _by} <- context() do
-      wait.()
-      raise_difference(table)
-    end
-
-    :ok
-  end
+  @spec raise_difference() :: term()
+  def raise_difference, do: with({table, _by} <- context(), do: raise_difference(table))
 
   # ------------------------------------------------------------------
   # Internal

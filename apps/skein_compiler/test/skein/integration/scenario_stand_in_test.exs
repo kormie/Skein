@@ -146,26 +146,35 @@ defmodule Skein.Integration.ScenarioStandInTest do
         test "answers #{kind} in work that the scenario starts with #{start}" do
           %{declares: declares, stand_in: stand_in, answer: answer} = unquote(Macro.escape(parts))
 
-          run!("""
-          module StandInSpawned {
-            capability process.spawn
-            capability timer
-            capability store.table("stand_in_results", Found)
-            type Found { id: String @primary text: String }
-            #{declares}
-            fn work() -> String {
-              store.stand_in_results.put(Found { id: "1", text: ask() })!
-              "done"
+          module =
+            compile!("""
+            module StandInSpawned {
+              capability process.spawn
+              capability timer
+              capability store.table("stand_in_results", Found)
+              type Found { id: String @primary text: String }
+              #{declares}
+              fn work() -> String {
+                store.stand_in_results.put(Found { id: "1", text: ask() })!
+                "done"
+              }
+              scenario "in the background" {
+                #{stand_in}
+                expect { let _ref = #{unquote(start)} }
+              }
             }
-            scenario "in the background" {
-              #{stand_in}
-              expect { let _ref = #{unquote(start)} }
-            }
-          }
-          """)
+            """)
 
-          assert eventually(fn -> Store.get("stand_in_results", "1", @store) end).text ==
-                   String.trim(answer, "\"")
+          [%{fn: scenario}] = module.__tests__()
+
+          # A timer ends with the test, so its work is only done if the test is still there.
+          found =
+            TestPolicy.with_policy([], fn ->
+              apply(module, scenario, [])
+              eventually(fn -> Store.get("stand_in_results", "1", @store) end)
+            end)
+
+          assert found.text == String.trim(answer, "\"")
         end
       end
     end

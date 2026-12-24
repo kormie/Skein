@@ -8,13 +8,14 @@ defmodule Skein.Runtime.SpawnContext do
   clock.
 
   `bind/1` carries the envelopes of the scenario (`Skein.Runtime.CapabilityStack`) and the
-  policy of `skein test` (`Skein.Runtime.TestPolicy`). The counters for the ids and times
-  of a test are copied, so two tasks can get the same id.
+  policy of `skein test` (`Skein.Runtime.TestPolicy`). When the test is over, the function
+  that it returns does nothing.
 
   `bind_part/2` is for an agent, or a task of `process.spawn`, which are part of the run of
   the process that starts them. It carries the run (`Skein.Runtime.Run`) and the replay of
-  a golden test (`Skein.Runtime.Replay`) as well. The work of a timer gets neither, because
-  a timer starts a new run each time it fires.
+  a golden test (`Skein.Runtime.Replay`) as well, and the test fails with the agent or the
+  task. The work of a timer gets none of this, because a timer starts a new run each time it
+  fires, and no test waits for it.
 
   Outside a test there are no envelopes and no policy, and `bind/1` changes nothing.
   """
@@ -31,11 +32,12 @@ defmodule Skein.Runtime.SpawnContext do
   @spec bind((-> result)) :: (-> result) when result: var
   def bind(fun) when is_function(fun, 0) do
     stack = CapabilityStack.snapshot()
-    policy = TestPolicy.snapshot()
+    policy = TestPolicy.unattended(TestPolicy.snapshot())
 
     fn ->
       CapabilityStack.restore(stack)
       TestPolicy.restore(policy)
+      if TestPolicy.over?(), do: exit(:normal)
       fun.()
     end
   end
@@ -48,8 +50,10 @@ defmodule Skein.Runtime.SpawnContext do
   def bind_part(fun, id) when is_function(fun, 0) do
     run = Run.part(Run.context(), id)
     replay = Replay.part(Replay.context(), id)
+    policy = TestPolicy.part()
 
     bind(fn ->
+      TestPolicy.restore(policy)
       Run.put(run)
       Replay.put(replay)
       fun.()

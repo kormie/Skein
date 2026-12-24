@@ -11,9 +11,9 @@ defmodule Skein.Runtime.Process do
   alias Skein.Runtime.Capability
   alias Skein.Runtime.HandlerError
   alias Skein.Runtime.Replay
-  alias Skein.Runtime.ReplayError
   alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
+  alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
   @doc """
@@ -131,9 +131,12 @@ defmodule Skein.Runtime.Process do
             fn ->
               try do
                 run_part(~s(task "#{task_name}"), %{span | method: :run}, fun)
-              rescue
-                # The golden test says what differs, and OTP reports no crash next to it.
-                error in ReplayError -> exit({:shutdown, error})
+              catch
+                :error, error ->
+                  # The test says what went wrong, and OTP reports no crash next to it.
+                  if TestPolicy.fail_test(error),
+                    do: exit({:shutdown, error}),
+                    else: :erlang.raise(:error, error, __STACKTRACE__)
               end
             end,
             id
@@ -141,7 +144,7 @@ defmodule Skein.Runtime.Process do
 
         with {:ok, pid} = started <-
                Trace.with_span(span, fn -> start_supervised_task(work) end) do
-          settle(pid)
+          settle(pid, task_name)
           started
         end
 
@@ -192,11 +195,16 @@ defmodule Skein.Runtime.Process do
          else: (:no_replay -> nil)
   end
 
-  # In a golden test, waits until the task has ended.
-  defp settle(pid) do
-    Replay.settle(fn ->
+  # In a test, waits until the task has ended.
+  defp settle(pid, task_name) do
+    TestPolicy.settle(~s(The task "#{task_name}"), fn limit ->
       monitor = Process.monitor(pid)
-      receive do: ({:DOWN, ^monitor, :process, ^pid, _reason} -> :ok)
+
+      receive do
+        {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+      after
+        limit -> :timeout
+      end
     end)
   end
 
