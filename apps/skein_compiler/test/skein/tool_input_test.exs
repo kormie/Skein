@@ -542,6 +542,8 @@ defmodule Skein.ToolInputTest do
   # Any tool, with any input
   # ------------------------------------------------------------------
 
+  # Types for which the compiler and the runtime agree. For a Uuid, a Float or a Set the
+  # runtime also takes what JSON has for one: a text, an Int or a List. The compiler does not.
   @types %{
     "Int" => "1",
     "String" => "\"a\"",
