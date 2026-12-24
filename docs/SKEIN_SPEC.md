@@ -1032,7 +1032,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
-9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String` or `List`: read the field that is needed, as in `result.id`. That is so for what a function returns, for an operator and for `${...}` too. If the tool is in the same file, a field that its `output` block does not have is an `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. Only a function of this module can be called or handed over. A value whose type is not known, such as a message, is no function (`E0020`): it could come from another module, and would run with the permissions of that module. To run code of another module, call a tool of it (§6.5). A letter in a signature of §5 is one type in the whole call, see there.
+9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String`, `List` or `Map`: read the field that is needed, as in `result.id`. That is so for what a function returns, for an operator and for `${...}` too. If the tool is in the same file, a field that its `output` block does not have is an `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. Only a function of this module can be called or handed over. A value whose type is not known, such as a message, is no function (`E0020`): it could come from another module, and would run with the permissions of that module. To run code of another module, call a tool of it (§6.5). A letter in a signature of §5 is one type in the whole call, see there.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. A `String` in it fits where the map has an `Email` or a `Url`, and the other way round. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11). If a variable or a function makes the value in the `Ok`, its type is compared with the `output` block by the rules for the input of a call (§6.5): a record may have more fields, for example.
@@ -1369,9 +1369,9 @@ A string in a request is sent as it is, and any other value as §4.4 says. A res
 `HttpResponse`, so `r.status` is an `Int`, and `r.status_code` is an error (`E0020`). Its `body` is
 whatever the server sent: a JSON object or list is parsed, and anything else is the text as it was
 sent. The compiler does not know the type of the body, so a program can read its fields directly, at
-any depth, as in `r.body.id`. Reading a field that is not there crashes with a message that names the field
-and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an `Option`
-instead. The names in `headers` are in lower case.
+any depth, as in `r.body.id`. Reading a field that is not there crashes with a message that names
+the field and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an
+`Option` instead. The names in `headers` are in lower case.
 
 The response of a scenario provider takes the same path as one from a server. Its body is written
 as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299
@@ -1514,7 +1514,7 @@ deterministic offline.
 
 ```
 -- Requires: capability tool.use(ToolNames)
-tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]
+tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]
 tool.list() -> Result[List[ToolInfo], ToolError]
 tool.schema(name: ToolName) -> Result[Map, ToolError]
 
@@ -1525,6 +1525,8 @@ enum ToolError {
   Denied(reason: String)
 }
 ```
+
+**What a call gives** (`<output>`) is an object with the fields of the `output` block. Read them, as in `result.id`. Like a record it is no `Map`, so `Map.get(result, "id")` is an `E0020`. It fits a `Json`, and a record type. The compiler does not compare the fields of the two, so give the type only fields that the output has. If the call fails, a map literal with the fields that you read can take its place: `Result.unwrap(tool.call(Shop.Buy, order), { total: 0 }).total`.
 
 **The input of a call** has the fields that the `input` block of the tool declares. The compiler checks that if it knows the tool: `skein build`, `skein test` and `skein run` know the tools of all files of the project, and `skein compile` and the editor know those of the file. The rules are those of a record (§3.11): a field that the tool does not have, a missing field that is not an `Option`, and a value of the wrong type are `E0020`. Four things are different, because the input is data for another module:
 

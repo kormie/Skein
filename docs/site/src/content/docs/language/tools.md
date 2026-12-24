@@ -185,11 +185,11 @@ module AgentService {
 
 | Effect | Description | Returns |
 |--------|-------------|---------|
-| `tool.call(ToolName, args)` | Execute a registered tool | `Result[Map, ToolError]` |
+| `tool.call(ToolName, args)` | Execute a registered tool | `Result[<output>, ToolError]` |
 | `tool.list()` | List all registered tools | `Result[List[ToolInfo], ToolError]` |
 | `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
 
-`Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
+`<output>` is an object with the fields of the `output` block. `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
 
 A tool finds the same `memory` whoever calls it. It does not see the [memory of an agent](/Skein/language/agents/#memory) that calls it, so pass it what it needs.
 
@@ -218,7 +218,9 @@ An enum of another file cannot be named. Declare one with the same variants in y
 
 The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. It does not know the names in a `Map[String, Json]` that comes from a function either, or the text in a variable. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
 
-What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)`, `result + 1` and `"${result}"` are errors (E0020), and `add(result.total, 1)` is not. If the tool is in the same file, a field that the `output` block does not have is an error too.
+What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)`, `result + 1` and `"${result}"` are errors (E0020), and `add(result.total, 1)` is not. Like a record it is no `Map`, so `Map.get(result, "total")` is an error too. If the tool is in the same file, so is a field that the `output` block does not have.
+
+If the call fails, a map literal with the fields that you read can take its place: `Result.unwrap(tool.call(CreateRefund, input), { status: "failed" }).status`.
 
 ### Capability Required
 

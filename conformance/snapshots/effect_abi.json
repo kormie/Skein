@@ -330,7 +330,7 @@
       "return": "{:result, :dynamic, {:user_type, \"ToolError\"}}",
       "scoped": null,
       "spec_lines": [
-        "tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]"
+        "tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]"
       ]
     },
     {

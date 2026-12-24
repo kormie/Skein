@@ -264,7 +264,7 @@ defmodule Skein.EffectABI do
       return: {:result, :dynamic, {:user_type, "ToolError"}},
       runtime: {:"Elixir.Skein.Runtime.Tool", :call},
       dispatch: :special,
-      spec_lines: ["tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]"]
+      spec_lines: ["tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]"]
     },
     %{
       ns: "tool",

@@ -15,7 +15,7 @@ defmodule Skein.DeclaredTypePropertyTest do
   alias Skein.Runtime.Tool
 
   @types ~w(Int String Bool Order List[Int] List[String] Option[Int] Option[String]) ++
-           ["Result[Int, String]", "Map[String, Int]"]
+           ["Result[Int, String]", "Map[String, Int]", "Map[String, Json]"]
 
   @buy ~s|tool.call(DeclaredType.Buy, { sku: "a", count: 2 })|
   @get ~s|http.get("https://api.example.com/")|
@@ -79,11 +79,11 @@ defmodule Skein.DeclaredTypePropertyTest do
 
     right = right |> member_of() |> bind(&fill(&1, depth, vars, wrong))
 
-    # The compiler does not compare the output of a tool with the fields of a record, and in a
-    # call of the library not with the values of a map. So these are right. And if one arm of a
-    # match gives a List[Int] and the other a List[String], that is an error only where a
-    # function returns it. So inside a program no part is of the right kind with a wrong inside.
-    if type in ["Order", "Map[String, Int]"],
+    # The compiler does not compare the output of a tool with the fields of a record, so an Order
+    # is right. And if one arm of a match gives a List[Int] and the other a List[String], that is
+    # an error only where a function returns it. The same goes for the keys of two maps. So inside
+    # a program no part is of the right kind with a wrong inside.
+    if type == "Order",
       do: right,
       else: right |> or_wrong(Enum.reject(@values, &(kind(&1) == kind(type))), depth, vars, wrong)
   end
@@ -138,6 +138,7 @@ defmodule Skein.DeclaredTypePropertyTest do
 
   defp leaves("Result[Int, String]"), do: ["Ok(1)", ~s|Err("no")|, ~s|Int.parse("7")|]
   defp leaves("Map[String, Int]"), do: ["{}", "{ a: 1, b: 2 }", "#{@buy}!.counts"]
+  defp leaves("Map[String, Json]"), do: ["{}", ~s|{ a: 1, b: "x" }|, "{ out: #{@buy}! }"]
 
   defp calls("Int") do
     [
@@ -154,7 +155,9 @@ defmodule Skein.DeclaredTypePropertyTest do
       "List.reduce(<List[Int]>, <Int>, &add)",
       "Map.size(<Map[String, Int]>)",
       "Option.unwrap(<Option[Int]>, <Int>)",
-      "Result.unwrap(<Result[Int, String]>, <Int>)"
+      "Result.unwrap(<Result[Int, String]>, <Int>)",
+      "Result.unwrap(#{@buy}, { total: <!Int> }).total",
+      "Option.unwrap(List.first([#{@buy}!, { total: <!Int> }]), { total: <!Int> }).total"
     ]
   end
 
@@ -177,7 +180,8 @@ defmodule Skein.DeclaredTypePropertyTest do
       "List.contains(<List[Int]>, <Int>)",
       "List.any(<List[Int]>, &big)",
       "Option.is_some(<Option[String]>)",
-      "Map.has(<Map[String, Int]>, <String>)"
+      "Map.has(<Map[String, Int]>, <String>)",
+      "Map.has(<Map[String, Json]>, <String>)"
     ]
   end
 
@@ -201,7 +205,8 @@ defmodule Skein.DeclaredTypePropertyTest do
       "List.map(<List[String]>, &shout)",
       "List.reverse(<List[String]>)",
       "String.split(<String>, \",\")",
-      "Map.keys(<Map[String, Int]>)"
+      "Map.keys(<Map[String, Int]>)",
+      "Map.keys(<Map[String, Json]>)"
     ]
   end
 
@@ -233,9 +238,17 @@ defmodule Skein.DeclaredTypePropertyTest do
   defp calls("Map[String, Int]") do
     [
       "{ a: <!Int>, b: <!Int> }",
-      "Map.put(<!Map[String, Int]>, <String>, <!Int>)",
+      "Map.put(<!Map[String, Int]>, <!String>, <!Int>)",
       "Map.merge(<Map[String, Int]>, <Map[String, Int]>)",
       "Map.map_values(<Map[String, Int]>, &double)"
+    ]
+  end
+
+  defp calls("Map[String, Json]") do
+    [
+      "{ a: <Int>, b: <List[String]> }",
+      "Map.put(<!Map[String, Json]>, <!String>, <!Bool>)",
+      "Map.delete(<Map[String, Json]>, <String>)"
     ]
   end
 
@@ -313,6 +326,9 @@ defmodule Skein.DeclaredTypePropertyTest do
 
   defp type?(%{} = value, "Map[String, Int]"),
     do: Enum.all?(value, fn {k, v} -> type?(k, "String") and type?(v, "Int") end)
+
+  defp type?(%{} = value, "Map[String, Json]"),
+    do: Enum.all?(value, fn {key, _value} -> type?(key, "String") end)
 
   defp type?(_value, _type), do: false
 

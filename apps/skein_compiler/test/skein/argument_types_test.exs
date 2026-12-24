@@ -282,7 +282,7 @@ defmodule Skein.ArgumentTypesTest do
       errors
     end
 
-    test "is an object, and no number, text or list" do
+    test "is an object, and no number, text, list or map" do
       for tool <- ["Shop.Buy", "Bank.Pay"] do
         for use <- [
               "double(r)",
@@ -293,7 +293,9 @@ defmodule Skein.ArgumentTypesTest do
               "List.length(r)",
               "Int.max(r, 3)",
               "Int.to_string(r)",
-              "List.map([r], &double)"
+              "List.map([r], &double)",
+              "keys(r)",
+              "Map.size(r)"
             ] do
           assert [%{code: "E0020", message: message, fix_hint: hint}] = tool_errors(use, tool)
           assert message =~ "the output of a tool"
@@ -303,9 +305,7 @@ defmodule Skein.ArgumentTypesTest do
         for use <- [
               "double(r.total)",
               "total(r)",
-              "keys(r)",
               "Int.max(r.total, 3)",
-              "Map.size(r)",
               "List.map([r], &total)",
               "List.contains([r], r)",
               "respond.json(200, r)",

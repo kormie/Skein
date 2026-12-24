@@ -449,6 +449,15 @@ defmodule Skein.Analyzer.Library do
   def common({:map, _, {:fields, %{} = a}}, {:map, _, {:fields, %{} = b}}),
     do: literal(merge_fields(a, b))
 
+  # The output of a tool has fields too, and a program can read those of both
+  def common({:fields, _} = output, {:map, _, {:fields, _} = literal}),
+    do: common(output, literal)
+
+  def common({:map, _, {:fields, _} = literal}, {:fields, _} = output),
+    do: common(literal, output)
+
+  def common({:fields, %{} = a}, {:fields, %{} = b}), do: {:fields, merge_fields(a, b)}
+
   def common(a, b) do
     cond do
       open?(a) or open?(b) -> :dynamic

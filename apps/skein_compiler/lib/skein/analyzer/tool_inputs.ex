@@ -19,6 +19,7 @@ defmodule Skein.Analyzer.ToolInputs do
 
   alias Skein.Analyzer
   alias Skein.Analyzer.AgentChecks
+  alias Skein.Analyzer.Arguments
   alias Skein.Analyzer.Library
   alias Skein.Analyzer.Requests
   alias Skein.AST
@@ -116,9 +117,12 @@ defmodule Skein.Analyzer.ToolInputs do
     unknown ++ wrong
   end
 
-  # A Json, a Map[String, V] or a value of any type. Only the running program knows its fields.
-  defp names_unknown?(given),
-    do: given == :json or Library.fits?(given, {:map, :string, :dynamic})
+  # A Json, a Map[String, V], the output of a tool in another file or a value of any type. Only
+  # the running program knows its fields.
+  defp names_unknown?(given) do
+    given == :json or Arguments.whole_output?(given) or
+      Library.fits?(given, {:map, :string, :dynamic})
+  end
 
   defp in_field(:absent, {:option, _}, _path, _sometimes?, _ctx), do: []
   defp in_field(:absent, _expected, path, sometimes?, _ctx), do: [{:missing, path, sometimes?}]

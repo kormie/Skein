@@ -340,12 +340,14 @@ defmodule Skein.Analyzer.Patterns do
   end
 
   defp type_error(%{meta: meta}, written, pattern_type, type, env) do
+    value = if match?({:fields, _}, type), do: "is ", else: "has type "
+
     %Error{
       code: "E0020",
       severity: :error,
       message:
-        "Pattern #{written} has type #{Analyzer.format_type(pattern_type)}, but the value has " <>
-          "type #{Analyzer.format_type(type)}",
+        "Pattern #{written} has type #{Analyzer.format_type(pattern_type)}, but the value " <>
+          value <> Analyzer.format_type(type),
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: type_hint(type, variants(type, env))
     }
@@ -372,6 +374,8 @@ defmodule Skein.Analyzer.Patterns do
 
   defp type_hint(type, _) when type in [:uuid, :instant],
     do: "Match on the text: match #{Analyzer.format_type(type)}.to_string(value)"
+
+  defp type_hint({:fields, _}, _), do: Analyzer.output_hint()
 
   defp type_hint(type, _),
     do: "For type #{Analyzer.format_type(type)} only a name or '_' can be a pattern"

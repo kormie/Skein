@@ -34,13 +34,13 @@ defmodule Skein.Analyzer.Arguments do
 
   def fits?(_given, {:fn, _, _}), do: false
 
-  # The output of a tool of this file is a map with fields that are known, like a literal
-  def fits?({:fields, %{} = fields}, {:map, _, _} = expected),
-    do: Analyzer.types_compatible?({:map, :string, {:fields, fields}}, expected)
-
-  # The whole output is an object. A program that needs one of its fields has to say which.
+  # The whole output of a tool is an object. A program that needs one of its fields has to say
+  # which. It is like a record, so it is no map: `Map.has` would not find its fields.
   def fits?({:fields, _} = type, expected),
     do: not whole_output?(type) or object?(expected)
+
+  # A place that holds the output of a tool can hold a map literal too, see `Library.common/2`
+  def fits?({:map, _, {:fields, _}}, {:fields, _}), do: true
 
   # `[]` and `None` hold nothing, so they fit
   def fits?({kind, :unknown}, {kind, _}) when kind in [:list, :set, :option], do: true
@@ -60,7 +60,7 @@ defmodule Skein.Analyzer.Arguments do
   def whole_output?(_type), do: false
 
   defp object?({:user_type, name}), do: name != "ToolName"
-  defp object?({kind, _, _}) when kind in [:map, :widened], do: true
+  defp object?({:widened, _, _}), do: true
   defp object?({kind, _}) when kind in [:fields, :var], do: true
   defp object?(expected), do: expected in [:unknown, :dynamic]
 
@@ -152,7 +152,7 @@ defmodule Skein.Analyzer.Arguments do
         message = "The filter of #{query} is a map"
         hint = "Name the fields that have to match, as in { name: value }. {} gives every record"
 
-        if allowed?(type, {:map, :string, :json}),
+        if allowed?(type, {:map, :string, :json}) or whole_output?(type),
           do: [],
           else: [mismatch(message, hint, filter, {:map, :string, :json}, meta, env)]
     end
