@@ -59,18 +59,21 @@ It was not built, for three reasons:
 ## What follows from the shape
 
 - **A test is stricter than the code that it tests.** A module that calls a tool declares only
-  `capability tool.use(T)` and is not told what the tool touches. A scenario has to list every
-  host, model and tool that it uses, and the clock and ids. The compiler adds these up through all
-  the functions that the tool calls, and refuses a scenario that lacks one (`E0028`).
+  `capability tool.use(T)` and is not told what the tool touches. For each tool that it calls, a
+  scenario lists every host, model and tool that the tool uses, and the clock and ids. If the tool is
+  in the same module, the compiler adds these up through all the functions that the tool calls, and
+  refuses a scenario that lacks one (`E0028`). It does not see into a tool of another module, or which
+  host a variable names. What is missing there gets the answer below when the test runs.
 - **What is not replaced has a safe answer or fails.** `uuid` and `instant` count up from a fixed
-  start, and the test model answers for `model`. An HTTP call that nothing answers fails the test. So
-  a test reaches the network only when somebody starts it with `--allow-live`.
+  start, and the test model answers for `model`. An HTTP call that nothing answers fails the test. So do
+  a call to a tool that is not listed, and a call to a model if the project has a real one set up. A
+  test reaches the network only when somebody starts it with `--allow-live`.
 - **The failure cannot be caught.** A blocked call raises and does not return an `Err`. A program that
   handles errors well would otherwise turn "this test tried to reach the network" into a pass.
 - **Spawned work has the same stand-ins.** `process.spawn` and `timer` copy them from the process that
   starts the work. Without that, the network would be reachable from a background task in a test.
-- **A `golden` test does not copy its recording to spawned work.** An answer is used up when it is
-  read, so two processes would each get part of it.
+- **A `golden` test does not copy its recording to spawned work.** Each recorded answer is for one call.
+  With a copy, two processes could both take the same one.
 
 ## What a scenario cannot do
 
