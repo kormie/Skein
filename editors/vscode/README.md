@@ -9,7 +9,7 @@ Full language support for the [Skein programming language](https://kormie.github
 Rich TextMate grammar with specialized scoping for:
 - Module, agent, handler, tool, and supervisor declarations
 - Phase enum transitions
-- Effect operations (`llm.chat`, `memory.put`, `store.get`, etc.)
+- Effect operations (`llm.chat`, `memory.put`, `store.users.get`, etc.)
 - String interpolation (`"Hello, ${name}!"`)
 - Annotations (`@description`, `@min`, `@primary`)
 - HTTP methods, queue names, cron schedules

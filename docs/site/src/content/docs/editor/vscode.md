@@ -53,7 +53,7 @@ The extension includes a comprehensive TextMate grammar with specialized scoping
 - **Declarations** — `module`, `agent`, `handler`, `tool`, `supervisor`, `type`, `enum`, `fn`
 - **Agent constructs** — `on start`, `on phase`, `transition`, `stop`, `emit`
 - **Handler types** — HTTP (with method + route), queue, schedule, topic
-- **Effect operations** — `llm.chat`, `memory.put`, `store.get`, `respond.json`, etc.
+- **Effect operations** — `llm.chat`, `memory.put`, `store.users.get`, `respond.json`, etc.
 - **String interpolation** — Full recursive highlighting inside `${...}`
 - **Annotations** — `@description("...")`, `@min(0)`, `@primary`
 - **Constants** — `true`, `false`, `Ok`, `Err`, `Some`, `None`
@@ -112,11 +112,12 @@ Context-aware completions triggered automatically or with `Ctrl+Space`:
 | Context | Completions |
 |---------|-------------|
 | General | Keywords, types, user-defined symbols, effect namespaces |
-| After `.` | Methods for the namespace (`llm.` → `chat`, `json`, `stream`) |
+| After `.` | Methods for the namespace (`llm.` → `chat`, `json`, `stream`), with their signatures |
+| After `store.` | The tables that the file declares. After `store.users.`, the methods of a table |
 | After `@` | Annotation names (`@description`, `@min`, `@max`, etc.) |
 | Type position | Built-in and user-defined types |
 
-Supported effect namespaces: `llm`, `memory`, `store`, `http`, `topic`, `queue`, `trace`, `event`, `process`, `timer`, `respond`.
+Supported effect namespaces: `llm`, `memory`, `store`, `http`, `topic`, `queue`, `trace`, `event`, `process`, `timer`, `tool`, `uuid`, `instant`, `respond`.
 
 ### Quickfix Code Actions
 
@@ -125,6 +126,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
+| `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing else on the line may be what is wrong |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
