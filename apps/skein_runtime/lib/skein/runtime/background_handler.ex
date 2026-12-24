@@ -13,6 +13,7 @@ defmodule Skein.Runtime.BackgroundHandler do
   """
 
   alias Skein.Runtime.HandlerError
+  alias Skein.Runtime.Idempotent
   alias Skein.Runtime.Trace
 
   @typedoc "A handler of a compiled module, or a function (for testing)."
@@ -39,7 +40,7 @@ defmodule Skein.Runtime.BackgroundHandler do
   end
 
   defp attempt(name, handler, input) do
-    handler |> call(input) |> HandlerError.check!(name)
+    Idempotent.run(fn -> handler |> call(input) |> HandlerError.check!(name) end)
     :ok
   catch
     :throw, {:idempotent_skip} ->

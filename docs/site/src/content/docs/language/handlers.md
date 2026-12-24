@@ -344,7 +344,7 @@ handler http GET "/orders/:id" (req) -> {
 
 ## Idempotent Handlers
 
-The `idempotent(key)` guard prevents duplicate processing of messages. Place it at the top of a handler body — if the key has already been processed, the handler skips execution silently.
+The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped.
 
 ```skein
 module BillingWorker {
@@ -353,7 +353,7 @@ module BillingWorker {
   handler queue "billing.events" (msg) -> {
     idempotent(msg.id)
 
-    -- This code only runs once per unique msg.id
+    -- Not reached if a run with this msg.id already succeeded
     let amount = msg.body
     respond.json(200, amount)
   }
@@ -362,23 +362,33 @@ module BillingWorker {
 
 **How it works:**
 
-1. On first call with a given key, `idempotent()` records the key and continues execution
-2. On subsequent calls with the same key, the handler is skipped entirely
-3. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
+1. The first run with a key claims it and goes on. The claim is atomic, so of two requests that arrive at the same moment only one gets it
+2. If that run succeeds, every later run with the key is skipped
+3. If that run fails, the key is free again, and a retry does the work
+4. If that run is still going on, the second run fails. It is not skipped, because nobody knows yet whether the work will be done
+5. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
+
+A run fails [in the ways described above](#when-a-handler-fails). An HTTP handler that answers with a status of 400 or more counts as failed too: the caller was told that it did not work, so its retry must not be skipped.
+
+**What it does not do:**
+
+- It is not exactly-once processing. A run that fails halfway does not undo what it did before that, and the retry starts at the beginning. Put the step that must not happen twice last, or send the key on to the service that does it
+- The keys are in memory. They are gone when the VM restarts, and each node has its own
+- It does not try anything again. A failed message is processed only if somebody publishes it again
 
 **Constraints:**
 
 - `idempotent()` can only be used inside handler bodies (not in regular functions or agent handlers). Using it elsewhere produces error `E0035`.
 - The key argument must be a `String` expression.
+- All handlers share one set of keys. Two handlers of one topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
 
-**Dispatch behavior on skip:**
+**What a second run does:**
 
-| Handler Type | Skip Response |
-|-------------|--------------|
-| HTTP | Returns `200 "already processed"` |
-| Queue | Silently drops the message |
-| Topic | Silently drops the message |
-| Schedule | Silently skips the invocation |
+| Handler Type | The first run succeeded | The first run is still going on |
+|-------------|--------------|--------------|
+| HTTP | Answers 200 `"already processed"` | Answers 409 `{"error": "Already in progress"}` |
+| Queue, topic | Drops the message | Fails, with the key in the log |
+| Schedule | Skips the invocation | Fails, with the key in the log |
 
 ## Capability Requirements
 

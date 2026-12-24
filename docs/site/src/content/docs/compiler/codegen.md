@@ -544,6 +544,8 @@ idempotent("process-order-123")
 call 'Elixir.Skein.Runtime.Idempotent':'check!'("process-order-123")
 ```
 
+The call claims the key. Whether the key stays is decided by the dispatcher, which knows if the handler failed.
+
 ### Generic effect compilation
 
 Any effect namespace listed in the runtime modules map that doesn't have special handling follows the generic pattern:

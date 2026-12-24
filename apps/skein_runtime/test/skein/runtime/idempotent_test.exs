@@ -29,6 +29,92 @@ defmodule Skein.Runtime.IdempotentTest do
     end
   end
 
+  describe "run/2" do
+    test "a run that succeeds keeps its keys" do
+      assert Idempotent.run(fn -> Idempotent.check!("a") && :done end, &(&1 == :done)) == :done
+      assert Idempotent.processed?("a")
+      assert catch_throw(Idempotent.check!("a")) == {:idempotent_skip}
+    end
+
+    test "a run that fails gives its keys back, and only those" do
+      Idempotent.check!("before")
+
+      for fail <- [fn -> raise "no" end, fn -> throw(:no) end, fn -> exit(:no) end, fn -> :no end] do
+        run = fn ->
+          Idempotent.check!("a")
+          Idempotent.check!("b")
+          fail.()
+        end
+
+        try do
+          assert Idempotent.run(run, &(&1 != :no)) == :no
+        catch
+          kind, _reason -> assert kind in [:error, :throw, :exit]
+        end
+
+        refute Idempotent.processed?("a")
+        refute Idempotent.processed?("b")
+      end
+
+      assert Idempotent.processed?("before")
+    end
+
+    test "a crash leaves a run as it was" do
+      crash = fn ->
+        try do
+          Idempotent.run(fn -> String.to_integer("x") end)
+        catch
+          kind, reason -> {kind, reason, hd(__STACKTRACE__)}
+        end
+      end
+
+      assert {:error, :badarg, {:erlang, :binary_to_integer, ["x"], _}} = crash.()
+    end
+
+    # What came before the second key was done.
+    test "a run that is skipped at its second key keeps the first" do
+      Idempotent.check!("b")
+
+      skipped = fn ->
+        Idempotent.check!("a")
+        Idempotent.check!("b")
+      end
+
+      assert catch_throw(Idempotent.run(skipped)) == {:idempotent_skip}
+      assert Idempotent.processed?("a")
+      assert Idempotent.processed?("b")
+    end
+
+    test "a key is not processed before its run ends" do
+      Idempotent.run(fn ->
+        Idempotent.check!("a")
+        refute Idempotent.processed?("a")
+      end)
+
+      assert Idempotent.processed?("a")
+    end
+
+    test "a key that expires during its run does not come back when the run ends" do
+      Application.put_env(:skein_runtime, :idempotent_ttl_ms, 1)
+
+      Idempotent.run(
+        fn ->
+          Idempotent.check!("a")
+          Process.sleep(5)
+          # Another run takes the key over, and succeeds.
+          Task.await(Task.async(fn -> Idempotent.run(fn -> Idempotent.check!("a") end) end))
+          Application.put_env(:skein_runtime, :idempotent_ttl_ms, :infinity)
+          :failed
+        end,
+        &(&1 != :failed)
+      )
+
+      assert Idempotent.processed?("a")
+    after
+      Application.delete_env(:skein_runtime, :idempotent_ttl_ms)
+    end
+  end
+
   describe "processed?/1" do
     test "returns false for unseen key" do
       refute Idempotent.processed?("unseen")

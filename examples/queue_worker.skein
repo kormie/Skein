@@ -14,7 +14,7 @@ module QueueWorker {
   }
 
   -- Process incoming job messages from the queue
-  -- idempotent skips a message whose id it has seen in the last hour
+  -- idempotent guard skips a message that was already processed
   handler queue "jobs" (msg) -> {
     idempotent(msg.id)
     let result = 1 + 1

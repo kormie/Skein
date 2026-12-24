@@ -1140,6 +1140,24 @@ surface (see the human-in-the-loop roadmap item).
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
 
+At most one run per key succeeds, on one node, until the key expires (after an
+hour, unless configured) or the VM restarts:
+
+| A run with the key before this one | This run |
+|---|---|
+| none, or it failed (§3.6) | goes on |
+| succeeded | is skipped. An HTTP request is answered with 200 `"already processed"` |
+| is still going on | fails. An HTTP request is answered with 409, so that the caller tries again |
+
+Claiming the key is atomic. For an HTTP handler, an answer with a status of 400 or
+more is a failure here too: the caller was told that it did not work, so a retry
+must not be skipped.
+
+This is not exactly-once processing. A run that fails halfway does not undo what it
+did before that, and the retry starts at the beginning. A key is a plain string that
+all handlers of a node share, so two handlers for one topic need different keys:
+`idempotent("billing:${msg.id}")`.
+
 ### 6.10 Trace and Event Store
 
 All runtime events — effect spans, trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
