@@ -5,7 +5,7 @@ description: How Skein modules and functions work, and how they compile to BEAM 
 
 ## Module Declaration
 
-A Skein file contains a single module declaration:
+A Skein file holds one module or one [agent](/Skein/language/agents/). Anything after it, except for a comment, is an error, so a second module needs a file of its own.
 
 ```skein
 module Hello {

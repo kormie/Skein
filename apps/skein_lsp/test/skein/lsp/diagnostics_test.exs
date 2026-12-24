@@ -35,6 +35,15 @@ defmodule Skein.Lsp.DiagnosticsTest do
       assert diag.severity == GenLSP.Enumerations.DiagnosticSeverity.error()
     end
 
+    test "marks the second module of a file" do
+      source = "module A { }\nmodule B { fn a() -> Int { nope } }"
+
+      assert {[diagnostic], nil} = Diagnostics.compile_diagnostics(source, "test.skein")
+      assert diagnostic.message =~ "module 'B' needs a file of its own"
+      assert %{line: 1, character: 0} = diagnostic.range.start
+      assert %{line: 1, character: 6} = diagnostic.range.end
+    end
+
     test "returns diagnostics with error codes" do
       source = """
       module Hello {

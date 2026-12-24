@@ -33,20 +33,54 @@ defmodule Skein.Parser do
   def parse(tokens, file) do
     register_line_initial_tokens(tokens)
 
-    case tokens do
-      [{:agent, _} | _] ->
-        case parse_agent(tokens, file) do
-          {:ok, ast, _rest} -> {:ok, ast}
-          {:error, errors} -> {:error, errors}
-        end
+    parsed =
+      case tokens do
+        [{:agent, _} | _] -> parse_agent(tokens, file)
+        _ -> parse_module(tokens, file)
+      end
 
-      _ ->
-        case parse_module(tokens, file) do
-          {:ok, ast, _rest} -> {:ok, ast}
-          {:error, errors} -> {:error, errors}
-        end
-    end
+    with {:ok, ast, rest} <- parsed,
+         :ok <- expect_end_of_file(rest, ast, file),
+         do: {:ok, ast}
   end
+
+  # A file holds one module or one agent, so nothing may follow it. Without this check
+  # the rest of the file would be left out, and nobody would know.
+  defp expect_end_of_file([{:eof, _}], _ast, _file), do: :ok
+
+  defp expect_end_of_file([{kind, at}, {:upper_ident, _, name} | _] = tokens, ast, file)
+       when kind in [:module, :agent] do
+    into_module =
+      if kind == :agent and is_struct(ast, AST.Module), do: ", or into #{shown_name(ast)}"
+
+    single_error(at, file, %Error{
+      code: "E0001",
+      message:
+        "A file holds one module or one agent, and this one already has #{shown_name(ast)}, " <>
+          "so #{kind} '#{name}' needs a file of its own",
+      fix_hint: "Move #{kind} '#{name}' to another file#{into_module}",
+      span: token_span(tokens)
+    })
+  end
+
+  defp expect_end_of_file([token | _] = tokens, ast, file) do
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message: "The file goes on with #{shown_token(token)} after the end of #{shown_name(ast)}",
+      fix_hint:
+        "If this belongs to #{shown_name(ast)}, a '}' before it is one too many. If not, " <>
+          "remove it, or make it a comment with '--'",
+      span: token_span(tokens)
+    })
+  end
+
+  defp shown_name(%AST.Module{name: name}), do: "module '#{name}'"
+  defp shown_name(%AST.Agent{name: name}), do: "agent '#{name}'"
+
+  defp shown_token({kind, _at, name}) when kind in [:ident, :upper_ident], do: "'#{name}'"
+  defp shown_token({kind, _at, _value}) when kind in [:int, :float], do: "a number"
+  defp shown_token({:string, _at, _segments}), do: "a string"
+  defp shown_token({kind, _at}), do: "'#{token_text(kind)}'"
 
   # ------------------------------------------------------------------
   # Tokens at the start of a line (spec §3.12)
@@ -1683,7 +1717,7 @@ defmodule Skein.Parser do
          [{:upper_ident, at, module}, {:dot, _}, {:upper_ident, _, agent} | _],
          file
        ) do
-    supervisor_error(at, file, %Error{
+    single_error(at, file, %Error{
       code: "E0047",
       message: "'#{module}.#{agent}' cannot be a child: a child is an agent of the same module",
       fix_hint:
@@ -1703,7 +1737,7 @@ defmodule Skein.Parser do
        when next in [:rparen, :comma] do
     more = if next == :comma, do: ", ...", else: ""
 
-    supervisor_error(at, file, %Error{
+    single_error(at, file, %Error{
       code: "E0047",
       message:
         "'#{target}(#{agent}#{more})' cannot be a child: a supervisor starts one agent per child",
@@ -1716,7 +1750,7 @@ defmodule Skein.Parser do
   defp expect_no_parentheses(target, [{:lparen, at} | rest], file) do
     example = if match?([{:rparen, _} | _], rest), do: "", else: " { name: value }"
 
-    supervisor_error(at, file, %Error{
+    single_error(at, file, %Error{
       code: "E0001",
       message: "The options of a child are written in braces, not in parentheses",
       fix_hint: "Write: child #{target}#{example}"
@@ -1727,21 +1761,21 @@ defmodule Skein.Parser do
 
   # There is no fix: only the author knows which of the two is right.
   defp given_twice_error(name, owner, at, file) do
-    supervisor_error(at, file, %Error{
+    single_error(at, file, %Error{
       code: "E0001",
       message: "'#{name}' is given twice for this #{owner}",
       fix_hint: "Keep one of the two"
     })
   end
 
-  defp supervisor_error({line, col}, file, error) do
+  defp single_error({line, col}, file, error) do
     {:error,
      [
        %{
          error
          | severity: :error,
            location: %{file: file, line: line, col: col},
-           span: Error.point(line, col)
+           span: error.span || Error.point(line, col)
        }
      ]}
   end
@@ -3059,7 +3093,25 @@ defmodule Skein.Parser do
   defp token_text(:comma), do: ","
   defp token_text(:dot), do: "."
   defp token_text(:eq), do: "="
-  defp token_text(other), do: to_string(other)
+  defp token_text(:eq_eq), do: "=="
+  defp token_text(:neq), do: "!="
+  defp token_text(:lt), do: "<"
+  defp token_text(:gt), do: ">"
+  defp token_text(:lte), do: "<="
+  defp token_text(:gte), do: ">="
+  defp token_text(:and_and), do: "&&"
+  defp token_text(:or_or), do: "||"
+  defp token_text(:plus), do: "+"
+  defp token_text(:minus), do: "-"
+  defp token_text(:star), do: "*"
+  defp token_text(:slash), do: "/"
+  defp token_text(:bang), do: "!"
+  defp token_text(:question), do: "?"
+  defp token_text(:at), do: "@"
+  defp token_text(:ampersand), do: "&"
+  defp token_text(:pipe), do: "|>"
+  defp token_text(:pipe_single), do: "|"
+  defp token_text(keyword), do: to_string(keyword)
 
   # The fix for an expected token. If the text names the token itself, in quotes, the
   # fix can be made as it is. Anything else is only a template.

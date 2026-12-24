@@ -121,13 +121,14 @@ the program runs; use `Duration.to_string`). Match or convert the value first.
 ### 3.1 Program Structure
 
 ```
-program     = module
+file        = module | agent
 module      = "module" UpperIdent "{" declaration* "}"
 declaration = capability | fn_decl | type_decl | enum_decl | handler
             | agent | tool_decl | supervisor | test_decl
 ```
 
-A program may span multiple files; each file declares one module (or agent).
+A program may have several files. Each file holds one module or one agent (§3.7), and
+nothing after it but comments and white space: anything else is an error (`E0001`).
 
 #### Module Boundaries: Tools Are the Only Cross-Module Seam
 
