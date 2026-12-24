@@ -68,6 +68,13 @@ defmodule Skein.Runtime.Http do
   # `:http_timeout_ms` overrides it.
   @timeout_ms 30_000
 
+  # The version is read from the mix.exs that a release changes, and this module is compiled
+  # again when that file changes. The language server does the same.
+  @project_file Path.expand("../../../../../mix.exs", __DIR__)
+  @external_resource @project_file
+  @user_agent "skein/" <>
+                (~r/version: "([^"]+)"/ |> Regex.run(File.read!(@project_file)) |> List.last())
+
   @doc """
   Sends a GET request. The module doc has the results.
   """
@@ -355,7 +362,7 @@ defmodule Skein.Runtime.Http do
 
   defp do_request(%{method: method, url: url, body: body} = request) do
     uri = URI.new!(url)
-    headers = [user_agent() | credentials(uri)] ++ content_type(body)
+    headers = [{"user-agent", @user_agent} | credentials(uri)] ++ content_type(body)
 
     case Exchange.run(method_string(method), uri, headers, body, request.deadline) do
       {:ok, %{status: status, headers: headers, body: body}} ->
@@ -459,16 +466,6 @@ defmodule Skein.Runtime.Http do
   defp join("location", first, _next), do: first
   defp join("set-cookie", values, next), do: values <> "\n" <> next
   defp join(_name, values, next), do: values <> ", " <> next
-
-  defp user_agent do
-    version =
-      case :application.get_key(:skein_runtime, :vsn) do
-        {:ok, vsn} -> List.to_string(vsn)
-        _ -> "dev"
-      end
-
-    {"user-agent", "skein/#{version}"}
-  end
 
   # https://user:password@host/ asks for Basic authentication.
   defp credentials(%URI{userinfo: userinfo}) when userinfo in [nil, ""], do: []
