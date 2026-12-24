@@ -5,8 +5,7 @@ defmodule Skein.Runtime.HandlerError do
   Inside a function an `Err` is a value like any other. A handler has no caller
   that could look at it, so an `Err` that is passed up with `?`, or is the last
   value of the body, means that the handler did not do its work. The runtime
-  raises this error for it. From there on it is treated exactly as a crash, and
-  only the log entry differs: a crash has a stack trace, an `Err` is one line.
+  raises this error for it. From there on it is treated exactly as a crash.
 
   | Kind | What a failure does |
   |---|---|
@@ -14,7 +13,9 @@ defmodule Skein.Runtime.HandlerError do
   | queue, topic, schedule | the other handlers go on (`Skein.Runtime.BackgroundHandler`) |
   | `timer.*`, `process.spawn` | ends the task (`Skein.Runtime.Process`) |
 
-  In all of them the log has the reason, and nothing is tried again.
+  In all of them the log has the reason, and nothing is tried again. For an HTTP,
+  queue, topic or schedule handler an `Err` is one line in the log, and a crash has
+  its stack trace. OTP reports a task that ended, in its own format.
   """
 
   require Logger

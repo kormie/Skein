@@ -274,7 +274,8 @@ Variant constructors lower to the same shapes the pattern side matches:
 Zero-field variants are **bare atoms**, not 1-tuples, so constructions
 round-trip through `match` arms (`Active -> ...` compiles to the atom
 pattern `:active`). Variant names are snake_cased (`ChargeSucceeded` ->
-`:charge_succeeded`).
+`:charge_succeeded`), except `True`, `False`, `Nil` and `Error`: in lower case
+they would be a Bool, null or an `Err`.
 
 The analyzer validates constructions before codegen runs: unknown variants
 (E0010, with a closest-name `fix_code`), wrong arity, wrong argument types,
