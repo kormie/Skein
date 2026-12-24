@@ -70,7 +70,8 @@ declared `output { ... }` shape.
 When the tool is called, the runtime checks the input against the `input`
 block, and the result against the `output` block. What does not fit is an
 `Err(ToolError.ValidationError(tool, violations))` for the caller. This catches
-what the compiler [cannot see](#what-the-input-has-to-be), such as a number below its `@min`.
+what the compiler [cannot see](#what-the-input-has-to-be), such as a number below its
+`@min`. A field that the tool does not declare is no error then, and it is left out.
 
 ### Dotted Names
 
@@ -113,7 +114,7 @@ The generated `input_schema` is:
 
 Constraint annotations (`@min`, `@max`, `@description`, `@one_of`, `@default`) are included in the schema. `Option[T]` fields are excluded from `required`.
 
-A caller outside Skein sends input in the JSON form that this schema describes, and inside `implement` the fields are Skein values: an enum field matches its variants. See [Values as JSON](/Skein/language/types/#values-as-json).
+A caller outside Skein sends input in the JSON form that this schema describes, and inside `implement` the fields are Skein values: an enum field matches its variants. Each is a variable with the name of the field, `amount` and not `input.amount`. Only a field whose name is a reserved word, such as `type`, is read as `input.type`. See [Values as JSON](/Skein/language/types/#values-as-json).
 
 ## Tool Metadata
 
@@ -187,6 +188,8 @@ module AgentService {
 | `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
 
 `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
+
+A tool finds the same `memory` whoever calls it. It does not see the [memory of an agent](/Skein/language/agents/#memory) that calls it, so pass it what it needs.
 
 ### What the Input Has to Be
 

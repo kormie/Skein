@@ -133,6 +133,14 @@ defmodule Skein.Analyzer.Library do
       "parse" => %{params: [:string], return_type: {:result, :uuid, :string}},
       "to_string" => %{params: [:uuid], return_type: :string}
     },
+    "Email" => %{
+      "parse" => %{params: [:string], return_type: {:result, :email, :string}},
+      "to_string" => %{params: [:email], return_type: :string}
+    },
+    "Url" => %{
+      "parse" => %{params: [:string], return_type: {:result, :url, :string}},
+      "to_string" => %{params: [:url], return_type: :string}
+    },
     "Instant" => %{
       # `instant.now()` is an effect, so it is not here.
       "parse" => %{params: [:string], return_type: {:result, :instant, :string}},

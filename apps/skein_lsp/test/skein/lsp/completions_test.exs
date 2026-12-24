@@ -178,7 +178,7 @@ defmodule Skein.Lsp.CompletionsTest do
       assert labels.(~s|  handler http POST "/a/:b/:user-id" (req) -> { req.params.|) == ["b"]
       assert labels.(~s|  handler http POST "/orders" (req) -> { req.params.|) == []
 
-      assert {"json", "req.json[T]() -> Result[T, _]"} in offered_after(
+      assert {"json", "req.json[T]() -> Result[T, JsonError]"} in offered_after(
                source <> ~s|  handler http POST "/orders" (req) -> { req.|
              )
 

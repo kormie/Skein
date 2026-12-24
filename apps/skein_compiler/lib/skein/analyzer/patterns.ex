@@ -64,8 +64,9 @@ defmodule Skein.Analyzer.Patterns do
         %AST.StringLit{segments: segments} -> {segments, :string}
       end
 
-    # An Email or a Url is a text, and no function gives it as a String. So a text is a
-    # pattern for them. `Uuid.to_string` and its like do this for the other types.
+    # An Email or a Url is the text that somebody wrote, so a text is a pattern for them.
+    # The other types have a form of their own as text, which `Uuid.to_string` and its like
+    # give.
     if Analyzer.types_compatible?(literal_type, type) or
          (literal_type == :string and type in [:email, :url]),
        do: {{value, []}, [], []},

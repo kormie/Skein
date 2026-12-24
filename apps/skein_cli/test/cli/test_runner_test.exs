@@ -387,4 +387,181 @@ defmodule Skein.CLI.TestRunnerTest do
       assert :golden in kinds
     end
   end
+
+  describe "test_all/1 when a test breaks off" do
+    # The compiler does not see what the tool of another module does.
+    test "the others keep their results, also as JSON", %{tmp_dir: tmp, test_dir: test_dir} do
+      schema = %{name: "Breaks.Off", description: "", input_schema: %{}, output_schema: %{}}
+
+      impl = fn input ->
+        case Map.values(input) do
+          ["throw"] -> throw({:thrown, "away"})
+          ["exit"] -> exit(:gone)
+        end
+      end
+
+      Skein.Runtime.Tool.register("Breaks.Off", schema, impl)
+
+      breaks_off = fn how ->
+        """
+        scenario "#{how}" {
+          capability tool.use(Breaks.Off)
+          expect { let _ = tool.call(Breaks.Off, { how: "#{how}" }) }
+        }
+        """
+      end
+
+      File.write!(Path.join(test_dir, "breaks_test.skein"), """
+      module BreaksOff {
+        capability tool.use(Breaks.Off)
+        test "false" { assert 1 + 1 == 3 }
+        #{breaks_off.("throw")}
+        #{breaks_off.("exit")}
+        test "true" { assert 1 + 1 == 2 }
+      }
+      """)
+
+      assert {:ok, %{total: 4, passed: 1, failed: 3} = result} = CLI.test_all([tmp])
+      assert [_, %{error: thrown}, %{error: exited}, %{status: :passed}] = result.results
+      assert thrown == ~s|The test broke off: ** (throw) {:thrown, "away"}|
+      assert exited == "The test broke off: ** (exit) :gone"
+
+      json = {:ok, result} |> Skein.CLI.Json.test() |> Skein.CLI.Json.encode() |> Jason.decode!()
+      assert %{"ok" => false, "data" => %{"total" => 4, "results" => [_, _, _, _]}} = json
+    end
+  end
+
+  describe "test_all/1 and what a scenario starts" do
+    # The first test that a reader of the README writes.
+    test "a scenario starts the refund agent, and a person approves", %{test_dir: test_dir} do
+      previous = Skein.Runtime.Llm.get_backend()
+      on_exit(fn -> Skein.Runtime.Llm.set_backend(previous) end)
+      Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
+
+      example = Path.expand("../../../../examples/refund_agent.skein", __DIR__)
+
+      scenarios =
+        for n <- 1..40 do
+          """
+            scenario "a person approves #{n}" {
+              given { saved: store.tickets.put(Ticket { id: "t-1", details: "It broke" })! }
+              expect {
+                let id = RefundAgent.start(ticket_id: saved.id)!
+                assert RefundAgent.resume(id, Phase.Refund) == Ok(id)
+              }
+            }
+          """
+        end
+
+      file = Path.join(test_dir, "refund_test.skein")
+      module = example |> File.read!() |> String.replace(~r/}\n\z/, "#{scenarios}}\n")
+      File.write!(file, module)
+
+      assert {:ok, %{failed: 0, passed: passed}} = CLI.test_all([file])
+      assert passed >= 40
+    end
+
+    test "fails with an agent or a task, and says where", %{tmp_dir: tmp, test_dir: test_dir} do
+      file = Path.join(test_dir, "background_test.skein")
+
+      File.write!(file, """
+      module Background {
+        capability http.out("api.bank.example")
+        capability process.spawn
+        capability model("anthropic", "claude-opus-4-8")
+
+        fn pay() -> Int { http.post("https://api.bank.example/pay", { amount: 500 })!.status }
+        fn check() -> Int { assert 1 == 2 1 }
+
+        agent Judge {
+          state { ticket: String }
+          enum Phase { Ask -> [] }
+          on start(ticket: String) -> { transition(Phase.Ask) }
+          on phase(Phase.Ask) -> {
+            llm.chat("claude-opus-4-8", "Is it fair?", state.ticket)!
+            stop()
+          }
+        }
+
+        scenario "a task pays" { expect { assert Result.is_ok(process.spawn("pay", &pay)) } }
+        scenario "one is two" { expect { assert Result.is_ok(process.spawn("check", &check)) } }
+        scenario "the judge asks about the ticket" {
+          capability model("anthropic", "claude-opus-4-8") {
+            implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
+              assert req.prompt == "another ticket"
+              Ok(LlmResponse { text: "yes" })
+            }
+          }
+          expect { assert Result.is_ok(Judge.start("t-1")) }
+        }
+      }
+      """)
+
+      assert {:ok, %{failed: 3} = result} = CLI.test_all([tmp])
+      assert [%{error: blocked}, %{location: check}, %{location: judge}] = result.results
+      assert blocked =~ "an outbound HTTP request to api.bank.example"
+      assert check == "#{file}:7"
+      assert judge == "#{file}:24"
+    end
+
+    test "an agent that goes round in a circle fails its test and no other", %{
+      tmp_dir: tmp,
+      test_dir: test_dir
+    } do
+      File.write!(Path.join(test_dir, "circle_test.skein"), """
+      module Circle {
+        capability process.spawn
+
+        agent Looker {
+          enum Phase { Look -> [Wait] Wait -> [Look] }
+          on start() -> { transition(Phase.Look) }
+          on phase(Phase.Look) -> { transition(Phase.Wait) }
+          on phase(Phase.Wait) -> { transition(Phase.Look) }
+        }
+
+        scenario "round and round" { expect { assert Result.is_ok(Looker.start()) } }
+        scenario "after it" { expect { assert 1 == 1 } }
+      }
+      """)
+
+      assert {:ok, %{passed: 1, failed: 1} = result} = CLI.test_all([tmp])
+      assert [%{error: error}, %{status: :passed}] = result.results
+      assert error =~ ~r/^Looker \(id \w+\) was still at work after 5 seconds\./
+      assert Skein.Runtime.AgentSupervisor.running() == []
+    end
+
+    test "timers and tasks do not write into the next test", %{tmp_dir: tmp, test_dir: test_dir} do
+      File.write!(Path.join(test_dir, "leak_test.skein"), """
+      module Leak {
+        capability timer
+        capability process.spawn
+        capability uuid
+        capability store.table("polls", Poll)
+
+        type Poll { id: Uuid @primary }
+
+        fn poll() -> Int { store.polls.put(Poll { id: uuid.new() })! 1 }
+        fn poll_again() -> Int { timer.after(1, "poll", &poll_again)! poll() }
+        fn poll_on() -> Int { poll() poll_on() }
+        fn polls() -> Int { List.length(store.polls.query({})!) }
+        fn wait(n: Int) -> Int { match n { 0 -> 0 _ -> wait(n - 1) } }
+
+        scenario "polls" {
+          expect {
+            timer.interval(1, "poll", &poll)!
+            timer.after(1, "poll", &poll_again)!
+            timer.after(1, "poll", &poll_on)!
+            assert wait(5000000) == 0
+          }
+        }
+
+        scenario "does not poll" {
+          expect { assert wait(5000000) == 0 assert polls() == 0 }
+        }
+      }
+      """)
+
+      assert {:ok, %{passed: 2}} = CLI.test_all([tmp])
+    end
+  end
 end

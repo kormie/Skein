@@ -142,7 +142,7 @@ type User {
 
 There is no short form for a copy with one field changed. Write the record out again, with the new value.
 
-No two fields of a type have the same name (E0011). A type or an enum cannot have the name of a type of the language either: a built-in type such as `Duration` or `List`, or a type or an error of the effects such as `HttpResponse` or `HttpError`.
+No two fields of a type have the same name (E0011). A type or an enum cannot have the name of a type of the language either: a built-in type such as `Duration` or `List`, a type or an error of the effects such as `HttpResponse` or `HttpError`, or `JsonError`, the error of `req.json[T]()`.
 
 Enum types define variants with optional associated data:
 
@@ -158,7 +158,7 @@ The variants of one enum need different names. They must also stay different in 
 
 ## Constraint Annotations
 
-The fields of a type, and of the input and output of a tool, support constraint annotations that flow through to generated JSON schemas:
+The fields of a type, the input and output of a tool, and the data of a variant support constraint annotations that flow through to generated JSON schemas:
 
 ```skein
 type Money {
@@ -168,6 +168,11 @@ type Money {
 
 type Config {
   max_retries: Int @min(1) @max(10) @default(3)
+}
+
+enum Action {
+  Refund(cents: Int @min(1) @max(5000))
+  Deny(reason: String)
 }
 ```
 
@@ -319,6 +324,7 @@ This handler accepts the body below, matches the `Shipped` arm, and answers with
 - **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list or a map it is `null`, because an element cannot be absent.
 - **A `Result`** is `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}`.
 - **A `Duration`** is ISO 8601 text in whole seconds, such as `"PT30S"`.
+- **A `Float`** is a number. A whole number is read as a `Float` too, so `5` is 5.0 in the program.
 - **A `Uuid`** and **an `Instant`** are texts, and Skein reads them as `Uuid.parse` and `Instant.parse` give them: a `Uuid` in lower case, and an `Instant` in UTC. So an id in capitals, or a time with another offset, is equal to the one that the program has. The digits of a fraction stay as they are: `12:00:00Z` and `12:00:00.000Z` are not equal with `==`.
 - **The key of a `Map`** is always a text in JSON, and Skein reads it as the type of the key. After `req.json[Map[Int, String]]()!`, the key `"12"` is `12`. A text that is not an `Int`, such as `"abc"`, does not get in. A record, a list, an `Option`, a variant with data and a `Float` cannot be a key in JSON, so `req.json[Map[Float, String]]()` is an error (E0020). Read a list of records instead.
 
@@ -327,6 +333,10 @@ A name that is not a variant does not get in. With `"stage": "in_transit"` the a
 ```
 stage: must be one of "InTransit", "Packed", got "in_transit"
 ```
+
+**A field that the type does not have is left out** when JSON is read, and is no error. If a client adds `"is_admin": true` to the body above, `order` does not have it, so the program cannot store it or send it on by mistake. A `Map`, a `Json` and the body of an HTTP response have no declared fields, so they keep everything.
+
+No type says that a number in a `Json` or in the body of an HTTP response is a `Float`, so a `5` there is an `Int`. Write `response.body.price * 1.0` where you need a `Float`.
 
 ### When the type is not known
 

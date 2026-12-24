@@ -1,6 +1,6 @@
 defmodule Skein.Analyzer.Arguments do
   @moduledoc """
-  Checks what a program hands to `respond`, `idempotent`, `assert` and the filter of a query
+  Checks what a program hands to `respond`, `idempotent` and the filter of a query
   (E0020). These have no signature that `Skein.Analyzer` could compare a call with.
 
   An `Email` or a `Url` does where a `String` is needed, because it is a text. In a filter the
@@ -117,16 +117,6 @@ defmodule Skein.Analyzer.Arguments do
     message = "The key of 'idempotent' is a String"
     hint = "Pass a String that is the same when the work is the same"
     if text?(type), do: [], else: [mismatch(message, hint, key, :string, meta, env)]
-  end
-
-  @doc "The errors for the expression behind `assert`."
-  @spec assertion(argument(), AST.meta(), map()) :: [Error.t()]
-  def assertion({_, type} = expression, meta, env) do
-    hint = "Say what has to be true, as in assert total == 3"
-
-    if allowed?(type, :bool),
-      do: [],
-      else: [mismatch("An assert needs a Bool", hint, expression, :bool, meta, env)]
   end
 
   @doc """

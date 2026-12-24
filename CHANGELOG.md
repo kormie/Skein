@@ -401,6 +401,69 @@
   the start of the name.
 - **Added: the editor offers the parts of a request** after `req.` and the parameters of the route after
   `req.params.`.
+- **Changed: a tool finds the same `memory` whoever calls it.** Called by an agent, it used to read and
+  write the memory of that agent, so a tool that says yes once for each customer said yes to every
+  agent. A tool no longer sees the memory of its caller: pass it what it needs in its input.
+- **Changed: no other code can reach the memory of an agent.** `memory.list` in a handler or a tool
+  used to return the keys of every agent too, and they could be read and written. If a handler has to
+  see what an agent found out, put it in a `store`.
+- **Fixed: the work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent.**
+  It did not find what the agent had written, and two agents overwrote each other there.
+- **Changed: `idempotent()` is an error (E0035) everywhere but in a handler of a module.** In an agent,
+  a tool, a test or a scenario it was accepted, and a second run with the same key crashed there. To
+  start one agent for each key, put it in the handler that starts the agent.
+- **Added: the runtime checks the arrow of every `transition` too,** as the compiler does. If a step
+  without an arrow ever gets through, the agent crashes and the log says why.
+- **Fixed: a phase can be called `Start` or `On_Start`.** The runtime took such a phase for `on start`,
+  in the log and when an agent was resumed.
+- **Fixed: the warning about a phase that is never reached (E0031)** starts from the phases that
+  `on start` goes to. It finds phases that lead only to each other, and it no longer warns about a
+  second phase that `on start` can go to.
+- **Changed: clearer errors around agents.** `on start -> { }`, `on phase Phase.Review -> { }` and `stop`
+  say which parentheses are missing, with a fix. The error for an agent that the module does not
+  declare says what is possible.
+- **Added: `transition(phase: ...)`, `suspend(reason: ...)` and `idempotent(key: ...)`** take the name of
+  their argument, as other calls do.
+- **Fixed: a `Float` that JSON writes as `5` is the Float 5.0 in the program,** in requests, messages,
+  model answers, embeddings, tools, store tables, stand-ins and golden tests. `Float.to_string` and its
+  like crashed on it. An integer that no `Float` can hold is a validation error. In a `Json` and in
+  the body of an HTTP response a `5` stays an `Int`, for no type says otherwise there.
+- **Changed: a field that the type does not have is left out when JSON is read,** so a client cannot slip
+  `"is_admin": true` into a typed table. A `Map`, a `Json` and an HTTP body keep everything.
+- **Added: the error of `req.json[T]()` and `msg.json[T]()` has a type, `JsonError`,** with `message` and
+  `violations`. `Err(why) -> respond.json(400, { error: why })` sends it to the client. That answered
+  500 before.
+- **Added: a reserved word can be the name of a field,** in a type, a record, a map, an event, and the
+  input and output of a tool: `{ type: "mrkdwn", text: text }`. In the code of a tool, such an input is
+  read as `input.type`. A key in quotes has an error that says what to write.
+- **Added: `Email.parse`, `Email.to_string`, `Url.parse` and `Url.to_string`,** and both types can stand
+  in `${...}`. Before, no program could make or print one. Where a `String` is needed, the hint names
+  the function that gives it.
+- **Added: annotations on the data of a variant:** `Refund(cents: Int @min(1) @max(5000))`. They are in
+  the JSON Schema and are checked when JSON is read.
+- **Fixed: a line that starts with `(` after a line that ends with `!` or `?`** starts a new expression,
+  as the spec says.
+- **Fixed: `llm.embed` gives an `Err`** if the answer is not a list of numbers.
+- **Changed: a scenario waits for the agents and tasks that it starts.** `RefundAgent.start(...)`,
+  `RefundAgent.resume(...)` and `process.spawn` return when the agent or task has ended, has crashed, or
+  waits for a `resume`. So a test can start an agent and approve on the next line. Such a test passed
+  or failed by chance before. A running service still does not wait.
+- **Added: an agent that never comes to an end fails its test** after 5 seconds, by name, also a golden
+  test. With `--allow-live model` or `--allow-live http.out` the limit is 5 minutes.
+- **Fixed: a blocked call or a false `assert` in an agent or a task fails the test.** It passed before.
+  The work of a timer is the exception: no test waits for it or fails with it.
+- **Changed: a `Result` that nothing looks at is an error in a test** (E0053), because the test would pass
+  with an `Err`. The fix writes `!` after it. If an `Err` is fine, write `let _ = ` in front. In `given`
+  it is a warning (W0001).
+- **Changed: `assert` takes a `Bool`.** Any other type is an error (E0020), with a hint for a `Result`
+  and an `Option`.
+- **Fixed: one test that throws or exits no longer takes the results of the others with it,** also with
+  `--json`. `skein test` prints the crash of a task, as `skein run` did already.
+- **Fixed: `uuid.new()` and `instant.now()` are counted for the whole test,** so two agents of one test
+  never get the same id. Agents, tasks and timers end with the test that started them.
+- **Changed: a slip in a golden recording fails the test.** An unknown kind of event, or a field that the
+  event cannot have, such as `sytem`, is named. It was ignored before.
+- **Added: `examples/refund_agent.skein` has a scenario** that starts the agent and approves the refund.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

@@ -35,6 +35,8 @@ defmodule Skein.Analyzer do
   # The records that the parameter of an HTTP handler is made of
   @request_types Requests.types()
 
+  @reserved Skein.Lexer.keywords()
+
   @type skein_type ::
           :int
           | :float
@@ -156,12 +158,13 @@ defmodule Skein.Analyzer do
   }
 
   # Types of the effects API (spec section 6) that a program can name, in the signature
-  # of a fn for example. `builtin_type_decls/0` has the fields of the four types for
-  # stand-ins. The error enums, such as HttpError, are not here: `builtin_enum_decls/0`
-  # makes real enums of them.
+  # of a fn for example, and the error of `req.json[T]()`. `builtin_type_decls/0` has the
+  # fields of that one and of the four types for stand-ins. The error enums, such as
+  # HttpError, are not here: `builtin_enum_decls/0` makes real enums of them.
   @effect_type_names ~w(
     ToolInfo ToolName
     HttpRequest HttpResponse LlmRequest LlmResponse
+    JsonError
   )
 
   # The types that take others as parameters, and what the spec calls these
@@ -305,7 +308,8 @@ defmodule Skein.Analyzer do
     # Pass 0b: Mark the Option fields of each record literal
     ast = annotate_record_literals(ast, env)
 
-    errors = settle_doubtful(declaration_errors ++ errors ++ run_agent_passes(ast, env))
+    errors = errors ++ run_agent_passes(ast, env) ++ check_idempotent_outside_handler([ast], env)
+    errors = settle_doubtful(declaration_errors ++ errors)
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
@@ -359,10 +363,7 @@ defmodule Skein.Analyzer do
     errors = errors ++ Warnings.check_unused_capabilities(all_decls, own_caps_env)
 
     # Pass 9: Unused binding warnings
-    errors = errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
-
-    # Only a handler can call idempotent(), and not a fn
-    errors ++ check_idempotent_in_agent_fns(ast.fns, env)
+    errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
   end
 
   # Fn-shaped views of test/scenario/golden bodies, for reuse with the
@@ -1365,8 +1366,9 @@ defmodule Skein.Analyzer do
 
   @builtin_meta %{line: 0, col: 0, file: "<builtin>"}
 
-  # The types that the stand-ins for http.out and model use, as ordinary types, so that
-  # they can be built, read and turned into a JSON Schema like others.
+  # The types that the stand-ins for http.out and model use, and the error of
+  # `req.json[T]()`, as ordinary types, so that they can be built, read and turned into a
+  # JSON Schema like others.
   # `HttpRequest.body` is `Json`. `HttpResponse.body` is whatever the server sent, and a
   # program may read its fields, so it is `:dynamic`. That type has no name in Skein, so
   # it gets one here that no source can spell.
@@ -1395,6 +1397,11 @@ defmodule Skein.Analyzer do
       "LlmResponse" =>
         type_decl("LlmResponse", [
           field("text", "String")
+        ]),
+      "JsonError" =>
+        type_decl("JsonError", [
+          field("message", "String"),
+          field("violations", list_type("String"))
         ])
     }
   end
@@ -1424,13 +1431,7 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  defp error_enum_field({name, {"List", inner}}) do
-    field(name, %AST.TypeRef{
-      name: "List",
-      params: [%AST.TypeRef{name: inner, params: [], meta: @builtin_meta}],
-      meta: @builtin_meta
-    })
-  end
+  defp error_enum_field({name, {"List", inner}}), do: field(name, list_type(inner))
 
   defp error_enum_field({name, type_name}) when is_binary(type_name) do
     field(name, type_name)
@@ -1446,6 +1447,14 @@ defmodule Skein.Analyzer do
 
   defp field(name, type_name) when is_binary(type_name) do
     field(name, %AST.TypeRef{name: type_name, params: [], meta: @builtin_meta})
+  end
+
+  defp list_type(item) do
+    %AST.TypeRef{
+      name: "List",
+      params: [%AST.TypeRef{name: item, params: [], meta: @builtin_meta}],
+      meta: @builtin_meta
+    }
   end
 
   defp map_type(key, value) do
@@ -1593,6 +1602,9 @@ defmodule Skein.Analyzer do
 
   defp validate_declaration(%AST.TypeDecl{fields: fields}, env),
     do: Annotations.check(fields, :type, env)
+
+  defp validate_declaration(%AST.EnumDecl{variants: variants}, env),
+    do: variants |> Enum.flat_map(& &1.fields) |> Annotations.check(:variant, env)
 
   defp validate_declaration(%AST.Handler{source: source, meta: meta}, env) do
     required_capability = handler_required_capability(source)
@@ -2309,7 +2321,7 @@ defmodule Skein.Analyzer do
                message:
                  "Operator '#{op}' cannot compare #{format_type(left_type)} and #{format_type(right_type)}",
                location: location_from_meta(meta, env.file),
-               fix_hint: "Ensure operands have compatible types",
+               fix_hint: comparison_hint(op, left_type, right_type, env),
                fix_code: nil
              }
            ]}
@@ -2600,11 +2612,14 @@ defmodule Skein.Analyzer do
     {result_type, subject_errors ++ arm_errors ++ consistency_errors ++ missing_errors}
   end
 
-  # An assert has no value of its own, but its expression can be wrong.
+  # An assert has no value of its own, but its expression can be wrong. Only `true` passes,
+  # so a value that is no Bool would always fail, whatever it is. A Json can be one.
   def infer_type(%AST.Assert{expr: expr, meta: meta}, env) do
     {type, errors} = infer_type(expr, env)
 
-    {:unknown, errors ++ Arguments.assertion({expr, type}, meta, env)}
+    if type == :json or Arguments.fits?(type, :bool),
+      do: {:unknown, errors},
+      else: {:unknown, errors ++ [assert_type_error(type, expr, meta, env)]}
   end
 
   # RefundAgent.start(...) and RefundAgent.resume(id, Phase.X)
@@ -2785,7 +2800,7 @@ defmodule Skein.Analyzer do
 
           # req.json[T]() and msg.json[T](), on what the handler got.
           fn_name == "json" and Requests.json?(mod_name, env) ->
-            {{:result, json_type(type_param, env), :unknown},
+            {{:result, json_type(type_param, env), {:user_type, "JsonError"}},
              args_errors ++
                json_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
                json_argument_errors(mod_name, args, meta, env)}
@@ -2980,6 +2995,17 @@ defmodule Skein.Analyzer do
       )
       when not is_map_key(variables, "state") do
     {:unknown, [no_state_in_fn_error("state", field, meta, env)]}
+  end
+
+  # The code of a tool has each field of the input as a variable. A reserved word cannot be
+  # the name of a variable, so that field, and no other, is read as `input.type`.
+  def infer_type(
+        %AST.FieldAccess{subject: %AST.Identifier{name: "input"}, field: field, meta: meta},
+        %{tool_input_fields: _fields, variables: variables} = env
+      )
+      when field in @reserved and is_map_key(variables, field) and
+             not is_map_key(variables, "input") do
+    infer_type(%AST.Identifier{name: field, meta: meta}, env)
   end
 
   def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
@@ -3353,16 +3379,21 @@ defmodule Skein.Analyzer do
   # `${...}` takes the types that have one obvious form as text. The code generator has
   # a list too, for values whose type is open, and a test runs every type of this one
   # (`analyzer_interpolation_test.exs`).
-  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant]
+  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant, :email, :url]
 
   # The library function that reads a type from a text, such as `Int.parse`
   @parsers for {module, %{"parse" => %{return_type: {:result, type, _}}}} <- @stdlib_registry,
                into: %{},
                do: {type, "#{module}.parse"}
 
+  # The library function that gives a value as a text, such as `Url.to_string`
+  @writers for {module, %{"to_string" => %{params: [type]}}} <- @stdlib_registry,
+               into: %{},
+               do: {type, "#{module}.to_string"}
+
   # The hint for a value of another type than the one that is needed. `usual` is enough for
   # most. But a parameter of a route is a String, and a program often needs the Uuid or the
-  # Int in it.
+  # Int in it. The other way round, `http.get` takes a String, and not a Url.
   @doc false
   def mismatch_hint(usual, actual, expected, env) do
     whole = Requests.whole_value_hint(actual, env)
@@ -3373,6 +3404,9 @@ defmodule Skein.Analyzer do
 
       expected == {:user_type, "ToolName"} ->
         @tool_name_hint
+
+      expected == :string and is_map_key(@writers, actual) ->
+        "#{usual}. #{@writers[actual]}(value) gives its text"
 
       expected == :string and actual in @interpolable_types ->
         "#{usual}. A text can hold it: \"${value}\""
@@ -3443,6 +3477,16 @@ defmodule Skein.Analyzer do
   def a_type(type) do
     name = format_type(type)
     if name =~ ~r/^[AEIO]/, do: "an #{name}", else: "a #{name}"
+  end
+
+  # A text and a value of another type are equal if the value has that text.
+  defp comparison_hint(op, left, right, env) do
+    usual = "Ensure operands have compatible types"
+    other = if left == :string, do: right, else: left
+
+    if op in [:==, :!=] and :string in [left, right],
+      do: mismatch_hint(usual, other, :string, env),
+      else: usual
   end
 
   defp optional_field?(%AST.Field{type: type}, env) do
@@ -3875,6 +3919,46 @@ defmodule Skein.Analyzer do
   @guard_safe_binary_ops [:+, :-, :*, :==, :!=, :<, :>, :<=, :>=, :&&, :||]
   @guard_safe_unary_ops [:not, :negate]
 
+  defp assert_type_error(type, expr, meta, env) do
+    error = %Error{
+      code: "E0020",
+      severity: :error,
+      message: "'assert' needs a Bool, got #{format_type(type)}",
+      location: location_from_meta(meta, env.file),
+      fix_hint:
+        mismatch_hint(
+          "Compare it with the value that you expect: 'assert ... == ...'",
+          type,
+          :bool,
+          env
+        )
+    }
+
+    case type do
+      {:result, :bool, _err_type} ->
+        Assertions.add_bang(error, expr, "and 'assert' checks the Bool in the Ok", env)
+
+      {:result, _ok_type, _err_type} ->
+        %{
+          error
+          | fix_hint:
+              "Compare it with the Result that you expect: 'assert ... == Ok(...)'. " <>
+                "'assert Result.is_ok(...)' takes every Ok"
+        }
+
+      {:option, _type} ->
+        %{
+          error
+          | fix_hint:
+              "Check the value in it: 'match ... { Some(value) -> assert value == ... " <>
+                "None -> assert false }'. 'assert Option.is_some(...)' takes every Some"
+        }
+
+      _ ->
+        error
+    end
+  end
+
   defp check_guard(nil, _env), do: []
 
   defp check_guard(guard, env) do
@@ -4084,7 +4168,7 @@ defmodule Skein.Analyzer do
               code: "E0020",
               severity: :error,
               message:
-                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, and Instant",
+                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, Instant, Email, and Url",
               location: location_from_meta(Map.get(expr, :meta), env.file),
               fix_hint: interpolation_fix_hint(segment_type),
               fix_code: nil
@@ -4322,8 +4406,8 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  # An annotation goes into the JSON Schema of a type or a tool, or says how a table stores
-  # a type. The state has neither, so there it would do nothing.
+  # An annotation goes into the JSON Schema of a type, an enum or a tool, or says how a
+  # table stores a type. The state has neither, so there it would do nothing.
   defp state_annotation_errors(%AST.Field{annotations: annotations}, env) do
     for %AST.Annotation{name: name, meta: meta} <- annotations do
       %Error{
@@ -4332,8 +4416,8 @@ defmodule Skein.Analyzer do
         message: "'@#{name}' has no effect on a field of 'state'",
         location: location_from_meta(meta, env.file),
         fix_hint:
-          "Delete it. Annotations are for the fields of a type, and of the input and " <>
-            "output of a tool"
+          "Delete it. Annotations are for the fields of a type, the input and output of a " <>
+            "tool, and the data of a variant"
       }
     end
   end
@@ -4716,57 +4800,32 @@ defmodule Skein.Analyzer do
   # E0035: idempotent() outside handler
   # ------------------------------------------------------------------
 
+  # Only a handler of a module can be skipped, or free its key when it fails. An agent in
+  # the module is one of the declarations.
   defp check_idempotent_outside_handler(declarations, env) do
-    fn_idempotents =
-      declarations
-      |> Enum.filter(&match?(%AST.Fn{}, &1))
-      |> Enum.flat_map(fn %AST.Fn{body: body} ->
-        collect_idempotents(body)
-      end)
+    for declaration <- declarations,
+        not is_struct(declaration, AST.Handler),
+        %AST.Idempotent{meta: meta} <- AST.walk(declaration) do
+      handler = handler_for_idempotent(declaration)
+      hint = if handler, do: "If #{handler}, put it there. If not, delete it", else: "Delete it"
 
-    fn_idempotents
-    |> Enum.map(fn meta ->
       %Error{
         code: "E0035",
         severity: :error,
-        message: "idempotent() can only be used in handler bodies, not in regular functions",
+        message: "idempotent() can only be used in a handler: http, queue, topic or schedule",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
-        fix_changes: :code
+        fix_hint: hint <> ". Only a handler can be skipped because it has run before",
+        fix_code: if(handler, do: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }"),
+        fix_changes: if(handler, do: :code)
       }
-    end)
+    end
   end
 
-  defp check_idempotent_in_agent_fns(fns, env) do
-    fns
-    |> Enum.flat_map(fn %AST.Fn{body: body} ->
-      collect_idempotents(body)
-    end)
-    |> Enum.map(fn meta ->
-      %Error{
-        code: "E0035",
-        severity: :error,
-        message: "idempotent() can only be used in handler bodies, not in agent functions",
-        location: location_from_meta(meta, env.file),
-        fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
-        fix_changes: :code
-      }
-    end)
-  end
-
-  defp collect_idempotents(%AST.Idempotent{meta: meta}), do: [meta]
-
-  defp collect_idempotents(%AST.Block{expressions: exprs}),
-    do: Enum.flat_map(exprs, &collect_idempotents/1)
-
-  defp collect_idempotents(%AST.Match{arms: arms}) do
-    Enum.flat_map(arms, fn %AST.MatchArm{body: body} -> collect_idempotents(body) end)
-  end
-
-  defp collect_idempotents(%AST.Let{value: value}), do: collect_idempotents(value)
-  defp collect_idempotents(_), do: []
+  # The handler that it may have been meant for. There is none for a test or a supervisor.
+  defp handler_for_idempotent(%AST.Fn{}), do: "a handler calls this function"
+  defp handler_for_idempotent(%AST.ToolDecl{}), do: "a handler calls this tool"
+  defp handler_for_idempotent(%AST.Agent{}), do: "a handler starts this agent"
+  defp handler_for_idempotent(_test_or_supervisor), do: nil
 
   # ------------------------------------------------------------------
   # Suggestions
@@ -4833,10 +4892,10 @@ defmodule Skein.Analyzer do
         "No agent '#{name}' is declared in this module, so there is no '#{name}.#{action}'",
       location: location_from_meta(meta, env.file),
       fix_hint:
-        "An agent is started and resumed in the module that declares it; expose a tool " <>
-          "there and call it with tool.call",
-      fix_code: tool_call_instead(name, action),
-      fix_changes: :rules
+        "An agent can be started and resumed only in the module that declares it. " <>
+          "If '#{name}' has a file of its own, put it and this code in one module. " <>
+          "If another module declares it, call a tool of that module which calls " <>
+          "'#{name}.#{action}'"
     }
 
     case suggest_name(name, Map.keys(env.agents)) do
@@ -4918,9 +4977,16 @@ defmodule Skein.Analyzer do
   defp unknown_head_error(_target, _env), do: nil
 
   defp tool_input_hint(env) do
-    "Tool implement bodies receive the input fields directly in scope " <>
-      "(#{Enum.join(env.tool_input_fields, ", ")}) — use the field name itself, not input.<field>"
+    names = Enum.map_join(env.tool_input_fields, ", ", &readable_input/1)
+
+    "Tool implement bodies receive the input fields directly in scope (#{names}) — " <>
+      if Enum.any?(env.tool_input_fields, &(&1 in @reserved)),
+        do: "use these names",
+        else: "use the field name itself, not input.<field>"
   end
+
+  defp readable_input(name) when name in @reserved, do: "input.#{name}"
+  defp readable_input(name), do: name
 
   defp first_name(%AST.FieldAccess{subject: subject}), do: first_name(subject)
   defp first_name(subject), do: subject

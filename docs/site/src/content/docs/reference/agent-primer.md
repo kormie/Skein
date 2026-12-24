@@ -99,8 +99,8 @@ Core forms:
 - Calls may pass arguments by name after any positional ones:
   `add(b: 2, a: 1)`, `llm.chat(model: "...", system: "...", input: t)`.
   Named args work for same-module fns and documented effect signatures;
-  stdlib calls are positional only. Never put a positional arg after a
-  named one.
+  stdlib calls, `store.*`, `tool.call` and `tool.schema` are positional only.
+  Never put a positional arg after a named one.
 - Built-in types: `Int`, `Float`, `String`, `Bool`, `Uuid`, `Instant`,
   `Duration`, `Email`, `Url`, `Option[T]`, `Result[T, E]`, `List[T]`,
   `Map[K, V]`, `Set[T]`. Field constraints: `@min(n)`, `@max(n)`,
@@ -108,8 +108,10 @@ Core forms:
   Their values are written out as in JSON: `@min(-5)`, and `@default("Packed")`
   for the variant `Stage.Packed`.
 - Stdlib modules (`String`, `Int`, `Float`, `List`, `Map`, `Set`, `Option`,
-  `Result`, `Uuid`, `Instant`, `Duration`) are ambient — no capability or
-  declaration needed: `String.upcase(s)`, `List.map(items, &double)`.
+  `Result`, `Uuid`, `Instant`, `Duration`, `Email`, `Url`) are ambient — no
+  capability or declaration needed: `String.upcase(s)`, `List.map(items, &double)`.
+- A text is no `Uuid`, `Instant`, `Email` or `Url`: `Email.parse(text)` gives a
+  `Result`, and `Email.to_string(email)` the text, as for `http.get(Url.to_string(url))`.
 
 ## Capabilities and Effects
 
@@ -200,7 +202,8 @@ agent RefundAgent {
 `transition(Phase.X)`, `stop()` and `suspend(reason)` work only in agent
 handlers. They leave the handler at once, from any expression, and every handler
 should end in one of them. `state` never changes: put what a phase works out for a
-later one in `memory.kv`, whose keys are scoped per agent instance.
+later one in `memory.kv`, whose keys are scoped per agent instance. A task or timer
+of the agent sees them. A tool does not, so pass it what it needs.
 
 The module that declares the agent starts and resumes it. Both calls need
 `capability process.spawn` and return `Result[String, String]`:
@@ -209,6 +212,9 @@ The module that declares the agent starts and resumes it. Both calls need
 let id = RefundAgent.start(ticket_id: "t-1")!    -- does not wait for the phases
 RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the graph
 ```
+
+In a `scenario` or a `golden` both calls do wait, until the agent waits for a `resume`
+or has ended. So a test can start an agent and resume it on the next line.
 
 ## Known Gotchas
 
@@ -226,7 +232,9 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 - Tool `implement` bodies see their input fields directly in scope
   (`amount`, not `input.amount`) and must return the output shape wrapped
   in `Ok({ ... })`; `input`/`output` are contextual keywords only inside
-  tool declarations.
+  tool declarations. A field whose name is a reserved word is read as `input.type`.
+- The keys of a map literal have no quotes: `{ type: "a" }`, not `{ "type": "a" }`.
+  For a key that is no name: `Map.put(map, "content-type", value)`.
 - There is no `m["key"]` or `xs[0]`. Write `Map.get(m, "key")` and `List.first(xs)`,
   which give an `Option`, and `req.params.id` for a field.
 - `stop()` must be called with parentheses.

@@ -30,6 +30,25 @@ defmodule Skein.EditorGrammarTest do
     assert Enum.reject(reserved_words(), &(&1 in known)) == []
   end
 
+  test "a reserved word before a ':' has the colour of a name" do
+    patterns = Enum.map(grammar()["patterns"], & &1["include"])
+    rule = Enum.find_index(patterns, &(&1 == "#field-name"))
+
+    # The first rule that matches wins
+    for other <- ["#constant", "#keyword", "#identifier"],
+        do: assert(rule < Enum.find_index(patterns, &(&1 == other)))
+
+    %{"name" => "variable.other.skein", "match" => regex} = grammar()["repository"]["field-name"]
+
+    for word <- reserved_words() do
+      assert highlighted([regex], "#{word}: Int") == word
+      assert highlighted([regex], "#{word} Name") == nil
+    end
+
+    for text <- ["description: \"a\"", "strategy: one_for_one", "max_restarts: 1 per 5 s"],
+        do: assert(highlighted([regex], text) == nil)
+  end
+
   test "the highlighted effect namespaces are exactly the ones the language has" do
     highlighted = Enum.flat_map(effect_rules(), &alternatives(&1["match"]))
     effects = Map.keys(Skein.EffectABI.effect_methods())

@@ -271,9 +271,8 @@ defmodule Skein.Runtime.ProcessTest do
       TestPolicy.with_policy([], fn ->
         work = fn -> send(parent, {:active, TestPolicy.active?()}) end
         assert {:ok, _pid} = SpawnProcess.spawn(work, [%{kind: "process.spawn", params: []}])
+        assert_receive {:active, true}, 1000
       end)
-
-      assert_receive {:active, true}, 1000
     end
   end
 

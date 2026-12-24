@@ -182,6 +182,6 @@ defmodule Skein.Runtime.Handler do
 
   defp validation_response(%Skein.Runtime.ValidationError{} = error) do
     body = Jason.encode!(%{error: "validation_failed", violations: error.violations})
-    {:ok, error.status, body, :json}
+    {:ok, 400, body, :json}
   end
 end

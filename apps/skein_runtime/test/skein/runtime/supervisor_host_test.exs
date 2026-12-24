@@ -155,12 +155,11 @@ defmodule Skein.Runtime.SupervisorHostTest do
 
       assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
 
-      # From outside an agent process, list returns raw scoped keys
-      # ("Worker:<instance>:n_value") — the value must be the declared 5.
-      [key] = Memory.list("default", "", @memory_caps)
-      scoped = "Worker:" <> _ = key
-      assert String.ends_with?(scoped, ":n_value")
-      assert {:ok, 5} = Memory.get("default", key, @memory_caps)
+      # Nobody else sees the memory of the agent, but the log has what it put there.
+      assert [%{key: "Worker:" <> _, value: 5}] =
+               EventStore.query(kind: :state_change, namespace: "default")
+
+      assert Memory.list("default", "", @memory_caps) == []
 
       Supervisor.stop(sup)
     end
@@ -215,7 +214,8 @@ defmodule Skein.Runtime.SupervisorHostTest do
                [kind: :user_event, event: "Looked"] |> EventStore.query() |> Enum.map(& &1.data)
 
       # That is still there, under the id of an agent that is gone.
-      assert {:ok, 7} = Memory.get("default", "Counter:#{first_id}:seen", @memory_caps)
+      assert [{_key, 7}] =
+               :ets.lookup(:skein_memory, {"default", {"Counter", first_id}, "seen"})
 
       Supervisor.stop(sup)
     end

@@ -235,7 +235,7 @@ defmodule Skein.DottedCallTest do
             "User.new(1)",
             "User.New(1)",
             "User.from(1)",
-            "Email.parse(text)"
+            "Json.parse(text)"
           ] do
         assert %{code: "E0020", fix_code: nil} = error = only_error(written)
         assert error.message =~ ~r/^'\w+\.\w+' cannot be called$/

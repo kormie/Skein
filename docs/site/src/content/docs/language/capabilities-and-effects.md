@@ -159,7 +159,7 @@ memory.delete(key)
 memory.list(prefix)
 ```
 
-Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call.
+Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call. Each running agent has a [memory of its own](/Skein/language/agents/#memory) in the namespace, and all other code shares one.
 
 The compiler does not know what a key holds, so it lets a program use the value of `memory.get` as any type, and a wrong one is found only when the program runs.
 
@@ -236,7 +236,7 @@ module UserService {
 }
 ```
 
-The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]()` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
+The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]()` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It gives a `Result[T, JsonError]`. With `?` or `!`, a body that does not fit is answered with status 400. [Request Body Validation](/Skein/language/handlers/#request-body-validation) shows what is in the error.
 
 ### Tool Effects
 
@@ -607,7 +607,7 @@ Skein.Runtime.Http.get(url, [%{kind: "http.out", params: ["api.example.com"]}])
 
 ## Idempotency
 
-The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration — it is available in any handler.
+The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration. It works in every `http`, `queue`, `topic` and `schedule` handler, and nowhere else: `on start` and `on phase` of an agent cannot use it.
 
 ```skein
 handler queue "events" (msg) -> {

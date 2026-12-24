@@ -127,13 +127,13 @@ HTTP handlers run in the processes that Bandit makes for the connections, so req
 
 Queue, topic and schedule handlers run inside `Queue`, `Topic` and `Schedule`, one after the other. This keeps messages in order, and it has a price: **one slow handler holds up all queues**, and the same is true for all topics and for all schedules. The messages that wait are in the mailbox of the process, so they are lost when the node stops. If a handler has long work to do, it should hand it to an agent or to `process.spawn`.
 
-A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 500 that does not say why, with two exceptions. A body that does not fit the `T` of `req.json[T]` is a 400 with a list of what is wrong, and an `idempotent` key that another run holds is a 409. If the handler of a message fails, this is logged, and the message is not delivered again.
+A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 500 that does not say why, with two exceptions. A `JsonError`, for a body that does not fit the `T` of `req.json[T]`, is a 400 with a list of what is wrong, and an `idempotent` key that another run holds is a 409. If the handler of a message fails, this is logged, and the message is not delivered again.
 
 ### Agents
 
 An agent is a `:gen_statem` (`Skein.Runtime.Agent`). The state is the phase, and the data is what `state { ... }` declares.
 
-- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason.
+- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason. So does a `transition` from one phase to another without an arrow in the phase graph. The compiler refuses one too, so this check is for its mistakes.
 - **A phase runs as an internal event.** The process answers nobody while a handler runs. A resume therefore looks in the registry first, and is refused at once if the agent is not suspended.
 - **`Refund.start(...)` starts it under `AgentSupervisor`**, as `:temporary` and not linked to the caller. The caller waits for `on start`, and not for the phases after it. An agent that crashes is not started again, because only the program can know if its work may be done twice.
 - **`supervisor` starts it under a real OTP supervisor**, which does start it again. The new process is a new agent: it has another id, begins with `on start`, and does not see what the old one wrote with `memory.put`.
@@ -154,7 +154,9 @@ Each call of an effect goes through the same steps, in the process of the caller
 
 `skein run` has no scenario, recording or policy, so there it is always the last one. A call that a test refuses raises `LiveEffectError`, and one that is not in the recording raises `ReplayError`. These are exceptions on purpose: if they were an `Err`, a program that handles errors would pass its test.
 
-Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test.
+Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test. The ids and times of a test are counted in one place for all its processes.
+
+Which agent the code works for is in the process dictionary as well, and `memory` keeps the keys of the agents apart by it. `Memory.bind/1` hands it on to a task or timer of the agent. `tool.call` takes it away while the `implement` block runs, so a tool finds the same memory whoever calls it.
 
 Some effects have rules of their own:
 
@@ -177,7 +179,7 @@ An event belongs to a **run** (`Skein.Runtime.Run`): everything that one request
 |---|---|---|
 | State of an agent | lost | lost |
 | What an agent wrote to `memory` | kept under the id of that agent, so another agent does not find it | lost |
-| What a handler wrote to `memory` | kept | lost |
+| What a handler or tool wrote to `memory` | kept | lost |
 | `store` | kept | lost |
 | Messages sent, timers set | kept | lost |
 | Event log | kept | in the SQLite file, unless `--no-persist` |
@@ -190,7 +192,9 @@ There is no database behind `store` or `memory`, and nothing restores an agent. 
 
 - `test` has no effects at all. The compiler refuses them (E0029).
 - `scenario` compiles to a function that pushes its stand-ins onto `CapabilityStack` and runs its body.
-- `golden` compiles to a function that loads the recording and runs its body in `Replay.with_replay/2`. `start`, `resume` and `spawn` wait there until the agent or task has nothing left to do.
+- `golden` compiles to a function that loads the recording and runs its body in `Replay.with_replay/2`.
+
+In a `scenario` and a `golden`, `start`, `resume` and `spawn` wait until the agent or task has nothing left to do (`TestPolicy.settle/2`), and raise `EndlessWorkError` if that takes too long. An error that has to fail the test, such as a blocked call or a false `assert`, happens in the process of the agent or task. `TestPolicy` sends it to the process of the test, which raises it. Nobody waits for the work of a timer, and its errors stay in the log. When a test ends, the runner stops all that it started.
 
 [The page about tests](https://kormie.github.io/Skein/language/testing/) has examples of all three.
 

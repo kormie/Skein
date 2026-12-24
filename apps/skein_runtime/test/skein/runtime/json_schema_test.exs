@@ -260,6 +260,82 @@ defmodule Skein.Runtime.JsonSchemaTest do
     end
   end
 
+  # The largest number that a Float can hold, as an integer
+  @largest_float trunc(1.7976931348623157e308)
+
+  describe "a Float" do
+    @price %{"type" => "number"}
+
+    test "is a float if JSON has a whole number" do
+      for {read, from} <- [decode: 5, conform: 5, conform: 5.0] do
+        assert {:ok, price} = apply(JsonSchema, read, [from, @price])
+        assert price === 5.0
+      end
+
+      assert {:ok, prices} =
+               JsonSchema.decode([1, 2.5, nil], %{
+                 "type" => "array",
+                 "items" => %{
+                   "anyOf" => [@price, %{"type" => "null"}],
+                   "x-skein-optional" => true
+                 }
+               })
+
+      assert prices === [{:some, 1.0}, {:some, 2.5}, :none]
+    end
+
+    test "has a largest value, and a number beyond it is a violation" do
+      for number <- [@largest_float, -@largest_float] do
+        assert {:ok, price} = JsonSchema.decode(number, @price)
+        assert is_float(price)
+        assert trunc(price) == number
+      end
+
+      schema = %{"type" => "object", "properties" => %{"price" => @price}}
+
+      for number <- [@largest_float + 1, -@largest_float - 1, Integer.pow(10, 400)],
+          read <- [:decode, :conform, :validate] do
+        assert apply(JsonSchema, read, [%{"price" => number}, schema]) ==
+                 {:error, ["price: out of range for a Float"]}
+      end
+    end
+
+    test "is the only type that turns an integer into a float" do
+      for schema <- [%{}, %{"type" => "integer"}] do
+        assert {:ok, number} = JsonSchema.decode(5, schema)
+        assert number === 5
+      end
+    end
+  end
+
+  describe "a field that the type does not have" do
+    @item %{
+      "type" => "object",
+      "properties" => %{
+        "name" => %{"type" => "string"},
+        "data" => %{},
+        "counts" => %{"type" => "object", "additionalProperties" => %{"type" => "integer"}}
+      },
+      "required" => ["name"]
+    }
+
+    test "is left out, and is not an error" do
+      json = %{"name" => "Ada", "is_admin" => true, "__struct__" => "File"}
+
+      assert JsonSchema.decode(json, @item) == {:ok, %{name: "Ada"}}
+      assert JsonSchema.conform(json, @item) == {:ok, %{name: "Ada"}}
+      assert JsonSchema.conform(%{name: "Ada", is_admin: true}, @item) == {:ok, %{name: "Ada"}}
+    end
+
+    test "stays in a Json and in a Map, which have no declared fields" do
+      data = %{"is_admin" => true, "nested" => %{"name" => 1}}
+      json = %{"name" => "Ada", "data" => data, "counts" => %{"is_admin" => 1}}
+
+      assert JsonSchema.decode(json, @item) ==
+               {:ok, %{name: "Ada", data: data, counts: %{"is_admin" => 1}}}
+    end
+  end
+
   describe "decode/2" do
     test "validates then atomizes in one step" do
       assert {:ok, decoded} = JsonSchema.decode(valid_user(), @user_schema)

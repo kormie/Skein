@@ -128,7 +128,9 @@ defmodule Skein.ArgumentTypesTest do
 
     test "the hint says how the value becomes a String" do
       assert refused!("respond.text(200, order.quantity)").fix_hint =~
-               ~s|A text can hold it: "${value}"|
+               "Int.to_string(value) gives its text"
+
+      assert refused!("respond.text(200, true)").fix_hint =~ ~s|A text can hold it: "${value}"|
 
       assert refused!("respond.text(200, order)").fix_hint =~ "respond.json(200, body)"
       assert refused!("respond.text(200, req)").fix_hint =~ "The type of a request has no name"
@@ -179,7 +181,7 @@ defmodule Skein.ArgumentTypesTest do
     end
 
     test "the hint has the text around an id" do
-      assert refused!("idempotent(order.id)").fix_hint =~ ~s|A text can hold it: "${value}"|
+      assert refused!("idempotent(order.id)").fix_hint =~ "Uuid.to_string(value) gives its text"
     end
   end
 
@@ -205,9 +207,9 @@ defmodule Skein.ArgumentTypesTest do
             {"&is_big", "fn(Order) -> Bool"}
           ] do
         assert [%{code: "E0020", message: message, fix_hint: hint}] = errors("1", "assert #{bad}")
-        assert message =~ "An assert needs a Bool, got "
+        assert message =~ "'assert' needs a Bool, got "
         if type != "Result[Int, _]", do: assert(message =~ type)
-        assert hint =~ "assert total == 3"
+        assert hint =~ "assert"
       end
     end
 

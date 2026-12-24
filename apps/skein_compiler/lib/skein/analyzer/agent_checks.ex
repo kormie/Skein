@@ -49,13 +49,13 @@ defmodule Skein.Analyzer.AgentChecks do
 
   @doc """
   Validate that every declared phase transition targets a known Phase
-  variant (E0030) and warn on unreachable phases (E0031).
+  variant (E0030) and warn of phases that are never reached (E0031).
   """
   @spec validate_phase_transitions(AST.Agent.t(), map()) :: [Error.t()]
   def validate_phase_transitions(%AST.Agent{phases: nil}, _env), do: []
 
   def validate_phase_transitions(
-        %AST.Agent{phases: %AST.EnumDecl{variants: variants}, meta: meta},
+        %AST.Agent{phases: %AST.EnumDecl{variants: variants}} = agent,
         env
       ) do
     variant_names = MapSet.new(variants, & &1.name)
@@ -79,39 +79,52 @@ defmodule Skein.Analyzer.AgentChecks do
           ]
         end
       end)
-    end) ++ check_unreachable_phases(variants, meta, env)
+    end) ++ check_unreachable_phases(agent, env)
   end
 
-  defp check_unreachable_phases(variants, meta, env) do
-    all_targets =
-      variants
-      |> Enum.flat_map(& &1.transitions)
-      |> MapSet.new()
+  defp check_unreachable_phases(%AST.Agent{phases: %{variants: variants}} = agent, env) do
+    arrows = Map.new(variants, &{&1.name, &1.transitions})
+    reached = follow_arrows(first_phases(agent), arrows, MapSet.new())
 
-    # An agent usually starts in its first phase.
-    first_variant =
-      case variants do
-        [first | _] -> first.name
-        [] -> nil
-      end
+    for %AST.Variant{name: name} <- variants, name not in reached do
+      %Error{
+        code: "E0031",
+        severity: :warning,
+        message:
+          "Phase '#{name}' is never reached: no arrows lead to it from where the agent begins",
+        location: Analyzer.location_from_meta(agent.meta, env.file),
+        fix_hint:
+          "Go to it in 'on start', add an arrow to it from a phase that is reached, or delete it",
+        fix_code: "SomePhase -> [#{name}]",
+        fix_changes: :rules
+      }
+    end
+  end
 
-    Enum.flat_map(variants, fn %AST.Variant{name: name} ->
-      if name == first_variant or MapSet.member?(all_targets, name) do
-        []
-      else
-        [
-          %Error{
-            code: "E0031",
-            severity: :warning,
-            message: "Phase '#{name}' is unreachable — no transitions lead to it",
-            location: Analyzer.location_from_meta(meta, env.file),
-            fix_hint: "Add a transition to '#{name}' from another phase or remove it",
-            fix_code: "SomePhase -> [#{name}]",
-            fix_changes: :rules
-          }
-        ]
-      end
-    end)
+  defp follow_arrows([], _arrows, reached), do: reached
+
+  defp follow_arrows([phase | rest], arrows, reached) do
+    if phase in reached,
+      do: follow_arrows(rest, arrows, reached),
+      else: follow_arrows(Map.get(arrows, phase, []) ++ rest, arrows, MapSet.put(reached, phase))
+  end
+
+  # Where the agent can begin: the phases that `on start` goes to. If that suspends, a
+  # resume can go to any phase. A name that is no phase is an error of its own, and then
+  # nobody knows which one was meant.
+  defp first_phases(%AST.Agent{handlers: handlers, phases: %{variants: variants}}) do
+    phases = Enum.map(variants, & &1.name)
+
+    case Enum.find(handlers, &(&1.kind == :start)) do
+      # It cannot be started yet. The first phase is the best guess.
+      nil ->
+        Enum.take(phases, 1)
+
+      on_start ->
+        first = Enum.map(transitions(on_start), & &1.phase)
+        suspends? = Enum.any?(AST.walk(on_start), &is_struct(&1, AST.Suspend))
+        if suspends? or Enum.any?(first, &(&1 not in phases)), do: phases, else: first
+    end
   end
 
   # ------------------------------------------------------------------

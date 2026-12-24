@@ -59,24 +59,21 @@ defmodule Skein.Runtime.SpawnContextTest do
         {TestPolicy.active?(), TestPolicy.block_live?("http.out", "api.stripe.com")}
       end
 
-      bound = TestPolicy.with_policy([], fn -> SpawnContext.bind(observe) end)
+      TestPolicy.with_policy([], fn ->
+        # A bare fresh process has no policy: nothing is active and nothing blocked.
+        assert in_fresh_process(observe) == {false, false}
 
-      # A bare fresh process has no policy: nothing is active and nothing blocked.
-      assert in_fresh_process(observe) == {false, false}
-
-      # The bound body inherits the policy, so live http.out stays blocked.
-      assert in_fresh_process(bound) == {true, true}
+        # The bound body inherits the policy, so live http.out stays blocked.
+        assert in_fresh_process(SpawnContext.bind(observe)) == {true, true}
+      end)
     end
 
     test "carries an --allow-live exception into the spawned process" do
       observe = fn -> TestPolicy.block_live?("http.out", "api.stripe.com") end
 
-      bound =
-        TestPolicy.with_policy([allow_live: [{"http.out", "api.stripe.com"}]], fn ->
-          SpawnContext.bind(observe)
-        end)
-
-      assert in_fresh_process(bound) == false
+      TestPolicy.with_policy([allow_live: [{"http.out", "api.stripe.com"}]], fn ->
+        assert in_fresh_process(SpawnContext.bind(observe)) == false
+      end)
     end
   end
 
@@ -128,16 +125,18 @@ defmodule Skein.Runtime.SpawnContextTest do
       allow = if allow_http?, do: [allow_live: [{"http.out", :all}]], else: []
       envelope = %{providers: %{"uuid" => fn -> value end}}
 
-      {bound, expected} =
+      {spawned, expected} =
         CapabilityStack.with_envelope(envelope, fn ->
-          TestPolicy.with_policy(allow, fn -> {SpawnContext.bind(observe), observe.()} end)
+          TestPolicy.with_policy(allow, fn ->
+            {in_fresh_process(SpawnContext.bind(observe)), observe.()}
+          end)
         end)
 
       # The captured context resolves the provider value, reports the policy as
       # active, and blocks live http.out unless it was explicitly allowed.
       assert expected == {value, true, not allow_http?}
       # The spawned body observes exactly the same — propagation is faithful.
-      assert in_fresh_process(bound) == expected
+      assert spawned == expected
     end
   end
 end

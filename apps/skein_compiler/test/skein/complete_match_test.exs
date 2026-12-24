@@ -177,8 +177,8 @@ defmodule Skein.CompleteMatchTest do
       assert error.message == "Pattern 'Other.A' has type Other, but the value has type E"
     end
 
-    # There is no other way to ask if an Email or a Url is a certain one. The other types
-    # that are written as a text or a number have a function that gives it.
+    # An Email and a Url are the text that somebody wrote, so a text is a pattern for them.
+    # The other types that are written as a text or a number need a function first.
     test "is not a text for an Email or a Url" do
       {:module, module} =
         Skein.Compiler.compile_string("""

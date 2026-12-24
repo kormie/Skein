@@ -317,6 +317,36 @@ defmodule Skein.RequestTypeTest do
                "Provide a Int for 'n'. Int.parse(text) reads one from a String, and gives a Result"
     end
 
+    test "for a value that is no String where its text is needed" do
+      for {value, type} <- [
+            {"1", "Int"},
+            {"1.5", "Float"},
+            {"visit().id", "Uuid"},
+            {"visit().at", "Instant"},
+            {"visit().long", "Duration"},
+            {"visit().by", "Email"},
+            {"visit().page", "Url"}
+          ],
+          {call, usual} <- [
+            {"trace.annotate(VALUE, 1)", "Pass a String value for 'key'"},
+            {"String.length(VALUE)", "Pass a value of type String"},
+            {~s|VALUE == "a"|, "Ensure operands have compatible types"},
+            {~s|"a" != VALUE|, "Ensure operands have compatible types"}
+          ],
+          # In the library an Email and a Url do for a String
+          call != "String.length(VALUE)" or type not in ["Email", "Url"] do
+        source =
+          program("""
+          type Stay { id: Uuid, at: Instant, long: Duration, by: Email, page: Url }
+          fn visit() -> Stay { visit() }
+          fn f() -> Json { let _x = #{String.replace(call, "VALUE", value)} 1 }
+          """)
+
+        assert [%{code: "E0020", fix_hint: hint}] = errors(source)
+        assert hint == "#{usual}. #{type}.to_string(value) gives its text"
+      end
+    end
+
     test "for a whole request" do
       for {place, _usual} <- @places do
         error = only_error("respond.json(200, #{String.replace(place, "VALUE", "req")})")

@@ -9,6 +9,7 @@ defmodule Skein.Analyzer.Warnings do
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Effects
   alias Skein.AST
@@ -94,9 +95,9 @@ defmodule Skein.Analyzer.Warnings do
 
   @doc """
   W0001: warn on `let` bindings that are never referenced (unless prefixed
-  with `_`), in functions, handlers and tests, on a `json` there that has a line
-  to itself, and on values in `given` that are not used either and have no effect
-  of their own.
+  with `_`), in functions, handlers and tests, on a `json` in a function or a handler
+  that has a line to itself, and on values in `given` that are not used either and have
+  no effect of their own, or are a Result.
   """
   @spec check_unused_bindings_in_declarations([struct()], map()) :: [Error.t()]
   def check_unused_bindings_in_declarations(declarations, env) do
@@ -115,25 +116,38 @@ defmodule Skein.Analyzer.Warnings do
     end)
   end
 
-  # `given` can also fill a store before the test, and that value has no use.
+  # `given` can also fill a store before the test, and that value has no use. But if it is
+  # a Result, the test should know when that failed.
   defp unused_given(%AST.Scenario{given_vars: given} = scenario, functions, env) do
     used = for %AST.Identifier{name: name} <- AST.walk(%{scenario | capabilities: []}), do: name
 
     for {name, value} <- given,
         name not in used and not String.starts_with?(name, "_"),
-        Effects.reached_through(value, functions) == [],
-        do: %Error{
-          code: "W0001",
-          severity: :warning,
-          message: "Unused binding '#{name}'",
-          location: Analyzer.location_from_meta(value.meta, env.file),
-          fix_hint: @unused_hint,
-          fix_code: "_#{name}",
-          fix_changes: :code
-        }
+        warning = unused_given(name, value, functions, env),
+        do: warning
   end
 
-  defp unused_bindings(body, %{meta: fn_meta}) do
+  defp unused_given(name, value, functions, env) do
+    warning = unused("binding '#{name}'", value.meta, env.file)
+
+    cond do
+      Effects.reached_through(value, functions) == [] ->
+        %{warning | fix_hint: @unused_hint, fix_code: "_#{name}", fix_changes: :code}
+
+      match?({{:result, _ok, _err}, _errors}, Analyzer.infer_type(value, env)) ->
+        Assertions.add_bang(
+          %{warning | message: "Nothing looks at the Result in '#{name}', which may be an Err"},
+          value,
+          "and an Err fails the test",
+          env
+        )
+
+      true ->
+        nil
+    end
+  end
+
+  defp unused_bindings(body, %kind{meta: fn_meta}) do
     file = Map.get(fn_meta, :file, "unknown")
     let_bindings = collect_let_bindings(body)
     referenced = collect_referenced_identifiers(body)
@@ -144,7 +158,8 @@ defmodule Skein.Analyzer.Warnings do
           name not in referenced and not String.starts_with?(name, "_"),
           do: unused_binding(binding, file)
 
-    unused ++ unused_json(body, file)
+    # In a test that is an E0053, like any other Result that nothing looks at.
+    if kind in [AST.Fn, AST.Handler], do: unused ++ unused_json(body, file), else: unused
   end
 
   defp unused_binding(%AST.Let{name: name, value: value, meta: meta} = binding, file) do
