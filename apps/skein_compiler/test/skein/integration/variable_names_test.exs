@@ -7,18 +7,36 @@ defmodule Skein.Integration.VariableNamesTest do
 
   alias Skein.Compiler
 
-  # Every name that the grammar allows for a variable, close to one another.
-  defp name do
+  # Two names of any form that the grammar allows for a variable. The second is often
+  # the first with a small change, and is made different if they are the same.
+  defp two_names do
+    name =
+      gen all(
+            underscores <- member_of(["", "_", "__"]),
+            first <- member_of(["a", "b"]),
+            rest <- string([?a..?b, ?A..?B, ?_, ?1], max_length: 3)
+          ) do
+        underscores <> first <> rest
+      end
+
     gen all(
-          name <- string([?a..?c, ?A..?B, ?_, ?1], min_length: 1, max_length: 4),
-          name =~ ~r/^[a-z_]/ and name != "_" and String.trim(name, "_") != ""
+          one <- name,
+          other <-
+            one_of([
+              name,
+              constant("_" <> one),
+              constant(one <> "_"),
+              constant(String.trim_leading(one, "_")),
+              constant(String.downcase(one)),
+              constant(String.replace(one, "_", ""))
+            ])
         ) do
-      name
+      {one, if(one == other, do: other <> "_", else: other)}
     end
   end
 
   property "two names are two values, however alike they are" do
-    check all(one <- name(), other <- name(), one != other) do
+    check all({one, other} <- two_names()) do
       source = """
       module Alike {
         type Pair { x: Int y: Int }
@@ -37,7 +55,10 @@ defmodule Skein.Integration.VariableNamesTest do
   defp module_for(source) do
     # A module of its own for each run, so that none replaces another
     name = "Alike#{System.unique_integer([:positive])}"
-    assert {:module, module} = Compiler.compile_string(String.replace(source, "Alike", name)), source
+
+    assert {:module, module} = Compiler.compile_string(String.replace(source, "Alike", name)),
+           source
+
     module
   end
 end
