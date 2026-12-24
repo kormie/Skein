@@ -480,7 +480,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
 
       capture_log(fn ->
         assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
-        wait_until(fn -> Supervisor.count_children(sup).active == 0 end)
+        wait_until(fn -> Supervisor.which_children(sup) == [] end)
         assert length(child_started_events()) == 1
         Supervisor.stop(sup)
       end)
@@ -497,11 +497,17 @@ defmodule Skein.Runtime.SupervisorHostTest do
         )
 
       assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
-      wait_until(fn -> length(ends()) == 1 end)
-      [waiting] = for {_id, pid, _, _} <- Supervisor.which_children(sup), is_pid(pid), do: pid
+
+      # The supervisor sees the end of an agent a little later than the log does.
+      waiting =
+        wait_until(fn ->
+          running = for {_id, pid, _, _} <- Supervisor.which_children(sup), is_pid(pid), do: pid
+          if match?([_], running), do: hd(running)
+        end)
+
       Process.exit(waiting, :kill)
       wait_until(fn -> length(ends()) == 2 end)
-      assert length(child_started_events()) == 4
+      wait_until(fn -> length(child_started_events()) == 4 end)
       Supervisor.stop(sup)
     end
 
@@ -524,6 +530,164 @@ defmodule Skein.Runtime.SupervisorHostTest do
       wait_until(fn -> length(child_started_events()) == 3 end)
       assert [{{"Ender", 0}, _new}] = sup |> child_pids() |> Map.to_list()
       Supervisor.stop(sup)
+    end
+  end
+
+  # An agent whose `on start` fails as `how` says, but not before start number `from`.
+  defp loader_source(module_name, options, more \\ "") do
+    """
+    module #{module_name} {
+      capability http.in
+      capability http.out("127.0.0.1")
+      capability store.table("starts", Start)
+      type Start { name: String @primary }
+
+      supervisor Main {
+        child Loader { #{options} }
+        #{more}
+      }
+
+      agent Loader {
+        capability memory.kv
+        state { how: String }
+        enum Phase { Wait -> [] }
+
+        on start(how: String, from: Int) -> {
+          let starts = List.length(store.starts.query({})!) + 1
+          store.starts.put(Start { name: "start ${starts}" })!
+          match how {
+            _ if starts < from -> transition(Phase.Wait)
+            "text" -> Err("line one\nline two")
+            "number" -> {
+              let _n = Int.parse("a,b")!
+              stop()
+            }
+            "api" -> {
+              let _r = http.get("http://127.0.0.1:1/")!
+              stop()
+            }
+            "row" -> {
+              let _row = store.starts.get("nope")!
+              stop()
+            }
+            "field" -> {
+              memory.put("map", { a: 1 })!
+              let map = memory.get("map")!
+              let _b = map.b
+              stop()
+            }
+            text -> Err(text)
+          }
+        }
+
+        on phase(Phase.Wait) -> { suspend("waiting") }
+      }
+
+      handler http GET "/" (_req) -> { respond.text(200, "here") }
+    }
+    """
+  end
+
+  describe "an 'on start' that fails" do
+    setup do
+      Process.flag(:trap_exit, true)
+      Skein.Runtime.Store.clear_all()
+      :ok
+    end
+
+    @failures [
+      {"text", "line one line two"},
+      {"number", "invalid integer: a,b"},
+      {"api", ~s|{"type":"ConnectionFailed"}|},
+      {"row", "NotFound"},
+      {"field", "There is no field 'b' in this value. Its fields are: a."}
+    ]
+
+    for {{how, reason}, index} <- Enum.with_index(@failures) do
+      test "the error says why in the words of the program: #{how}" do
+        mod =
+          compile!(
+            loader_source("SupHostLoad#{unquote(index)}", ~s|how: "#{unquote(how)}", from: 1|)
+          )
+
+        capture_log(fn ->
+          assert SupervisorHost.start_supervisors(mod) ==
+                   {:error, "Supervisor 'Main' could not start 'Loader': #{unquote(reason)}"}
+        end)
+
+        assert [%{reason: unquote(reason)}] = ends()
+      end
+
+      test "so does the last error of a supervisor that gives up: #{how}" do
+        mod =
+          compile!(
+            loader_source("SupHostReload#{unquote(index)}", ~s|how: "#{unquote(how)}", from: 2|)
+          )
+
+        capture_log(fn ->
+          assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+          [{_id, pid, _, _}] = Supervisor.which_children(sup)
+          Process.exit(pid, :kill)
+          assert_receive {:EXIT, ^sup, :shutdown}, 2_000
+        end)
+
+        [declaration] = SupervisorHost.declarations(mod)
+
+        assert String.ends_with?(
+                 SupervisorHost.gave_up(declaration),
+                 "The last error was in 'Loader': #{unquote(reason)}"
+               )
+      end
+    end
+
+    test "a long error is cut, so that the line stays readable" do
+      page = String.duplicate("<p>Service unavailable</p> ", 1_000)
+      mod = compile!(loader_source("SupHostLong", ~s|how: "#{page}", from: 1|))
+
+      capture_log(fn ->
+        assert {:error, message} = SupervisorHost.start_supervisors(mod)
+        assert message =~ "'Loader': <p>Service unavailable</p> <p>"
+        assert String.ends_with?(message, "...")
+        assert String.length(message) < 400
+      end)
+
+      # The same text is in the trace.
+      assert [%{reason: reason}] = ends()
+      assert String.length(reason) < 400
+    end
+
+    test "with restart: temporary the service starts without the agent, and says so" do
+      mod =
+        compile!(
+          loader_source("SupHostSpare", ~s|how: "number", from: 1, restart: temporary|, """
+          child Loader { how: "waits", from: 9 }
+          strategy: one_for_all
+          """)
+        )
+
+      log =
+        capture_log(fn ->
+          assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+          assert Supervisor.count_children(sup).active == 1
+          [{_id, waiting, _, _}] = Supervisor.which_children(sup)
+
+          # It is not tried again with the others.
+          Process.exit(waiting, :kill)
+          wait_until(fn -> length(child_started_events()) == 2 end)
+
+          assert Supervisor.count_children(sup) |> Map.take([:specs, :active]) == %{
+                   specs: 1,
+                   active: 1
+                 }
+
+          Supervisor.stop(sup)
+        end)
+
+      assert [%{restart: :temporary, reason: "invalid integer: a,b"}] = ends()
+
+      assert log =~
+               "Supervisor 'Main' goes on without 'Loader', which could not start: " <>
+                 "invalid integer: a,b"
     end
   end
 

@@ -241,12 +241,29 @@ defmodule Skein.Runtime.Agent do
     }
   end
 
-  @doc "Why an agent did not start, in words: the reason in `{:error, reason}`."
-  @spec describe_reason(term()) :: String.t()
-  def describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
+  defp describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
 
-  def describe_reason({reason, [_ | _] = stacktrace}), do: describe_raised(reason, stacktrace)
-  def describe_reason(reason), do: inspect(reason)
+  defp describe_reason({reason, [_ | _] = stacktrace}), do: describe_raised(reason, stacktrace)
+  defp describe_reason(reason), do: inspect(reason)
+
+  @doc """
+  Why a process that `start_link/3` started has ended, or why it did not start, as one
+  short line: its exit reason, or the reason in `{:error, reason}`.
+  """
+  @spec describe_end(term()) :: String.t()
+  def describe_end(:normal), do: "finished"
+
+  def describe_end({:handler_failed, _handler, error}),
+    do: error |> describe_error() |> one_line()
+
+  # Here a crash has no stacktrace.
+  def describe_end(reason), do: reason |> describe_raised([]) |> one_line()
+
+  # An error can hold a whole page that a server has answered with.
+  defp one_line(text) do
+    line = text |> String.split() |> Enum.join(" ")
+    if String.length(line) > 300, do: String.slice(line, 0, 300) <> "...", else: line
+  end
 
   defp describe_raised(reason, stacktrace) do
     case Exception.normalize(:error, reason, stacktrace) do
@@ -256,13 +273,14 @@ defmodule Skein.Runtime.Agent do
     end
   end
 
-  # Here a crash has no stacktrace.
-  defp describe_end(:normal), do: "finished"
-  defp describe_end({:handler_failed, _handler, _error} = reason), do: describe_reason(reason)
-  defp describe_end(reason), do: describe_raised(reason, [])
-
   # An error of the program, with the names that the program uses.
-  defp describe_error(error), do: error |> JsonSchema.encode_for_log() |> describe_value()
+  defp describe_error(error) do
+    case JsonSchema.encode_for_log(error) do
+      # A variant that more than one enum has, such as NotFound.
+      ":" <> name when is_atom(error) -> Macro.camelize(name)
+      form -> describe_value(form)
+    end
+  end
 
   defp describe_value(text) when is_binary(text), do: text
 

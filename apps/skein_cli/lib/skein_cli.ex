@@ -781,8 +781,8 @@ defmodule Skein.CLI do
 
   The agents that a `supervisor` declares start before the HTTP server does (see
   `Skein.Runtime.SupervisorHost`). If one of them cannot start, neither does the
-  service. If a supervisor gives up later, the service ends too, and `stop_reason/1`
-  says why.
+  service, unless that agent is `temporary`. If a supervisor gives up later, the service
+  ends too, and `stop_reason/1` says why.
 
   Event persistence is enabled by default (#299): every EventStore append
   is also written to SQLite at `<project>/.skein/events.db`, and previously

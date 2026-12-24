@@ -19,6 +19,8 @@ defmodule Skein.Runtime.SupervisorHost do
   alias Skein.Runtime.Agent
   alias Skein.Runtime.EventStore
 
+  require Logger
+
   # What OTP does when a supervisor does not say.
   @default_max_restarts {3, 5}
 
@@ -80,8 +82,11 @@ defmodule Skein.Runtime.SupervisorHost do
   @doc """
   Starts an agent for a supervisor, and logs how it starts and how it ends. The
   supervisor calls this for every restart too.
+
+  A `temporary` agent that cannot start is left out, with a warning, because the service
+  can do without it.
   """
-  @spec start_child(String.t(), map()) :: {:ok, pid()} | {:error, term()}
+  @spec start_child(String.t(), map()) :: {:ok, pid()} | :ignore | {:error, term()}
   def start_child(supervisor, %{target: target, agent: agent, args: args, restart: restart}) do
     instance_id = Agent.new_instance_id()
 
@@ -105,14 +110,24 @@ defmodule Skein.Runtime.SupervisorHost do
 
     with {:error, reason} <-
            Agent.start_link(agent, args, instance_id: instance_id, notify: notify) do
-      notify.({:ended, Agent.describe_reason(reason)})
-      {:error, reason}
+      why = Agent.describe_end(reason)
+      notify.({:ended, why})
+
+      if restart == :temporary do
+        Logger.warning(
+          "Supervisor '#{supervisor}' goes on without '#{target}', which could not start: #{why}"
+        )
+
+        :ignore
+      else
+        {:error, reason}
+      end
     end
   end
 
   defp describe_failed_start(%{name: name}, reason) do
     {:shutdown, {:failed_to_start_child, {target, _index}, why}} = reason
-    "Supervisor '#{name}' could not start '#{target}': #{Agent.describe_reason(why)}"
+    "Supervisor '#{name}' could not start '#{target}': #{Agent.describe_end(why)}"
   end
 
   @doc """
@@ -159,7 +174,6 @@ defmodule Skein.Runtime.SupervisorHost do
       "a stop()"
   end
 
-  # The error can be text from anywhere, with line breaks in it.
   defp describe_last(%{child: child, reason: reason}),
-    do: "The last error was in '#{child}': #{reason |> String.split() |> Enum.join(" ")}"
+    do: "The last error was in '#{child}': #{reason}"
 end
