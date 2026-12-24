@@ -171,6 +171,61 @@ defmodule Skein.Runtime.JsonSchemaTest do
       assert violation =~ "b"
     end
 
+    test "a key is read as its type, in JSON form and in program form" do
+      integer = %{"type" => "string", "x-skein-key" => "integer"}
+      boolean = %{"type" => "string", "x-skein-key" => "boolean"}
+      duration = %{"type" => "string", "format" => "duration"}
+      uuid = %{"type" => "string", "format" => "uuid"}
+      instant = %{"type" => "string", "format" => "date-time"}
+
+      for {names, json, value} <- [
+            {uuid, %{"550E8400-E29B-41D4-A716-446655440000" => "a"},
+             %{"550e8400-e29b-41d4-a716-446655440000" => "a"}},
+            {instant, %{"2026-07-02T14:00:00+02:00" => "a"}, %{"2026-07-02T12:00:00Z" => "a"}},
+            {integer, %{"1" => "a", "-20" => "b"}, %{1 => "a", -20 => "b"}},
+            {boolean, %{"true" => "a", "false" => "b"}, %{true => "a", false => "b"}},
+            {duration, %{"PT1M" => "a", "PT5S" => "b"}, %{60 => "a", 5 => "b"}}
+          ] do
+        schema = %{
+          "type" => "object",
+          "additionalProperties" => %{"type" => "string"},
+          "propertyNames" => names
+        }
+
+        assert JsonSchema.decode(json, schema) == {:ok, value}
+        assert JsonSchema.conform(value, schema) == {:ok, value}
+        assert JsonSchema.conform(json, schema) == {:ok, value}
+
+        assert {:error, ["key \"x\": expected " <> _]} =
+                 JsonSchema.decode(%{"x" => "a"}, schema)
+      end
+    end
+
+    test "a Uuid and an Instant have the text that their parse function gives" do
+      schema = %{
+        "type" => "object",
+        "properties" => %{
+          "id" => %{"type" => "string", "format" => "uuid"},
+          "at" => %{"type" => "string", "format" => "date-time"},
+          "text" => %{"type" => "string"}
+        }
+      }
+
+      for {id, at} <- [
+            {"550E8400-E29B-41D4-A716-446655440000", "2026-07-02T14:00:00.5+02:00"},
+            {"550e8400-e29b-41d4-a716-446655440000", "2026-07-02T12:00:00.5Z"}
+          ],
+          read <- [&JsonSchema.decode/2, &JsonSchema.conform/2] do
+        assert read.(%{"id" => id, "at" => at, "text" => id}, schema) ==
+                 {:ok,
+                  %{
+                    id: "550e8400-e29b-41d4-a716-446655440000",
+                    at: "2026-07-02T12:00:00.5Z",
+                    text: id
+                  }}
+      end
+    end
+
     test "oneOf accepts a matching branch and rejects a value matching none" do
       schema = %{
         "oneOf" => [
@@ -202,6 +257,82 @@ defmodule Skein.Runtime.JsonSchemaTest do
 
       assert {:error, violations} = JsonSchema.validate(value, @user_schema)
       assert length(violations) == 3
+    end
+  end
+
+  # The largest number that a Float can hold, as an integer
+  @largest_float trunc(1.7976931348623157e308)
+
+  describe "a Float" do
+    @price %{"type" => "number"}
+
+    test "is a float if JSON has a whole number" do
+      for {read, from} <- [decode: 5, conform: 5, conform: 5.0] do
+        assert {:ok, price} = apply(JsonSchema, read, [from, @price])
+        assert price === 5.0
+      end
+
+      assert {:ok, prices} =
+               JsonSchema.decode([1, 2.5, nil], %{
+                 "type" => "array",
+                 "items" => %{
+                   "anyOf" => [@price, %{"type" => "null"}],
+                   "x-skein-optional" => true
+                 }
+               })
+
+      assert prices === [{:some, 1.0}, {:some, 2.5}, :none]
+    end
+
+    test "has a largest value, and a number beyond it is a violation" do
+      for number <- [@largest_float, -@largest_float] do
+        assert {:ok, price} = JsonSchema.decode(number, @price)
+        assert is_float(price)
+        assert trunc(price) == number
+      end
+
+      schema = %{"type" => "object", "properties" => %{"price" => @price}}
+
+      for number <- [@largest_float + 1, -@largest_float - 1, Integer.pow(10, 400)],
+          read <- [:decode, :conform, :validate] do
+        assert apply(JsonSchema, read, [%{"price" => number}, schema]) ==
+                 {:error, ["price: out of range for a Float"]}
+      end
+    end
+
+    test "is the only type that turns an integer into a float" do
+      for schema <- [%{}, %{"type" => "integer"}] do
+        assert {:ok, number} = JsonSchema.decode(5, schema)
+        assert number === 5
+      end
+    end
+  end
+
+  describe "a field that the type does not have" do
+    @item %{
+      "type" => "object",
+      "properties" => %{
+        "name" => %{"type" => "string"},
+        "data" => %{},
+        "counts" => %{"type" => "object", "additionalProperties" => %{"type" => "integer"}}
+      },
+      "required" => ["name"]
+    }
+
+    test "is left out, and is not an error" do
+      json = %{"name" => "Ada", "is_admin" => true, "__struct__" => "File"}
+
+      assert JsonSchema.decode(json, @item) == {:ok, %{name: "Ada"}}
+      assert JsonSchema.conform(json, @item) == {:ok, %{name: "Ada"}}
+      assert JsonSchema.conform(%{name: "Ada", is_admin: true}, @item) == {:ok, %{name: "Ada"}}
+    end
+
+    test "stays in a Json and in a Map, which have no declared fields" do
+      data = %{"is_admin" => true, "nested" => %{"name" => 1}}
+      json = %{"name" => "Ada", "data" => data, "counts" => %{"is_admin" => 1}}
+
+      assert JsonSchema.decode(json, @item) ==
+               {:ok, %{name: "Ada", data: data, counts: %{"is_admin" => 1}}}
     end
   end
 

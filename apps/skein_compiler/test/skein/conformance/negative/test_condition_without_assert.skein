@@ -1,6 +1,5 @@
 -- expect: E0053
--- Only `assert` can make a test fail. This comparison gives false, and the test
--- would pass all the same.
+-- This comparison gives false, and without `assert` the test would pass all the same.
 module TestConditionWithoutAssert {
   fn total(price: Int, count: Int) -> Int { price + count }
 

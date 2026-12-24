@@ -466,7 +466,7 @@ defmodule Skein.AnalyzerPropertyTest do
   # Cross-module function calls (E0016)
   # ------------------------------------------------------------------
 
-  @stdlib_modules ~w(String Int Float List Map Set Option Result Uuid Instant Duration)
+  @stdlib_modules ~w(String Int Float List Map Set Option Result Uuid Instant Duration Email Url)
 
   defp upper_ident_gen do
     gen all(

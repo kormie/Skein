@@ -50,7 +50,7 @@ assert add(2, 3) == 99    -- fails: raises Skein.Runtime.AssertionError
 
 The error carries the comparison operator and both operand values (`op`, `left`, `right`), the rendered source expression (`expr`), and the assert's source location (`file`, `line`) — so failures report expected vs actual instead of a bare "Assertion failed".
 
-Assert works with any expression that returns a boolean:
+Assert takes any expression that gives a `Bool`. A value of another type is a compile error (E0020):
 
 ```skein
 test "comparison operators" {
@@ -60,7 +60,14 @@ test "comparison operators" {
 }
 ```
 
-Only `assert` checks something. A comparison without it is a compile error (E0053), because the test would pass whatever the comparison gives.
+What stands behind `assert` is a `Bool`. `assert Int.parse("5")` is an error (E0020), because a `Result` is neither true nor false.
+
+A comparison without `assert` checks nothing. It is a compile error (E0053), because the test would pass whatever the comparison gives. A `Result` on a line of its own is one too, because the test would pass with an `Err`:
+
+```skein
+store.orders.put(order)!          -- an Err fails the test
+let _ = store.orders.delete(id)   -- here an Err is fine
+```
 
 ## How Tests Compile
 
@@ -208,7 +215,7 @@ A tool runs with what its own *envelope* declares, `capability tool.use(T) { ...
 
 ### Values with a name
 
-`given` holds values that `expect` can use. It is also the place to fill a store before the test, because it runs first:
+`given` holds values that `expect` can use. It is also the place to fill a store before the test, because it runs first. Write `!` after a `put` there too, or the test runs without the record when the `put` fails:
 
 ```skein
 module RefundService {
@@ -250,7 +257,16 @@ scenario "<description>" {
 
 A scenario has one `expect` block. The capabilities and `given` can be left out. It compiles to a test function just like `test`, and appears in `__tests__/0` with `kind: :scenario`.
 
-An agent that a scenario starts gets the stand-ins of the scenario. It is stopped when the scenario ends, and the scenario cannot wait for its phases. See [Testing Agents](/Skein/language/agents/#testing-agents).
+### Agents, tasks and timers
+
+An agent or a task that a scenario starts gets the stand-ins of the scenario. `start`, `resume` and `process.spawn` with work return when it has nothing left to do: it has ended or crashed, or the agent waits for a `resume`. So the test goes on when there is something to check. [Testing Agents](/Skein/language/agents/#testing-agents) has an example.
+
+- **It never ends.** An agent whose phases go round in a circle fails the test after 5 seconds, and the message names it. If `--allow-live` allows `model` or `http.out`, the test waits up to 5 minutes, because a real model takes its time.
+- **It calls something that the test may not call, or a false `assert` is in it.** That fails the test, as if the test had done it itself.
+- **It crashes.** That does not fail the test, because a program may be made for it. `skein test` prints the crash, and the test can check what your users would see after one.
+- **A timer** runs its work next to the test, when its time comes. The test does not wait for that, and nothing that goes wrong in it fails the test, also not in an agent that the timer starts or resumes. Call the function of the timer from the test instead.
+
+When the test ends, all of them end with it.
 
 ## Golden Tests
 
@@ -421,7 +437,8 @@ You can edit the file, or write one:
 ```
 
 What a test compares, such as the `system` and `input` here, can be left out. Then it is not
-compared. Two things to know:
+compared. A mistake in the name of a field or a kind fails the test, which says where it is. Two
+more things to know:
 
 - The `response` of `llm.stream` is the list of its pieces.
 - `by` says which agent or task made a call, and `instance_id` says which one an event is
@@ -429,8 +446,8 @@ compared. Two things to know:
 
 ### Agents in a golden test
 
-An agent gets the recorded answers too. `start` and `resume` return when the agent has done
-all it can, so the test sees what it did. This one goes with
+An agent gets the recorded answers too, and the test waits for it as a `scenario` does. This one
+goes with
 [`refund_agent.skein`](https://github.com/kormie/Skein/blob/main/examples/refund_agent.skein),
 recorded after a person approved the refund:
 

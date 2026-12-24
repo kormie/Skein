@@ -106,6 +106,23 @@ defmodule Skein.CLI.ProjectFilesTest do
     assert module.who() == "first"
   end
 
+  test "the input of a tool in another file", %{tmp_dir: tmp} do
+    caller = """
+    module ProjectCaller {
+      capability tool.use(Project.Who)
+      fn who() -> String { tool.call(Project.Who, { m: 1 })!.who }
+    }
+    """
+
+    dir = write(tmp, [{"src/a.skein", caller}, {"src/b.skein", tool("ProjectTool", "me")}])
+
+    assert refused(dir) == [
+             {"src/a.skein", "E0020", "Tool 'Project.Who' input has no field 'm'"},
+             {"src/a.skein", "E0020",
+              "Missing required input field 'n' in the call to 'Project.Who'"}
+           ]
+  end
+
   test "one store table with two record types", %{tmp_dir: tmp} do
     dir =
       write(tmp, [

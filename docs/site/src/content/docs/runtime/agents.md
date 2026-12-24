@@ -127,6 +127,8 @@ enum Phase {
 
 A `transition(Phase.Done)` call inside `on phase(Phase.Review)` would be a compile error -- `Review` can only transition to `Approved` or `Denied`.
 
+The runtime checks each `transition` from a phase again, with `__phases__/0`. This finds a mistake of the compiler, or a module that something else made. The agent then crashes with `{:handler_failed, phase, reason}`, and the event log says why: `cannot go from phase 'Review' to 'Done'. The phase graph lets it go only to: Approved, Denied`.
+
 ## Runtime
 
 ### Process Lifecycle
@@ -160,7 +162,7 @@ There are three ways to start one:
 | A `supervisor` declaration | An OTP supervisor of its own | What the declaration says |
 | `Skein.Agent.RefundBot.start_link(%{...})` in Elixir | The calling process, by a link | What the caller does |
 
-`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. If `on start` fails, the caller gets an `Err` with the reason.
+`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. In a test it waits until the agent has nothing left to do. If `on start` fails, the caller gets an `Err` with the reason.
 
 `start_link/1` takes a map keyed by the `on start(...)` parameter names.
 
@@ -192,7 +194,8 @@ Skein.Runtime.Agent.instance_id(pid)
 RefundBot above is different: it runs straight through to `Phase.Done`, whose
 handler calls `stop()`, so the process ends on its own, and
 `get_phase/1` on it exits with `:noproc`. What it did is in the EventStore: every
-`emit` is a `:user_event` with the agent name, instance id, and phase:
+`emit` is a `:user_event` with the agent name, instance id, and phase (`:"on start"`
+for one in `on start`):
 
 ```elixir
 {:ok, _pid} = Skein.Agent.RefundBot.start_link(%{request_id: "abc", amount: 100})
@@ -208,10 +211,10 @@ A compiled handler returns `{outcome, events}`. The events are the ones that it 
 
 | Outcome | From | Meaning |
 |---------|------|---------|
-| `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler |
+| `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler. From another phase, only if the phase graph has an arrow to it |
 | `{:suspend, reason}` | `suspend(reason)` | Wait for a resume |
 | `:stop` | `stop()` | End the process normally |
-| `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, or `:on_start` in place of the phase |
+| `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, with `:"on start"` in place of the phase if it was `on start` |
 | `{:value, value}` | A handler that ends with any other value | Do nothing more, and log one warning |
 
 `transition`, `stop` and `suspend` leave the handler by a throw that only the runtime catches, so they work in any expression. What a handler returns as its last value is always inside `{:value, ...}`, so no value of the program can be taken for a transition.
@@ -289,7 +292,9 @@ agent SessionTracker {
 }
 ```
 
-The namespace comes from `capability memory.kv(namespace)`, of which an agent has at most one, so a call has only the key. All memory is in one ETS table, `:skein_memory`, with `{namespace, key}` as the key. In an agent the runtime puts the name and the id of the agent in front of the key, so two agents of the same kind never see each other's memory.
+The namespace comes from `capability memory.kv(namespace)`, of which an agent has at most one, so a call has only the key. All memory is in one ETS table, `:skein_memory`, with `{namespace, agent, key}` as the key. `agent` is the name and the id of the agent that the code works for, or `{nil, nil}` outside agents. So an agent sees only its own keys, and nobody else sees them. In the event log the name and the id are in front of the key.
+
+Which agent that is, is in the process dictionary. `process.spawn` and `timer.*` hand it on to the work that an agent gives them (`Skein.Runtime.Memory.bind/1`), so that work finds the memory of the agent. `tool.call` takes it away while the `implement` block runs (`Skein.Runtime.Memory.outside_agents/1`), so a tool finds the same memory whoever calls it. An agent that a task or a tool starts is a new one, with a memory of its own.
 
 ## LLM Integration
 

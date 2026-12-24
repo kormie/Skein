@@ -1,0 +1,7 @@
+-- expect: E0020
+-- Only `true` passes an assert, so one of an Option always fails.
+module AssertNotBool {
+  test "the list has a first item" {
+    assert List.first([1, 2])
+  }
+}

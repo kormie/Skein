@@ -56,7 +56,7 @@ ANTHROPIC_API_KEY=sk-ant-... mise exec -- mix run examples/demo.exs
 
 | Example | What it shows |
 |---|---|
-| [`refund_agent.skein`](refund_agent.skein) | A complete agent: a request starts it, a model suggests, a person approves over HTTP, and a phase graph that is checked at compile time enforces the order. |
+| [`refund_agent.skein`](refund_agent.skein) | A complete agent: a request starts it, a model suggests, a person approves over HTTP, and a phase graph that is checked at compile time enforces the order. Its `scenario` starts the agent and approves. |
 | [`incident_triage.skein`](incident_triage.skein) | A multi-phase triage workflow: classify, investigate, escalate-or-resolve, with `emit` events at each outcome. |
 | [`skein_assistant.skein`](skein_assistant.skein) | A stateful conversational service behind an HTTP endpoint (`POST /ask/:session_id`); per-session history is stored in memory and fed back into each prompt. |
 | [`semantic_search.skein`](semantic_search.skein) | RAG-style search with `llm.embed` + `llm.chat`. Note: embeddings need a backend that implements `embed/2` (Anthropic has no embeddings API — see the file header). |

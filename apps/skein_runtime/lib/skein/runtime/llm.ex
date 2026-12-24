@@ -24,6 +24,9 @@ defmodule Skein.Runtime.Llm do
 
   @default_truncate_length 200
 
+  # `List[Float]`, which is what `llm.embed` returns
+  @embedding %{"type" => "array", "items" => %{"type" => "number"}}
+
   @doc """
   Asks the model, and returns the text of its answer.
   """
@@ -106,7 +109,8 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Returns the embedding of a text, as a list of numbers. How many depends on the model.
+  Returns the embedding of a text, as a list of numbers. How many depends on the model. An
+  answer that is something else is an `InvalidSchema`.
   """
   @spec embed(String.t(), String.t(), [map()]) ::
           {:ok, [float()]} | {:error, Error.abi()}
@@ -117,8 +121,12 @@ defmodule Skein.Runtime.Llm do
 
     with_enriched_span(span, %{input: input}, fn ->
       case check_model_capability(model, capabilities) do
-        :ok -> call_embed(backend, model, input)
-        {:error, reason} -> {:not_sent, Error.capability_error(reason)}
+        :ok ->
+          with {:ok, answer} <- call_embed(backend, model, input),
+               do: decode_answer(answer, @embedding)
+
+        {:error, reason} ->
+          {:not_sent, Error.capability_error(reason)}
       end
     end)
     |> Error.to_abi_result()
@@ -647,7 +655,7 @@ defmodule Skein.Runtime.Llm.Backend do
               {:ok, [String.t()]} | {:error, Skein.Runtime.Llm.Error.t()}
 
   @callback embed(model :: String.t(), input :: String.t()) ::
-              {:ok, [float()]} | {:error, Skein.Runtime.Llm.Error.t()}
+              {:ok, [number()]} | {:error, Skein.Runtime.Llm.Error.t()}
 
   @optional_callbacks [stream: 3, embed: 2]
 end

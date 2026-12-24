@@ -117,9 +117,9 @@ defmodule Skein.Runtime.LlmTest do
       # the value objects' declared fields atomize.
       assert %{"q1" => %{value: 10}} = result.scores
 
-      # Keys outside the schema's closed set are left untouched (no
-      # uncontrolled String.to_atom on wire data).
-      assert result["extra"] == "untouched"
+      # The model also answered with "extra", which the schema does not have. It is left
+      # out, so no name that a model makes up becomes an atom.
+      assert result |> Map.keys() |> Enum.sort() == [:scores, :user]
     end
 
     test "decodes a variant object into the variant" do

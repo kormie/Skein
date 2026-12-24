@@ -81,7 +81,7 @@ enum Phase {
 The Skein analyzer validates transitions at compile time:
 
 - **Invalid transition (E0030):** Transitioning to a phase that is not in the current phase's declared target list is a compile error. With the enum above, `transition(Phase.Failed)` inside `on phase(Phase.Analyze)` is an E0030 error because `Failed` is not in `Analyze`'s target list (`Analyze -> [Refund, Done]`). The hint names the phases that are allowed. Adding the arrow to the enum would also make the error go away, but that changes the rules of the agent, so the compiler labels that fix `rules`.
-- **Unreachable phase (E0031):** A phase that no other phase can transition to (and isn't the start target) generates a warning.
+- **Phase that is never reached (E0031):** Follow the arrows from the phases that `on start` goes to. A phase that you do not come to gets a warning. If `on start` calls `suspend`, a resume can go to any phase, so none gets one.
 - **Missing phase handler (E0032):** Every phase variant must have a corresponding `on phase(Phase.X)` handler.
 - **Handler without a phase (E0030):** An `on phase(Phase.X)` for a phase that is not in the enum would never run.
 - **Second handler (E0011):** A phase has one handler, and an agent has one `on start`.
@@ -101,9 +101,11 @@ handler http POST "/orders/:id" (req) -> {
 
 This works in the functions, handlers and tools of the module that declares the agent, and in its agents. It needs `capability process.spawn`, and the arguments are checked like those of any call.
 
-`start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
+Another module can call a [tool](/Skein/language/tools/) of that module which starts the agent. An agent in a file of its own has no module that could do it. Only [Elixir code](/Skein/runtime/agents/#starting-an-agent) can start it, or the agent itself. If your program has to start it, put the agent inside a module.
 
-The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
+`start` returns `Result[String, String]`. `Ok` holds the id of the agent. Every event of the agent has the same id, so give it to whoever asked, and they can find the agent again.
+
+The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. (Only a test waits, see [Testing Agents](#testing-agents).) When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
 
 The `on start` handler runs once. It receives the parameters and goes to a first phase, or stops:
 
@@ -370,7 +372,9 @@ agent SessionTracker {
 }
 ```
 
-Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, key}`.
+Every agent has a memory of its own, also when two agents of the same kind run at the same time. No other code can read or list its keys. The work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent. A tool does not, whoever calls it: handlers, the functions that they call, and tools share one memory. So give a tool what it needs in its input.
+
+Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, agent, key}`.
 
 ## Events
 
@@ -473,7 +477,7 @@ Skein.Agent.UtilAgent.add(3, 4)
 
 ## Complete Example: Refund Agent
 
-This is `examples/refund_agent.skein`. A model suggests, a person approves, and the phase graph enforces the order: no arrow leads from `Analyze` to `Refund`.
+This is `examples/refund_agent.skein` without its scenario. A model suggests, a person approves, and the phase graph enforces the order: no arrow leads from `Analyze` to `Refund`.
 
 ```skein
 -- refund_agent.skein
@@ -531,6 +535,7 @@ module Refunds {
       suspend("Approve the refund for ticket ${state.ticket_id}?")
     }
 
+    -- A real service pays the money back here, before it says so.
     on phase(Phase.Refund) -> {
       emit RefundIssued { ticket_id: state.ticket_id }
       stop()
@@ -549,7 +554,8 @@ module Refunds {
     respond.json(202, { id: id })
   }
 
-  -- To say no, resume the agent in Phase.Denied.
+  -- Skein has no login, so put one in front of this route. To say no, resume the
+  -- agent in Phase.Denied.
   handler http POST "/refunds/:id/approve" (req) -> {
     match RefundAgent.resume(req.params.id, Phase.Refund) {
       Ok(id) -> respond.json(202, { id: id })
@@ -635,7 +641,7 @@ module Refunds {
 }
 ```
 
-**That it starts.** Starting an agent is an effect, so it goes in a `scenario`. The agent gets the test model and the providers of the scenario, and the test runner stops it when the scenario ends:
+**What it does.** Starting an agent is an effect, so it goes in a `scenario`. The agent gets the test model and the providers of the scenario. In a test, `start` and `resume` return when the agent has nothing left to do: it waits for a person, or it has ended or crashed. The test runner stops it when the scenario ends:
 
 ```skein
 module Reviews {
@@ -650,15 +656,21 @@ module Reviews {
     on phase(Phase.Closed) -> { stop() }
   }
 
-  scenario "a review starts" {
-    expect { assert Result.is_ok(Review.start(ticket_id: "t-1")) }
+  scenario "a person closes the review, once" {
+    expect {
+      let id = Review.start(ticket_id: "t-1")!
+      assert Review.resume(id, Phase.Closed) == Ok(id)
+      assert Result.is_err(Review.resume(id, Phase.Closed))
+    }
   }
 }
 ```
 
-**What it does from start to end.** A `golden` test runs the agent against the recording of an earlier run. It gets the answers that the model gave then, and must go through the same phases and stop for a person where it did. See [Agents in a golden test](/Skein/language/testing/#agents-in-a-golden-test).
+Only an agent that waits can be resumed, so the first `assert` also shows that the review did wait. [`refund_agent.skein`](https://github.com/kormie/Skein/blob/main/examples/refund_agent.skein) has a scenario with a model that says yes. [Agents, tasks and timers](/Skein/language/testing/#agents-tasks-and-timers) says what happens if an agent never comes to an end, or crashes.
 
-A scenario cannot wait for the phases that run after `on start`. To follow an agent through its phases without a recording, test it from Elixir. The agent answers a question when it has nothing left to do by itself, so the test needs no waiting:
+**What it did with a real model.** A `golden` test runs the agent against the recording of an earlier run. It gets the answers that the model gave then, and must go through the same phases and stop for a person where it did. See [Agents in a golden test](/Skein/language/testing/#agents-in-a-golden-test).
+
+Elixir code can ask an agent more than a scenario can, such as its phase and why it waits. The agent answers when it has nothing left to do by itself, so this test needs no waiting either:
 
 ```elixir
 test "a review waits for a person" do

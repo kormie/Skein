@@ -301,12 +301,44 @@ defmodule Skein.AgentStartTest do
 
   test "an agent of another module cannot be started" do
     for call <- ["Elsewhere.start(id)", "Elsewhere.start(ticket_id: id)"] do
-      assert [%{code: "E0016", message: message, fix_hint: hint, fix_changes: :rules}] =
-               errors(refunds(call))
-
+      assert [%{code: "E0016", message: message, fix_hint: hint} = error] = errors(refunds(call))
       assert message =~ "No agent 'Elsewhere' is declared in this module"
-      assert hint =~ "tool"
+
+      # An agent in a file of its own has no module that could have a tool, so a fix that
+      # calls one would be a fix that cannot work.
+      assert hint =~ "If 'Elsewhere' has a file of its own, put it and this code in one module"
+      assert hint =~ "If another module declares it, call a tool of that module"
+      assert %{fix_code: nil, fix_changes: nil} = error
     end
+  end
+
+  # What the hint says must be possible.
+  test "a tool of the module that declares the agent starts it for the others" do
+    assert errors("""
+           module Watching {
+             capability process.spawn
+
+             tool Watching.Start {
+               description: "Start a watcher"
+               input { place: String }
+               output { id: String }
+               implement { Ok({ id: Watcher.start(place)! }) }
+             }
+
+             agent Watcher {
+               enum Phase { Look -> [] }
+               on start(place: String) -> { transition(Phase.Look) }
+               on phase(Phase.Look) -> { stop() }
+             }
+           }
+           """) == []
+
+    assert errors("""
+           module Shop {
+             capability tool.use(Watching.Start)
+             fn watch() -> Bool { Result.is_ok(tool.call(Watching.Start, { place: "door" })) }
+           }
+           """) == []
   end
 
   test "a misspelled agent is one error, which has the right name" do

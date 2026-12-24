@@ -73,7 +73,7 @@ defmodule Skein.Runtime.AgentEventStoreTest do
     [started_event] = started
     assert started_event.agent == "Emitter"
     assert is_binary(started_event.instance_id)
-    assert started_event.phase == :start
+    assert started_event.phase == :"on start"
     assert started_event.data == %{topic: "alpha"}
 
     assert Enum.all?(progress, &(&1.phase == :working))

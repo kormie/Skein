@@ -1,6 +1,7 @@
 defmodule Skein.Analyzer.Annotations do
   @moduledoc """
-  Checks the annotations on the fields of a type and of a tool (E0025, spec section 4.2).
+  Checks the annotations on the fields of a type and of a tool, and on the data of a
+  variant (E0025, spec section 4.2).
 
   A value that an annotation cannot use is an error, and so are two annotations of one
   field that do not agree. So the code generator can take every value as it is
@@ -33,8 +34,8 @@ defmodule Skein.Analyzer.Annotations do
     url: {"a full URL", ~s("https://example.com")}
   }
 
-  @doc "Checks the annotations of the fields of a type or of a tool."
-  @spec check([AST.Field.t()], :type | :tool, map()) :: [Error.t()]
+  @doc "Checks the annotations of fields. `owner` is what the fields belong to."
+  @spec check([AST.Field.t()], :type | :tool | :variant, map()) :: [Error.t()]
   def check(fields, owner, env) do
     Enum.flat_map(fields, fn %AST.Field{type: type, annotations: annotations} ->
       type = Analyzer.resolve_type(type, env.types)
@@ -49,9 +50,10 @@ defmodule Skein.Analyzer.Annotations do
       name not in @names ->
         [unknown_error(annotation, env)]
 
-      name in @store_names and owner == :tool ->
+      name in @store_names and owner != :type ->
+        place = if owner == :tool, do: "a field of a tool", else: "the data of a variant"
         hint = "Delete it. It is for the fields of a type that a store table keeps"
-        [error(annotation, "'@#{name}' has no effect on a field of a tool", hint, env)]
+        [error(annotation, "'@#{name}' has no effect on #{place}", hint, env)]
 
       name in @store_names and annotation.value != nil ->
         fix = [fix_code: "@#{name}", fix_changes: :code]

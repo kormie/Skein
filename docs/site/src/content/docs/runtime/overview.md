@@ -49,7 +49,7 @@ Skein.Runtime.Agent.get_events(pid)
 
 1. `start_link/2` starts a `:gen_statem` process with the agent module and initial args
 2. The `init` callback calls the module's `__start_handler__/2` to run the `on start` handler
-3. `transition(Phase)` leaves the handler, moves the gen_statem to the new state and queues an `:execute_phase` internal event
+3. `transition(Phase)` leaves the handler, moves the gen_statem to the new state and queues an `:execute_phase` internal event. In a phase, the step needs an arrow in the phase graph. Without one, the agent crashes
 4. The internal event triggers the module's `__phase_handler__/3` for the target phase
 5. Phase handlers can transition again, emit events, suspend, or stop the agent
 6. `stop()` terminates the agent process normally
@@ -230,7 +230,7 @@ Every operation:
 
 ### `Skein.Runtime.Memory`
 
-Scoped key-value memory for Skein agents and modules. All namespaces share a single ETS table (`:skein_memory`) keyed by `{namespace, key}` -- namespaces are never separate tables. Called by compiled `memory.put`, `memory.get`, `memory.delete`, and `memory.list` effect calls.
+Scoped key-value memory for Skein agents and modules. All namespaces share a single ETS table (`:skein_memory`) keyed by `{namespace, agent, key}` -- namespaces are never separate tables. Called by compiled `memory.put`, `memory.get`, `memory.delete`, and `memory.list` effect calls.
 
 **API:**
 
@@ -250,7 +250,7 @@ Skein.Runtime.Memory.list("sessions", "user:", capabilities)
 
 Every operation:
 1. Validates `memory.kv` capability for the target namespace
-2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, key}` (a single static table — namespace strings are never converted to atoms)
+2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, agent, key}` (a single static table — namespace strings are never converted to atoms)
 3. Records a trace span with timing and outcome via the unified EventStore
 4. A put or a delete also leaves a `:state_change` event, with the value in JSON form
 5. Returns `{:ok, _}` or `{:error, _}`
@@ -335,7 +335,7 @@ Provides request body parsing and validation for `req.json[T]()` and `msg.json[T
 
 ```elixir
 Skein.Runtime.Request.json(req_map, json_schema)
-#=> {:ok, value} | {:error, reason}
+#=> {:ok, value} | {:error, %Skein.Runtime.ValidationError{}}
 ```
 
 **Features:**
@@ -343,7 +343,7 @@ Skein.Runtime.Request.json(req_map, json_schema)
 - Validates against compile-time JSON Schema derived from Skein type declarations
 - Checks required fields and field types (string, integer, number, boolean, array, object), and that an enum holds the name of a variant
 - Turns the JSON into a value of the program: atom keys for record fields, variants for enum names, `Some`/`None` for `Option` fields
-- Returns structured error messages for validation failures
+- Returns a list of what is wrong if the body does not fit. A program sees the error as a `JsonError`
 
 ### `Skein.Runtime.EventStore`
 

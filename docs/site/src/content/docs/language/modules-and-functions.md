@@ -7,7 +7,7 @@ description: How Skein modules and functions work, and how they compile to BEAM 
 
 A Skein file holds one module or one [agent](/Skein/language/agents/). Anything after it, except for a comment, is an error, so a second module needs a file of its own.
 
-The files of a project cannot disagree. If two of them have a module of one name, `skein build`, `skein test` and `skein run` refuse the later one (E0011). The same goes for two [tools](/Skein/language/tools/) of one name, two [HTTP handlers](/Skein/language/handlers/) for the same requests, and one [store table](/Skein/runtime/storage/) with different records. The editor and `skein compile` look at one file at a time, so they do not find this.
+The files of a project cannot disagree. If two of them have a module of one name, `skein build`, `skein test` and `skein run` refuse the later one (E0011). The same goes for two [tools](/Skein/language/tools/) of one name, two [HTTP handlers](/Skein/language/handlers/) for the same requests, and one [store table](/Skein/runtime/storage/) with different records. A `tool.call` whose [input](/Skein/language/tools/#what-the-input-has-to-be) does not fit a tool in another file is an error in the file with the call (E0020). The editor and `skein compile` look at one file at a time, so they do not find this.
 
 ```skein
 module Hello {

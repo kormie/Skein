@@ -82,6 +82,14 @@ defmodule Skein.Analyzer.Requests do
       else: {:error, parameter_error(field, names, route, meta, env)}
   end
 
+  @doc "The types of all `params` of a request by name. nil for any other type."
+  @spec parameter_types(Analyzer.skein_type(), map()) ::
+          %{String.t() => Analyzer.skein_type()} | nil
+  def parameter_types(@params, %{handler: %AST.Handler{route: route}}),
+    do: Map.new(parameters(route), &{&1, :string})
+
+  def parameter_types(_type, _env), do: nil
+
   @doc """
   The hint for a request, or all of its `params`, where a value of another type has to be.
   `nil` for any other type.

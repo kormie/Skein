@@ -169,7 +169,8 @@ defmodule Skein.CompilerErrorsTest do
             "module M { fn f() -> Int { let #{word} = 1 2 } }",
             "module M { fn #{word}() -> Int { 1 } }",
             "module M { fn f(#{word}: Int) -> Int { 1 } }",
-            "module M { type T { #{word}: Int } }"
+            "module M { enum E { A(#{word}: Int) } }",
+            "agent A { state { #{word}: Int } on start() -> { stop() } }"
           ] do
         assert {:error, [error]} = Compiler.compile_string(source)
         assert error.message == "Expected a name, got '#{word}', which is a reserved word"

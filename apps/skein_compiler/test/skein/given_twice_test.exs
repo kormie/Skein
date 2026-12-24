@@ -248,7 +248,7 @@ defmodule Skein.GivenTwiceTest do
     test "is the only error about such a type, whichever of the two a program means" do
       names =
         ~w(Int Float String Bool Uuid Instant Duration Email Url Json) ++
-          ~w(Option Result List Map Set HttpRequest LlmResponse ToolName HttpError StoreError)
+          ~w(Option Result List Map Set HttpRequest LlmResponse ToolName HttpError StoreError JsonError)
 
       for name <- names, declaration <- ["type #{name} { a: Int }", "enum #{name} { A B }"] do
         use = "fn f(x: #{name}) -> #{name} { x }"

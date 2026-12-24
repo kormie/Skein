@@ -3,11 +3,31 @@ title: Standard Library
 description: Reference for Skein's built-in standard library modules.
 ---
 
-Skein ships with 11 standard library modules available in every Skein program without imports. Stdlib calls compile to static function calls on the corresponding `Skein.Runtime.Stdlib.*` Elixir module.
+Skein ships with 13 standard library modules available in every Skein program without imports. Stdlib calls compile to static function calls on the corresponding `Skein.Runtime.Stdlib.*` Elixir module.
 
 :::tip[Detailed API docs]
 Full API documentation with typespecs is available in the [ExDoc API Reference](/Skein/api/). Generate locally with `mix docs` from the project root.
 :::
+
+## What the letters mean
+
+In the tables below a letter such as `T` stands for one type in the whole call. The first argument
+that has the letter says which type it is, and the others have to fit. If they do not, that is
+error E0020:
+
+```skein
+List.map([1], &shout)       -- wrong if shout takes a String: it is called with an Int
+List.concat([1], ["a"])     -- wrong: a List[Int] and a List[String]
+List.contains([1], "1")     -- wrong: there can be no String in a List[Int]
+```
+
+A `String`, an `Email` and a `Url` are texts, and fit each other in these functions:
+`String.trim(user.email)` and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for
+two of them, it is a `String`.
+
+A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
+`Json` that comes out of a list, a map or an `Option`. If such a value has another type than the
+function takes, the program crashes when it uses the value.
 
 ## String
 
@@ -114,7 +134,7 @@ List.reverse(nums)             -- [5, 4, 3, 2, 1]
 | `any` | `(List[T], (T) -> Bool) -> Bool` | True if any element matches |
 | `all` | `(List[T], (T) -> Bool) -> Bool` | True if all elements match |
 | `none` | `(List[T], (T) -> Bool) -> Bool` | True if no element matches |
-| `zip` | `(List[T], List[U]) -> List[[T, U]]` | Pair elements from two lists |
+| `zip` | `(List[T], List[U]) -> List[[T, U]]` | Pair elements from two lists. A pair is a list. If `T` and `U` differ, the type of what is in it is not known |
 | `uniq` | `(List[T]) -> List[T]` | Remove duplicates |
 | `count` | `(List[T], (T) -> Bool) -> Int` | Count matching elements |
 | `group_by` | `(List[T], (T) -> K) -> Map[K, List[T]]` | Group by key function |
@@ -134,6 +154,11 @@ A map literal is the same kind of map, so `{ name: "Alice" }` equals the map
 above and `Map.get({ name: "Alice" }, "name")` is `Some("Alice")`. A record, such
 as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 
+The values of a map literal can have several types. `{ name: "Alice", age: 30 }` is a
+`Map[String, Json]`, and does not fit a `Map[String, String]`. `Map.put` and `Map.merge` on a map
+literal can add a value of any type too, and so they can on what `Map.put`, `Map.merge`, `Map.delete`
+and `Map.filter` made of one. On a `Map[K, V]` they take only a `K` and a `V`.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `get` | `(Map[K,V], K) -> Option[V]` | Lookup by key |
@@ -141,7 +166,7 @@ as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 | `delete` | `(Map[K,V], K) -> Map[K,V]` | Remove key |
 | `keys` | `(Map[K,V]) -> List[K]` | All keys |
 | `values` | `(Map[K,V]) -> List[V]` | All values |
-| `entries` | `(Map[K,V]) -> List[[K,V]]` | All key-value pairs |
+| `entries` | `(Map[K,V]) -> List[[K,V]]` | All key-value pairs. A pair is a list, as with `List.zip` |
 | `size` | `(Map[K,V]) -> Int` | Number of entries |
 | `has` | `(Map[K,V], K) -> Bool` | Key existence check |
 | `merge` | `(Map[K,V], Map[K,V]) -> Map[K,V]` | Merge maps (second wins on conflicts) |
@@ -284,6 +309,35 @@ Duration.to_string(d)         -- "30m"
 | `days` | `(Int) -> Duration` | Create from days |
 | `to_seconds` | `(Duration) -> Int` | Convert to total seconds |
 | `to_string` | `(Duration) -> String` | Human-readable string |
+
+## Email
+
+An email address. `parse` takes the same texts as JSON that is read into an `Email`, and keeps them as they are.
+
+```skein
+Email.parse("ann@example.com")  -- Ok(email)
+Email.parse("ann")              -- Err("invalid email address: ann")
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parse` | `(String) -> Result[Email, String]` | Check a text and take it as an `Email` |
+| `to_string` | `(Email) -> String` | The address as a `String` |
+
+## Url
+
+A URL with its scheme. `parse` takes the same texts as JSON that is read into a `Url`, and keeps them as they are. The effects take a URL as a `String`, so convert it for them.
+
+```skein
+Url.parse("https://example.com")    -- Ok(url)
+Url.parse("example.com")            -- Err("invalid URL: example.com")
+http.get(Url.to_string(link.url))   -- effect (requires capability http.out)
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parse` | `(String) -> Result[Url, String]` | Check a text and take it as a `Url` |
+| `to_string` | `(Url) -> String` | The URL as a `String` |
 
 ## Compilation
 

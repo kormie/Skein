@@ -12,6 +12,7 @@ defmodule Skein.Runtime.Tool do
 
   alias Skein.Runtime.CapabilityStack
   alias Skein.Runtime.JsonSchema
+  alias Skein.Runtime.Memory
   alias Skein.Runtime.Replay
   alias Skein.Runtime.Run
   alias Skein.Runtime.Tool.Error
@@ -125,7 +126,9 @@ defmodule Skein.Runtime.Tool do
   defp dispatch_call(%{name: name} = call, input) do
     case Replay.next_response(:tool, call) do
       :no_replay ->
-        case Run.in_tool(name, fn -> execute_tool(name, input) end) do
+        implementation = fn -> Memory.outside_agents(fn -> execute_tool(name, input) end) end
+
+        case Run.in_tool(name, implementation) do
           {:ok, result} = ok ->
             {ok, %{response: JsonSchema.encode_for_log(result, output_schema(name))}}
 

@@ -128,6 +128,80 @@ defmodule Skein.Integration.MapLiteralTest do
     assert message =~ ~s(Unknown filter field "colour")
   end
 
+  test "a filter has the value of an Option field itself, as a record literal has" do
+    mod =
+      compile!("""
+      module Loans {
+        capability store.table("loans", Loan)
+        type Loan {
+          id: String @primary
+          reader: Option[String]
+        }
+        fn add(id: String, reader: Option[String]) -> Result[Loan, StoreError] {
+          match reader {
+            Some(name) -> store.loans.put(Loan { id: id, reader: name })
+            None -> store.loans.put(Loan { id: id })
+          }
+        }
+        fn of(reader: String) -> Result[Int, StoreError] {
+          Ok(List.length(store.loans.query({ reader: reader })?))
+        }
+        fn like(loan: Loan) -> Result[Int, StoreError] {
+          Ok(List.length(store.loans.query({ reader: loan.reader })?))
+        }
+      }
+      """)
+
+    {:ok, ada} = mod.add("1", {:some, "Ada"})
+    {:ok, _} = mod.add("2", {:some, "Ada"})
+    {:ok, nobody} = mod.add("3", :none)
+
+    assert mod.of("Ada") == {:ok, 2}
+    assert mod.of("Bo") == {:ok, 0}
+    assert mod.like(ada) == {:ok, 2}
+    assert mod.like(nobody) == {:ok, 1}
+  end
+
+  test "a filter finds a Float that JSON has as a whole number" do
+    mod =
+      compile!("""
+      module Prices {
+        capability http.in
+        capability store.table("prices", Price)
+        type Price {
+          id: String @primary
+          amount: Float
+          old: Option[Float]
+        }
+        type Wanted { amount: Float }
+        handler http POST "/add" (req) -> {
+          let price = req.json[Price]()!
+          respond.json(200, store.prices.put(price)!)
+        }
+        handler http POST "/find" (req) -> {
+          let wanted = req.json[Wanted]()!
+          respond.json(200, List.length(store.prices.query({ amount: wanted.amount })!))
+        }
+        fn five() -> Int { List.length(store.prices.query({ amount: 5.0 })!) }
+        fn was_five() -> Int { List.length(store.prices.query({ old: 5.0 })!) }
+      }
+      """)
+
+    # The JSON of 5.0 can be `5`, and the program that wrote it does not matter
+    for {id, amount} <- [{"1", "5.0"}, {"2", "5"}, {"3", "5.5"}] do
+      body = ~s({"id": "#{id}", "amount": #{amount}, "old": #{amount}})
+      assert {:ok, 200, _, :json} = Handler.dispatch(mod, :post, "/add", [], body)
+    end
+
+    assert mod.five() == 2
+    assert mod.was_five() == 2
+
+    for amount <- ["5", "5.0"] do
+      assert {:ok, 200, "2", :json} =
+               Handler.dispatch(mod, :post, "/find", [], ~s({"amount": #{amount}}))
+    end
+  end
+
   test "a message that is a map literal is read like any other" do
     mod =
       compile!("""

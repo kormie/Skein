@@ -11,6 +11,7 @@ defmodule Skein.Runtime.JsonSchema do
   | In a program | As JSON |
   |---|---|
   | record, `%{name: "Ada"}` | object, `{"name": "Ada"}` |
+  | `JsonError`, a `Skein.Runtime.ValidationError` | object, `{"message": "...", "violations": [...]}` |
   | `None` in a record field | the field is absent |
   | `None` in a list or map | `null` |
   | `Some(v)` | `v` |
@@ -18,10 +19,17 @@ defmodule Skein.Runtime.JsonSchema do
   | variant of an enum with data, `{:shipped, "1Z"}` | `{"type": "Shipped", "code": "1Z"}` |
   | `Ok(v)` / `Err(e)` | `{"type": "Ok", "value": v}` / `{"type": "Err", "error": e}` |
   | `Set` | array |
+  | `Map` | object. A key is the text that its value has: `1` is `"1"` |
   | `Duration` | ISO 8601 text, `"PT30S"` |
+  | `Float`, `5.0` | number, `5.0`, and `5` is read as the same |
+  | `Uuid` | text. It is read in lower case |
+  | `Instant` | ISO 8601 text. One with an offset is read as UTC |
 
   Inside a program a `Duration` is a number of seconds. Where its type is not
   known, nothing tells it apart from an `Int`, and it is written as that number.
+
+  A field that the type does not have is no error, and it is left out. A `Map`, a
+  `Json` and a value of unknown type have no declared fields, so they keep everything.
 
   Three functions do the work:
 
@@ -42,7 +50,10 @@ defmodule Skein.Runtime.JsonSchema do
 
   alias Skein.CodeGen.SchemaGen
   alias Skein.CodeGen.TextFormat
+  alias Skein.Runtime.Stdlib.Instant
+  alias Skein.Runtime.Stdlib.Uuid
   alias Skein.Runtime.Tool
+  alias Skein.Runtime.ValidationError
 
   @type schema :: map()
 
@@ -50,6 +61,9 @@ defmodule Skein.Runtime.JsonSchema do
   # Skein's own effects.
   @result SchemaGen.enum_schemas([SchemaGen.result_decl()])
   @effect_errors Skein.Analyzer.builtin_enum_decls() |> Map.values() |> SchemaGen.enum_schemas()
+
+  # The largest number that a Float can hold. An integer beyond it cannot be converted.
+  @largest_float 1.7976931348623157e308
 
   # ------------------------------------------------------------------
   # Entry points
@@ -190,6 +204,9 @@ defmodule Skein.Runtime.JsonSchema do
   defp violations(%MapSet{} = set, %{"type" => "array"} = schema, path, ctx),
     do: violations(MapSet.to_list(set), schema, path, ctx)
 
+  defp violations(%ValidationError{} = error, %{"type" => "object"} = schema, path, ctx),
+    do: violations(ValidationError.record(error), schema, path, ctx)
+
   defp violations(value, %{"type" => "object"} = schema, path, ctx)
        when is_map(value) and not is_struct(value) do
     properties = Map.get(schema, "properties", %{})
@@ -252,23 +269,76 @@ defmodule Skein.Runtime.JsonSchema do
     constraint_violations(value, schema, path)
   end
 
-  # Map[K, V]: every value, and every key when K is an enum.
+  # Map[K, V]: every value, and every key unless K is a String.
   defp entry_violations(value, %{"additionalProperties" => %{} = sub} = schema, path, ctx) do
     names = Map.get(schema, "propertyNames", %{})
 
-    Enum.flat_map(value, fn {key, sub_value} ->
-      entry_path = join(path, key)
-      violations(key, names, entry_path, ctx) ++ violations(sub_value, sub, entry_path, ctx)
-    end)
+    in_values =
+      Enum.flat_map(value, fn {key, sub_value} ->
+        violations(sub_value, sub, join(path, key), ctx)
+      end)
+
+    Enum.map(key_violations(Map.keys(value), names, ctx), &at(path, &1)) ++ in_values
   end
 
   defp entry_violations(_value, _schema, _path, _ctx), do: []
+
+  defp key_violations(_keys, names, _ctx) when map_size(names) == 0, do: []
+
+  defp key_violations(keys, names, ctx) do
+    wrong =
+      for key <- keys,
+          message <- key_violation(key, names, ctx),
+          do: "key #{inspect(key)}: #{message}"
+
+    # "PT1M" and "PT60S" are one Duration, and a map can have only one value for it
+    if wrong == [] do
+      for {_key, [one, other | _]} <- Enum.group_by(keys, &read_key(&1, names, ctx)),
+          do: "two keys are the same: #{inspect(one)} and #{inspect(other)}"
+    else
+      wrong
+    end
+  end
+
+  defp key_violation(key, %{"x-skein-key" => type}, _ctx),
+    do: if(key_of_type(key, type) == :error, do: ["expected #{type}"], else: [])
+
+  defp key_violation(key, names, ctx), do: violations(key, names, nil, ctx)
+
+  # Inside a program a key can be a value already
+  defp key_of_type(key, "integer") when is_integer(key), do: {:ok, key}
+  defp key_of_type(key, "boolean") when is_boolean(key), do: {:ok, key}
+  defp key_of_type("true", "boolean"), do: {:ok, true}
+  defp key_of_type("false", "boolean"), do: {:ok, false}
+
+  # One text for each number, as the `pattern` in the schema says: no "01" and no "+1"
+  defp key_of_type(key, "integer") when is_binary(key) do
+    case Integer.parse(key) do
+      {number, ""} -> if Integer.to_string(number) == key, do: {:ok, number}, else: :error
+      _ -> :error
+    end
+  end
+
+  defp key_of_type(_key, _type), do: :error
+
+  # The key that a program finds (the text has been checked)
+  defp read_key(key, names, _ctx) when map_size(names) == 0, do: key_name(key)
+
+  defp read_key(key, %{"x-skein-key" => type}, _ctx) do
+    {:ok, key} = key_of_type(key, type)
+    key
+  end
+
+  defp read_key(key, names, ctx), do: convert(key, names, ctx)
 
   defp scalar_type_violation(value, "string", _path) when is_binary(value), do: []
   defp scalar_type_violation(_value, "string", path), do: [at(path, "expected string")]
   defp scalar_type_violation(value, "integer", _path) when is_integer(value), do: []
   defp scalar_type_violation(_value, "integer", path), do: [at(path, "expected integer")]
-  defp scalar_type_violation(value, "number", _path) when is_number(value), do: []
+
+  defp scalar_type_violation(value, "number", path) when is_number(value),
+    do: if(abs(value) <= @largest_float, do: [], else: [at(path, "out of range for a Float")])
+
   defp scalar_type_violation(_value, "number", path), do: [at(path, "expected number")]
   defp scalar_type_violation(value, "boolean", _path) when is_boolean(value), do: []
   defp scalar_type_violation(_value, "boolean", path), do: [at(path, "expected boolean")]
@@ -341,34 +411,34 @@ defmodule Skein.Runtime.JsonSchema do
     end
   end
 
-  # Declared fields get atom keys, which is what compiled field access reads.
-  # Undeclared fields stay as they came. An absent Option field becomes None,
-  # so a record always has all of its fields.
+  # The error of `req.json[T]()`. The program has it as a struct wherever it came from, and
+  # any other type gets the record that is in it.
+  defp convert(%ValidationError{} = error, %{"type" => "object"} = schema, ctx),
+    do: error |> ValidationError.record() |> convert(schema, ctx)
+
+  defp convert(value, %{"x-skein-json-error" => true} = schema, ctx),
+    do: struct!(ValidationError, convert(value, Map.delete(schema, "x-skein-json-error"), ctx))
+
+  # A record has the fields that its type declares and no others: one that came with a
+  # name that the type does not have is left out. An absent Option field becomes None, so
+  # a record always has all of its fields. The keys are atoms, which is what compiled
+  # field access reads. The schema has all of these names, so the set of atoms is closed.
   defp convert(value, %{"type" => "object", "properties" => properties}, ctx)
        when is_map(value) do
-    present =
-      Map.new(value, fn {key, sub_value} ->
-        case Map.fetch(properties, key_name(key)) do
-          {:ok, sub_schema} -> {atom_key(key), convert(sub_value, sub_schema, ctx)}
-          :error -> {key, sub_value}
-        end
-      end)
-
-    for {field, sub_schema} <- properties, optional?(sub_schema), reduce: present do
-      acc -> Map.put_new(acc, atom_key(field), :none)
-    end
+    for {field, sub_schema} <- properties,
+        {:ok, sub_value} <- [field_or_none(value, field, sub_schema)],
+        into: %{},
+        do: {String.to_atom(field), convert(sub_value, sub_schema, ctx)}
   end
 
-  # Map[K, V]: keys are data, so they are strings, unless K is an enum.
+  # Map[K, V]: keys are data, so they do not become atoms like the names of fields.
   defp convert(value, %{"type" => "object", "additionalProperties" => sub} = schema, ctx)
        when is_map(value) do
-    convert_key =
-      case schema do
-        %{"propertyNames" => names} -> &convert(&1, names, ctx)
-        _ -> &key_name/1
-      end
+    names = Map.get(schema, "propertyNames", %{})
 
-    Map.new(value, fn {key, sub_value} -> {convert_key.(key), convert(sub_value, sub, ctx)} end)
+    Map.new(value, fn {key, sub_value} ->
+      {read_key(key, names, ctx), convert(sub_value, sub, ctx)}
+    end)
   end
 
   defp convert(value, %{"type" => "array", "uniqueItems" => true} = schema, ctx),
@@ -382,7 +452,27 @@ defmodule Skein.Runtime.JsonSchema do
     seconds
   end
 
+  # JSON has one kind of number: `5` is 5.0 where the type is Float.
+  defp convert(value, %{"type" => "number"}, _ctx) when is_integer(value), do: value * 1.0
+
+  # One Uuid can have several texts, and so can one Instant. A program has the one that
+  # `Uuid.parse` and `Instant.parse` give, so that it finds and compares what it has read.
+  defp convert(value, %{"format" => "uuid"}, _ctx) when is_binary(value) do
+    {:ok, uuid} = Uuid.parse(value)
+    uuid
+  end
+
+  defp convert(value, %{"format" => "date-time"}, _ctx) when is_binary(value) do
+    {:ok, instant} = Instant.parse(value)
+    instant
+  end
+
   defp convert(value, _schema, _ctx), do: value
+
+  defp field_or_none(value, field, schema) do
+    with :error <- fetch_field(value, field),
+         do: if(optional?(schema), do: {:ok, :none}, else: :error)
+  end
 
   # ------------------------------------------------------------------
   # Converting to JSON form
@@ -502,6 +592,8 @@ defmodule Skein.Runtime.JsonSchema do
 
   defp write_unknown(%MapSet{} = set, ctx),
     do: set |> MapSet.to_list() |> write_unknown(ctx)
+
+  defp write_unknown(%ValidationError{} = error, _ctx), do: ValidationError.record(error)
 
   defp write_unknown(%_{} = struct, ctx) do
     if Jason.Encoder.impl_for(struct) == Jason.Encoder.Any,
@@ -688,10 +780,6 @@ defmodule Skein.Runtime.JsonSchema do
 
   defp key_name(key) when is_atom(key), do: Atom.to_string(key)
   defp key_name(key), do: key
-
-  # Only called for names that the schema declares, so the set is closed.
-  defp atom_key(key) when is_atom(key), do: key
-  defp atom_key(key) when is_binary(key), do: String.to_atom(key)
 
   defp join(nil, key), do: path_part(key)
   defp join(path, key), do: "#{path}.#{path_part(key)}"

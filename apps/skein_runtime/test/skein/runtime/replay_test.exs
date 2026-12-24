@@ -95,7 +95,16 @@ defmodule Skein.Runtime.ReplayTest do
             {%{url: 5}, "event 2 does not say which 'kind' it is"},
             {%{kind: "http", url: 5}, "the 'url' of event 2 is not text"},
             {%{kind: "llm", by: 1}, "the 'by' of event 2 is not text"},
-            {%{kind: "agent", method: true}, "the 'method' of event 2 is not text"}
+            {%{kind: "agent", method: true}, "the 'method' of event 2 is not text"},
+            {%{kind: "llm", sytem: "Be brief"},
+             "event 2 has the field 'sytem', which a recorded 'llm' event cannot have. It can " <>
+               "have: method, model, system, input, response, error, by"},
+            {%{kind: "uuid", value: "u", vaule: nil},
+             "event 2 has the field 'vaule', which a recorded 'uuid' event cannot have. It can " <>
+               "have: value, by"},
+            {%{kind: "htpp", url: "https://x.test/"},
+             "event 2 has the kind 'htpp', which no event has. A golden test uses these: " <>
+               "agent, http, instant, llm, process, tool, uuid"}
           ] do
         File.write!(path, Jason.encode!([%{kind: "uuid", value: "u"}, event]))
         error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
@@ -108,11 +117,26 @@ defmodule Skein.Runtime.ReplayTest do
             %{"kind" => "tool", "input" => %{"a" => 1}, "error" => %{"type" => "NotFound"}},
             %{"kind" => "http", "request_body" => [1], "status" => 200, "method" => nil},
             %{"kind" => "agent", "method" => "crash", "error" => %{"type" => "Closed"}},
-            %{"kind" => "handler", "url" => 5}
+            %{"kind" => "handler", "url" => 5},
+            # Older recordings had it.
+            %{"kind" => "http", "duration_us" => 30_000_000}
           ] do
         path = Path.join(@tmp_dir, "any.json")
         File.write!(path, Jason.encode!([event]))
         assert Replay.load_trace(path) == [event]
+      end
+    end
+  end
+
+  describe "load_trace/1 and an event that a golden test does not compare" do
+    test "takes each kind that the event log has, with any field", %{tmp_dir: tmp} do
+      path = Path.join(tmp, "log.json")
+
+      for kind <-
+            ~w(handler queue topic schedule timer store memory state_change) ++
+              ~w(idempotent annotation user_event supervisor) do
+        File.write!(path, Jason.encode!([%{kind: kind, method: "x", anything: 1}]))
+        assert [%{"kind" => ^kind}] = Replay.load_trace(path)
       end
     end
   end
@@ -191,6 +215,36 @@ defmodule Skein.Runtime.ReplayTest do
 
       refute error.message =~ ~r/function clause|nil|null|''|""|  +(of|with)/
       assert error.message =~ "skein trace --golden"
+    end
+  end
+
+  property "what is recorded loads again, and a letter too many in a field is named" do
+    # What the log has of every event, and a recording leaves out.
+    logged = %{"id" => "1", "timestamp" => 1, "wall_time" => 1, "run" => "r", "duration_us" => 1}
+
+    check all(
+            events <- list_of(member_of(@whole), min_length: 1),
+            index <- integer(0..(length(events) - 1)),
+            event = Enum.at(events, index),
+            field <- member_of(for {field, value} <- event, value != nil, do: field),
+            field != "kind",
+            letter <- string(?a..?z, length: 1)
+          ) do
+      path = Path.join(@tmp_dir, "recorded.json")
+      recording = events |> Enum.map(&Map.merge(&1, logged)) |> Replay.recording()
+
+      File.write!(path, Replay.to_json(recording))
+      assert Replay.load_trace(path) == recording
+
+      wrong =
+        List.update_at(recording, index, fn event ->
+          {value, event} = Map.pop!(event, field)
+          Map.put(event, field <> letter, value)
+        end)
+
+      File.write!(path, Jason.encode!(wrong))
+      error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
+      assert error.message =~ "event #{index + 1} has the field '#{field <> letter}'"
     end
   end
 

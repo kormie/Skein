@@ -129,7 +129,25 @@ To answer in another way, `match` on the result:
 handler http POST "/orders" (req) -> {
   match req.json[CreateOrder]() {
     Ok(order) -> respond.json(201, { ordered: order.product_id })
-    Err(_)    -> respond.json(422, { error: "That is not an order" })
+    Err(why)  -> respond.json(422, { error: why })
+  }
+}
+```
+
+The error is a `JsonError`, a type of the language with two fields:
+
+| Field | Type | Example |
+|-------|------|---------|
+| `violations` | `List[String]` | `["product_id: expected string", "quantity: must be >= 1"]` |
+| `message` | `String` | `"product_id: expected string; quantity: must be >= 1"` |
+
+As JSON it is `{"message": "...", "violations": [...]}`. A function can take one and make one. If a handler passes on one that the program made, with `?` or `!`, the answer is status 400 too:
+
+```skein
+fn in_stock(order: CreateOrder) -> Result[CreateOrder, JsonError] {
+  match order.quantity <= 10 {
+    true  -> Ok(order)
+    false -> Err(JsonError { message: "quantity: too many", violations: ["quantity: too many"] })
   }
 }
 ```
@@ -378,8 +396,10 @@ module HelloHttp {
 ```
 
 All three helpers take two arguments:
-- **status**: An integer HTTP status code (e.g., `200`, `201`, `404`, `500`)
-- **body**: The value to send as the response body. `respond.json` takes any value, the other two take a string
+- **status**: An `Int`, such as `200`, `201`, `404` or `500`. One that is written out is from 100 to 599
+- **body**: The value to send as the response body. `respond.json` takes any value, the other two take a `String` (an `Email` and a `Url` are fine too). Put a number or an id into a text: `"${order.id}"`
+
+Anything else is an error (E0020). The compiler does not know the type of a message or of what `memory.get` gives, so it cannot check such a value.
 
 Call them in the handler. What they give has no type that you can write down, so an `fn` cannot return it.
 
@@ -402,7 +422,7 @@ This is what a failure does:
 
 | Kind | What happens |
 |------|--------------|
-| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong |
+| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is a `JsonError`, the error of `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong |
 | Queue, topic | The other handlers of the queue or topic still get the message, and later messages are handled as usual |
 | Schedule | The handler runs again at its next time |
 | A function given to `timer.*` or `process.spawn` | The task ends. `timer.interval` still starts the next one |
@@ -428,7 +448,7 @@ handler http GET "/orders/:id" (req) -> {
 
 ## Idempotent Handlers
 
-The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped.
+The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped. The key is a `String`. An id goes into a text: `idempotent("order:${order.id}")`.
 
 ```skein
 module BillingWorker {
@@ -463,7 +483,7 @@ A run fails [in the ways described above](#when-a-handler-fails). An HTTP handle
 
 **Constraints:**
 
-- `idempotent()` can only be used inside handler bodies (not in regular functions or agent handlers). Using it elsewhere produces error `E0035`.
+- `idempotent()` can only be used in the body of a handler. In a function, a tool, an agent or a test it is an error (`E0035`). To start one agent for each key, put it in the handler that starts the agent.
 - The key argument must be a `String` expression.
 - All handlers share one set of keys. Two handlers of one queue or topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
 

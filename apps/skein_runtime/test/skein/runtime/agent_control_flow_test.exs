@@ -232,7 +232,7 @@ defmodule Skein.Runtime.AgentControlFlowTest do
         }
         """)
 
-      assert {:error, {:handler_failed, :on_start, "no luck"}} = mod.start_link(%{})
+      assert {:error, {:handler_failed, :"on start", "no luck"}} = mod.start_link(%{})
     end
 
     test "any other value leaves the agent where it is, and one warning says so" do

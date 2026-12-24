@@ -1,7 +1,7 @@
 defmodule Skein.AnalyzerInterpolationTest do
   @moduledoc """
-  `${...}` takes a value with one obvious text: a String, Int, Float, Bool, Uuid or
-  Instant, or a value whose type is known only at runtime. Anything else is an E0020
+  `${...}` takes a value with one obvious text: a String, Int, Float, Bool, Uuid,
+  Instant, Email or Url, or a value whose type is known only at runtime. Anything else is an E0020
   at that place, with a hint how to convert it.
 
   The programs that are allowed also run, so a type that the analyzer accepts and the
@@ -189,6 +189,19 @@ defmodule Skein.AnalyzerInterpolationTest do
       rendered = mod.f()
       assert rendered =~ "00000000-0000-4000-8000-000000000001"
       assert rendered =~ "2026-01-01T00:00:00Z"
+    end
+
+    test "an Email and a Url become the text that they are" do
+      assert {:module, mod} =
+               Compiler.compile_string("""
+               module InterpSegM {
+                 type Shop { mail: Email, site: Url }
+                 fn f(shop: Shop, mail: Email) -> String { "${mail} ${shop.mail} ${shop.site}" }
+               }
+               """)
+
+      shop = %{mail: "ann@x.example", site: "https://x.example/?a=1"}
+      assert mod.f(shop, "b@x.example") == "b@x.example ann@x.example https://x.example/?a=1"
     end
 
     test "a value whose type is known only at runtime is accepted" do

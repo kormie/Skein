@@ -153,7 +153,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
+| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, a `[` directly behind a value, as in `xs[0]`, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | error | Invalid string: unterminated literal, expression inside `${...}` interpolation, empty interpolation (`${}`), or unterminated interpolation |
 | E0003 | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 
@@ -203,12 +203,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, a [tool input](/Skein/language/tools/#what-the-input-has-to-be) without the fields of the tool, a wrong field or value in the [filter of a query](/Skein/language/capabilities-and-effects/#store-effects), an `assert` of a value that is no Bool, a [status](/Skein/language/handlers/#response-helpers) that HTTP does not have, a `T` in `json[T]` with a `Map` whose [keys](/Skein/language/types/#values-as-json) JSON cannot have, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values |
-| E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool |
+| E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool or the data of a variant |
 | E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
@@ -220,11 +220,11 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0030 | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | warning | Unreachable phase |
+| E0031 | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes |
 | E0032 | error | Phase handler missing |
 | E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | error | `suspend()` outside agent handlers |
-| E0035 | error | `idempotent()` outside handler bodies |
+| E0035 | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler |
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
@@ -250,7 +250,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+| E0053 | error | A Bool or a `Result` in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert`, or a call without `!` |
 
 ### Compiler Errors
 
@@ -262,7 +262,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| W0001 | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
+| W0001 | warning | Unused binding, in a function, a handler or a test, a call of `json` in a function or a handler whose result nothing looks at, or a value in `given` that is not used and is a `Result` or has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data |

@@ -72,9 +72,20 @@ defmodule Skein.Lsp.SemanticTokens do
   # Classify each token into {line, col, length, type_index, modifier_mask}
   defp classify_tokens(tokens) do
     tokens
+    |> name_fields()
     |> Enum.flat_map(&classify_token/1)
     |> Enum.sort_by(fn {line, col, _, _, _} -> {line, col} end)
   end
+
+  # Before a ':' and after a dot, a reserved word is the name of a field
+  defp name_fields([{word, at}, {:colon, _} = colon | rest]) when word in @keywords,
+    do: [{:ident, at, Atom.to_string(word)}, colon | name_fields(rest)]
+
+  defp name_fields([{:dot, _} = dot, {word, at} | rest]) when word in @keywords,
+    do: [dot, {:ident, at, Atom.to_string(word)} | name_fields(rest)]
+
+  defp name_fields([token | rest]), do: [token | name_fields(rest)]
+  defp name_fields([]), do: []
 
   defp classify_token({:eof, _}), do: []
 
@@ -156,6 +167,7 @@ defmodule Skein.Lsp.SemanticTokens do
               :lparen,
               :rparen,
               :lbracket,
+              :lbracket_after_value,
               :rbracket,
               :colon,
               :comma,

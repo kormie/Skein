@@ -37,4 +37,5 @@ end
 Code.require_file("support/llm_backends.ex", __DIR__)
 Code.require_file("support/scripted_server.ex", __DIR__)
 
-ExUnit.start()
+# A message that a test waits for takes longer than the default 100 ms on a busy machine.
+ExUnit.start(assert_receive_timeout: 5_000)

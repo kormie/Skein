@@ -48,8 +48,10 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
-After a dot a reserved word is the name of a field like any other: `req.params.type` on the
-route `/:type` (§3.6).
+A reserved word is still the name of a field, because `type` and `match` are common keys of JSON:
+before a `:` in a `type`, a record, a map, an `emit` and the input and output of a tool, and after a
+dot. `Hook { type: "paid" }` has `hook.type`, and the route `/:type` has `req.params.type` (§3.6).
+A parameter, a field of `state` and the data of a variant cannot have such a name.
 
 > `resume` is not reserved. An agent is resumed with a call on its name,
 > `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
@@ -111,7 +113,7 @@ Number literals are unsigned; negative numbers use the prefix `-` operator
 (`-3`, `-1.5`), which is part of the expression grammar (§3.11), not the token.
 
 **Interpolation is typed.** `${...}` takes the types that have one obvious
-form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, and `Instant`. Any
+form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, `Instant`, `Email`, and `Url`. Any
 other type is a compile error (`E0020`) with a hint: a record, map, list,
 `&fn` reference, `Option`, `Result`, enum (it would show the name that the
 variant has in the compiled program), or `Duration` (it is a bare number when
@@ -145,6 +147,9 @@ files:
   its requests (`E0011`, §3.6). The handlers in `test/` are not compared, because nothing
   serves them.
 - a store table that holds other records in the earlier file (`E0043`, §6.2)
+
+A `tool.call` whose input does not have the fields of a tool in another file is an error in
+the file with the call (`E0020`, §6.5).
 
 The editor and `skein compile` look at one file at a time, so they do not find two files
 that disagree.
@@ -330,7 +335,8 @@ module with an agent, which gets the functions of the module.
 
 ```
 type_decl   = "type" UpperIdent "{" field* "}"
-field       = lower_ident ":" type_expr annotation* [","]
+field       = field_name ":" type_expr annotation* [","]
+field_name  = lower_ident | keyword              -- §2.3
 annotation  = "@" lower_ident ["(" expr ")"]     -- the value is written out, see §4.2
 
 type_expr   = UpperIdent                              -- simple type: String, Int
@@ -340,7 +346,8 @@ type_expr   = UpperIdent                              -- simple type: String, In
 No two fields of a type have the same name, and a field has an annotation at most once
 (`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
 cannot have the name of a type of the language (`E0011`). Those are the built-in types
-(§4.1) and the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
+(§4.1), the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6), and
+`JsonError` (§3.6).
 
 `Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
 type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
@@ -351,7 +358,8 @@ JSON will do, it is `Json`.
 
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
-variant     = UpperIdent ["(" field* ")"]
+variant     = UpperIdent ["(" plain_field* ")"]
+plain_field = lower_ident ":" type_expr annotation* [","]    -- no reserved word (§2.3)
 ```
 
 Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
@@ -399,8 +407,18 @@ error (`E0020`):
 | `method` | `String` | `"GET"`, `"POST"` and so on |
 | `path` | `String` | the path as it was sent, without the query |
 
-`req.json[T]()` reads the body as a `T`. It gives a `Result`: an `Err` if the body is not
-JSON or does not fit `T`. There are no query parameters: what comes after `?` in an address
+`req.json[T]()` reads the body as a `T`. It gives a `Result[T, JsonError]`: an `Err` if the
+body is not JSON or does not fit `T`.
+
+```
+type JsonError {
+  message: String            -- all violations as one text
+  violations: List[String]   -- one for each thing that is wrong: "age: expected integer"
+}
+```
+
+`Err(why) -> respond.json(400, { error: why })` sends it to the client. A `?` in place of the
+`match` answers 400 as well (below). There are no query parameters: what comes after `?` in an address
 does not reach the handler. The type of a request has no name in the language, so a function
 takes the parts of it that it needs.
 
@@ -415,8 +433,11 @@ request. A handler that is left with nothing to answer is an error (`E0011`).
 difference. `/users/me` below `/users/:id` is another: write it above. `skein run`
 serves the files of `src/` together, and there a handler in an earlier file is one above.
 
-An HTTP handler answers with `respond.*`. If its body ends in any other value, the
-answer is that value as JSON, with status 200. A request body of more than 8,000,000
+An HTTP handler answers with `respond.json(status, body)`, `respond.text(status, body)` or
+`respond.html(status, body)`. The status is an `Int`, and one that is written out is from 100
+to 599. The body of `text` and `html` is a `String`, `Email` or `Url`, and that of `json` is any
+value (§4.4). Anything else is an error (`E0020`). If the body of the handler ends in another
+value, the answer is that value as JSON, with status 200. A request body of more than 8,000,000
 bytes gets status 413, and no handler runs.
 
 **A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
@@ -425,7 +446,7 @@ one that crashed:
 
 | Kind | What happens |
 |---|---|
-| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is a `JsonError`, from `req.json[T]()` or made by the program: the answer is 400 with the body `{"error": "validation_failed", "violations": [...]}`. |
 | `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
 | `schedule` | The handler runs again at its next time. |
 | a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
@@ -439,7 +460,7 @@ failed on is not delivered to it a second time.
 ```
 agent       = "agent" UpperIdent "{" agent_body "}"
 agent_body  = (capability | state_decl | phases | on_handler | fn_decl)*
-state_decl  = "state" "{" field* "}"
+state_decl  = "state" "{" plain_field* "}"
 phases      = "enum" "Phase" "{" (phase [","])* "}"
 phase       = UpperIdent ["->" "[" (UpperIdent ("," UpperIdent)*)? "]"]
               -- the phases that the agent may go to from this one
@@ -465,9 +486,13 @@ there (`E0025`).
 
 An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
 handler for each phase (`E0011`). A handler for a phase that is not in `enum Phase` would
-never run, so it is an error too (`E0030`).
+never run, so it is an error too (`E0030`). A phase also never runs if `on start` does not
+go to it and no arrows lead to it from a phase that `on start` goes to. That is a warning
+(`E0031`). If `on start` suspends, a resume can go to any phase (§6.8), so none gets it.
 
-An agent is started and resumed with calls on its name (§6.8).
+An agent is started and resumed with calls on its name (§6.8), in the module that
+declares it. Another module can call a tool of that module which does it. An agent at
+the top level has no such module, so only Elixir code can start it, or the agent itself.
 
 ### 3.8 Tools
 
@@ -485,6 +510,9 @@ implement_block = "implement" block
 The blocks can be in any order, and each is there at most once (`E0001`). The
 description is a fixed text, without `${...}`. The whole program knows a tool by its name
 alone, so two modules cannot both have a tool `Refund` (`E0011`).
+
+The code in `implement` has each field of the input as a variable: `amount`, and not
+`input.amount`. Only a field whose name is a reserved word is read as `input.type`.
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -626,17 +654,20 @@ assertion     = "assert" expr
 
 A scenario has one `expect` block, and its items can be in any order.
 
-Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
-`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
-that is a statement follow the same rule. A call to a function of the module that can only give `true`
-is accepted, because that is how a function with asserts of its own ends.
+A Bool that is written as a statement of its own, such as `n == 1` or `is_even(n)`, checks nothing. The
+test would pass whatever it is, so it is an error (`E0053`). So is a `Result`, such as
+`store.games.delete(id)`: write `!` after it, or `let _ =` in front of it if an `Err` is fine. The arms
+of a `match` that is a statement follow the same rule. A call to a function of the module that can only
+give `true` is accepted, because that is how a function with asserts of its own ends. An `assert` takes
+a Bool, and any other type is an error (`E0020`).
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
 scope (an `expect` body can reference them), and a `?` in `given` fails the test like one in
 `expect`. Each has a name of its own (`E0011`). `store`, `memory` and `event.log` belong to the
 scenario under `skein test` (they are empty before each test, see the table below), so `given` is the
 place to **fill them**: `given { seeded: store.games.put(Game { ... })! }` puts the record there that
-the tool under test will read. A plain value in `expect` can use an ordinary `let`.
+the tool under test will read. Without the `!`, a `Result` that nothing uses gets a warning (`W0001`).
+A plain value in `expect` can use an ordinary `let`.
 
 **Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
 the calls that need the capability, in place of the real service. Where it is written says whose
@@ -727,6 +758,27 @@ effect: `--allow-live http.out:api.stripe.com` allows exactly that host, and `--
 every model. The effects that it takes are `http.out`, `model`, `uuid` and `instant`. Under
 `skein run` there are no defaults, and every effect is live.
 
+**What a test starts.** `start`, `resume` and `process.spawn` with work return in a `scenario` when the
+agent or the task has nothing left to do: it has ended or crashed, or the agent waits for a `resume`. So
+the next line of the test sees what it did:
+
+```
+let id = RefundAgent.start(ticket_id: "t-1")!     -- returns when the agent waits for a person
+assert RefundAgent.resume(id, Phase.Refund) == Ok(id)
+```
+
+What is still at work after 5 seconds fails the test, or after 5 minutes if `--allow-live` allows `model`
+or `http.out`. A blocked live effect or a false `assert` in an agent or a task fails the test too. A
+crash does not, because a program can go on after one (§6.11): `skein test` prints it, and the test can
+check what comes after. The ids and times in the table above are counted for the test and all that it
+starts together, so no two of them get the same id.
+
+The work of a timer is different. It runs next to the test, when its time comes, so nothing waits for it
+and nothing that goes wrong in it fails the test, also not in an agent that it starts or resumes. To test
+that work, call its function.
+
+When a test ends, its agents, tasks and timers end with it.
+
 **Golden tests.** `golden "..." from trace "<file>" { ... }` runs its body against the recording
 of an earlier run, which `skein trace --golden <file>` takes out of the event log (§6.10). A
 relative path is one in the project's directory. The body, and the agents and `process.spawn` tasks
@@ -740,17 +792,17 @@ that it starts, get what the recording has:
 | `process.spawn` with work | the work runs. It must end or crash as recorded |
 | everything else | as in a `scenario` |
 
-`start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to
-do, so the body sees what it did. Timers and the handlers of messages are runs of their own: a
-golden test gives them no answers. A call that crashed in the run crashes in the test too.
+Agents and tasks have the same time limit as in a `scenario`. Timers and the handlers of messages are
+runs of their own: a golden test gives them no answers. A call that crashed in the run crashes in the
+test too, and so does a false `assert` in an agent or a task.
 
 A difference fails the test. So does a call that the recording does not have, and a recorded call
 that the program does not make. Like a blocked live effect, a difference is raised
 (`Skein.Runtime.ReplayError`) and is never an `Err`, so a fallback in the program cannot hide it.
 
 The file is a JSON array of events, oldest first. A field that is left out is not compared, so a
-person can write or shorten one. A mistake in it fails the test. It holds prompts, answers and
-data as plain text.
+person can write or shorten one. A mistake in it fails the test, also a field or a kind of event that
+nobody knows. It holds prompts, answers and data as plain text.
 
 ### 3.11 Expressions
 
@@ -758,7 +810,7 @@ data as plain text.
 expr        = let_expr | match_expr | pipe_expr | emit_expr
             | transition_expr | lifecycle_expr | respond_expr | call_expr
             | binary_op | unary_op | field_access | literal | record_lit
-            | ident | fn_ref | block
+            | map_lit | ident | fn_ref | block
 
 let_expr      = "let" pattern "=" expr
 match_expr    = "match" expr "{" match_arm+ "}"
@@ -766,13 +818,14 @@ match_arm     = pattern [ "if" expr ] "->" expr
 pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a "!" or "?" after the call belongs to the whole pipe:
                 -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
-emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
+emit_expr     = "emit" UpperIdent "{" (field_name ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
-transition_expr = "transition" "(" expr ")"
-lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
-              | "idempotent" "(" expr ")"      -- handlers only (§6.9)
+transition_expr = "transition" "(" ["phase" ":"] "Phase" "." UpperIdent ")"
+lifecycle_expr  = "stop" "(" ")" | "suspend" "(" ["reason" ":"] expr ")"
+              | "idempotent" "(" ["key" ":"] expr ")"   -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
-record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
+record_lit    = UpperIdent "{" (field_name ":" expr)* "}"
+map_lit       = "{" (field_name ":" expr)* "}"
 call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
                 -- only json has a type_expr, and it always does (§3.4)
                 -- the "(" must be on the same line as the callee's final
@@ -799,7 +852,9 @@ Records are **nominal** and `TypeName { field: expr, ... }` is the one way to
 construct them. The literal is checked against the type's declaration: unknown
 fields, missing required fields, and per-field type mismatches are compile
 errors (`E0020`; an unknown type name is `E0024`). A plain `{ ... }` literal
-is a `Map`, never a record — it does not coerce to a nominal type. `Option`
+is a `Map`, never a record — it does not coerce to a nominal type. Its keys are names
+without quotes (`E0001`). `Map.put(map, "content-type", value)` puts any other text
+into a map as a key (§5.5). `Option`
 fields may be omitted (the constructed field is `None`); a present `Option[T]`
 field takes the bare inner `T` value, and presence implies `Some` — exactly as
 JSON decode treats a present optional field. There is no `Some(...)`
@@ -831,8 +886,9 @@ parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
 module/agent, for calls from an agent to the functions of its module, and for
-effect calls with documented signatures (section 6). The value before a `|>` is
-the first argument, so `x |> f(b: 2)` leaves only the others to name.
+the calls that have a signature in section 6, except `store.*`, `tool.call` and
+`tool.schema`. The value before a `|>` is the first argument, so `x |> f(b: 2)`
+leaves only the others to name.
 Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
@@ -911,6 +967,11 @@ line-initial meaning:
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
 expressions: the call with its `Result`, then `not flag`.
 
+A `[` directly behind a value, as in `xs[0]`, is an error (`E0001`) unless it holds the
+type of a call, `json[T]()`. A list that starts there has a space or a line break in front
+of it. The key of a map is read with `Map.get(m, "k")`, and an element of a list with the
+functions of §5.4.
+
 ---
 
 ## 4. Type System
@@ -931,7 +992,7 @@ expressions: the call with its `Result`, then `not flag`.
 | `Option[T]` | T or absent | field not in `required` |
 | `Result[T, E]` | Ok(T) or Err(E) | as an enum with data (§4.4) |
 | `List[T]` | Ordered list | `{"type": "array", "items": {...}}` |
-| `Map[K, V]` | Key-value map | `{"type": "object"}` |
+| `Map[K, V]` | Key-value map | `{"type": "object"}`, with the texts that are a `K` in `propertyNames` (§4.4) |
 | `Json` | Any JSON value; decode it with `req.json[T]`/`llm.json[T]` before typed use | `{}` (permits anything) |
 | `Set[T]` | Unique set | `{"type": "array", "uniqueItems": true}` |
 
@@ -957,8 +1018,9 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
   not tell `1` from `1.0`. An `Int` takes no other number. An `Option[T]` has a `T` as its default.
 - `@one_of` has at least one text, and none twice.
 - `@min` is not above `@max`, and the other annotations of a field allow its default.
-- `@primary` and `@unique` have no value, and are an error on a field of a tool, because no
-  table keeps it. On a type that no table keeps, they do nothing.
+- `@primary` and `@unique` have no value, and are an error on a field of a tool and on the data
+  of a variant, because these are no records of a table. On a type that no table keeps, they do
+  nothing.
 
 ### 4.3 Type Checking Rules
 
@@ -970,8 +1032,8 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
-9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
-10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
+9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String` or `List`: read the field that is needed, as in `result.id`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. A letter in a signature of §5 is one type in the whole call, see there.
+10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. A `String` in it fits where the map has an `Email` or a `Url`, and the other way round. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
@@ -992,9 +1054,12 @@ input, tool input and output, and the data in the event log.
 | `Result[T, E]` | the same: `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}` |
 | `Some(v)` | `v` |
 | `None` | the field is absent; `null` in a `List` or as a value of a `Map` |
-| `Map[K, V]` | object; a key that is an enum variant is written as its name |
+| `Map[K, V]` | object. A key is the JSON form of its value, as a text: `12` is `"12"` |
 | `Set[T]` | array |
 | `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
+| `Float` | number; a whole number is read as a `Float` too, so `5` is 5.0 |
+| `Uuid` | text. It is read as `Uuid.parse` gives it, in lower case |
+| `Instant` | ISO 8601 text. It is read as `Instant.parse` gives it, in UTC: `"2026-07-02T14:00:00+02:00"` is `"2026-07-02T12:00:00Z"`. The digits of a fraction stay as they are |
 
 ```
 enum Stage { Packed InTransit }
@@ -1013,7 +1078,20 @@ Order { id: "o1", first: Event.Placed, last: Event.Shipped("1Z", Stage.InTransit
 ```
 
 A name that is not a variant of the enum is a validation error, and the error
-lists the names that are.
+lists the names that are. An integer that is too large for a `Float` is a validation
+error too.
+
+A field that the type does not have is left out when JSON is read, and is no error. So a
+record has the fields of its type and no others. A `Map`, a `Json` and the body of an HTTP
+response have no declared fields, so they keep everything. No type says that a number in a
+`Json` or in such a body is a `Float`, so a `5` there is an `Int`. `response.body.price * 1.0`
+is a `Float` in any case.
+
+**The keys of a `Map`** are read as their type too, so after `req.json[Map[Int, String]]()!` a
+program finds the key `"12"` as `12`. A text that is no `K`, such as `"abc"` or `"012"` for an
+`Int`, is a validation error, and so are two texts that are one key (`"PT1M"` and `"PT60S"`). No
+text stands for a record, a list, an `Option` or a variant with data, and a `Float` has several. A
+`T` with such a key in it is an error in `json[T]` (`E0020`). Read a list of records instead.
 
 **When the type is not known.** The compiler does not know the type of a value
 that
@@ -1037,6 +1115,8 @@ Such a value is written by looking at the value itself:
 - A `Duration` is a number of seconds inside a program, and nothing tells it from
   an `Int`. It is written as that number.
 - The keys of a `Map` are written as they are in the program (`in_transit`).
+- A function is the one value that has no JSON form. The compiler reports one in
+  `respond.json`, `http.*` and `llm.*` (`E0020`).
 
 So give such a value a type before it leaves: put it in a record field, or return
 it from a function, that declares the type.
@@ -1044,6 +1124,28 @@ it from a function, that declares the type.
 ---
 
 ## 5. Standard Library
+
+A letter in a signature stands for one type in the whole call. The first argument that has the
+letter says which type it is, and the others have to fit (`E0020`):
+
+```
+List.map([1], &shout)         -- E0020 if shout takes a String: it is called with an Int
+List.concat([1], ["a"])       -- E0020: a List[Int] and a List[String]
+List.reduce(xs, 0, &longer)   -- longer takes an Int and an element of xs, and gives an Int
+```
+
+- A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
+  `Json` that comes out of a list, a map or an `Option`: a program has no way to check it there.
+- A `String`, an `Email` and a `Url` are texts, and fit each other here: `String.trim(user.email)`
+  and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for two of them, it is a
+  `String`. So `Option.unwrap(user.second_email, "none")` is one, and no `Email`.
+- A list with a `Json` in it is a `List[Json]`, and takes values of every type.
+- What `Map.put`, `Map.merge`, `Map.delete` and `Map.filter` make of a map literal can hold values
+  of several types too (§4.3 rule 10), also if the program computes a name:
+  `{ a: 1 } |> Map.put(key, "x")`. In a `Map[K, V]`, `Map.put` and `Map.merge` take only a `K` and
+  a `V`.
+- `_` is a type that is not known. The pairs that `List.zip` and `Map.entries` give are lists. If
+  both halves have the same type, that is the type of what is in them.
 
 ### 5.1 String
 
@@ -1199,6 +1301,24 @@ Duration.to_seconds(d: Duration) -> Int
 Duration.to_string(d: Duration) -> String
 ```
 
+### 5.12 Email
+
+```
+Email.parse(s: String) -> Result[Email, String]
+Email.to_string(e: Email) -> String
+```
+
+### 5.13 Url
+
+```
+Url.parse(s: String) -> Result[Url, String]
+Url.to_string(u: Url) -> String
+```
+
+> `parse` takes the same texts as JSON that is read into the type (§4.4), and changes nothing in
+> them. A `Url` has a scheme: `https://example.com`. The effects take a URL as a `String`:
+> `http.get(Url.to_string(link.url))`.
+
 ---
 
 ## 6. Effects API
@@ -1308,6 +1428,12 @@ names of the two do not matter, but both must hold the same records: the same fi
 the same types, `@primary` on the same one, and the same `@min`, `@max` and `@one_of`
 (`E0043`).
 
+**A filter** names fields of the record, each with the value that it has to have, and the answer
+of `query` has the records that fit all of them: `store.games.query({ level: 3, won: true })`.
+`{}` gives every record. For an `Option` field the value is the one inside, as in a record
+literal (§3.11). A `String`, an `Email` and a `Url` do for each other. A name that is no field of
+the record, and a value of another type, are `E0020`.
+
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
 crashes on miss, `store.users.put(r)?` propagates the error.
@@ -1316,10 +1442,6 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 
 ```
 -- Requires: capability memory.kv(namespace)
--- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
--- This provides per-instance isolation — concurrent agent instances never collide.
--- memory.list() returns unscoped key names (prefix stripped).
--- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1329,6 +1451,18 @@ enum MemoryError { NotFound Failed(reason: String) Denied(reason: String) }
 ```
 
 As everywhere, unwrap with the postfix operator: `memory.get("k")!`.
+
+**Whose memory.** Each running agent has a memory of its own, which no other code can read
+or list. All other code with the same namespace shares one: handlers, the functions that
+they call, and tools. In the event log, the name and the id of the agent are in front of
+its keys.
+
+- Work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent,
+  also after the agent has ended.
+- The `implement` block of a tool uses the shared memory, also when an agent calls the
+  tool. So a tool finds the same keys whoever calls it. What it has to know about its
+  caller goes into its input.
+- An agent that is started by another agent, a task, a timer or a tool has its own memory.
 
 ### 6.4 LLM
 
@@ -1387,7 +1521,18 @@ enum ToolError {
 }
 ```
 
-**Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
+**The input of a call** has the fields that the `input` block of the tool declares. The compiler checks that if it knows the tool: `skein build`, `skein test` and `skein run` know the tools of all files of the project, and `skein compile` and the editor know those of the file. The rules are those of a record (§3.11): a field that the tool does not have, a missing field that is not an `Option`, and a value of the wrong type are `E0020`. Four things are different, because the input is data for another module:
+
+- A record, the `state` of an agent or the `params` of a request can be the input too, and can have more fields than the tool needs.
+- For a field with a record type, a map literal with the right fields will do.
+- A `String`, an `Email` and a `Url` do for each other.
+- The types of another file are compared by what is in them. For an enum there, give a value of an enum of your own file. Every variant of yours has to be one of the tool, with the same data. If a variant is written out in the call, only that one counts. If no variant of the tool has data, a `String` with the name of one will do too.
+
+If the input can be one of several maps, as in the arms of a `match`, each of them has to fit.
+
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. Nor does it check the names in a `Map[String, V]` that stands for the input or for a record, unless it is a map literal, or a text that stands for a variant and is not written out in the call.
+
+**Input validation:** When the program runs, `tool.call` checks every input against the `input` block before the tool runs. That finds the rest: what the compiler could not know, and what no type says, such as a number below its `@min`. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. A field that the tool does not declare is no error then, and the tool does not get it (§4.4).
 
 **Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
 
@@ -1452,11 +1597,16 @@ ends without any of the three has forgotten what comes next:
 - If it ends with any other value, the agent stays in its phase and does nothing
   more. The log gets a warning that names the agent and the phase.
 
+The compiler checks that each `transition` in a phase follows an arrow of the phase graph
+(`E0030`), and the runtime checks it again. A step without an arrow would be a mistake of
+the compiler. It crashes the agent, and the log names the step.
+
 **Starting.** `start` takes the parameters of `on start`, by position or by name.
-`Ok` holds the instance id: the event log and the keys of the agent's memory
-(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+`Ok` holds the instance id, which is also on every event of the agent.
+`on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
-answer before the agent has asked a model anything. The agent is not linked to the
+answer before the agent has asked a model anything. (In a test the call waits for the
+phases, §3.10.) The agent is not linked to the
 code that started it, and it is never started again. An agent that starts with the
 service belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
 handler is an error (`E0046`).
@@ -1486,6 +1636,10 @@ id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
 
+It belongs in the body of a handler of a module (§3.6). Anywhere else it is an error
+(`E0035`): in a function, a tool, an agent or a test. To start one agent for each key,
+put it in the handler that starts the agent.
+
 At most one run per key succeeds, on one node, until the key expires (after an
 hour, unless configured) or the VM restarts:
 
@@ -1501,6 +1655,8 @@ it are free again, because their work was not done.
 Claiming the key is atomic. For an HTTP handler, an answer with a status of 400 or
 more is a failure here too: the caller was told that it did not work, so a retry
 must not be skipped.
+
+The key is a `String`, `Email` or `Url` (`E0020`). A number or an id goes into a text: `"${order.id}"`.
 
 This is not exactly-once processing. A run that fails halfway does not undo what it
 did before that, and the retry starts at the beginning. A key is a plain string that
@@ -1526,7 +1682,7 @@ A **run** is everything that one HTTP request, message, tick of a schedule or fi
 timer caused, with the agents and tasks that it started. Its events have the same `run`.
 
 ```
-trace.annotate(key: String, value: String) -> ()             -- add metadata to current span
+trace.annotate(key: String, value: T) -> ()                  -- add metadata to current span
 event.log(name: String, data: T) -> Result[String, String]   -- record structured user event
 ```
 
@@ -1653,7 +1809,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, a `[` directly behind a value (§3.12), and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
@@ -1664,22 +1820,22 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of a value that is no Bool (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values (§4.3 rule 4) |
-| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool |
+| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool or the data of a variant |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | Agent | warning | Unreachable phase |
+| E0031 | Agent | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes (§3.7) |
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | Agent | error | `suspend()` outside agent handlers |
-| E0035 | Agent | error | `idempotent()` outside handler bodies |
+| E0035 | Agent | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler (§6.9) |
 | E0036 | Agent | error | `stop()` outside agent handlers |
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
@@ -1694,12 +1850,12 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
-| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0053 | Test | error | A Bool or a `Result` in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert`, or a call without `!` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
 | E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, a call that takes none and has one, or a call of `json` without one (§3.4) |
 | E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
-| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
+| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` in a function or a handler whose result nothing looks at, or a value in `given` that is not used and is a `Result` or has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data (§3.11) |

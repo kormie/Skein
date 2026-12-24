@@ -12,12 +12,16 @@ defmodule Skein.Analyzer.Project do
     an earlier file answers all its requests
   - E0043: a store table that holds other records in an earlier file
 
+  One error does not depend on the order: E0020, for a `tool.call` whose input does not have
+  the fields of a tool in another file. The caller gets it.
+
   What two files can both have is no error. All handlers of a queue, a topic or a time
   run, and the functions, types and agents of a module belong to it alone.
   """
 
   alias Skein.Analyzer
   alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.Effects
   alias Skein.Analyzer.Names
   alias Skein.AST
   alias Skein.Error
@@ -27,8 +31,8 @@ defmodule Skein.Analyzer.Project do
 
   @doc """
   Finds what the files disagree about, in this order: modules and agents, tools, store
-  tables, routes. `files` are in the order in which they are loaded. They only have to be
-  parsed, so there can be any mistake in them.
+  tables, routes, inputs of tools. `files` are in the order in which they are loaded. They
+  only have to be parsed, so there can be any mistake in them.
 
   `served` are the paths of the files whose routes one server answers for.
   """
@@ -44,7 +48,8 @@ defmodule Skein.Analyzer.Project do
     same_name ++
       clashes(files, &tools/1, &same_name?/2, &declared_twice/2) ++
       clashes(files, &tables/1, &(&1.table == &2.table), &two_record_types/2) ++
-      clashes(served, &http_handlers/1, &Names.answers_all?/2, &never_runs/2)
+      clashes(served, &http_handlers/1, &Names.answers_all?/2, &never_runs/2) ++
+      wrong_inputs(files)
   end
 
   # Finds for each part of a file the first one in an earlier file that it clashes with.
@@ -92,6 +97,36 @@ defmodule Skein.Analyzer.Project do
       location: Analyzer.location_from_meta(part.meta, path),
       fix_hint: "Rename one of the two #{kind}s" <> or_else
     }
+  end
+
+  # The errors of a file that are there only if the tools of the others are known
+  defp wrong_inputs(files) do
+    for {path, program} <- files,
+        others = tools_of_others(files, path),
+        calls_one_of?(program, others),
+        error <- errors(program, tools: others) -- errors(program, []),
+        do: error
+  end
+
+  # For a name that is there twice, the first tool counts.
+  defp tools_of_others(files, path) do
+    for {other, program} <- Enum.reverse(files), other != path, reduce: %{} do
+      tools -> Map.merge(tools, Analyzer.tools(program))
+    end
+  end
+
+  defp calls_one_of?(program, tools) do
+    Enum.any?(Effects.effects(program), fn effect ->
+      effect.name == "tool.call" and
+        is_map_key(tools, effect.args |> List.first() |> Analyzer.extract_tool_name_from_expr())
+    end)
+  end
+
+  defp errors(program, opts) do
+    case Analyzer.analyze(program, opts) do
+      {:error, diagnostics} -> Enum.filter(diagnostics, &(&1.severity == :error))
+      _right -> []
+    end
   end
 
   # ------------------------------------------------------------------

@@ -6,6 +6,8 @@ defmodule Skein.Runtime.AssertionError do
   a comparison, it also has the operator and the two values.
   """
 
+  alias Skein.Runtime.ValidationError
+
   defexception [:op, :left, :right, :expr, :file, :line]
 
   @type t :: %__MODULE__{
@@ -27,12 +29,20 @@ defmodule Skein.Runtime.AssertionError do
 
     if error.op do
       header <>
-        "\n        left:  #{inspect(error.left)}" <>
-        "\n        right: #{inspect(error.right)}"
+        "\n        left:  #{shown(error.left)}" <>
+        "\n        right: #{shown(error.right)}"
     else
       header
     end
   end
+
+  # A `JsonError` is a struct for the runtime, and a record like any other for the program
+  defp shown(value), do: inspect(value, inspect_fun: &inspect_record/2)
+
+  defp inspect_record(%ValidationError{} = error, opts),
+    do: error |> ValidationError.record() |> Inspect.inspect(opts)
+
+  defp inspect_record(value, opts), do: Inspect.inspect(value, opts)
 
   @doc """
   The place of the `assert` as `file:line`, or `nil` if it is not known.

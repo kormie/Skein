@@ -374,6 +374,8 @@ The mapping from Skein module names to Elixir runtime modules:
 | `Uuid` | `Skein.Runtime.Stdlib.Uuid` |
 | `Instant` | `Skein.Runtime.Stdlib.Instant` |
 | `Duration` | `Skein.Runtime.Stdlib.Duration` |
+| `Email` | `Skein.Runtime.Stdlib.Email` |
+| `Url` | `Skein.Runtime.Stdlib.Url` |
 
 No capabilities are required for stdlib calls. See the [Standard Library reference](/Skein/reference/stdlib/) for the full API.
 
