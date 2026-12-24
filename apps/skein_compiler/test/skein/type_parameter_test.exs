@@ -102,6 +102,14 @@ defmodule Skein.TypeParameterTest do
     assert [%{code: "E0056", location: %{line: 5}}] = errors(source)
   end
 
+  # Nothing can be a value of such a type, so do not ask for one
+  test "a function that returns something unknown has no error about its return type" do
+    for {type, column} <- [{"Option", 22}, {"List[List]", 27}, {"Result[Int]", 22}] do
+      assert [%{code: "E0056", location: %{col: ^column}}, %{code: "E0010"}] =
+               errors("module M { fn f() -> #{type} { None } }")
+    end
+  end
+
   test "a wrong number inside a type" do
     assert [%{code: "E0056", message: "'Int' takes 0" <> _, location: %{col: 25}}] =
              errors("module M { fn f(x: List[Int[Int]]) -> Int { List.length(x) } }")

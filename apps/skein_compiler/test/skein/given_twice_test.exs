@@ -245,13 +245,28 @@ defmodule Skein.GivenTwiceTest do
       end
     end
 
-    test "is the only error about such a type, and there is no exception" do
+    test "is the only error about such a type, whichever of the two a program means" do
       names =
         ~w(Int Float String Bool Uuid Instant Duration Email Url Json) ++
           ~w(Option Result List Map Set HttpRequest LlmResponse ToolName HttpError StoreError)
 
       for name <- names, declaration <- ["type #{name} { a: Int }", "enum #{name} { A B }"] do
         use = "fn f(x: #{name}) -> #{name} { x }"
+        assert [%{code: "E0011"}] = errors("module M { #{declaration} #{use} }"), declaration
+      end
+
+      # These are right, and still are after the declaration has another name
+      for type <- [
+            "Option[Int]",
+            "Result[Int, String]",
+            "List[Int]",
+            "Map[String, Int]",
+            "Set[Int]"
+          ],
+          name = type |> String.split("[") |> hd(),
+          declaration <- ["type #{name} { a: Int }", "enum #{name} { A B }"] do
+        use = "fn f(x: #{type}) -> #{type} { x }"
+        assert errors("module M { #{use} }") == []
         assert [%{code: "E0011"}] = errors("module M { #{declaration} #{use} }"), declaration
       end
     end

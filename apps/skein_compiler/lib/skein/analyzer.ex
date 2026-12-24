@@ -1845,10 +1845,14 @@ defmodule Skein.Analyzer do
   end
 
   defp written_type_errors(%AST.TypeRef{name: name, params: params, meta: meta}, env) do
-    # A `List` that the program declares itself has an error of its own (E0011)
-    letters = if env.types[name] == :builtin, do: Map.get(@type_parameters, name, []), else: []
+    letters = Map.get(@type_parameters, name, [])
 
     cond do
+      # The program declares a `List` of its own, which is an error (E0011). Which of the
+      # two is meant here is not known.
+      letters != [] and env.types[name] != :builtin ->
+        []
+
       not Map.has_key?(env.types, name) ->
         # A suggestion can replace the name as it is. "TypeName" is only a template.
         span = if suggest_types(name, env) != "", do: span_from_meta(meta, name)
@@ -1977,9 +1981,14 @@ defmodule Skein.Analyzer do
   # a mistake in the program could be behind it. An `:unknown` further inside, as in
   # Result[_, String], is let through.
   @doc false
-  def boundary_type_errors(_actual, :unknown, _meta, _env), do: []
+  def boundary_type_errors(actual, declared, meta, env) do
+    # A declared type with a mistake in it (E0056) cannot be named in an error
+    if nameable(declared) == declared,
+      do: unverified_errors(actual, declared, meta, env),
+      else: []
+  end
 
-  def boundary_type_errors(:unknown, declared, meta, env) do
+  defp unverified_errors(:unknown, declared, meta, env) do
     [
       %Error{
         code: "E0037",
@@ -1998,7 +2007,7 @@ defmodule Skein.Analyzer do
     ]
   end
 
-  def boundary_type_errors(actual, declared, meta, env) do
+  defp unverified_errors(actual, declared, meta, env) do
     case find_widened(actual) do
       nil ->
         []
