@@ -4865,6 +4865,28 @@ defmodule Skein.AnalyzerTest do
 
       assert Enum.any?(errors, fn e -> e.code == "E0036" and e.severity == :error end)
     end
+
+    test "reports each of them anywhere in an expression, and in a function of an agent" do
+      for {call, code} <- [
+            {"transition(Phase.Done)", "E0033"},
+            {~s|suspend("wait")|, "E0034"},
+            {"stop()", "E0036"},
+            {"emit Seen { n: 1 }", "E0039"}
+          ],
+          place <- [
+            "module M { enum Phase { Done } fn f() -> List[Int] { [{ CALL }] } }",
+            "module M { enum Phase { Done } tool A.B { input { a: Int } output { y: Int } " <>
+              "implement { Ok({ y: { CALL } }) } } }",
+            ~s|module M { enum Phase { Done } scenario "s" { given { a: { CALL } } | <>
+              "expect { assert 1 == 1 } } }",
+            "agent A { enum Phase { Done -> [] } on start(n: Int) -> { transition(Phase.Done) } " <>
+              "on phase(Phase.Done) -> { stop() } fn f() -> Int { let _x = { CALL } 1 } }"
+          ] do
+        source = String.replace(place, "CALL", call)
+        assert %{message: message} = Enum.find(analyze_errors(source), &(&1.code == code)), source
+        assert message =~ "can only be used in agent handlers"
+      end
+    end
   end
 
   # ------------------------------------------------------------------

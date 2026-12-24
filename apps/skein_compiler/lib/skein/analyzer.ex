@@ -43,13 +43,13 @@ defmodule Skein.Analyzer do
   - E0030: Invalid phase transition
   - E0031: Unreachable phase (warning)
   - E0032: Phase handler missing
-  - E0033: `transition()` outside agent, in an agent with no Phase enum, or not as the last step of a handler
-  - E0034: `suspend()` outside agent, or where a value is expected
+  - E0033: `transition()` outside agent (also: `transition()` in an agent with no Phase enum)
+  - E0034: `suspend()` outside agent
   - E0035: `idempotent()` outside handler
-  - E0036: `stop()` outside agent, or where a value is expected
+  - E0036: `stop()` outside agent
   - E0037: Unverified type at a declared boundary (`:unknown` or an incompatible branch widening crossing a declared fn return)
   - E0038: Provider contract violation (a scenario `implement` block whose signature does not match its capability's provider contract, or under a capability with no provider contract)
-  - E0039: `emit` outside agent (agent-only construct; module code records events with `event.log`), or where a value is expected
+  - E0039: `emit` outside agent (agent-only construct; module code records events with `event.log`)
 
   ### Supervisor (E004x)
   - E0040: Invalid supervisor strategy
@@ -470,7 +470,7 @@ defmodule Skein.Analyzer do
     # Pass 6: Unreachable code after stop() warnings
     errors = errors ++ check_unreachable_after_stop(ast.declarations)
 
-    # Pass 7: agent-only lifecycle calls (transition/suspend/stop) outside
+    # Pass 7: agent-only lifecycle calls (transition/suspend/stop/emit) outside
     # agent handlers, so codegen never sees these nodes on the module path
     errors = errors ++ AgentChecks.check_agent_only_calls(ast.declarations, env)
 
@@ -531,12 +531,7 @@ defmodule Skein.Analyzer do
 
     # Pass 4: Validate transition() calls match declared transitions
     errors = errors ++ AgentChecks.validate_transition_calls(ast, env)
-
-    # Pass 4b: Lifecycle calls only where they can do their work
-    errors =
-      errors ++
-        AgentChecks.check_agent_only_calls(ast.fns, env) ++
-        AgentChecks.check_lifecycle_positions(ast, env)
+    errors = errors ++ AgentChecks.check_agent_only_calls(ast.fns, env)
 
     # Pass 5: Type-check agent function bodies
     errors = errors ++ check_functions(ast.fns, env)
@@ -2613,11 +2608,7 @@ defmodule Skein.Analyzer do
          ]}
 
       true ->
-        # Handlers read agent state as `state.<field>`
-        suggestion =
-          if is_map_key(env.variables, "state") and name in Map.get(env, :state_fields, []),
-            do: "state.#{name}",
-            else: suggest_identifier(name, env)
+        suggestion = suggest_identifier(name, env)
 
         fix_hint =
           if suggestion,
@@ -4905,7 +4896,6 @@ defmodule Skein.Analyzer do
   defp build_agent_env(%AST.Agent{
          name: agent_name,
          capabilities: capabilities,
-         state: state,
          phases: phases,
          fns: fns,
          meta: meta
@@ -4951,7 +4941,6 @@ defmodule Skein.Analyzer do
       enums: enums,
       functions: functions,
       variables: %{},
-      state_fields: Enum.map(state, & &1.name),
       capabilities: capabilities,
       tool_error_names: [],
       tool_outputs: %{},

@@ -218,11 +218,11 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0030 | error | Invalid phase transition |
 | E0031 | warning | Unreachable phase |
 | E0032 | error | Phase handler missing |
-| E0033 | error | `transition()` outside an agent, in an agent that declares no `Phase` enum, or not as the last step of an agent handler |
-| E0034 | error | `suspend()` outside agent handlers, or where a value is expected |
+| E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
+| E0034 | error | `suspend()` outside agent handlers |
 | E0035 | error | `idempotent()` outside handler bodies |
-| E0036 | error | `stop()` outside agent handlers, or where a value is expected |
-| E0039 | error | `emit` outside agent handlers (module code records events with `event.log`), or where a value is expected |
+| E0036 | error | `stop()` outside agent handlers |
+| E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 
 ### Supervisor Errors
 

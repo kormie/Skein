@@ -170,8 +170,6 @@ See [Runtime > Agents: Suspending and Resuming](/Skein/runtime/agents/#suspendin
 | `suspend(reason)` | Pause the agent for external input |
 | `emit EventName { field: value }` | Record a domain event |
 
-The first three are the last step of a handler: the last expression of its body, or of an arm when that last expression is a `match`. `emit` may also stand on a line of its own before the last step. Anywhere else each of them is a compile error, except that code after `stop()` or `suspend()` is a warning.
-
 ## State
 
 The `state` block declares the agent's typed state field schema. In 1.0 it is a **declaration only**: start parameters are not merged into the runtime state map (`get_state/1` returns `%{}`), and `transition(Phase.X)` takes exactly one argument — the target phase — so transitions cannot carry state updates either.

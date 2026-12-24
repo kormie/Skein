@@ -7,9 +7,8 @@ defmodule Skein.Analyzer.AgentChecks do
   - Phase handler coverage (E0032).
   - `transition()` call validation against the declared Phase enum
     (E0030/E0033).
-  - Agent-only lifecycle constructs outside agents, or in a place of an agent
-    handler where they cannot do their work: `transition()` E0033, `suspend()`
-    E0034, `stop()` E0036, `emit` E0039.
+  - Agent-only lifecycle constructs outside agents: `transition()` E0033,
+    `suspend()` E0034, `stop()` E0036, `emit` E0039.
 
   Shared helpers (error-location plumbing, name suggestions) stay in
   `Skein.Analyzer` and are reached through its `@doc false` seams.
@@ -18,6 +17,9 @@ defmodule Skein.Analyzer.AgentChecks do
   alias Skein.Analyzer
   alias Skein.AST
   alias Skein.Error
+
+  @handler_hint "Move this to an agent handler (on start/on phase). A function can return a " <>
+                  "value for the handler to match on"
 
   # ------------------------------------------------------------------
   # Phase transition validation
@@ -275,125 +277,71 @@ defmodule Skein.Analyzer.AgentChecks do
   end
 
   defp collect_transitions_from_body(_), do: []
-
   # ------------------------------------------------------------------
-  # Lifecycle calls where they cannot do their work:
-  # E0033 transition(), E0034 suspend(), E0036 stop(), E0039 emit
+  # Agent-only lifecycle calls outside agent handlers:
+  # E0033 transition(), E0034 suspend(), E0036 stop()
   # ------------------------------------------------------------------
-
-  @lifecycle [AST.Transition, AST.Suspend, AST.Stop, AST.Emit]
 
   @doc """
   Reject agent-only lifecycle constructs outside agent handlers:
   `transition()` E0033, `suspend()` E0034, `stop()` E0036, `emit` E0039.
+
+  Takes the declarations of a module, or the fns of an agent. The handlers of the
+  agents in a module are where these constructs belong.
   """
   @spec check_agent_only_calls([struct()], map()) :: [Error.t()]
   def check_agent_only_calls(declarations, env) do
-    for declaration <- declarations,
-        not is_struct(declaration, AST.Agent),
-        %kind{} = node <- AST.walk(declaration),
-        kind in @lifecycle,
-        do: agent_only_call_error(kind, node.meta, env)
+    declarations
+    |> Enum.reject(&match?(%AST.Agent{}, &1))
+    |> Enum.flat_map(&AST.walk/1)
+    |> Enum.flat_map(fn
+      %AST.Transition{meta: meta} -> [agent_only_call_error(:transition, meta, env)]
+      %AST.Suspend{meta: meta} -> [agent_only_call_error(:suspend, meta, env)]
+      %AST.Stop{meta: meta} -> [agent_only_call_error(:stop, meta, env)]
+      %AST.Emit{meta: meta} -> [agent_only_call_error(:emit, meta, env)]
+      _ -> []
+    end)
   end
 
-  @doc """
-  Reject a lifecycle call inside an agent handler that is not its last step.
-  What a handler does last tells the agent what to do next, so the call would
-  have no effect anywhere else. `emit` may also stand on a line of its own before
-  the last step. Code after `stop()` or `suspend()` is a warning (W0003).
-  """
-  @spec check_lifecycle_positions(AST.Agent.t(), map()) :: [Error.t()]
-  def check_lifecycle_positions(%AST.Agent{handlers: handlers}, env) do
-    for handler <- handlers, node <- misplaced(handler.body, :last) do
-      {code, name} =
-        case node do
-          %AST.Transition{} -> {"E0033", "transition()"}
-          %AST.Suspend{} -> {"E0034", "suspend()"}
-          %AST.Stop{} -> {"E0036", "stop()"}
-          %AST.Emit{} -> {"E0039", "emit"}
-        end
-
-      {place, hint} =
-        if name == "emit",
-          do:
-            {"the last step of an agent handler, or on its own line before it",
-             "Move the emit out of the expression around it"},
-          else:
-            {"the last step of an agent handler",
-             "It decides what the agent does next, so nothing can come after it or use its value"}
-
-      %Error{
-        code: code,
-        severity: :error,
-        message: "#{name} must be #{place}",
-        location: Analyzer.location_from_meta(node.meta, env.file),
-        fix_hint: hint
-      }
-    end
-  end
-
-  # The lifecycle calls in `node` that codegen has no place for. `position` is
-  # what `node` is to the handler: its `:last` step, a `:statement` before
-  # that, or a part of a `:value`.
-  defp misplaced(%AST.Block{expressions: [_ | _] = expressions}, position) do
-    {before, [last]} = Enum.split(expressions, -1)
-    earlier = if position == :last, do: :statement, else: :value
-    Enum.flat_map(before, &misplaced(&1, earlier)) ++ misplaced(last, position)
-  end
-
-  defp misplaced(%AST.Match{subject: subject, arms: arms}, :last) do
-    misplaced(subject, :value) ++ Enum.flat_map(arms, &misplaced(&1.body, :last))
-  end
-
-  defp misplaced(%kind{} = node, position)
-       when kind in @lifecycle and position != :value and
-              (position == :last or kind != AST.Transition) do
-    for %inner{} = node <- tl(AST.walk(node)), inner in @lifecycle, do: node
-  end
-
-  defp misplaced(node, _position) do
-    for %kind{} = node <- AST.walk(node), kind in @lifecycle, do: node
-  end
-
-  defp agent_only_call_error(AST.Transition, meta, env) do
+  defp agent_only_call_error(:transition, meta, env) do
     %Error{
       code: "E0033",
       severity: :error,
       message:
         "transition() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase) — phases only exist in agents",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { transition(Phase.Next) }",
       fix_changes: :code
     }
   end
 
-  defp agent_only_call_error(AST.Suspend, meta, env) do
+  defp agent_only_call_error(:suspend, meta, env) do
     %Error{
       code: "E0034",
       severity: :error,
       message:
         "suspend() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase)",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { suspend(\"reason\") }",
       fix_changes: :code
     }
   end
 
-  defp agent_only_call_error(AST.Stop, meta, env) do
+  defp agent_only_call_error(:stop, meta, env) do
     %Error{
       code: "E0036",
       severity: :error,
       message: "stop() can only be used in agent handlers, not in functions or module handlers",
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Move this to an agent handler (on start/on phase)",
+      fix_hint: @handler_hint,
       fix_code: "on phase(Phase.Name) -> { stop() }",
       fix_changes: :code
     }
   end
 
-  defp agent_only_call_error(AST.Emit, meta, env) do
+  defp agent_only_call_error(:emit, meta, env) do
     %Error{
       code: "E0039",
       severity: :error,
