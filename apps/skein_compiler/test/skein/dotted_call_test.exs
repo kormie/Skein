@@ -86,6 +86,17 @@ defmodule Skein.DottedCallTest do
       end
     end
 
+    test "is a table of the store without `store.` in front of it" do
+      written = ~s|users.get("u1")|
+      error = only_error(written)
+      assert %{code: "E0010", fix_code: "store.users", fix_changes: :code} = error
+      assert error.fix_hint == "Did you mean 'store.users'?"
+
+      assert {:ok, fixed} = Edit.apply_fix(in_fn(written), error)
+      assert fixed == in_fn("store." <> written)
+      assert errors(fixed) == []
+    end
+
     test "is replaced by a close name in scope" do
       source = """
       module M {

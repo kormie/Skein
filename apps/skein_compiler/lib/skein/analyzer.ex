@@ -5475,7 +5475,12 @@ defmodule Skein.Analyzer do
          heads = Map.keys(env.variables) ++ Map.keys(call_heads(env)),
          false <- name in heads or is_map_key(env.functions, name) or is_map_key(env.types, name) do
       owners = call_heads(fn_name, env)
-      suggestion = similar_name(name, owners) || similar_name(name, heads)
+
+      suggestion =
+        if is_map_key(store_tables(env), name),
+          do: "store.#{name}",
+          else: similar_name(name, owners) || similar_name(name, heads)
+
       span = if suggestion, do: span_from_meta(meta, name)
 
       %Error{
