@@ -2826,10 +2826,14 @@ defmodule Skein.Analyzer do
     {result_type, subject_errors ++ arm_errors ++ consistency_errors ++ missing_errors}
   end
 
-  # An assert has no value of its own, but its expression can be wrong.
-  def infer_type(%AST.Assert{expr: expr}, env) do
-    {_expr_type, expr_errors} = infer_type(expr, env)
-    {:unknown, expr_errors}
+  # An assert has no value of its own, but its expression can be wrong. Only `true` passes,
+  # so a value that is no Bool would always fail, whatever it is.
+  def infer_type(%AST.Assert{expr: expr, meta: meta}, env) do
+    {type, errors} = infer_operand(expr, env)
+
+    if type == :bool or permissive_type?(type),
+      do: {:unknown, errors},
+      else: {:unknown, errors ++ [assert_type_error(type, expr, meta, env)]}
   end
 
   # RefundAgent.start(...) and RefundAgent.resume(id, Phase.X)
@@ -4014,6 +4018,44 @@ defmodule Skein.Analyzer do
   # Int and Float divide in different ways, and a guard cannot hold one.
   @guard_safe_binary_ops [:+, :-, :*, :==, :!=, :<, :>, :<=, :>=, :&&, :||]
   @guard_safe_unary_ops [:not, :negate]
+
+  defp assert_type_error(type, expr, meta, env) do
+    error = %Error{
+      code: "E0020",
+      severity: :error,
+      message: "'assert' needs a Bool, got #{format_type(type)}",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "Compare it with the value that you expect: 'assert ... == ...'"
+    }
+
+    case type do
+      {:result, :bool, _err_type} ->
+        Assertions.add_bang(
+          %{error | fix_hint: "Write '!' after it, and 'assert' checks the Bool in the Ok"},
+          expr,
+          env
+        )
+
+      {:result, _ok_type, _err_type} ->
+        %{
+          error
+          | fix_hint:
+              "Compare it with the Result that you expect: 'assert ... == Ok(...)'. " <>
+                "'assert Result.is_ok(...)' takes every Ok"
+        }
+
+      {:option, _type} ->
+        %{
+          error
+          | fix_hint:
+              "Check the value in it: 'match ... { Some(value) -> assert value == ... " <>
+                "None -> assert false }'. 'assert Option.is_some(...)' takes every Some"
+        }
+
+      _ ->
+        error
+    end
+  end
 
   defp check_guard(nil, _env), do: []
 

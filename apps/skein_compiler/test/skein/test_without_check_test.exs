@@ -75,6 +75,11 @@ defmodule Skein.TestWithoutCheckTest do
       # writes what the test then reads
       assert given.(~s|a: memory.put("k", "v")!|) == []
       assert given.(~s|a: saved("k")|) == []
+      # an Err may mean that there is nothing to read
+      assert given.(~s|a: memory.put("k", "v")|) ==
+               [{"W0001", "Nothing looks at the Result in 'a', which may be an Err"}]
+
+      assert given.(~s|_a: memory.put("k", "v")|) == []
       # used by the next value
       assert given.(~s|key: "k" done: saved(key)|) == []
       assert given.(~s|key: "k" done: saved("${key}")|) == []
@@ -220,9 +225,8 @@ defmodule Skein.TestWithoutCheckTest do
             "match n() { 1 -> must(true) _ -> assert false }",
             "match n() { x -> assert x == 1 }",
             "let _ = even(1)",
-            # not a Bool
+            # neither a Bool nor a Result
             ~s|memory.put("k", "v")!|,
-            "parsed(\"x\")",
             "n()",
             "p()"
           ] do
@@ -279,6 +283,221 @@ defmodule Skein.TestWithoutCheckTest do
           assert errors(fixed) == []
         end
       end
+    end
+  end
+
+  describe "a Result that nothing looks at" do
+    # What gives a Result, and whether its Ok is a Bool.
+    @results [
+      {"one(1)", false},
+      {"parsed(\"x\")", true},
+      {"n() |> one()", false},
+      {"n()\n    |> one()", false},
+      {"one(\n    n()\n  )", false},
+      {"Ok(1)", false},
+      {"parsed(\"a) b\")", true},
+      {"one(List.length([(1 + 2)]))", false},
+      {"[1, 2] |> List.length() |> one()", false},
+      {"holder().inside", false},
+      {"Ok(one(1))!", false}
+    ]
+
+    defp unlooked(statements, test) do
+      source =
+        @module
+        |> String.replace(
+          "BODY",
+          "type Holder { inside: Result[Int, String] } " <>
+            "fn holder() -> Holder { Holder { inside: one(n()) } } #{test}"
+        )
+        |> String.replace("BODY", statements)
+
+      {source, errors(source)}
+    end
+
+    test "is an error in every kind of test, wherever it stands, with an exact fix" do
+      for test <- @tests,
+          {text, bool?} <- @results,
+          {before, rest} <- [
+            {"", ""},
+            {"assert 1 == 1 ", ""},
+            {"let x = 1\n", "\n assert x == 1"},
+            {"match n() { 1 -> ", " _ -> assert false }"},
+            {"let y = match n() { x -> { ", " x } } assert y == 1"}
+          ] do
+        {source, errors} = unlooked(before <> text <> rest, test)
+        assert [%{code: "E0053", fix_hint: hint} = error] = errors, source
+        assert error.message =~ "Nothing looks at this Result"
+        assert hint =~ "'!'" and hint =~ "'let _ = '"
+
+        assert {:ok, fixed} = Edit.apply_fix(source, error)
+
+        assert fixed ==
+                 String.replace(source, before <> text <> rest, before <> text <> "!" <> rest)
+
+        # What is in the Ok can be a Bool, which has to be checked as well.
+        if bool? do
+          assert [%{code: "E0053"} = error] = errors(fixed)
+          assert {:ok, fixed} = Edit.apply_fix(fixed, error)
+          assert fixed =~ before <> "assert " <> text <> "!" <> rest
+          assert errors(fixed) == []
+        else
+          assert errors(fixed) == [], fixed
+        end
+      end
+    end
+
+    test "is an error although an effect gave it" do
+      {source, errors} = unlooked(~s|memory.put("k", "v")|, Enum.at(@tests, 1))
+      assert [%{code: "E0053"} = error] = errors
+
+      assert {:ok, fixed} = Edit.apply_fix(source, error)
+      assert fixed =~ ~s|{ memory.put("k", "v")! }|
+      assert errors(fixed) == []
+    end
+
+    test "in brackets gets the sign inside them, where it means the same" do
+      for {text, fixed_text} <- [
+            {"(one(1))", "(one(1)!)"},
+            {"(n() |> one())", "(n() |> one()!)"}
+          ] do
+        {source, [%{code: "E0053"} = error]} = unlooked(text, hd(@tests))
+        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        assert fixed == String.replace(source, "{ #{text} }", "{ #{fixed_text} }")
+        assert errors(fixed) == []
+      end
+    end
+
+    test "is one error, also from llm.json, which gets a warning in a function" do
+      source = """
+      module M {
+        capability model("anthropic", "m")
+        type P { x: Int }
+        fn ask() -> Int { llm.json[P]("m", "a", "b") 1 }
+        scenario "s" { expect { llm.json[P]("m", "a", "b") assert ask() == 1 } }
+      }
+      """
+
+      {:ok, %{errors: errors, warnings: warnings}} = Compiler.check_string(source)
+      assert [%{code: "E0053", location: %{line: 5}}] = errors
+      assert [%{code: "W0001", location: %{line: 4}}] = warnings
+    end
+
+    test "is fine if something looks at it, or if the test says that nothing does" do
+      for text <- [
+            "one(1)!",
+            "assert one(1) == Ok(1)",
+            "assert Result.is_err(one(2))",
+            "let r = one(1) assert r == Ok(1)",
+            "let _ = one(2)",
+            "let r = match n() { x -> one(x) } assert r == Ok(1)",
+            "match one(1) { Ok(x) -> assert x == 1 Err(_) -> assert false }"
+          ] do
+        assert {_, []} = unlooked(text, hd(@tests)), text
+      end
+    end
+
+    test "in given gets a warning with an exact fix" do
+      source = """
+      module M {
+        capability memory.kv("n")
+        scenario "s" {
+          given {
+            a: memory.put("k", "a) b")
+          }
+          expect { assert memory.get("k")! == "a) b" }
+        }
+      }
+      """
+
+      assert {:ok, %{errors: [], warnings: [%{code: "W0001"} = warning]}} =
+               Compiler.check_string(source)
+
+      assert {:ok, fixed} = Edit.apply_fix(source, warning)
+      assert fixed == String.replace(source, ~s|"a) b")\n|, ~s|"a) b")!\n|)
+      assert {:ok, %{errors: [], warnings: []}} = Compiler.check_string(fixed)
+    end
+
+    # An argument of `one` can hold brackets, strings with brackets, and calls.
+    defp int do
+      tree(member_of(["1", "n()", "p().x", ~s|String.length("a) (b")|]), fn int ->
+        one_of([
+          map(int, &"(#{&1})"),
+          map(int, &"Result.unwrap(one(#{&1}), 0)"),
+          map({int, int}, fn {left, right} -> "List.length([#{left}, #{right}])" end),
+          map({int, int}, fn {left, right} -> "#{left} +\n #{right}" end)
+        ])
+      end)
+    end
+
+    property "gets the sign at its end" do
+      check all(
+              int <- int(),
+              text <- member_of(["one(#{int})", "#{int} |> one()", "(one(#{int}))"]),
+              rest <- member_of(["", "\n assert n() == 1"])
+            ) do
+        {source, errors} = unlooked("\n #{text}#{rest}", hd(@tests))
+        assert [%{code: "E0053"} = error] = errors, source
+        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        # One character more, and nothing left to say
+        assert String.length(fixed) == String.length(source) + 1
+        assert errors(fixed) == [], fixed
+      end
+    end
+  end
+
+  describe "an assert of a value that is no Bool" do
+    test "is an error with the type in it" do
+      for {text, type, hint} <- [
+            {"n()", "Int", "assert ... == ..."},
+            {~s|"text"|, "String", "assert ... == ..."},
+            {"p()", "P", "assert ... == ..."},
+            {"[1]", "List[Int]", "assert ... == ..."},
+            {"one(1)", "Result[Int, String]", "assert ... == Ok(...)"},
+            {"List.first([1])", "Option[Int]", "Some(value)"},
+            {"List.first([true])", "Option[Bool]", "Option.is_some"}
+          ],
+          test <- @tests do
+        {source, errors} = unchecked("assert #{text}", test)
+        assert [%{code: "E0020", edit_kind: nil} = error] = errors, source
+        assert error.message == "'assert' needs a Bool, got #{type}"
+        assert error.fix_hint =~ hint
+      end
+    end
+
+    test "is an error in a function too" do
+      assert [%{code: "E0020", message: "'assert' needs a Bool, got Int"}] =
+               errors(~s|module M { fn f(x: Int) -> Int { assert x x } }|)
+    end
+
+    test "gets the sign that takes the Bool out of a Result" do
+      for text <- ["parsed(\"x\")", "\"x\" |> parsed()", "(parsed(\"x\"))"] do
+        {source, [%{code: "E0020"} = error]} = unchecked("assert #{text}", hd(@tests))
+        assert error.fix_hint =~ "'!'"
+        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        assert String.length(fixed) == String.length(source) + 1
+        assert errors(fixed) == []
+      end
+    end
+
+    test "is fine for a value whose type nobody knows" do
+      source = """
+      module M {
+        capability http.out("a.test")
+        scenario "s" {
+          capability http.out("a.test") {
+            implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+              Ok(HttpResponse { status: 200, body: { ok: true }, headers: {} })
+            }
+          }
+          expect {
+            assert http.get("https://a.test/")!.body.ok
+          }
+        }
+      }
+      """
+
+      assert errors(source) == []
     end
   end
 end

@@ -1,0 +1,17 @@
+-- expect: E0053
+-- An Err does not make a test fail, unless something looks at it.
+module TestResultWithoutUnwrap {
+  capability store.table("orders", Order)
+
+  type Order {
+    id: String @primary
+    total: Int
+  }
+
+  scenario "an order is saved" {
+    expect {
+      store.orders.put(Order { id: "o-1", total: 3 })
+      assert store.orders.get("o-1")!.total == 3
+    }
+  }
+}
