@@ -469,7 +469,9 @@ never run, so it is an error too (`E0030`). A phase that no arrows lead to from 
 that `on start` goes to never runs either, and gets a warning (`E0031`). If `on start`
 suspends, a resume can go to any phase (§6.8), so there is no warning.
 
-An agent is started and resumed with calls on its name (§6.8).
+An agent is started and resumed with calls on its name (§6.8), in the module that
+declares it. Another module can call a tool of that module which does it. An agent at
+the top level has no such module, so only Elixir code can start it, or the agent itself.
 
 ### 3.8 Tools
 

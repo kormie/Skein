@@ -99,6 +99,8 @@ handler http POST "/orders/:id" (req) -> {
 
 This works in the functions, handlers and tools of the module that declares the agent, and in its agents. It needs `capability process.spawn`, and the arguments are checked like those of any call.
 
+Another module can call a [tool](/Skein/language/tools/) of that module which starts the agent. An agent in a file of its own has no module that could do it. Only [Elixir code](/Skein/runtime/agents/#starting-an-agent) can start it, or the agent itself. If your program has to start it, put the agent inside a module.
+
 `start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
 
 The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).

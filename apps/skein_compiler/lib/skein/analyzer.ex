@@ -4899,10 +4899,10 @@ defmodule Skein.Analyzer do
         "No agent '#{name}' is declared in this module, so there is no '#{name}.#{action}'",
       location: location_from_meta(meta, env.file),
       fix_hint:
-        "An agent is started and resumed in the module that declares it; expose a tool " <>
-          "there and call it with tool.call",
-      fix_code: tool_call_instead(name, action),
-      fix_changes: :rules
+        "An agent can be started and resumed only in the module that declares it. " <>
+          "If '#{name}' has a file of its own, put it and this code in one module. " <>
+          "If another module declares it, call a tool of that module which calls " <>
+          "'#{name}.#{action}'"
     }
 
     case suggest_name(name, Map.keys(env.agents)) do
