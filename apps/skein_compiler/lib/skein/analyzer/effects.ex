@@ -3,9 +3,10 @@ defmodule Skein.Analyzer.Effects do
   Finds what a piece of a program does: the effects it calls and the local
   functions it uses.
 
-  The capability check, the unused-capability warning, the purity check and the
-  scenario envelope check all ask here, so they cannot disagree about where an
-  effect may hide. What each of them does with the answer is its own business.
+  The capability check, the warnings about unused capabilities and values, the
+  purity check and the check of scenarios all ask here, so they cannot disagree
+  about where an effect may hide. What each of them does with the answer is its own
+  business.
   Reaching every corner of the program is the job of `Skein.AST.children/1`.
   """
 
@@ -61,6 +62,65 @@ defmodule Skein.Analyzer.Effects do
   @doc "Every effect call in a node, in source order. Local functions are not followed."
   @spec effects(struct()) :: [effect()]
   def effects(node), do: for({:effect, effect} <- reached(node), do: effect)
+
+  @doc """
+  Every effect that a node can cause, in its own code or in the local functions it
+  uses, however many calls away. `functions` has the body of each by name. An agent
+  that is there too, as `{:agent, name}`, is followed where the code starts or
+  resumes it.
+
+  Each effect comes with the calls that lead to it, `[]` when the node calls it
+  itself. A function counts once, where it is used first.
+  """
+  @spec reached_through(struct(), %{(String.t() | {:agent, String.t()}) => struct()}) ::
+          [{effect(), [String.t()]}]
+  def reached_through(node, functions) do
+    {effects, _followed} = follow(node, functions, [], MapSet.new())
+    effects
+  end
+
+  # `followed` holds bodies and not names: an agent and its module may each have a
+  # function of one name.
+  defp follow(node, functions, via, followed) do
+    node
+    |> reached()
+    |> Enum.flat_map_reduce(followed, fn
+      {:effect, effect}, followed ->
+        {inside, followed} = follow_agent(effect, functions, via, followed)
+        {[{effect, Enum.reverse(via)} | inside], followed}
+
+      {:local_fn, name, _meta}, followed ->
+        body = functions[name]
+
+        if body != nil and body not in followed,
+          do: follow(body, functions, [name | via], MapSet.put(followed, body)),
+          else: {[], followed}
+    end)
+  end
+
+  defp follow_agent(effect, functions, via, followed) do
+    agent = functions[{:agent, effect.namespace}]
+
+    if agent != nil and agent not in followed do
+      functions =
+        for %AST.Fn{name: name, body: body} <- agent.fns, into: functions, do: {name, body}
+
+      Enum.flat_map_reduce(
+        agent.handlers,
+        MapSet.put(followed, agent),
+        &follow(&1, functions, [effect.name | via], &2)
+      )
+    else
+      {[], followed}
+    end
+  end
+
+  @doc """
+  How a message names the functions that lead to an effect. Empty for `[]`.
+  """
+  @spec via([String.t()]) :: String.t()
+  def via([]), do: ""
+  def via(functions), do: " (reached via #{Enum.join(functions, " -> ")})"
 
   defp reached_inside(node), do: node |> AST.children() |> Enum.flat_map(&reached/1)
 

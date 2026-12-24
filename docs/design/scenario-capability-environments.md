@@ -128,14 +128,14 @@ use nominal record literals `TypeName { ... }`.
 - **Provider contract types**: `HttpRequest`/`HttpResponse`/`LlmRequest`/`LlmResponse` + `Json`.
 
 **Runtime.** *(largely done — #282)* `Skein.Runtime.CapabilityStack` is a dynamic capability-context
-stack. The scenario test fn registers its tool envelopes; `tool.call` pushes the matching envelope
-(nested under the active tool, else the registered top-level one) and pops on return. Per-effect
+stack. The scenario itself is the outermost envelope; `tool.call` pushes the envelope that the active
+one has for the tool and pops on return. Per-effect
 resolution order: (1) scenario `implement` provider → (2) replay (golden) → (3) deterministic
 test-runner default *(Wave 3)* → (4) live (only if allowed) → (5) structured failure. `uuid`,
 `instant`, and `http` resolve through the stack today (via `Skein.Runtime.Nondeterminism` /
 `Skein.Runtime.Http`); the process-dict override and `Skein.Runtime.Dependencies` are **retired**.
-Propagation to spawned work is **done**: `Skein.Runtime.SpawnContext` captures the capability stack,
-the registered scenario envelopes, and the test policy in the spawning (or, for timers, the
+Propagation to spawned work is **done**: `Skein.Runtime.SpawnContext` captures the capability stack
+and the test policy in the spawning (or, for timers, the
 scheduling) process and reinstalls them inside the spawned body, so `process.spawn` and `timer` task
 bodies resolve effects identically to inline work. (Golden `Replay` is intentionally not propagated —
 its recorded-event cursor is consumed on read, so a concurrent copy would double-serve events.)

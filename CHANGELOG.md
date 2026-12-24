@@ -202,6 +202,19 @@
 - `Skein.Runtime.Agent.resume/2` refuses a phase that the suspended phase has no arrow to.
 - `skein test` stops the agents that a test started when that test ends. `skein trace` shows starts and resumes as events of kind `agent`.
 - The refund example and section 8.4 of the spec now ask a person before a refund goes out. `examples/refund_agent.skein` is a service that you can run and try with `curl`.
+- **Stand-ins work in a scenario itself.** An `implement` block written directly in a scenario now answers the calls that the scenario makes in `given`, in `expect`, and in the functions they use, also in work started with `process.spawn` or `timer`. Before, it was ignored unless it was inside `capability tool.use(T) { ... }`. A tool still gets only what its own envelope declares.
+- **A stand-in answers for the host or model that it names, and for no other.** You can write one for each host. If a scenario has a stand-in for one host or model and calls another one, that is a compile error (E0028) with the declaration to add. Where the compiler cannot see the call, the test fails and says so.
+- **A scenario must declare every tool it reaches (E0028)**, also when the call is inside a function, and also when one envelope is for several tools that call each other. The error also compares hosts and models, and suggests the exact declaration that is missing.
+- **New error E0052: a part of a scenario has no effect.** A stand-in for a host that nothing calls, an envelope for a tool that never runs, a stand-in outside the envelope of the tool it was meant for, and two declarations for the same calls are now errors. When only one correction is possible, the error writes it. It is reported once the rest of the module has no errors, so a misspelled call does not lead to advice to remove a correct stand-in.
+- **New error E0053: nothing checks this Bool.** `n() == 1` in a test without `assert` did nothing, and the test passed. Every Bool that is a statement in a test is now an error, also in the arms of a `match` and when it comes from a function. The fix writes `assert`. Only a call to a function that can give nothing but `true` is accepted, which is how a function with its own asserts ends.
+- A second `expect` block in a scenario is an error. It used to replace the first one silently. A scenario without `expect` is an error and no longer crashes the compiler.
+- `${...}` in the name of a test is an error. The value was left out silently.
+- A value in a test or in `given` that nothing uses gets the warning W0001, as in functions.
+- **Commas between the variants of an enum are accepted**: `enum Urgency { Now, Soon }`. A comma between statements or between the arms of a `match` is still an error, which now says so and removes it.
+- **Fixed: `a` and `_a` were one variable in the compiled program**, and so were `aB` and `ab`. `let _a = 7` changed the value of `a`.
+- Two parameters with one name, one name twice in a pattern, two functions of one name in an agent, and one name twice in `given` are error E0011. Most of them printed the internals of the OTP compiler.
+- **New error E0054: reserved function name.** Names that start with `__`, `module_info`, and `start_link` where there is an agent belong to the compiled program.
+- The page about tests shows how to test with a stand-in.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

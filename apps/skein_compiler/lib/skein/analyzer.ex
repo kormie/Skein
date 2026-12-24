@@ -18,7 +18,8 @@ defmodule Skein.Analyzer do
 
   ### Name Resolution (E001x)
   - E0010: Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond`
-  - E0011: Duplicate definition (same name declared twice in a scope)
+  - E0011: Duplicate definition (same name declared twice in a scope, or for two parameters, two values of a pattern, or two `given` values)
+  - E0054: Reserved function name (`__...`, `module_info`, and `start_link` where there is an agent)
   - E0012: Missing capability declaration
   - E0013: Target written in an effect call (host, model, topic, queue) not covered by any declaration
 
@@ -36,7 +37,7 @@ defmodule Skein.Analyzer do
   - E0025: Constraint annotation on wrong type
   - E0026: Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support)
   - E0027: Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and +/-/* arithmetic)
-  - E0028: Scenario capability envelope is missing/incomplete (a called tool has no `tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary)
+  - E0028: A tool or an effect in a scenario is not declared (a called tool has no `tool.use(T)` envelope, the envelope lacks an effect that the tool has, or the scenario calls a host or model that its stand-ins are not for)
   - E0029: Effect call in a pure context (a `test` body, or a scenario `implement` provider block), reached directly or transitively through local fn calls/references — effects belong in a `scenario`, and providers must be pure
 
   ### Agent (E003x)
@@ -60,6 +61,10 @@ defmodule Skein.Analyzer do
   ### Capability (E004x)
   - E0044: Unknown capability kind
   - E0048: Capability limited to a target that no call can name (a host written as a URL, a pattern, a text that is not fixed)
+  - E0052: Part of a scenario that has no effect (a stand-in, a capability, or a tool envelope that no call uses)
+
+  ### Test (E005x)
+  - E0053: A Bool in a test that nothing checks (a comparison without `assert`)
 
   ### Agent (E004x)
   - E0045: Reads a state field that never has a value (no `on start` parameter of that name)
@@ -76,9 +81,11 @@ defmodule Skein.Analyzer do
   alias Skein.Error
 
   alias Skein.Analyzer.AgentChecks
+  alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
-  alias Skein.Analyzer.Effects
+  alias Skein.Analyzer.Names
   alias Skein.Analyzer.Purity
+  alias Skein.Analyzer.Scenarios
   alias Skein.Analyzer.Warnings
   alias Skein.CodeGen.Variant
 
@@ -429,6 +436,11 @@ defmodule Skein.Analyzer do
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variant_fields(&1, env))
 
+    # An agent inside the module has a run of its own (Pass 9)
+    own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
+    errors = errors ++ Names.check_duplicates(own_declarations, env)
+    errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
+
     # Pass 1: Validate type and enum declarations
     errors = errors ++ validate_declarations(ast.declarations, env)
 
@@ -443,11 +455,6 @@ defmodule Skein.Analyzer do
 
     # Pass 2e: Type-check tool `implement` bodies (#253)
     errors = errors ++ check_tool_implement_inference(ast.declarations, env)
-
-    # Pass 2f: Scenario capability envelope coverage (#281) — each tool a
-    # scenario calls must declare a tool.use(T) envelope covering the tool's
-    # transitive effect summary.
-    errors = errors ++ check_scenario_envelopes(ast.declarations, env)
 
     # Pass 2g: Purity of `test` bodies and scenario `implement` providers (#273)
     # — `test` is for pure unit tests (effects belong in `scenario`); provider
@@ -498,6 +505,11 @@ defmodule Skein.Analyzer do
     non_agent_decls = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ check_schema_type_params(non_agent_decls ++ test_views, env)
 
+    # Pass 11: What each scenario declares against what its code does. This is last,
+    # because a mistake in a call is reported above, and its scenario is then right.
+    rest_is_right? = not Enum.any?(errors, &(&1.severity == :error))
+    errors = errors ++ Scenarios.check(ast.declarations, env, rest_is_right?)
+
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
 
@@ -531,6 +543,9 @@ defmodule Skein.Analyzer do
     phase_atoms = [&Variant.atom/1, &Variant.phase_atom/1]
     errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
     errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
+    errors = errors ++ check_duplicate_definitions(ast.fns, env)
+    errors = errors ++ Names.check_duplicates(ast.handlers ++ ast.fns, env)
+    errors = errors ++ Names.check_reserved(ast.fns, true, env)
     errors = errors ++ AgentChecks.validate_phase_transitions(ast, env)
 
     # Pass 3: Check that all reachable phases have handlers
@@ -2492,14 +2507,19 @@ defmodule Skein.Analyzer do
   # of the pipeline uses; a scenario's `given` bindings are in scope for its
   # `expect` body.
   defp check_test_inference(declarations, env) do
+    functions = for %AST.Fn{name: name, body: body} <- declarations, into: %{}, do: {name, body}
+
+    check_body = fn body, env ->
+      {_type, errors} = infer_type(body, env)
+      errors ++ Assertions.check(body, functions, env)
+    end
+
     Enum.flat_map(declarations, fn
       %AST.Test{body: body} ->
-        {_type, errors} = infer_type(body, env)
-        errors
+        check_body.(body, env)
 
       %AST.Golden{body: body} ->
-        {_type, errors} = infer_type(body, env)
-        errors
+        check_body.(body, env)
 
       %AST.Scenario{given_vars: given_vars, expect_body: body} ->
         {vars, given_errors} =
@@ -2508,8 +2528,7 @@ defmodule Skein.Analyzer do
             {Map.put(vars, name, value_type), errs ++ value_errors}
           end)
 
-        {_type, errors} = infer_type(body, %{env | variables: vars})
-        given_errors ++ errors
+        given_errors ++ check_body.(body, %{env | variables: vars})
 
       _ ->
         []
@@ -4921,184 +4940,6 @@ defmodule Skein.Analyzer do
   # every declared fn-return boundary (#291).
   def types_compatible?(_, _), do: false
 
-  # ------------------------------------------------------------------
-  # Pass 2f: Scenario capability envelope coverage (#281)
-  #
-  # A scenario that calls `tool.call(T)` must declare a `capability tool.use(T)`
-  # envelope, and that envelope must cover T's transitive effect summary — the
-  # nondeterministic/external effects T reaches directly or through helper fns
-  # (effects launder through helpers). Nested tool calls require nested tool
-  # envelopes, checked recursively.
-  # ------------------------------------------------------------------
-
-  # Effect namespaces that must be controlled by an explicit nested capability,
-  # mapped to the nested capability kind that satisfies them. store/memory/event
-  # get scenario-local test defaults at runtime and need no envelope entry.
-  @envelope_effect_caps %{
-    "http" => "http.out",
-    "llm" => "model",
-    "uuid" => "uuid",
-    "instant" => "instant"
-  }
-
-  defp check_scenario_envelopes(declarations, env) do
-    scenarios = Enum.filter(declarations, &match?(%AST.Scenario{}, &1))
-
-    if scenarios == [] do
-      []
-    else
-      ctx = %{
-        tools:
-          declarations
-          |> Enum.filter(&match?(%AST.ToolDecl{}, &1))
-          |> Map.new(fn %AST.ToolDecl{name: name} = t -> {name, t} end),
-        fn_bodies:
-          declarations
-          |> Enum.filter(&match?(%AST.Fn{}, &1))
-          |> Map.new(fn %AST.Fn{name: name, body: body} -> {name, body} end)
-      }
-
-      Enum.flat_map(scenarios, &check_scenario_envelope(&1, ctx, env))
-    end
-  end
-
-  defp check_scenario_envelope(%AST.Scenario{} = scenario, ctx, env) do
-    caps = scenario.capabilities || []
-
-    Enum.flat_map(called_tools(scenario), fn tool_name ->
-      case Enum.find(caps, &tool_use_for?(&1, tool_name)) do
-        nil ->
-          [missing_tool_envelope_error(tool_name, scenario.meta, env)]
-
-        envelope ->
-          check_envelope_covers(tool_name, envelope, scenario.meta, ctx, env, MapSet.new())
-      end
-    end)
-  end
-
-  defp check_envelope_covers(tool_name, envelope, meta, ctx, env, visited) do
-    summary = tool_effect_summary(tool_name, ctx)
-    provided = provided_requirements(envelope.nested || [])
-    missing = MapSet.difference(summary, provided)
-
-    missing_errors =
-      Enum.map(missing, &missing_capability_error(&1, tool_name, meta, env))
-
-    nested_errors =
-      summary
-      |> Enum.filter(&match?({:tool_use, _}, &1))
-      |> Enum.flat_map(fn {:tool_use, other} ->
-        if MapSet.member?(provided, {:tool_use, other}) and not MapSet.member?(visited, other) do
-          nested_env = Enum.find(envelope.nested || [], &tool_use_for?(&1, other))
-          check_envelope_covers(other, nested_env, meta, ctx, env, MapSet.put(visited, tool_name))
-        else
-          []
-        end
-      end)
-
-    missing_errors ++ nested_errors
-  end
-
-  defp tool_effect_summary(tool_name, ctx) do
-    case Map.get(ctx.tools, tool_name) do
-      %AST.ToolDecl{implement: body} when not is_nil(body) ->
-        effect_requirements(body, ctx, MapSet.new())
-
-      _ ->
-        MapSet.new()
-    end
-  end
-
-  # The transitive set of envelope-relevant effect requirements an expression
-  # reaches, following local helper-fn calls (laundering) but treating
-  # `tool.call(Other)` as a boundary (it becomes a {:tool_use, Other} req).
-  defp effect_requirements(node, ctx, visited) do
-    node
-    |> Effects.reached()
-    |> Enum.flat_map(fn
-      {:effect, %{name: "tool.call"} = effect} ->
-        effect |> called_tool() |> Enum.map(&{:tool_use, &1})
-
-      {:effect, %{namespace: namespace}} ->
-        @envelope_effect_caps |> Map.take([namespace]) |> Map.values()
-
-      {:local_fn, name, _meta} ->
-        if is_map_key(ctx.fn_bodies, name) and not MapSet.member?(visited, name) do
-          effect_requirements(ctx.fn_bodies[name], ctx, MapSet.put(visited, name))
-        else
-          []
-        end
-    end)
-    |> MapSet.new()
-  end
-
-  # The tools a scenario calls itself, in `given` and `expect`.
-  defp called_tools(%AST.Scenario{} = scenario) do
-    for %{name: "tool.call"} = effect <- Effects.effects(%{scenario | capabilities: []}),
-        tool_name <- called_tool(effect),
-        uniq: true,
-        do: tool_name
-  end
-
-  # The tool a `tool.call` names: one, or none when the name is a variable.
-  defp called_tool(%{args: args}) do
-    for name <- args |> Enum.take(1) |> Enum.map(&extract_tool_name_from_expr/1), name, do: name
-  end
-
-  defp tool_use_for?(%AST.Capability{kind: "tool.use", params: params}, tool_name) do
-    case params do
-      [param | _] -> extract_tool_name_from_param(param) == tool_name
-      _ -> false
-    end
-  end
-
-  defp tool_use_for?(_, _), do: false
-
-  defp provided_requirements(nested) do
-    nested
-    |> Enum.map(fn %AST.Capability{kind: kind, params: params} ->
-      if kind == "tool.use" do
-        {:tool_use, params |> List.first() |> extract_tool_name_from_param()}
-      else
-        kind
-      end
-    end)
-    |> MapSet.new()
-  end
-
-  defp missing_tool_envelope_error(tool_name, meta, env) do
-    %Error{
-      code: "E0028",
-      severity: :error,
-      message:
-        "Scenario calls tool '#{tool_name}' but declares no 'capability tool.use(#{tool_name})' envelope",
-      location: location_from_meta(meta, env.file),
-      context: nil,
-      fix_hint: "Declare a tool envelope and control the effects '#{tool_name}' exercises",
-      fix_code: "capability tool.use(#{tool_name}) {\n  -- the effects that this tool uses\n}",
-      fix_changes: :rules
-    }
-  end
-
-  defp missing_capability_error(req, tool_name, meta, env) do
-    %Error{
-      code: "E0028",
-      severity: :error,
-      message:
-        "Scenario envelope for tool '#{tool_name}' is missing '#{req_to_capability_decl(req)}', which the tool's effect summary requires",
-      location: location_from_meta(meta, env.file),
-      context: nil,
-      fix_hint: "Add the missing capability inside the 'tool.use(#{tool_name})' envelope",
-      fix_code: req_to_capability_decl(req),
-      fix_changes: :rules
-    }
-  end
-
-  defp req_to_capability_decl({:tool_use, name}), do: "capability tool.use(#{name})"
-  defp req_to_capability_decl("http.out"), do: "capability http.out(\"host\")"
-  defp req_to_capability_decl("model"), do: "capability model(\"provider\", \"model\")"
-  defp req_to_capability_decl(kind), do: "capability #{kind}"
-
   defp effect_namespace?(namespace), do: Map.has_key?(@effect_namespaces, namespace)
 
   defp effect_method?(namespace, method) do
@@ -5361,6 +5202,19 @@ defmodule Skein.Analyzer do
   end
 
   def span_from_meta(_, _), do: nil
+
+  # Where `text` is written, for a node whose meta is at its start or, for a dotted
+  # name, at its last part. nil if the source has something else there.
+  @doc false
+  def span_of_text(%{line: line, col: col}, text, env) do
+    last_part = text |> String.split(".") |> List.last() |> String.length()
+
+    Enum.find_value([col, col - String.length(text) + last_part], fn start ->
+      if start > 0 and
+           String.slice(source_line(env, line, ""), start - 1, String.length(text)) == text,
+         do: Error.span(line, start, String.length(text))
+    end)
+  end
 
   # Insertion point for a new `capability` line: directly under the last
   # declaration the module/agent already has (matching its indentation),

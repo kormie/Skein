@@ -45,9 +45,12 @@ defmodule Skein.Freeze.DiagnosticsFreezeTest do
     warnings = codes |> Enum.filter(&String.starts_with?(&1, "W")) |> Enum.sort()
 
     expected_errors =
-      Enum.map([1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..46) ++ [48], fn n ->
-        "E" <> String.pad_leading(Integer.to_string(n), 4, "0")
-      end)
+      Enum.map(
+        [1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..46) ++ [48, 52, 53, 54],
+        fn n ->
+          "E" <> String.pad_leading(Integer.to_string(n), 4, "0")
+        end
+      )
 
     assert errors == expected_errors
     assert warnings == ["W0001", "W0002", "W0003", "W0004"]

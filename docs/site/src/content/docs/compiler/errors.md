@@ -165,8 +165,9 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
-| E0011 | error | Duplicate definition |
+| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
+| E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
 ### Capability Errors
 
@@ -177,10 +178,11 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0028 | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary |
+| E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
 | E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
 | E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
+| E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
 
@@ -239,11 +241,17 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
 
+### Test Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+
 ### Warnings
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| W0001 | warning | Unused binding |
+| W0001 | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

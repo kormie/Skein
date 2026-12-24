@@ -88,6 +88,9 @@ identifier.)
 {  }  (  )  [  ]
 ```
 
+A comma may stand between the names or values of any list, such as fields, variants, arguments, or
+elements. Between pieces of code (statements, the arms of a `match`, declarations) there is none.
+
 ### 2.6 Literals
 
 ```
@@ -302,6 +305,10 @@ params      = (param ("," param)*)?
 param       = lower_ident ":" type_expr
 ```
 
+No two parameters have the same name (`E0011`). A function cannot have a name that the compiled module
+uses itself (`E0054`): one that starts with `__`, `module_info`, and `start_link` in an agent or in a
+module with an agent, which gets the functions of the module.
+
 ### 3.4 Types
 
 ```
@@ -316,7 +323,7 @@ type_expr   = UpperIdent                              -- simple type: String, In
 ### 3.5 Enums
 
 ```
-enum_decl   = "enum" UpperIdent "{" variant* "}"
+enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
 variant     = UpperIdent [transition_decl] ["(" field* ")"]
 transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
 ```
@@ -438,16 +445,9 @@ store outlives agent processes).
 
 ### 3.10 Tests
 
-> **Status: landed (reconciled 2026-07-02, #279).** The 1.0 testing surface is
-> **scenario-scoped capability environments** — a `scenario` declares the complete capability
-> environment a tool may exercise as a nested
-> `capability tool.use(T) { capability <effect>(...) { implement(...) } }` tree, with `test` reserved
-> for pure unit tests (no effects). Everything below is implemented: parser/AST (#280), envelope
-> coverage of each tool's transitive effect summary (E0028, #281), the runtime resolution stack
-> (#282), transitive provider/test purity (E0029, #295), provider contracts (E0038, #295), and the
-> test-runner default policy + live-effect blocking (#283). The superseded `via` design is **not**
-> the 1.0 surface (and is a structured parse error). Design record:
-> `docs/design/scenario-capability-environments.md`.
+A `test` is a unit test of pure code and has no effects (`E0029`). A `scenario` tests code that
+has them, and declares what stands in for the outside world. A `golden` test replays a recorded
+trace.
 
 ```
 test_decl     = "test" string block
@@ -462,18 +462,82 @@ expect_block  = "expect" "{" assertion* "}"
 assertion     = "assert" expr
 ```
 
+A scenario has one `expect` block, and its items can be in any order.
+
+Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
+`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
+that is a statement follow the same rule. A call to a function of the module that can only give `true`
+is accepted, because that is how a function with asserts of its own ends.
+
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
-scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Because
+scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Each has a name
+of its own (`E0011`). Because
 `store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
 above), `given` is the home for **seeding stateful fixtures** — e.g.
 `given { seeded: store.games.put(Game { ... })! }` pre-populates the scenario-local store the tool
 under test will read. Plain value bindings inside `expect` use ordinary `let`; `given` earns its
 place by making fixture-seeding declarative and visually separate from the assertions.
 
-A nested capability with an `implement` block uses that controlled (test-only, pure) provider; one
-with no `implement` block falls through to the test-runner default policy. A capability envelope holds
-at most one `implement` block. `implement` reuses the keyword tool bodies already use. There is no
-`via` form — a `via` after a capability is rejected with a fix pointing at the envelope form.
+**Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
+the calls that need the capability, in place of the real service. Where it is written says whose
+calls it answers:
+
+- Directly in the scenario: the calls that the scenario makes itself, in `given`, in `expect`, in
+  the functions they use, and in the agents they start.
+- Inside `capability tool.use(T) { ... }`, the *envelope* of the tool `T`: the calls that `T` makes.
+
+```
+scenario "each part has its own ids" {
+  capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000aa")! } }
+  capability tool.use(Ids.New) {
+    capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000bb")! } }
+  }
+  expect { ... }                 -- uuid.new() here gives ...aa, and inside Ids.New ...bb
+}
+```
+
+A tool gets what its own envelope declares and nothing else. It does not get a stand-in that is
+written outside the envelope, because the scenario then would not show what the tool runs with. A tool
+that calls another one has the envelope of that one inside its own, and a tool that calls itself keeps
+its envelope. Work that is started with `process.spawn` or `timer` keeps the stand-ins of the code that
+started it.
+
+A stand-in answers for the target that its capability names, and for no other:
+`capability http.out("api.stripe.com") { ... }` answers for that host. Without a target it answers every
+call of its kind. For several hosts or models, write a capability for each. No two capabilities in one
+place can be for the same call: one for a host next to one for every host is an error (`E0052`), so
+which of them answers is never a question.
+
+**What must be declared (`E0028`).** Every tool that a scenario calls has an envelope. The envelope
+declares each host and model that the tool uses, each tool that it calls, and `uuid` and `instant`.
+A call counts wherever it is written, also in the functions of the module that the scenario or the tool
+uses, and in every phase of an agent that it starts. The effects that a scenario has itself need no declaration, with one exception: if it has a
+stand-in for a host or a model, it declares each other host or model that it calls. Only `llm.embed`
+needs none, because it does not ask a stand-in.
+
+**What is declared must count (`E0052`).** A capability or an envelope that no call can use is an error.
+A test would otherwise pass without the thing that its text says it depends on. It is an error when:
+
+- no call in its place is for it: the host or the model is another one, the tool is never called, or
+  the call is made in a tool and the stand-in is outside the envelope of that tool;
+- another one in the same place is for the same calls;
+- it is a stand-in for a model that is only used by `llm.embed`, which does not ask a stand-in;
+- it is an envelope that does not name its tool;
+- it is inside a capability that is not `tool.use`.
+
+A call that does not name its host, model or tool itself, but gets it from a variable, may be for any of
+them. So may the calls of a tool of another module, which the compiler does not see. The error waits until
+the module has none left but `E0028` and this one, because a call with a mistake in its name looks as if it
+were not there.
+
+A capability without an `implement` block gets the default of the test runner (below). A default never
+takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
+one that is not declared next to them fails the test. A tool without an envelope does too. Where the
+compiler sees the call, it has already refused it (`E0028`). It does not see the calls of a tool of
+another module, or which host, model or tool a variable names.
+
+There is no `via` form: a `via` after a capability is rejected with a fix that points at the
+envelope.
 
 A provider replaces a specific effect, so its signature is fixed by the capability it controls and is
 checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers are `implement() -> Uuid`, `instant`
@@ -576,6 +640,10 @@ module/agent and for effect calls with documented signatures (section 6);
 unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
+
+A pattern gives each value a name of its own. The same name twice in one pattern
+is an error (`E0011`). It does not compare the two values. A guard does that:
+`Move(a, b) if a == b -> ...`.
 
 Match arms may carry a guard: `pattern if expr -> body`. The arm is selected
 only when the pattern matches **and** the guard evaluates to `true`; a failing
@@ -1347,7 +1415,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1362,7 +1430,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0025 | Type | error | Constraint annotation on wrong type |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
-| E0028 | Capability | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary (§3.10) |
+| E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition |
 | E0031 | Agent | warning | Unreachable phase |
@@ -1382,7 +1450,10 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
-| W0001 | Warning | warning | Unused binding |
+| E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
+| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
+| W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

@@ -107,16 +107,13 @@ defmodule Skein.Analyzer.Purity do
     end
   end
 
-  defp via_suffix([]), do: ""
-  defp via_suffix(via), do: " (reached via #{Enum.join(via, " -> ")})"
-
   defp effect_in_test_error({label, meta, via}, env) do
     %Error{
       code: "E0029",
       severity: :error,
       message:
         "Effect '#{label}' is not allowed in a 'test'; 'test' is for pure unit tests — use a 'scenario'" <>
-          via_suffix(via),
+          Effects.via(via),
       location: Analyzer.location_from_meta(meta, env.file),
       context: nil,
       fix_hint:
@@ -133,7 +130,7 @@ defmodule Skein.Analyzer.Purity do
       severity: :error,
       message:
         "Effect '#{label}' is not allowed in an 'implement' provider block; providers must be pure" <>
-          via_suffix(via),
+          Effects.via(via),
       location: Analyzer.location_from_meta(meta, env.file),
       context: nil,
       fix_hint: "Return a value directly; a provider replaces an effect and cannot perform one",

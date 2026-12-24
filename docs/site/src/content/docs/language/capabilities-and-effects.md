@@ -109,7 +109,9 @@ module Warehouse {
 }
 ```
 
-If the envelope leaves out an `http.out`, `model`, `uuid`, `instant`, or `tool.use` that the tool needs, the module does not compile (E0028).
+If the envelope leaves out a host, a model, `uuid`, `instant`, or another tool that the tool uses, the module does not compile (E0028). The same goes for a scenario that calls a tool without an envelope, also when the call is in a function that the scenario uses.
+
+The other way around, a stand-in or an envelope that no call uses is an error too (E0052). You cannot test against a stand-in for `api.warehouse.example` while the program calls another host, and not notice it.
 
 ## Effect Calls
 

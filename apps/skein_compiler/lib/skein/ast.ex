@@ -680,6 +680,25 @@ defmodule Skein.AST do
   def capability_param_to_string(_no_fixed_text), do: ""
 
   @doc """
+  What a capability names, as text: hosts, a model, tools, a table and so on.
+  Empty if it names nothing, which allows anything. For a model that is not the
+  provider, because a call names only the model.
+  """
+  @spec capability_targets(Capability.t()) :: [String.t()]
+  def capability_targets(%Capability{} = capability),
+    do: capability |> capability_target_params() |> Enum.map(&capability_param_to_string/1)
+
+  @doc "The parameters of a capability that `capability_targets/1` reads."
+  @spec capability_target_params(Capability.t()) :: [expr()]
+  def capability_target_params(%Capability{kind: kind}) when kind in ["uuid", "instant"], do: []
+
+  def capability_target_params(%Capability{kind: "model", params: [_provider, model | _]}),
+    do: [model]
+
+  def capability_target_params(%Capability{kind: "store.table", params: [table | _]}), do: [table]
+  def capability_target_params(%Capability{params: params}), do: params
+
+  @doc """
   Reads an expression as the name of a tool: `Price` or `Shop.Price` becomes a
   `ToolRef`. Anything that is not such a name is returned as it is.
   """

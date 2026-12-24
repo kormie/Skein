@@ -69,7 +69,7 @@ fn create_user(name: String, email: String, age: Int) -> String {
 }
 ```
 
-Each parameter compiles to a Core Erlang function variable. The parameter name is transformed from snake_case to CamelCase (e.g., `first_name` becomes `FirstName`).
+Each parameter compiles to a Core Erlang function variable. It keeps its name, with `V_` in front (`first_name` becomes `V_first_name`).
 
 ### Return Type
 
@@ -148,13 +148,13 @@ fn add(a: Int, b: Int) -> Int {
 Compiles to a Core Erlang function definition:
 
 ```erlang
-'add'/2 = fun (A, B) ->
-  call 'erlang':'+'(A, B)
+'add'/2 = fun (V_a, V_b) ->
+  call 'erlang':'+'(V_a, V_b)
 ```
 
 The code generator:
 1. Creates a Core Erlang function name via `:cerl.c_fname(name_atom, arity)`
-2. Creates parameter variables with CamelCase names via `:cerl.c_var/1`
+2. Creates a variable for each parameter, with `V_` in front of its name, via `:cerl.c_var/1`
 3. Generates the body expression recursively
 4. Wraps it all in `:cerl.c_fun/2`
 5. Adds the function to the module's export list and definition list

@@ -1,13 +1,12 @@
 defmodule Skein.Runtime.ToolEnvelopeTest do
   @moduledoc """
-  Runtime wiring of scenario capability envelopes (#282): `tool.call` pushes the
-  registered envelope for the tool, and effect resolution (here `uuid`) consults
-  the envelope's `implement` provider first. In production no envelope is
-  registered, so `tool.call` is unaffected.
+  In a scenario, `tool.call` runs the tool with the envelope that the scenario has
+  for it, and an effect of the tool (here `uuid`) asks the `implement` provider in
+  that envelope first. Outside a scenario `tool.call` only runs the tool.
   """
   use ExUnit.Case, async: false
 
-  alias Skein.Runtime.{CapabilityStack, Http, Llm, Nondeterminism, Tool}
+  alias Skein.Runtime.{CapabilityStack, Http, LiveEffectError, Llm, Nondeterminism, Tool}
 
   setup do
     Tool.clear_registry()
@@ -22,33 +21,50 @@ defmodule Skein.Runtime.ToolEnvelopeTest do
     Tool.register("Ids.New", %{}, fn _input -> {:ok, %{id: Nondeterminism.uuid()}} end)
   end
 
-  test "tool.call pushes the registered envelope; uuid resolves from the provider" do
+  # Runs `fun` as a scenario that declares these envelopes, and these providers for
+  # its own calls.
+  defp in_scenario(envelopes, providers \\ %{}, fun),
+    do: CapabilityStack.with_envelope(%{providers: providers, nested: envelopes}, fun)
+
+  defp envelope(tool, providers, nested \\ %{}),
+    do: %{tool: tool, providers: providers, nested: nested}
+
+  test "tool.call runs the tool with its envelope, and the scenario goes on with its own" do
     register_uuid_tool()
+    envelopes = %{"Ids.New" => envelope("Ids.New", %{"uuid" => fn -> "TOOL" end})}
 
-    CapabilityStack.register_envelopes(%{
-      "Ids.New" => %{
-        tool: "Ids.New",
-        providers: %{"uuid" => fn -> "PROVIDED-UUID" end},
-        nested: %{}
-      }
-    })
+    in_scenario(envelopes, %{"uuid" => fn -> "SCENARIO" end}, fn ->
+      assert Nondeterminism.uuid() == "SCENARIO"
+      assert {:ok, %{id: "TOOL"}} = Tool.call("Ids.New", %{}, @caps)
+      assert Nondeterminism.uuid() == "SCENARIO"
+    end)
 
-    assert {:ok, %{id: "PROVIDED-UUID"}} = Tool.call("Ids.New", %{}, @caps)
-  end
-
-  test "the envelope is popped after the call returns" do
-    register_uuid_tool()
-
-    CapabilityStack.register_envelopes(%{
-      "Ids.New" => %{tool: "Ids.New", providers: %{"uuid" => fn -> "X" end}, nested: %{}}
-    })
-
-    assert {:ok, _} = Tool.call("Ids.New", %{}, @caps)
     assert CapabilityStack.depth() == 0
-    assert CapabilityStack.current() == nil
   end
 
-  test "without a registered envelope, tool.call runs unchanged (live uuid)" do
+  test "a tool does not get the providers of the scenario" do
+    register_uuid_tool()
+    envelopes = %{"Ids.New" => envelope("Ids.New", %{})}
+
+    in_scenario(envelopes, %{"uuid" => fn -> "SCENARIO" end}, fn ->
+      assert {:ok, %{id: id}} = Tool.call("Ids.New", %{}, @caps)
+      assert id != "SCENARIO"
+    end)
+  end
+
+  test "in a scenario, a tool without an envelope is refused, with what to write" do
+    register_uuid_tool()
+
+    error =
+      assert_raise LiveEffectError, fn ->
+        in_scenario(%{}, fn -> Tool.call("Ids.New", %{}, @caps) end)
+      end
+
+    assert error.message =~ "The scenario calls tool 'Ids.New'"
+    assert error.message =~ "`capability tool.use(Ids.New) { ... }` directly in the scenario"
+  end
+
+  test "outside a scenario, tool.call only runs the tool (live uuid)" do
     register_uuid_tool()
 
     assert {:ok, %{id: id}} = Tool.call("Ids.New", %{}, @caps)
@@ -69,22 +85,22 @@ defmodule Skein.Runtime.ToolEnvelopeTest do
       {:ok, %{inner_id: inner.id}}
     end)
 
-    CapabilityStack.register_envelopes(%{
-      "Outer.Run" => %{
-        tool: "Outer.Run",
-        providers: %{},
-        nested: %{
-          "Inner.Make" => %{
-            tool: "Inner.Make",
-            providers: %{"uuid" => fn -> "NESTED-UUID" end},
-            nested: %{}
-          }
-        }
-      }
-    })
-
+    inner = envelope("Inner.Make", %{"uuid" => fn -> "NESTED-UUID" end})
     caps = [%{kind: "tool.use", params: ["Outer.Run"]}]
-    assert {:ok, %{inner_id: "NESTED-UUID"}} = Tool.call("Outer.Run", %{}, caps)
+
+    in_scenario(%{"Outer.Run" => envelope("Outer.Run", %{}, %{"Inner.Make" => inner})}, fn ->
+      assert {:ok, %{inner_id: "NESTED-UUID"}} = Tool.call("Outer.Run", %{}, caps)
+    end)
+
+    # An envelope counts where it is written: this one is for calls of the scenario.
+    error =
+      assert_raise LiveEffectError, fn ->
+        in_scenario(%{"Outer.Run" => envelope("Outer.Run", %{}), "Inner.Make" => inner}, fn ->
+          Tool.call("Outer.Run", %{}, caps)
+        end)
+      end
+
+    assert error.message =~ "Tool 'Outer.Run' calls tool 'Inner.Make'"
     assert CapabilityStack.depth() == 0
   end
 

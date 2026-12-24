@@ -1,0 +1,30 @@
+-- expect: E0052
+-- What a scenario declares counts, or it is an error. The stand-in here is written
+-- for the tool, but outside its envelope, where the tool does not look. The scenario
+-- itself makes no call to this host, so nothing would ever ask the stand-in.
+module ScenarioPartWithoutEffect {
+  capability http.out("weather.example")
+  capability tool.use(Weather.Current)
+
+  tool Weather.Current {
+    input { city: String }
+    output { status: Int }
+    implement {
+      let answer = http.get("https://weather.example/${city}")!
+      Ok({ status: answer.status })
+    }
+  }
+
+  scenario "the weather service answers" {
+    capability http.out("weather.example") {
+      implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+        Ok(HttpResponse { status: 200, body: {}, headers: {} })
+      }
+    }
+    capability tool.use(Weather.Current) { }
+    expect {
+      let current = tool.call(Weather.Current, { city: "Oslo" })!
+      assert current.status == 200
+    }
+  }
+}
