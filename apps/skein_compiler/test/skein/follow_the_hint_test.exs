@@ -34,6 +34,124 @@ defmodule Skein.FollowTheHintTest do
     repaired_by(source, hint, String.replace(source, wrong, right))
   end
 
+  # What an agent does that makes every edit that it may make without asking.
+  defp repaired_by_edits(source, tries \\ 10) do
+    case Enum.find(errors(source), &(&1.edit_kind != nil and &1.fix_changes == :code)) do
+      error when error != nil and tries > 0 ->
+        {:ok, fixed} = Edit.apply_fix(source, error)
+        repaired_by_edits(fixed, tries - 1)
+
+      _ ->
+        source
+    end
+  end
+
+  describe "a type that does not exist" do
+    @orders """
+    module Orders {
+      type Order { id: String, vip: Option[Bool] }
+      fn total(order: Order) -> Int { 1 }
+    }
+    """
+
+    test "gets the type that is meant as an exact edit" do
+      for {written, meant} <- [
+            {"order", "Order"},
+            {"Odrer", "Order"},
+            {"Ordder", "Order"},
+            {"int", "Int"},
+            {"Integer", "Int"},
+            {"str", "String"},
+            {"Str", "String"},
+            {"string", "String"},
+            {"Strng", "String"},
+            {"Strin", "String"},
+            {"boolean", "Bool"},
+            {"double", "Float"},
+            {"uuid", "Uuid"},
+            {"httpresponse", "HttpResponse"},
+            {"list[Int]", "List[Int]"},
+            {"option[int]", "Option[Int]"}
+          ] do
+        source = String.replace(@orders, "(order: Order)", "(order: #{written})")
+        right = String.replace(@orders, "(order: Order)", "(order: #{meant})")
+
+        assert Enum.all?(errors(source), &(&1.code == "E0024")), written
+        assert repaired_by_edits(source) == right
+        assert errors(right) == []
+      end
+    end
+
+    test "gets no edit if it can be another one, because the program would compile with it" do
+      others =
+        ~w(Customer customer number Number any object dict datetime void text char long) ++
+          ~w(OrderId Error OrderLines array[Int] Vec[Order])
+
+      similar = [
+        {"Ordr", "Order"},
+        {"Orders", "Order"},
+        {"Order2", "Order"},
+        {"book", "Bool"},
+        {"Flat", "Float"},
+        {"Donation", "Duration"},
+        {"HttpResult", "HttpRequest"},
+        {"Lint[Int]", "List"}
+      ]
+
+      for {written, meant} <- Enum.map(others, &{&1, nil}) ++ similar do
+        source = String.replace(@orders, "(order: Order)", "(order: #{written})")
+        assert [%{code: "E0024", fix_code: nil, edit_kind: nil} = error] = errors(source)
+
+        if meant,
+          do: assert(error.fix_hint =~ "Did you mean '#{meant}'? "),
+          else: refute(error.fix_hint =~ "mean")
+
+        if written =~ "[",
+          do: assert(error.fix_hint =~ "Only List[T]"),
+          else: assert(error.fix_hint =~ ~r/type [A-Z]\w+ \{ field: Type \}.* Int, /)
+      end
+    end
+
+    test "is declared, with a capital letter" do
+      right = """
+      module Shop {
+        type Customer { name: String }
+        fn greet(customer: Customer) -> String { customer.name }
+      }
+      """
+
+      for {use, hint} <- [
+            {"Customer", "with its fields: type Customer { field: Type }"},
+            {"customer", "starts with a capital letter. For a type of your own, declare it"}
+          ] do
+        right
+        |> String.replace("  type Customer { name: String }\n", "")
+        |> String.replace(": Customer", ": " <> use)
+        |> repaired_by(hint, right)
+      end
+    end
+
+    test "is found in a record and in the body of a request too" do
+      record =
+        "module M {\n  type Order { id: String }\n  fn f() -> Order { Oder { id: \"a\" } }\n}"
+
+      repaired_by(record, "Oder", "Did you mean 'Order'?", "Order")
+
+      request = """
+      module M {
+        capability http.in
+        type Order { id: String }
+        handler http POST "/" (req) -> {
+          let order = req.json[order]()?
+          respond.text(200, order.id)
+        }
+      }
+      """
+
+      repaired_by(request, "json[order]", "Did you mean 'Order'?", "json[Order]")
+    end
+  end
+
   describe "an Option at a '!' or a '?'" do
     test "gets a value for None, and never Result.ok, which '!' takes off again" do
       source = """
@@ -497,6 +615,132 @@ defmodule Skein.FollowTheHintTest do
     end
   end
 
+  test "a value in the place of a declaration is named in plain words" do
+    assert [%{code: "E0001", message: message}] = errors(~s|module M { "abc" }|)
+    assert message =~ ~r/^Expected a declaration \(fn, .*\), got a string$/
+  end
+
+  test "a target of a capability without its parentheses" do
+    right = """
+    module M {
+      capability http.out("a.example")
+      fn f() -> Result[HttpResponse, HttpError] { http.get("https://a.example/") }
+    }
+    """
+
+    hint = ~s|Write capability http.out("a.example")|
+
+    error =
+      repaired_by(right |> String.replace(~s|out("a.example")|, ~s|out "a.example"|), hint, right)
+
+    assert %{code: "E0001", fix_changes: :rules, edit_kind: nil} = error
+  end
+
+  describe "the phases of an agent" do
+    @worker """
+    agent Worker {
+      enum Phase { Work -> [Done]
+        Done -> [] }
+      on start(n: Int) -> { transition(Phase.Work) }
+      on phase(Phase.Work) -> { transition(Phase.Done) }
+      on phase(Phase.Done) -> { stop() }
+    }
+    """
+
+    test "have a '->', and an edit of it changes the rules" do
+      for sign <- [":", "=>"] do
+        wrong = String.replace(@worker, "Work -> [", "Work #{sign} [")
+        error = repaired_by(wrong, "Write '->' here, and not '#{sign}'", @worker)
+        assert %{code: "E0001", fix_code: "->", fix_changes: :rules} = error
+      end
+    end
+
+    test "are missing, and the hint does not end in an empty list of them" do
+      source = "agent Worker {\n  enum Phase { }\n  on start() -> { transition(Phase.Done) }\n}"
+
+      right = """
+      agent Worker {
+        enum Phase { Done -> [] }
+        on start() -> { transition(Phase.Done) }
+        on phase(Phase.Done) -> { stop() }
+      }
+      """
+
+      assert %{code: "E0030", fix_changes: :rules} =
+               repaired_by(source, "This agent has no phases. Declare them", right)
+    end
+  end
+
+  test "an index of any value is an error, and not a list behind it" do
+    for value <- ["order.items", "all()", "all()!", "(names)", "order.items[0]", "[names]"] do
+      source = """
+      module M {
+        type Order { items: List[String] }
+        fn f(order: Order, names: List[String]) -> List[Int] { #{value}[0] }
+      }
+      """
+
+      assert [%{code: "E0001", message: message, fix_hint: hint}] = errors(source)
+      assert message =~ "Skein has no index"
+      assert hint =~ "List.first("
+    end
+
+    source = """
+    module M {
+      type Order { items: List[String] }
+      fn f(order: Order) -> Option[String] { order.items[0] }
+      fn g(order: Order, n: Int) -> Option[String] { order.items[Int.max(n, 1)] }
+    }
+    """
+
+    right =
+      source
+      |> String.replace("order.items[0]", "List.first(order.items)")
+      |> String.replace("order.items[Int.max(n, 1)]", "List.first(List.drop(order.items, n))")
+
+    assert [%{fix_hint: hint}] = errors(source)
+    assert hint =~ "List.first(order.items) gives the first element"
+    assert hint =~ "List.first(List.drop(order.items, n)) the one after n others"
+    assert errors(right) == []
+
+    # With a space or on a new line it is a list, as before
+    assert errors(
+             String.replace(
+               right,
+               "{ List.first(order.items) }",
+               "{\n    order.items\n    [0]\n    List.first(order.items) }"
+             )
+           ) == []
+  end
+
+  test "a property of a value gets the library function that takes the value" do
+    for {type, property, call} <- [
+          {"String", "length", "String.length(VALUE)"},
+          {"String", "split", "String.split(VALUE, ...)"},
+          {"List[Int]", "map", "List.map(VALUE, ...)"},
+          {"Instant", "is_before", "Instant.is_before(VALUE, ...)"},
+          {"Duration", "seconds", "Duration.to_seconds(VALUE)"},
+          {"Int", "parse", nil},
+          {"Email", "domain", nil}
+        ] do
+      source =
+        "module M {\n  fn f(a: #{type}) -> Int {\n    let _b = a.#{property}\n    1\n  }\n}"
+
+      method = String.replace(source, "a.#{property}", "a.#{property}()")
+
+      assert [%{code: "E0020", fix_hint: hint}] = errors(source)
+      assert [%{code: "E0020", fix_code: fix_code}] = errors(method)
+
+      if call do
+        assert hint == String.replace(call, "VALUE", "value") <> " gives it"
+        assert fix_code == String.replace(call, "VALUE", "a")
+      else
+        assert hint == "Field access is only supported on user-defined types"
+        assert fix_code == nil
+      end
+    end
+  end
+
   describe "a habit from another language:" do
     # The mistake, the part of its hint that says what to do, and the program after that.
     # All of them stand in a module with the types and functions that the right ones use.
@@ -572,12 +816,30 @@ defmodule Skein.FollowTheHintTest do
        "fn f(a: Int) -> Int { match a { 1 -> 2 _ -> 3 } }"},
       {"= for :", "fn f() -> Int { next(n = 1) }", "Write ':' here",
        "fn f() -> Int { next(n : 1) }"},
-      {"int", "fn f(a: int) -> Int { a }", "capital letter: Int", "fn f(a: Int) -> Int { a }"},
+      {"int", "fn f(a: int) -> Int { a }", "Did you mean 'Int'?", "fn f(a: Int) -> Int { a }"},
       {"and", "fn f(a: Bool, b: Bool) -> Bool { a and b }", "Write '&&'",
        "fn f(a: Bool, b: Bool) -> Bool { a && b }"},
       {"or", "fn f(a: Bool, b: Bool) -> Bool { a or b }", "Write '||'",
        "fn f(a: Bool, b: Bool) -> Bool { a || b }"},
-      {"not", "fn f(a: Bool) -> Bool { not a }", "Write '!'", "fn f(a: Bool) -> Bool { ! a }"}
+      {"not", "fn f(a: Bool) -> Bool { not a }", "Write '!'", "fn f(a: Bool) -> Bool { ! a }"},
+      {"and in a match",
+       "fn f(a: Bool, b: Bool) -> Int { match a and b { true -> 1 false -> 2 } }", "Write '&&'",
+       "fn f(a: Bool, b: Bool) -> Int { match a && b { true -> 1 false -> 2 } }"},
+      {"or in parentheses", "fn f(a: Bool, b: Bool) -> Bool { (a or b) }", "Write '||'",
+       "fn f(a: Bool, b: Bool) -> Bool { (a || b) }"},
+      {"not in a match", "fn f(a: Bool) -> Int { match not a { true -> 1 false -> 2 } }",
+       "Write '!'", "fn f(a: Bool) -> Int { match ! a { true -> 1 false -> 2 } }"},
+      {"and in a field", "fn f(a: Bool) -> Flag { Flag { on: a and a } }", "Write '&&'",
+       "fn f(a: Bool) -> Flag { Flag { on: a && a } }"},
+      {"when", "fn f(a: Int) -> Int { match a { x when x > 0 -> 1 _ -> 2 } }",
+       "A guard starts with 'if'", "fn f(a: Int) -> Int { match a { x if x > 0 -> 1 _ -> 2 } }"},
+      {"case in a match", "fn f(a: Int) -> Int { match a { case 1 -> 2 _ -> 3 } }",
+       "Remove the word", "fn f(a: Int) -> Int { match a {  1 -> 2 _ -> 3 } }"},
+      {"with in a match", "fn f(a: Bool) -> Int { match a with { true -> 1 false -> 2 } }",
+       "Remove the word", "fn f(a: Bool) -> Int { match a  { true -> 1 false -> 2 } }"},
+      {"let mut", "fn f() -> Int { let mut a = 1 a }", "Remove the word",
+       "fn f() -> Int { let  a = 1 a }"},
+      {"end", "fn f() -> Int { 1 end }", "Remove the word", "fn f() -> Int { 1  }"}
     ]
 
     for {name, wrong, hint, right} <- @habits do
@@ -587,6 +849,7 @@ defmodule Skein.FollowTheHintTest do
           module M {
           #{declaration}
           type User { name: String, nick: Option[String] }
+          type Flag { on: Bool }
           enum Color { Red Blue }
           capability http.out("a.example")
           fn get(path: String) -> Result[HttpResponse, HttpError] { http.get("https://a.example${path}") }
@@ -617,6 +880,30 @@ defmodule Skein.FollowTheHintTest do
       # The text behind the word is the last value of the fn, so its type is wrong too
       assert [%{message: "'throw'" <> _} = error, %{code: "E0020"}] = errors(wrong)
       assert error.fix_hint =~ "Ok(value) or Err(reason)"
+      assert errors(right) == []
+    end
+
+    test "a block with do and end gets its braces" do
+      wrong = "module M {\n  fn f() -> Int do 1 end\n  fn g() -> Int do 2 end\n}"
+
+      assert [%{message: "'do' is not a Skein construct"} = error] = errors(wrong)
+      assert error.fix_hint =~ "write '{' here, and '}' in the place of 'end'"
+
+      # The edits, one after another, lead there too
+      assert errors(repaired_by_edits(wrong)) == []
+
+      right = "module M {\n  fn f() -> Int { 1 }\n  fn g() -> Int { 2 }\n}"
+      assert errors(right) == []
+    end
+
+    test "a condition with several of these words is repaired one by one" do
+      wrong =
+        "module M {\n  fn f(a: Bool) -> Int { match a and not a or a { true -> 1 false -> 2 } }\n}"
+
+      right =
+        "module M {\n  fn f(a: Bool) -> Int { match a && ! a || a { true -> 1 false -> 2 } }\n}"
+
+      assert repaired_by_edits(wrong) == right
       assert errors(right) == []
     end
 
@@ -654,11 +941,77 @@ defmodule Skein.FollowTheHintTest do
       assert %{edit_kind: :insert_before} = repaired_by(wrong, "Add 'module' here", right)
     end
 
+    test "is put in too when the declaration around it is not complete" do
+      for {wrong, right} <- [
+            {~s|description "x"\n  |, ~s|description: "x"\n  |},
+            {~s|description "x" |, ~s|description: "x" |},
+            {~s|description: "x" end|, ~s|description: "x" }|}
+          ] do
+        source = "module M {\n  tool Shop.Price { #{wrong}}\n}"
+        assert [%{code: "E0001", edit_kind: kind} = error] = errors(source)
+        assert kind != nil, wrong
+        assert {:ok, fixed} = Edit.apply_fix(source, error)
+        assert fixed =~ right
+        assert [%{message: message, location: %{line: 2}}] = errors(fixed)
+        assert message =~ "Shop.Price", wrong
+      end
+    end
+
     @examples Path.wildcard(Path.expand("../../../../examples/**/*.skein", __DIR__))
     @tokens for path <- @examples,
                 source = File.read!(path),
                 [at] <- Regex.scan(~r/--[^\n]*|"[^"]*"|->|\w+|[^\s\w]/, source, return: :index),
                 do: {source, at}
+
+    test "is not put in front of a word that nobody knows, where the parser would take it" do
+      for {wrong, message} <- [
+            {"fn f() -> Int returns { 1 }", "Expected '{', got 'returns'"},
+            {"fn f() -> Int { let x as 5 x }", "Expected '=', got 'as'"},
+            {"fn f() -> T { T { n: 7 mod 2 } }", "Expected ':', got a number"}
+          ] do
+        source = "module M {\n  type T { n: Int }\n  #{wrong}\n  fn g() -> Int { 2 }\n}"
+        assert [%{code: "E0001", fix_code: nil, edit_kind: nil} = error] = errors(source)
+        assert error.message == message
+        assert error.fix_hint =~ "cannot follow it"
+      end
+    end
+
+    test "is not put between a type and the name behind it" do
+      for {wrong, example} <- [
+            {"fn f(int count) -> Int { 1 }", "count: Int"},
+            {"fn f(String name) -> Int { 1 }", "name: String"},
+            {"fn f(a: Int, b int) -> Int { 1 }", "count: Int"},
+            {"type T { int count }", "count: Int"},
+            {"type T {\n    a: Int\n    String name\n  }", "name: String"}
+          ] do
+        assert [%{code: "E0001", fix_code: nil, edit_kind: nil} = error] =
+                 errors("module M {\n  #{wrong}\n}")
+
+        assert error.fix_hint == "The name comes first, then its type, as in #{example}"
+      end
+    end
+
+    @words ~w(and or not when do end case mut with then of is in as mod if else return new await)
+
+    property "is not put in front of a word that is wrong itself" do
+      check all(
+              {whole, {start, _length}} <- member_of(@tokens),
+              word <- member_of(@words),
+              max_runs: 300
+            ) do
+        <<before::binary-size(^start), rest::binary>> = whole
+        source = before <> word <> " " <> rest
+
+        for %{code: "E0001", edit_kind: :insert_before} = error <- errors(source) do
+          assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
+
+          for %{code: "E0001", edit_kind: nil} = next <- errors(fixed) do
+            assert next.location.line > error.location.line,
+                   "#{error.message}\n#{next.message}\n#{fixed}"
+          end
+        end
+      end
+    end
 
     property "an edit that can be applied to a syntax error leaves none before it" do
       check all({whole, {start, length}} <- member_of(@tokens), max_runs: 300) do
