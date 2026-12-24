@@ -133,7 +133,7 @@ A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 50
 
 An agent is a `:gen_statem` (`Skein.Runtime.Agent`). The state is the phase, and the data is what `state { ... }` declares.
 
-- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason.
+- **A handler says how it ended.** `transition`, `suspend` and `stop` throw, and the runtime catches that around the handler. A program has no throw of its own, so no value can be mistaken for a transition. An `Err` at the end of a handler crashes the agent, with the error as the reason. So does a `transition` without an arrow in the phase graph. The compiler refuses one too, so this check is for its mistakes.
 - **A phase runs as an internal event.** The process answers nobody while a handler runs. A resume therefore looks in the registry first, and is refused at once if the agent is not suspended.
 - **`Refund.start(...)` starts it under `AgentSupervisor`**, as `:temporary` and not linked to the caller. The caller waits for `on start`, and not for the phases after it. An agent that crashes is not started again, because only the program can know if its work may be done twice.
 - **`supervisor` starts it under a real OTP supervisor**, which does start it again. The new process is a new agent: it has another id, begins with `on start`, and does not see what the old one wrote with `memory.put`.

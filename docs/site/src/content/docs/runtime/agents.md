@@ -127,6 +127,8 @@ enum Phase {
 
 A `transition(Phase.Done)` call inside `on phase(Phase.Review)` would be a compile error -- `Review` can only transition to `Approved` or `Denied`.
 
+The runtime checks the arrow of each `transition` again, with `__phases__/0`. This finds a mistake of the compiler, or a module that something else made. The agent then crashes with `{:handler_failed, phase, reason}`, and the event log says why: `cannot go from phase 'Review' to 'Done'. The phase graph lets it go only to: Approved, Denied`.
+
 ## Runtime
 
 ### Process Lifecycle
@@ -209,7 +211,7 @@ A compiled handler returns `{outcome, events}`. The events are the ones that it 
 
 | Outcome | From | Meaning |
 |---------|------|---------|
-| `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler |
+| `{:transition, phase}` | `transition(Phase.X)` | Go to `phase` and run its handler, if the phase graph has an arrow to it |
 | `{:suspend, reason}` | `suspend(reason)` | Wait for a resume |
 | `:stop` | `stop()` | End the process normally |
 | `{:value, {:error, error}}` | A handler that ends with an `Err` | Crash with `{:handler_failed, phase, error}`, with `:"on start"` in place of the phase if it was `on start` |

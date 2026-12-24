@@ -1451,6 +1451,10 @@ ends without any of the three has forgotten what comes next:
 - If it ends with any other value, the agent stays in its phase and does nothing
   more. The log gets a warning that names the agent and the phase.
 
+The compiler checks that each `transition` in a phase follows an arrow of the phase graph
+(`E0030`), and the runtime checks it again. A step without an arrow would be a mistake of
+the compiler. It crashes the agent, and the log names the step.
+
 **Starting.** `start` takes the parameters of `on start`, by position or by name.
 `Ok` holds the instance id: the event log and the keys of the agent's memory
 (§6.3) have the same id. `on start` has run when the call returns, and an `Err`
