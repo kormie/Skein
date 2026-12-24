@@ -149,6 +149,36 @@ defmodule Skein.Integration.MapLiteralTest do
              {:ok, "Ada: hello"}
   end
 
+  # The compiler does not know the type of a message or of a stored value, so it
+  # cannot report the second case as E0020.
+  test "a function that takes a record gets it through memory, but not as a map literal" do
+    mod =
+      compile!("""
+      module Games {
+        capability memory.kv("games")
+        capability queue.consume("games")
+        type Game { name: String }
+        fn name(game: Game) -> String { game.name }
+        fn record() -> Game { Game { name: "Go" } }
+        fn literal() -> Map[String, String] { { name: "Go" } }
+        fn stored_record() -> Result[String, MemoryError] {
+          let _put = memory.put("game", record())?
+          Ok(name(memory.get("game")?))
+        }
+        fn stored_literal() -> Result[String, MemoryError] {
+          let _put = memory.put("game", literal())?
+          Ok(name(memory.get("game")?))
+        }
+        handler queue "games" (msg) -> { memory.put("seen", name(msg)) }
+      }
+      """)
+
+    assert mod.stored_record() == {:ok, "Go"}
+    assert mod.__handler_0__(mod.record()) == {:ok, "Go"}
+    assert_raise KeyError, fn -> mod.stored_literal() end
+    assert_raise KeyError, fn -> mod.__handler_0__(mod.literal()) end
+  end
+
   property "a map literal and the same map built with Map.put cannot be told apart" do
     name = member_of(~w(a b c id kind body))
     entries = uniq_list_of({name, integer()}, uniq_fun: &elem(&1, 0), max_length: 5)
