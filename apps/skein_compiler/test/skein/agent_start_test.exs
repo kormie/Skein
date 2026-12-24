@@ -300,10 +300,26 @@ defmodule Skein.AgentStartTest do
   end
 
   test "an agent of another module cannot be started" do
-    assert [%{code: "E0016", message: message, fix_hint: hint} | _] =
-             errors(refunds("Elsewhere.start(id)"))
+    for call <- ["Elsewhere.start(id)", "Elsewhere.start(ticket_id: id)"] do
+      assert [%{code: "E0016", message: message, fix_hint: hint, fix_changes: :rules}] =
+               errors(refunds(call))
 
-    assert message =~ "No agent 'Elsewhere' is declared in this module"
-    assert hint =~ "tool"
+      assert message =~ "No agent 'Elsewhere' is declared in this module"
+      assert hint =~ "tool"
+    end
+  end
+
+  test "a misspelled agent is one error, which has the right name" do
+    for {call, fix_code} <- [
+          {"RefundAgnt.start(ticket_id: id, amount: n)", "RefundAgent.start"},
+          {"RefundAgnt.start(id, n)", "RefundAgent.start"},
+          {"NoPhas.resume(id: id, phase: Phase.Review)", "NoPhase.resume"}
+        ] do
+      assert [%{code: "E0016", fix_hint: hint, fix_code: ^fix_code, fix_changes: :code}] =
+               errors(refunds(call))
+
+      [name, _] = String.split(fix_code, ".")
+      assert hint == "Did you mean '#{name}'?"
+    end
   end
 end

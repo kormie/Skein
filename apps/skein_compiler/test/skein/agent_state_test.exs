@@ -152,14 +152,33 @@ defmodule Skein.AgentStateTest do
     end
 
     test "is not a variable of a fn, and nor is the state" do
-      for name <- ["ticket_id", "state.ticket_id", "state"] do
+      hint_for = fn name ->
         extra = "fn helper() -> String { #{name} }"
 
         assert [%{code: "E0010", fix_hint: hint} | _] =
                  errors(agent("ticket_id: String", "ticket_id: String", "", extra))
 
-        assert hint =~ "pass", name
+        hint
       end
+
+      for name <- ["ticket_id", "state.ticket_id"] do
+        assert hint_for.(name) =~
+                 "a parameter 'ticket_id: String', and pass state.ticket_id to it",
+               name
+      end
+
+      assert hint_for.("state") =~ "a parameter for the field that it needs"
+
+      # What the hint says works.
+      assert [] =
+               errors(
+                 agent(
+                   "ticket_id: String",
+                   "ticket_id: String",
+                   "emit Seen { id: helper(state.ticket_id) }",
+                   "fn helper(ticket_id: String) -> String { ticket_id }"
+                 )
+               )
     end
   end
 

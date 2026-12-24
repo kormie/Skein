@@ -155,7 +155,7 @@ All error codes are aligned with the language specification. Agents can rely on 
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method |
 | E0011 | error | Duplicate definition |
-| E0016 | error | Cross-module function call (functions are module-private; expose a tool instead) |
+| E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 
 ### Capability Errors
 

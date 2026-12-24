@@ -1026,8 +1026,7 @@ defmodule Skein.Analyzer do
   end
 
   defp callee_param_names(%AST.Call{agent: %{} = agent, args: args}, _env) do
-    params = agent.params || for(%AST.NamedArg{name: name} <- args, uniq: true, do: name)
-    {:ok, "'#{agent.name}.#{agent.action}'", params, []}
+    {:ok, "'#{agent.name}.#{agent.action}'", agent.params || given_names(args), []}
   end
 
   defp callee_param_names(%AST.Call{target: %AST.Identifier{name: name}}, env) do
@@ -1039,9 +1038,10 @@ defmodule Skein.Analyzer do
 
   defp callee_param_names(
          %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method}
+           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method},
+           args: args
          },
-         _env
+         env
        ) do
     case Map.fetch(@effect_param_names, {namespace, method}) do
       {:ok, names} ->
@@ -1049,11 +1049,16 @@ defmodule Skein.Analyzer do
         {:ok, "'#{namespace}.#{method}'", names, optional}
 
       :error ->
-        :unsupported
+        if unknown_agent_call?(namespace, method, env),
+          do: {:ok, "'#{namespace}.#{method}'", given_names(args), []},
+          else: :unsupported
     end
   end
 
   defp callee_param_names(_call, _env), do: :unsupported
+
+  # For a call that is wrong as a whole. Its error is enough, so any name will do.
+  defp given_names(args), do: for(%AST.NamedArg{name: name} <- args, uniq: true, do: name)
 
   # Positional-arity bounds for documented effect signatures. Codegen
   # appends trailing runtime arguments (callbacks, scope labels, the
@@ -2611,7 +2616,7 @@ defmodule Skein.Analyzer do
 
       # A field of the state, without `state.` or in a fn, which has no state.
       name == "state" and is_map_key(env, :agent) ->
-        {:unknown, [no_state_in_fn_error(name, name, meta, env)]}
+        {:unknown, [no_state_in_fn_error(name, nil, meta, env)]}
 
       is_map_key(env, :agent) and Enum.any?(env.agent.state, &(&1.name == name)) ->
         {:unknown, [bare_state_field_error(name, meta, env)]}
@@ -3204,6 +3209,10 @@ defmodule Skein.Analyzer do
 
             {:unknown, args_errors ++ [error]}
 
+          # What is right for the arguments, such as `Phase.X`, depends on the agent.
+          unknown_agent_call?(mod_name, fn_name, env) ->
+            {{:result, :string, :string}, [unknown_agent_error(mod_name, fn_name, meta, env)]}
+
           cross_module_call_head?(mod_name, env) ->
             {:unknown,
              args_errors ++ [cross_module_call_error(mod_name, fn_name, length(args), meta, env)]}
@@ -3422,6 +3431,15 @@ defmodule Skein.Analyzer do
         |> infer_type(env)
         |> infer_field_access_type(variant_name, meta, env)
     end
+  end
+
+  # `state.x` in a fn of an agent, which has no state
+  def infer_type(
+        %AST.FieldAccess{subject: %AST.Identifier{name: "state", meta: meta}, field: field},
+        %{agent: _agent, variables: variables} = env
+      )
+      when not is_map_key(variables, "state") do
+    {:unknown, [no_state_in_fn_error("state", field, meta, env)]}
   end
 
   # Field access
@@ -3922,17 +3940,23 @@ defmodule Skein.Analyzer do
     }
   end
 
-  defp bare_state_field_error(name, meta, env),
-    do: no_state_in_fn_error(name, "state.#{name}", meta, env)
+  defp bare_state_field_error(name, meta, env), do: no_state_in_fn_error(name, name, meta, env)
 
-  defp no_state_in_fn_error(name, value, meta, env) do
+  # `field` is the field that the fn wants, or nil if it wants the whole state.
+  defp no_state_in_fn_error(name, field, meta, env) do
+    {parameter, value} =
+      case Enum.find(env.agent.state, &(&1.name == field)) do
+        nil -> {"for the field that it needs", "that field"}
+        declared -> {"'#{field}: #{format_declared(declared, env)}'", "state.#{field}"}
+      end
+
     %Error{
       code: "E0010",
       severity: :error,
       message: "Unknown identifier '#{name}'",
       location: location_from_meta(meta, env.file),
       fix_hint:
-        "Only a handler can read the state. Give this function a parameter, " <>
+        "Only a handler can read the state. Give this function a parameter #{parameter}, " <>
           "and pass #{value} to it",
       fix_code: nil
     }
@@ -5476,8 +5500,6 @@ defmodule Skein.Analyzer do
       if(arms != [] and Enum.all?(arms, &leaves(&1.body)), do: "a match that leaves in every arm")
   end
 
-  # The right side of these may be skipped.
-  defp leaves(%AST.BinaryOp{op: op, left: left}) when op in [:&&, :||], do: leaves(left)
   defp leaves(node), do: node |> AST.children() |> Enum.find_value(&leaves/1)
 
   defp extract_meta(%{meta: meta}), do: meta
@@ -5565,6 +5587,12 @@ defmodule Skein.Analyzer do
       mod_name not in env.tool_error_names
   end
 
+  # `Name.start(...)` or `Name.resume(...)`, and `Name` is nothing in this module.
+  defp unknown_agent_call?(name, action, env) do
+    action in ["start", "resume"] and name != env.module_name and
+      cross_module_call_head?(name, env) and not is_map_key(env.enums, name)
+  end
+
   defp cross_module_call_error(mod_name, fn_name, arity, meta, env) do
     if mod_name == env.module_name do
       %Error{
@@ -5579,29 +5607,47 @@ defmodule Skein.Analyzer do
         fix_changes: :code
       }
     else
-      tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
-
-      {message, fix_hint} =
-        if fn_name in ["start", "resume"] do
-          {"No agent '#{mod_name}' is declared in this module, so there is no '#{mod_name}.#{fn_name}'",
-           "An agent is started and resumed in the module that declares it; expose a tool " <>
-             "there and call it with tool.call"}
-        else
-          {"Cross-module function call '#{mod_name}.#{fn_name}': functions are module-private",
-           "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call"}
-        end
-
       %Error{
         code: "E0016",
         severity: :error,
-        message: message,
+        message:
+          "Cross-module function call '#{mod_name}.#{fn_name}': functions are module-private",
         location: location_from_meta(meta, env.file),
-        fix_hint: fix_hint,
-        fix_code:
-          "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })",
+        fix_hint:
+          "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call",
+        fix_code: tool_call_instead(mod_name, fn_name),
         fix_changes: :rules
       }
     end
+  end
+
+  defp unknown_agent_error(name, action, meta, env) do
+    error = %Error{
+      code: "E0016",
+      severity: :error,
+      message:
+        "No agent '#{name}' is declared in this module, so there is no '#{name}.#{action}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint:
+        "An agent is started and resumed in the module that declares it; expose a tool " <>
+          "there and call it with tool.call",
+      fix_code: tool_call_instead(name, action),
+      fix_changes: :rules
+    }
+
+    case suggest_name(name, Map.keys(env.agents)) do
+      nil ->
+        error
+
+      agent ->
+        fix_code = "#{agent}.#{action}"
+        %{error | fix_hint: "Did you mean '#{agent}'?", fix_code: fix_code, fix_changes: :code}
+    end
+  end
+
+  defp tool_call_instead(mod_name, fn_name) do
+    tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
+    "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })"
   end
 
   # "fetch_data" -> "FetchData"
@@ -5627,10 +5673,11 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp suggest_identifier(name, env) do
-    candidates =
-      Map.keys(env.variables) ++ Map.keys(env.functions)
+  defp suggest_identifier(name, env),
+    do: suggest_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
 
+  # The candidate that `name` is probably a misspelling of, or nil.
+  defp suggest_name(name, candidates) do
     candidates
     |> Enum.map(fn candidate -> {candidate, levenshtein(name, candidate)} end)
     |> Enum.filter(fn {_, dist} -> dist <= max(2, div(String.length(name), 2)) end)
