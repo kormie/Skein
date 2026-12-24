@@ -98,6 +98,41 @@ defmodule Skein.Integration.MapKeysFromJsonTest do
              post(mod, %{"PT1M" => 1, "PT60S" => 2})
   end
 
+  test "a Uuid and an Instant are found, however JSON writes them" do
+    for {key, sent, others} <- [
+          {"Uuid", String.upcase(@uuid), [@uuid, String.capitalize(@uuid)]},
+          {"Instant", "2026-07-02T14:00:00+02:00",
+           ["2026-07-02T12:00:00Z", "2026-07-02 13:00:00+01:00"]}
+        ] do
+      mod =
+        compile!("""
+        module Stock {
+          capability http.in
+          type Asked { counts: Map[#{key}, Int], one: #{key}, text: String }
+          handler http POST "/" (req) -> {
+            let asked = req.json[Asked]()!
+            respond.json(200, {
+              one: Map.get(asked.counts, asked.one),
+              text: Map.get(asked.counts, #{key}.parse(asked.text)!)
+            })
+          }
+        }
+        """)
+
+      for text <- [sent | others] do
+        body = %{"counts" => %{sent => 7}, "one" => text, "text" => text}
+        assert post(mod, body) == {200, %{"one" => 7, "text" => 7}}
+
+        body = %{"counts" => %{text => 7}, "one" => sent, "text" => sent}
+        assert post(mod, body) == {200, %{"one" => 7, "text" => 7}}
+      end
+
+      [other | _] = others
+      body = %{"counts" => %{sent => 1, other => 2}, "one" => sent, "text" => sent}
+      assert {400, %{"violations" => ["counts: two keys are the same: " <> _]}} = post(mod, body)
+    end
+  end
+
   test "a map in a record, a list and the input of a tool" do
     mod =
       compile!("""

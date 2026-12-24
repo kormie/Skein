@@ -20,6 +20,8 @@ defmodule Skein.Runtime.JsonSchema do
   | `Set` | array |
   | `Map` | object. A key is the text that its value has: `1` is `"1"` |
   | `Duration` | ISO 8601 text, `"PT30S"` |
+  | `Uuid` | text. It is read in lower case |
+  | `Instant` | ISO 8601 text. One with an offset is read as UTC |
 
   Inside a program a `Duration` is a number of seconds. Where its type is not
   known, nothing tells it apart from an `Int`, and it is written as that number.
@@ -43,6 +45,8 @@ defmodule Skein.Runtime.JsonSchema do
 
   alias Skein.CodeGen.SchemaGen
   alias Skein.CodeGen.TextFormat
+  alias Skein.Runtime.Stdlib.Instant
+  alias Skein.Runtime.Stdlib.Uuid
   alias Skein.Runtime.Tool
 
   @type schema :: map()
@@ -275,7 +279,7 @@ defmodule Skein.Runtime.JsonSchema do
           message <- key_violation(key, names, ctx),
           do: "key #{inspect(key)}: #{message}"
 
-    # `"PT1M"` and `"PT60S"` are one Duration, and a map can have only one value for it
+    # "PT1M" and "PT60S" are one Duration, and a map can have only one value for it
     if wrong == [] do
       for {_key, [one, other | _]} <- Enum.group_by(keys, &read_key(&1, names, ctx)),
           do: "two keys are the same: #{inspect(one)} and #{inspect(other)}"
@@ -429,6 +433,18 @@ defmodule Skein.Runtime.JsonSchema do
   defp convert(value, %{"format" => "duration"}, _ctx) when is_binary(value) do
     {:ok, seconds} = TextFormat.duration_seconds(value)
     seconds
+  end
+
+  # One Uuid can have several texts, and so can one Instant. A program has the one that
+  # `Uuid.parse` and `Instant.parse` give, so that it finds and compares what it has read.
+  defp convert(value, %{"format" => "uuid"}, _ctx) when is_binary(value) do
+    {:ok, uuid} = Uuid.parse(value)
+    uuid
+  end
+
+  defp convert(value, %{"format" => "date-time"}, _ctx) when is_binary(value) do
+    {:ok, instant} = Instant.parse(value)
+    instant
   end
 
   defp convert(value, _schema, _ctx), do: value

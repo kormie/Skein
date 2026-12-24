@@ -35,8 +35,9 @@ defmodule Skein.CodeGen.SchemaGen do
 
   A key in a JSON object is always text. `propertyNames` says which texts are a `K`, and is
   left out for a `String`, where any text is one. An `Int` has a `pattern` there, so that
-  each number has one text. It is also left out if no text stands for a `K`, such as a
-  record. The compiler does not let a program read JSON as such a map.
+  each number has one text. It is also left out if no text stands for a `K`, as for a
+  record, or if several do, as for a `Float`. The compiler does not let a program read
+  JSON as such a map.
 
   A type that can contain itself, directly or through other types, has one
   definition under `$defs`. Everywhere else it is a `$ref` to that definition,
