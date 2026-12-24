@@ -10,7 +10,13 @@ defmodule Skein.Integration.JsonIntoTypesTest do
   use ExUnit.Case, async: false
 
   alias Skein.Compiler
-  alias Skein.Runtime.{CapabilityStack, Handler, Memory, Store, Tool}
+  alias Skein.Runtime.{CapabilityStack, Handler, Llm, Memory, Store, Tool}
+
+  defmodule WholeNumberBackend do
+    @moduledoc "Answers `llm.embed` with parsed JSON, as the backends of real models do."
+    def embed(_model, "tea"), do: {:ok, [1, 0.5, 0]}
+    def embed(_model, _input), do: {:ok, [1, "0.5"]}
+  end
 
   @item ~s({"id": "tea", "price": 5, "was": 6, "steps": [7, 7.5], "by_size": {"xl": 9}, "is_admin": true})
 
@@ -61,6 +67,10 @@ defmodule Skein.Integration.JsonIntoTypesTest do
     }
 
     fn ask() -> Result[Item, LlmError] { llm.json[Item]("m", "An item", "tea") }
+    fn text_of(number: Float) -> String { Float.to_string(number) }
+    fn embedding(text: String) -> Result[List[String], LlmError] {
+      Ok(List.map(llm.embed("m", text)?, &text_of))
+    }
     fn remembered() -> Item { memory.get("item")! }
 
     handler http POST "/request" (req) -> { respond.json(200, seen(req.json[Item]()?)) }
@@ -88,6 +98,7 @@ defmodule Skein.Integration.JsonIntoTypesTest do
     golden "a recorded run" from trace "TRACE" {
       assert seen(ask()!).same
       assert seen(tool.call(Till.Read, { item: tea() })!.item).same
+      assert embedding("tea")! == ["1.0", "0.5", "0.0"]
     }
   }
   """
@@ -106,6 +117,7 @@ defmodule Skein.Integration.JsonIntoTypesTest do
 
     File.write!(trace, """
     [{"kind": "llm", "method": "json", "response": #{Jason.encode!(@item)}},
+     {"kind": "llm", "method": "embed", "response": [1, 0.5, 0]},
      {"kind": "tool", "method": "call", "name": "Till.Read", "response": {"item": #{@item}}}]
     """)
 
@@ -150,6 +162,15 @@ defmodule Skein.Integration.JsonIntoTypesTest do
 
     assert CapabilityStack.with_envelope(envelope, fn -> post(module, "/model") end) ==
              {200, @seen}
+  end
+
+  test "in an embedding", %{module: module} do
+    previous = Llm.get_backend()
+    Llm.set_backend(WholeNumberBackend)
+    on_exit(fn -> Llm.set_backend(previous) end)
+
+    assert module.embedding("tea") == {:ok, ["1.0", "0.5", "0.0"]}
+    assert module.embedding("x") == {:error, {:invalid_schema, ["value[1]: expected number"]}}
   end
 
   test "in the input and the output of a tool", %{module: module} do
