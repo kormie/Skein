@@ -556,6 +556,14 @@ defmodule Skein.StdlibTypesTest do
       Float: {"1.5", nil}
     }
 
+    test "a text that ends in a line break is refused" do
+      for {type, {text, _schema}} <- @texts do
+        module = Module.concat(Skein.Runtime.Stdlib, type)
+        assert match?({:ok, _}, module.parse(text)), "#{type}"
+        assert match?({:error, _}, module.parse(text <> "\n")), "#{type}"
+      end
+    end
+
     property "a text with a line break or a space around it is refused, as it is in JSON" do
       spaces = string([?\n, ?\r, ?\t, ?\s], max_length: 2)
 
