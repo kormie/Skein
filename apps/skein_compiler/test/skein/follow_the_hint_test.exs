@@ -83,6 +83,31 @@ defmodule Skein.FollowTheHintTest do
                repaired_by(source, "match on Some and None", right)
     end
 
+    test "and no advice about the type of the function, which the '?' does not need" do
+      for {type, body} <- [
+            {"Option[Int]", "let n = List.first(numbers)?\n    List.last(numbers)"},
+            {"Int", "List.first(numbers) ?? 1"}
+          ] do
+        source = "module M {\n  fn f(numbers: List[Int]) -> #{type} {\n    #{body}\n  }\n}"
+        assert [%{code: "E0023", fix_hint: "'?' is for a Result" <> _}] = errors(source)
+      end
+
+      source = """
+      module M {
+        fn f(numbers: List[Int]) -> Int {
+          List.first(numbers) ?? 1
+        }
+      }
+      """
+
+      repaired_by(
+        source,
+        "List.first(numbers) ?? 1",
+        "Option.unwrap(value, default)",
+        "Option.unwrap(List.first(numbers), 1)"
+      )
+    end
+
     test "but any other value just loses the sign" do
       for {sign, code} <- [{"!", "E0022"}, {"?", "E0023"}] do
         source = """
@@ -124,6 +149,21 @@ defmodule Skein.FollowTheHintTest do
 
       assert [%{code: "E0037"}] = errors(source)
     end
+  end
+
+  test "an Err in a function that gives a plain value asks for a Result, and not for a '!'" do
+    source = "module M {\n  fn f(a: Int) -> Int { Err(\"zero\") }\n}"
+
+    error =
+      repaired_by(
+        source,
+        "-> Int {",
+        "returns a Result: -> Result[Int, String]",
+        "-> Result[Int, String] {"
+      )
+
+    assert %{code: "E0020", fix_code: "-> Result[Int, String]"} = error
+    refute error.fix_hint =~ "'!'"
   end
 
   describe "'<' and the other signs of order" do
@@ -254,6 +294,32 @@ defmodule Skein.FollowTheHintTest do
       end
     end
 
+    test "but does not exist gets the ones that do" do
+      for {value, message, hint, fix_code} <- [
+            {"process.env.API_KEY", "Unknown effect method 'process.env'", "spawn", nil},
+            {"http.fetch", "Unknown effect method 'http.fetch'", "get, post", nil},
+            {"&http.fetch", "Unknown effect method 'http.fetch'", "get, post", nil},
+            {"event.id", "Unknown effect method 'event.id'", "log", nil},
+            {"memory.gett", "Unknown effect method 'memory.gett'", "put, get", "memory.get"},
+            {"store.users.count", "Unknown store method 'store.users.count'", "get, put", nil},
+            {"respond.sse", "Unknown function 'respond.sse'", "html, json, text", nil},
+            {"String.size", "Unknown function 'String.size'", "length", nil}
+          ] do
+        source = "module M {\n  fn f() -> Int {\n    let _a = #{value}\n    1\n  }\n}"
+        assert [%{code: "E0010", message: ^message, fix_code: ^fix_code} = error] = errors(source)
+        assert error.fix_hint =~ hint
+      end
+
+      # A name behind an effect that exists says nothing against it
+      for {value, call} <- [
+            {"http.get.status", "http.get(url)"},
+            {"store.users.get.name", "store.users.get(...)"}
+          ] do
+        source = "module M {\n  fn f() -> Int {\n    let _a = #{value}\n    1\n  }\n}"
+        assert [%{code: "E0020", fix_code: ^call}] = errors(source)
+      end
+    end
+
     test "is a store too, and a function of the standard library cannot be passed on either" do
       for {value, call} <- [
             {"store.users", "store.users.get(...)"},
@@ -359,6 +425,16 @@ defmodule Skein.FollowTheHintTest do
                  "first argument of a call: tool.call(Shop.Price, input)",
                  "Shop.Price, { item: item }"
                )
+
+      # Called like a function
+      called = String.replace(@shop, "CALL", "Shop.Price({ item: item })!")
+
+      repaired_by(
+        called,
+        "Shop.Price({ item",
+        "first argument of a call: tool.call(Shop.Price, input)",
+        "tool.call(Shop.Price, { item"
+      )
 
       short = String.replace(source, "Shop.Price", "Price")
       assert [%{message: "'Price' is the name of a tool, and not a value"}] = errors(short)

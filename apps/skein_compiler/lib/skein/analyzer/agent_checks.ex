@@ -232,7 +232,12 @@ defmodule Skein.Analyzer.AgentChecks do
                 severity: :error,
                 message: "Transition to unknown phase '#{target_phase}'",
                 location: Analyzer.location_from_meta(tmeta, env.file),
-                fix_hint: "The phases are: #{Enum.join(variant_names, ", ")}"
+                fix_hint:
+                  if(variants == [],
+                    do: "This agent has no phases. Declare them in its 'enum Phase { ... }'",
+                    else: "The phases are: #{Enum.join(variant_names, ", ")}"
+                  ),
+                fix_changes: if(variants == [], do: :rules)
               }
               |> Analyzer.with_similar(target_phase, variant_names, &"transition(Phase.#{&1})")
             ]

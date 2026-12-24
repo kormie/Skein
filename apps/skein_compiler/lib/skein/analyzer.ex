@@ -129,6 +129,7 @@ defmodule Skein.Analyzer do
                        "A program has no output of its own. trace.annotate(\"key\", value) puts " <>
                          "a value into the trace, which 'skein trace' shows",
                        "trace.annotate(\"key\", value)"},
+                      {~w(end), "Remove the word: a block ends with '}'", {:replace, ""}},
                       {~w(and), "Write '&&'", {:replace, "&&"}},
                       {~w(or), "Write '||'", {:replace, "||"}},
                       {~w(not), "Write '!' in front of the value", {:replace, "!"}}
@@ -1436,6 +1437,30 @@ defmodule Skein.Analyzer do
     |> with_similar(method, known, &"#{namespace}.#{&1}")
   end
 
+  defp unknown_library_function_error(module, function, meta, env) do
+    known = Map.keys(@stdlib_registry[module])
+
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown function '#{module}.#{function}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "Available functions: #{Enum.join(known, ", ")}"
+    }
+    |> with_similar(function, known, &"#{module}.#{&1}")
+  end
+
+  defp unknown_store_method_error(table, method, meta, env) do
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown store method 'store.#{table}.#{method}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "Store tables support: #{Enum.join(@store_methods, ", ")}"
+    }
+    |> with_similar(method, @store_methods, &"store.#{table}.#{&1}(...)")
+  end
+
   # The number of arguments of an effect, or of `respond`
   defp effect_call_arity_errors(namespace, method, args, meta, env) do
     {kind, params} =
@@ -1828,6 +1853,8 @@ defmodule Skein.Analyzer do
         # A variant has the type {:enum, name}, so a declared enum type must be that as
         # well.
         case Map.get(types, name) do
+          # An unknown type (E0024) fits everywhere too
+          nil -> :dynamic
           :enum -> {:enum, name}
           _ -> {:user_type, name}
         end
@@ -1971,22 +1998,7 @@ defmodule Skein.Analyzer do
         []
 
       not Map.has_key?(env.types, name) ->
-        # A suggestion can replace the name as it is. "TypeName" is only a template.
-        span = if suggest_types(name, env) != "", do: span_from_meta(meta, name)
-
-        [
-          %Error{
-            code: "E0024",
-            severity: :error,
-            message: "Unknown type '#{name}'",
-            location: location_from_meta(meta, env.file),
-            fix_hint: "Did you mean one of: #{suggest_types(name, env)}?",
-            fix_code: first_type_suggestion(name, env),
-            span: span,
-            edit_kind: if(span, do: :replace),
-            fix_changes: :code
-          }
-        ]
+        [unknown_type_error("Unknown type '#{name}'", name, length(params), meta, env)]
 
       length(params) != length(letters) ->
         right = if letters == [], do: name, else: "#{name}[#{Enum.join(letters, ", ")}]"
@@ -2072,6 +2084,8 @@ defmodule Skein.Analyzer do
       if types_compatible?(actual_return, declared_return) do
         boundary_type_errors(actual_return, declared_return, meta, env)
       else
+        {hint, right_type} = return_type_hint(actual_return, declared_return, env)
+
         [
           %Error{
             code: "E0020",
@@ -2079,16 +2093,26 @@ defmodule Skein.Analyzer do
             message:
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
-            fix_hint:
-              "Change the return type or fix the function body"
-              |> mismatch_hint(actual_return, declared_return, env),
-            fix_code: "-> #{type_template(actual_return)}",
+            fix_hint: hint,
+            fix_code: "-> #{right_type}",
             fix_changes: :code
           }
         ]
       end
 
     errors ++ return_errors
+  end
+
+  # `Err("no")` in a function that should give an Int: there is no value to take out of it
+  defp return_type_hint({:result, :unknown, error}, declared, _env)
+       when not (is_tuple(declared) and elem(declared, 0) == :result) do
+    type = type_template({:result, declared, error})
+    {"A function that gives an Err returns a Result: -> #{type}", type}
+  end
+
+  defp return_type_hint(actual, declared, env) do
+    usual = "Change the return type or fix the function body"
+    {mismatch_hint(usual, actual, declared, env), type_template(actual)}
   end
 
   # ------------------------------------------------------------------
@@ -2766,8 +2790,15 @@ defmodule Skein.Analyzer do
           ]
       end
 
+    # A '?' that has to go says nothing about what the function returns, and in `a ?? 1` both
+    # have to go
+    has_to_go? = type_errors != [] or Enum.any?(operand_errors, &(&1.code == "E0023"))
+
     fn_return_errors =
       case env.current_fn_return_type do
+        _return_type when has_to_go? ->
+          []
+
         {:result, _, _} ->
           []
 
@@ -2930,17 +2961,7 @@ defmodule Skein.Analyzer do
           nil ->
             {
               :unknown,
-              args_errors ++
-                [
-                  %Error{
-                    code: "E0010",
-                    severity: :error,
-                    message: "Unknown function '#{mod_name}.#{fn_name}'",
-                    location: location_from_meta(meta, env.file),
-                    fix_hint: "Available functions: #{Enum.join(Map.keys(mod_registry), ", ")}"
-                  }
-                  |> with_similar(fn_name, Map.keys(mod_registry), &"#{mod_name}.#{&1}")
-                ]
+              args_errors ++ [unknown_library_function_error(mod_name, fn_name, meta, env)]
             }
 
           fn_info ->
@@ -3031,7 +3052,11 @@ defmodule Skein.Analyzer do
 
           cross_module_call_head?(mod_name, fn_name, env) ->
             {:unknown,
-             args_errors ++ [cross_module_call_error(mod_name, fn_name, length(args), meta, env)]}
+             args_errors ++
+               [
+                 no_value_error(target, env) ||
+                   cross_module_call_error(mod_name, fn_name, length(args), meta, env)
+               ]}
 
           effect_namespace?(mod_name) and effect_method?(mod_name, fn_name) ->
             {effect_call_return_type(mod_name, fn_name, args, type_param, env),
@@ -3152,18 +3177,7 @@ defmodule Skein.Analyzer do
         subject: %AST.FieldAccess{subject: %AST.Identifier{name: "store"}, field: table},
         field: method
       } ->
-        {:unknown,
-         args_errors ++
-           [
-             %Error{
-               code: "E0010",
-               severity: :error,
-               message: "Unknown store method 'store.#{table}.#{method}'",
-               location: location_from_meta(meta, env.file),
-               fix_hint: "Store tables support: #{Enum.join(@store_methods, ", ")}"
-             }
-             |> with_similar(method, @store_methods, &"store.#{table}.#{&1}(...)")
-           ]}
+        {:unknown, args_errors ++ [unknown_store_method_error(table, method, meta, env)]}
 
       _ ->
         # Anything else, such as a long chain of fields. The code generator cannot call
@@ -3492,17 +3506,7 @@ defmodule Skein.Analyzer do
       _ ->
         {:unknown,
          value_errors ++
-           [
-             %Error{
-               code: "E0024",
-               severity: :error,
-               message: "Unknown type '#{name}' in record literal",
-               location: location_from_meta(meta, env.file),
-               fix_hint: "Did you mean one of: #{suggest_types(name, env)}?",
-               fix_code: first_type_suggestion(name, env),
-               fix_changes: :code
-             }
-           ]}
+           [unknown_type_error("Unknown type '#{name}' in record literal", name, 0, meta, env)]}
     end
   end
 
@@ -3718,6 +3722,8 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # An `Err(...)` alone has no value in it
+  defp fits_inside?({:result, :unknown, _}, _expected), do: false
   defp fits_inside?({:option, type}, expected), do: types_compatible?(type, expected)
   defp fits_inside?({:result, type, _}, expected), do: types_compatible?(type, expected)
   defp fits_inside?(_type, _expected), do: false
@@ -3866,11 +3872,23 @@ defmodule Skein.Analyzer do
   defp no_field_hint({:result, _, _} = type, _field, _env), do: value_inside_hint(type)
 
   defp no_field_hint(type, field, _env) do
+    if call = library_call(type, field, "value"),
+      do: "#{call} gives it",
+      else: "Field access is only supported on user-defined types"
+  end
+
+  # The call of the library function that takes a value of this type, for `text.length` or
+  # `text.length()`, or nil. `span.seconds` is `Duration.to_seconds(span)`, because
+  # `Duration.seconds` makes a Duration from an Int.
+  defp library_call(type, name, value) do
     module = type |> format_type() |> String.split("[") |> hd()
 
-    if @stdlib_registry[module][field],
-      do: "#{module}.#{field}(value) gives it",
-      else: "Field access is only supported on user-defined types"
+    Enum.find_value([name, "to_" <> name], fn function ->
+      with %{params: [param | others]} <- @stdlib_registry[module][function],
+           true <- types_compatible?(type, param),
+           do: "#{module}.#{function}(#{value}#{if others != [], do: ", ..."})",
+           else: (_ -> nil)
+    end)
   end
 
   # A field of `state` that cannot be read: nothing fills it, or it does not exist.
@@ -4132,11 +4150,17 @@ defmodule Skein.Analyzer do
               "can hold the name as a text: \"#{name}\""
         }
 
+      error = no_such_function_error(head, path, node.meta, env) ->
+        error
+
       call = call_instead(head, path) ->
         kind =
           if is_map_key(@effect_methods, head) or head == "store",
             do: "an effect",
             else: "a built-in function"
+
+        # In `http.get.status` only `http.get` is an effect
+        name = Enum.join([head | Enum.take(path, if(head == "store", do: 2, else: 1))], ".")
 
         # What `respond` gives leaves only a handler
         pass_on =
@@ -4172,28 +4196,47 @@ defmodule Skein.Analyzer do
       end)
   end
 
-  # What a program writes for an effect, or for a function of the standard library, that
-  # it named and did not call. nil for any other name.
-  defp call_instead("store", path) do
-    method = if List.last(path) in @store_methods, do: List.last(path), else: "get"
-    "store.#{List.first(path) || "table_name"}.#{method}(...)"
+  # The error if a name such as `http.fetch`, `event.id` or `String.size` is that of an
+  # effect or a library function which does not exist, or nil.
+  defp no_such_function_error("store", [table, method | _], meta, env) do
+    if method not in @store_methods, do: unknown_store_method_error(table, method, meta, env)
   end
 
-  defp call_instead("respond", path) do
-    method = if List.last(path) in @respond_functions, do: List.last(path), else: "json"
-    "respond.#{method}(status, body)"
+  defp no_such_function_error("respond", [name | _], meta, env) do
+    if name not in @respond_functions, do: dotted_call_error("respond", name, [], meta, env)
   end
+
+  defp no_such_function_error(head, [name | _], meta, env)
+       when is_map_key(@effect_methods, head) do
+    if name not in @effect_methods[head], do: unknown_effect_method_error(head, name, meta, env)
+  end
+
+  defp no_such_function_error(head, [name | _], meta, env) when head in @stdlib_modules do
+    if !@stdlib_registry[head][name], do: unknown_library_function_error(head, name, meta, env)
+  end
+
+  defp no_such_function_error(_head, _path, _meta, _env), do: nil
+
+  # What a program writes for an effect, or for a function of the standard library, that
+  # it named and did not call. If it named only `http`, that is an example. nil for any
+  # other name.
+  defp call_instead("store", path) do
+    [table, method | _] = path ++ Enum.drop(["table_name", "get"], length(path))
+    "store.#{table}.#{method}(...)"
+  end
+
+  defp call_instead("respond", path),
+    do: "respond.#{List.first(path) || "json"}(status, body)"
 
   defp call_instead(namespace, path) when is_map_key(@effect_methods, namespace) do
-    methods = @effect_methods[namespace]
-    method = if List.first(path) in methods, do: List.first(path), else: hd(methods)
+    method = List.first(path) || hd(@effect_methods[namespace])
     params = for %{optional: false, name: name} <- @effect_params[{namespace, method}], do: name
 
     type = if {namespace, method} == {"llm", "json"}, do: "[T]"
     "#{namespace}.#{method}#{type}(#{Enum.join(params, ", ")})"
   end
 
-  defp call_instead(module, [function]) do
+  defp call_instead(module, [function | _]) do
     if info = @stdlib_registry[module][function],
       do: call_skeleton("#{module}.#{function}", length(info.params))
   end
@@ -4949,22 +4992,76 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp suggest_types(name, env) do
+  # What other languages call these types
+  @other_types %{"Str" => "String", "Boolean" => "Bool", "Integer" => "Int", "Double" => "Float"}
+
+  # A type with `arity` parameters that does not exist. With another type in its place the
+  # program often compiles, so only a sure slip gets an edit: `Book` can be a `Bool`, or a
+  # type that is not declared yet.
+  defp unknown_type_error(message, name, arity, meta, env) do
+    type = capitalized(name)
+
     known =
-      env.types
-      |> Map.keys()
-      |> Enum.reject(&is_map_key(@type_parameters, &1))
-      |> Enum.sort()
+      for {known, _} <- env.types, length(@type_parameters[known] || []) == arity, do: known
 
-    close =
-      known
-      |> Enum.filter(&(String.jaro_distance(&1, name) > 0.7))
-      |> Enum.take(3)
+    # `OrderId` is not a slip for `Order`, and `Error` not for `LlmError`
+    similar = similar_name(type, Enum.reject(known, &(longer_by(&1, type) > 1)))
 
-    case close do
-      [] -> Enum.join(Enum.take(known, 5), ", ")
-      suggestions -> Enum.join(suggestions, ", ")
+    meant =
+      cond do
+        @other_types[type] in known -> @other_types[type]
+        similar && slip?(type, similar) -> similar
+        true -> nil
+      end
+
+    error = %Error{
+      code: "E0024",
+      severity: :error,
+      message: message,
+      location: location_from_meta(meta, env.file)
+    }
+
+    if meant do
+      span = span_from_meta(meta, name)
+      edit = %{error | fix_hint: "Did you mean '#{meant}'?", fix_code: meant, fix_changes: :code}
+      %{edit | span: span, edit_kind: if(span, do: :replace)}
+    else
+      %{error | fix_hint: undeclared_type_hint(type, name, arity, similar)}
     end
+  end
+
+  defp undeclared_type_hint(type, name, arity, similar) do
+    guess = if similar, do: "Did you mean '#{similar}'? ", else: ""
+    capital = if type != name, do: "The name of a type starts with a capital letter. ", else: ""
+    ours = @builtin_types |> Map.keys() |> Enum.join(", ")
+    with_brackets = "List[T], Set[T], Map[K, V], Option[T] and Result[T, E]"
+
+    if arity == 0,
+      do:
+        "#{guess}#{capital}For a type of your own, declare it with its fields: type #{type} " <>
+          "{ field: Type }. The types of the language are #{ours}, #{with_brackets}",
+      else: "#{guess}Only #{with_brackets} have types in brackets behind them"
+  end
+
+  defp capitalized(<<first, rest::binary>>) when first in ?a..?z, do: <<first - 32, rest::binary>>
+  defp capitalized(name), do: name
+
+  # The same letters, or one that is wrong, missing or too many in a name that is not short.
+  # But `Orders` and `Order2` are names of their own beside `Order`.
+  defp slip?(name, meant) do
+    letters = &(&1 |> String.downcase() |> String.to_charlist() |> Enum.sort())
+    start = :binary.longest_common_prefix([name, meant])
+    rest = :binary.longest_common_suffix([name, meant])
+
+    letters.(name) == letters.(meant) or
+      (String.length(name) > 4 and start + rest >= max(byte_size(name), byte_size(meant)) - 1 and
+         not String.starts_with?(name, meant) and meant != name <> "s")
+  end
+
+  # How many letters one name has before or after the other, and 0 if it is another name
+  defp longer_by(one, other) do
+    [short, long] = Enum.sort_by([one, other], &String.length/1)
+    if String.contains?(long, short), do: String.length(long) - String.length(short), else: 0
   end
 
   # ------------------------------------------------------------------
@@ -5258,7 +5355,7 @@ defmodule Skein.Analyzer do
           "'#{name}.#{action}'"
     }
 
-    case suggest_name(name, Map.keys(env.agents)) do
+    case similar_name(name, Map.keys(env.agents)) do
       nil ->
         error
 
@@ -5357,7 +5454,7 @@ defmodule Skein.Analyzer do
   # function.
   defp dotted_call_error(head, name, args, meta, env) do
     functions = Map.get(call_heads(env), head, [])
-    module = env.variables |> Map.get(head) |> format_type() |> String.split("[") |> hd()
+    library_call = library_call(Map.get(env.variables, head), name, head)
 
     {code, message, hint, fix_code} =
       cond do
@@ -5377,9 +5474,8 @@ defmodule Skein.Analyzer do
            "Available functions: #{Enum.join(functions, ", ")}", meant && "#{head}.#{meant}"}
 
         # `text.length()`: a library function takes the value as an argument
-        @stdlib_registry[module][name] ->
-          call = "#{module}.#{name}(#{head}#{if args != [], do: ", ..."})"
-          {"E0020", "'#{head}.#{name}' cannot be called", "Write #{call}", call}
+        library_call ->
+          {"E0020", "'#{head}.#{name}' cannot be called", "Write #{library_call}", library_call}
 
         # The parameter of the handler gets here only if something else has its name now
         name == "json" and match?(%{handler: %AST.Handler{param: ^head}}, env) ->
@@ -5433,49 +5529,6 @@ defmodule Skein.Analyzer do
     |> Enum.map_join(&String.capitalize/1)
   end
 
-  defp first_type_suggestion(name, env) do
-    case suggest_types(name, env) do
-      "" -> "TypeName"
-      suggestions -> suggestions |> String.split(", ") |> List.first()
-    end
-  end
-
   defp suggest_identifier(name, env),
     do: similar_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
-
-  # The candidate that `name` is probably a misspelling of, or nil.
-  @doc false
-  def suggest_name(name, candidates) do
-    candidates
-    |> Enum.map(fn candidate -> {candidate, levenshtein(name, candidate)} end)
-    |> Enum.filter(fn {_, dist} -> dist <= max(2, div(String.length(name), 2)) end)
-    |> Enum.sort_by(fn {_, dist} -> dist end)
-    |> case do
-      [{best, _} | _] -> best
-      [] -> nil
-    end
-  end
-
-  defp levenshtein(s, t) do
-    _s_len = String.length(s)
-    t_len = String.length(t)
-    s_chars = String.graphemes(s)
-    t_chars = String.graphemes(t)
-
-    first_row = Enum.to_list(0..t_len)
-
-    Enum.reduce(Enum.with_index(s_chars, 1), first_row, fn {s_char, i}, prev_row ->
-      Enum.reduce(Enum.with_index(t_chars, 1), {[i], prev_row}, fn {t_char, j},
-                                                                   {curr_row, prev} ->
-        cost = if s_char == t_char, do: 0, else: 1
-        prev_val = Enum.at(prev, j)
-        left_val = List.last(curr_row)
-        diag_val = Enum.at(prev, j - 1)
-        val = Enum.min([prev_val + 1, left_val + 1, diag_val + cost])
-        {curr_row ++ [val], prev}
-      end)
-      |> elem(0)
-    end)
-    |> List.last()
-  end
 end
