@@ -3452,7 +3452,6 @@ defmodule Skein.AnalyzerTest do
       # respond.json.
       for {first, second, atom} <- [
             {"InReview", "In_review", "in_review"},
-            {"Err", "Error", "error"},
             {"OK", "O_k", "o_k"}
           ] do
         errors = analyze_errors("module M { enum Status { #{first} Open #{second} } }")

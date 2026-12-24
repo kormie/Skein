@@ -276,12 +276,11 @@ defmodule Skein.Runtime.Store do
   defp plural([_]), do: ""
   defp plural(_), do: "s"
 
+  # A filter is a map of strings. A record has the atom keys of its type, or
+  # strings if a plain map was stored.
   defp matches_filters?(record, filters) when is_map(record) and is_map(filters) do
-    Enum.all?(filters, fn {key, value} ->
-      # Try both atom and string key
-      record_value = Map.get(record, key) || Map.get(record, to_string(key))
-      record_value == value
-    end)
+    fields = Map.new(record, fn {key, value} -> {to_string(key), value} end)
+    Enum.all?(filters, fn {key, value} -> Map.fetch(fields, to_string(key)) == {:ok, value} end)
   end
 
   defp check_store_capability(table_name, capabilities) do

@@ -557,8 +557,9 @@ end
 1. At startup, compiled queue handlers register via `subscribe/3`
 2. `publish/2` dispatches messages to all subscribers asynchronously via GenServer cast
 3. Each dispatch is wrapped in a trace span
-4. Messages are delivered in order within a single queue
-5. Messages to unsubscribed queues are silently dropped
+4. A handler that crashes, or ends in an `Err`, is logged and traced as an error, and the dispatcher goes on (`Skein.Runtime.BackgroundHandler`, shared with topics and schedules). The message is not delivered again
+5. Messages are delivered in order within a single queue
+6. Messages to unsubscribed queues are silently dropped
 
 ### 2.9 Schedule Dispatch (`Skein.Runtime.Schedule`)
 
@@ -587,8 +588,7 @@ Production-grade HTTP serving using Bandit + Plug.
 
 - `Skein.Runtime.Router` dynamically builds a Plug module from compiled handler metadata (`__handlers__/0`)
 - Routes HTTP requests to `__handler_N__/1` functions with parameter extraction
-- Catches handler exceptions and returns 500 for graceful error handling
-- Serves trace data at `GET /__skein/traces`
+- Answers 500 and logs the reason when a handler crashes or ends in an `Err` (`Skein.Runtime.HandlerError`)
 - `Skein.Runtime.Request.json/2` parses and validates request bodies against compile-time JSON Schema, and turns them into program values
 
 ### 2.11 LLM Streaming (`Skein.Runtime.Llm.stream/5`)

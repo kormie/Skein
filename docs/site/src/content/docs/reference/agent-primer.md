@@ -89,7 +89,8 @@ Core forms:
   all return the same type.
 - `expr |> fn_name(args)` — pipe.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
-  `Err` to the caller (enclosing function must return `Result`).
+  `Err` to the caller (enclosing function must return `Result`). A handler has no
+  caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.
 - Function params and return types are always annotated:
   `fn add(a: Int, b: Int) -> Int { a + b }`.
 - Calls may pass arguments by name after any positional ones:
@@ -127,7 +128,9 @@ host, model, topic, queue, or tool that the call names (E0013, E0014).
 | `uuid` / `instant` | `uuid.new()` / `instant.now()` — all nondeterminism is capability-gated (deterministic under `skein test`) |
 
 `emit EventName { field: value }` and `trace.annotate(key, value)` need no
-capability. `idempotent(key)` (handlers only) skips re-processing a key.
+capability. `idempotent(key)` (handlers only) skips the handler if a run with
+that key already succeeded. A run that failed can be tried again. Keys are shared
+by all handlers and live in memory, so this is not exactly-once processing.
 
 ## Modules Are Sealed: Tools Are the Only Cross-Module Seam
 

@@ -24,14 +24,20 @@ defmodule Skein.Runtime.Handler do
   - `:path` — Request path string
   """
 
+  alias Skein.Runtime.HandlerError
+  alias Skein.Runtime.Idempotent
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.Trace
 
   @doc """
   Dispatches an HTTP request to the appropriate handler in the given module.
 
-  Returns `{:ok, status, body, content_type}` or `{:error, reason}`.
-  The `content_type` is one of `:json`, `:text`, or `:html`.
+  Returns `{:ok, status, body, content_type}`, or `{:error, reason}` if the
+  module has no handler for the request. The `content_type` is one of `:json`,
+  `:text`, or `:html`.
+
+  Raises if the handler fails: a crash goes through, and a handler that ends in
+  an `Err` raises `Skein.Runtime.HandlerError`.
   """
   @spec dispatch(module(), atom(), String.t(), map(), String.t()) ::
           {:ok, non_neg_integer(), String.t(), :json | :text | :html} | {:error, String.t()}
@@ -51,40 +57,7 @@ defmodule Skein.Runtime.Handler do
               path: path
             }
 
-            handler_fn = handler_info.handler
-
-            try do
-              case apply(module, handler_fn, [req]) do
-                # Compiled code has put the body in JSON form.
-                {:respond_json, status, response_body} ->
-                  {:ok, status, Jason.encode!(response_body), :json}
-
-                {:respond_text, status, response_body} ->
-                  text_body = to_string(response_body)
-                  {:ok, status, text_body, :text}
-
-                {:respond_html, status, response_body} ->
-                  html_body = to_string(response_body)
-                  {:ok, status, html_body, :html}
-
-                # A propagated (`?`) request-validation error becomes a clean
-                # 400, not a 200 or 500 (skein-testing#25).
-                {:error, %Skein.Runtime.ValidationError{} = error} ->
-                  validation_response(error)
-
-                # An error that was passed up with `?`.
-                other ->
-                  {:ok, 200, other |> JsonSchema.encode() |> Jason.encode!(), :json}
-              end
-            rescue
-              # A `req.json[T]!` that fails validation raises the error; map it
-              # to a 400 rather than letting it surface as a 500.
-              error in Skein.Runtime.ValidationError ->
-                validation_response(error)
-            catch
-              {:idempotent_skip} ->
-                {:ok, 200, Jason.encode!("already processed"), :json}
-            end
+            run(module, handler_info.handler, req)
           end
         )
 
@@ -93,19 +66,63 @@ defmodule Skein.Runtime.Handler do
     end
   end
 
+  # An answer that is an error leaves an `idempotent(key)` free, so that the caller
+  # can try again.
+  defp run(module, function, req) do
+    Idempotent.run(
+      fn -> call(module, function, req) end,
+      fn {:ok, status, _body, _type} -> status < 400 end
+    )
+  catch
+    {:idempotent_skip} ->
+      {:ok, 200, Jason.encode!("already processed"), :json}
+  end
+
+  defp call(module, function, req) do
+    case apply(module, function, [req]) do
+      # Compiled code has put the body in JSON form.
+      {:respond_json, status, response_body} ->
+        {:ok, status, Jason.encode!(response_body), :json}
+
+      {:respond_text, status, response_body} ->
+        text_body = to_string(response_body)
+        {:ok, status, text_body, :text}
+
+      {:respond_html, status, response_body} ->
+        html_body = to_string(response_body)
+        {:ok, status, html_body, :html}
+
+      # A request body that does not fit its type is the mistake of the caller.
+      {:error, %Skein.Runtime.ValidationError{} = error} ->
+        validation_response(error)
+
+      # Any other `Err` is a failure, and the router answers 500.
+      {:error, _} = failed ->
+        HandlerError.check!(failed, "#{method_name(req.method)} #{req.path}")
+    end
+  rescue
+    # A `req.json[T]!` that fails validation raises the error; map it
+    # to a 400 rather than letting it surface as a 500.
+    error in Skein.Runtime.ValidationError ->
+      validation_response(error)
+
+    Idempotent.InProgressError ->
+      {:ok, 409, Jason.encode!(%{error: "Already in progress"}), :json}
+  end
+
   @doc """
   The response of a handler whose body ends in `value`.
 
-  Compiled code calls this. What `respond.*` returns is a response already, and a
-  failed `req.json[T]` becomes a 400 in `dispatch/5`. Any other value is the JSON
-  body of a 200. `schema` is what the compiler knew about its type.
+  Compiled code calls this. What `respond.*` returns is a response already, and an
+  `Err` is a failure that `dispatch/5` deals with. Any other value is the JSON body
+  of a 200. `schema` is what the compiler knew about its type.
   """
   @spec response(term(), map()) :: term()
   def response({kind, _status, _body} = response, _schema)
       when kind in [:respond_json, :respond_text, :respond_html],
       do: response
 
-  def response({:error, %Skein.Runtime.ValidationError{}} = error, _schema), do: error
+  def response({:error, _} = failed, _schema), do: failed
   def response(value, schema), do: {:respond_json, 200, JsonSchema.encode(value, schema)}
 
   @doc """
@@ -170,6 +187,8 @@ defmodule Skein.Runtime.Handler do
     |> String.split("/")
     |> Enum.reject(&(&1 == ""))
   end
+
+  defp method_name(method), do: method |> Atom.to_string() |> String.upcase()
 
   defp validation_response(%Skein.Runtime.ValidationError{} = error) do
     body = Jason.encode!(%{error: "validation_failed", violations: error.violations})

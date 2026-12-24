@@ -5,9 +5,6 @@ defmodule Skein.Runtime.Topic do
   Manages subscriptions between topic names and handler functions,
   and dispatches published messages to ALL subscribers (fan-out semantics).
 
-  Unlike queues (which are designed for single-consumer processing),
-  topics broadcast every message to every subscriber.
-
   ## Usage
 
   Topic handlers declared in Skein source:
@@ -28,7 +25,7 @@ defmodule Skein.Runtime.Topic do
 
   use GenServer
 
-  alias Skein.Runtime.Trace
+  alias Skein.Runtime.BackgroundHandler
 
   @doc """
   Starts the topic dispatcher process.
@@ -136,9 +133,7 @@ defmodule Skein.Runtime.Topic do
 
       handlers ->
         Enum.each(handlers, fn handler ->
-          Trace.with_span(%{kind: :topic, topic: topic_name}, fn ->
-            dispatch_handler(handler, message)
-          end)
+          BackgroundHandler.run(%{kind: :topic, topic: topic_name}, topic_name, handler, message)
         end)
     end
 
@@ -173,22 +168,6 @@ defmodule Skein.Runtime.Topic do
           {:error,
            {:denied, "'#{name}' not declared in #{kind} capabilities. Declared: #{declared}"}}
         end
-    end
-  end
-
-  defp dispatch_handler({:module, module, handler_fn}, message) do
-    try do
-      apply(module, handler_fn, [message])
-    catch
-      {:idempotent_skip} -> :ok
-    end
-  end
-
-  defp dispatch_handler({:fn, fun}, message) do
-    try do
-      fun.(message)
-    catch
-      {:idempotent_skip} -> :ok
     end
   end
 

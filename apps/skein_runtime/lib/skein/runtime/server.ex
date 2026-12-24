@@ -19,7 +19,6 @@ defmodule Skein.Runtime.Server do
   3. Start Bandit on the given port
   4. Dispatch requests to compiled Skein handlers
   5. Return JSON responses
-  6. Serve trace data at `GET /__skein/traces`
   """
 
   use GenServer

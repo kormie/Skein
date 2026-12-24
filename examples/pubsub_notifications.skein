@@ -2,7 +2,6 @@
 -- Demonstrates topic pub/sub with fan-out semantics.
 -- One module publishes order events; two topic handlers consume
 -- from the same topic (one for email, one for analytics).
--- Contrasts with queue (single consumer) by showing fan-out delivery.
 
 module PubsubNotifications {
   capability http.in

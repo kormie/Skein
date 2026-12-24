@@ -31,11 +31,16 @@ defmodule Skein.Runtime.Request do
   @spec json(map(), map()) ::
           {:ok, term()} | {:error, Skein.Runtime.ValidationError.t() | String.t()}
   def json(req, schema) when is_map(req) and is_map(schema) do
-    case Map.get(req, :body, "") do
+    case body(req) do
       text when is_binary(text) -> decode_text(text, schema)
       value -> value |> JsonSchema.conform(schema) |> result()
     end
   end
+
+  # A request has atom keys, a message that a program published has strings.
+  defp body(%{body: body}), do: body
+  defp body(%{"body" => body}), do: body
+  defp body(_req), do: ""
 
   defp decode_text(text, schema) do
     case Jason.decode(text) do

@@ -325,18 +325,6 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
       assert Enum.map(SqliteBackend.load_all(), & &1.data) == Enum.map(stored, &elem(&1, 1))
     end
 
-    test "does not break GET /__skein/traces" do
-      :ok = EventStore.append(%{kind: :user_event, event: "e", data: {:b, "x"}})
-
-      conn =
-        :get
-        |> Plug.Test.conn("/__skein/traces")
-        |> Skein.Runtime.Router.dispatch_multi([])
-
-      assert conn.status == 200
-      assert [%{"event" => "e", "data" => ["b", "x"]}] = Jason.decode!(conn.resp_body)
-    end
-
     property "never costs the event", %{db_path: db_path} do
       assert :ok = Persistence.enable(db_path)
 
