@@ -255,7 +255,8 @@ returns the `Denied(reason)` error of its effect (§6), such as
 
 The parameter of `http.in`, `queue.consume`, `topic.consume`, and
 `schedule.trigger`, and the provider in `model(provider, name)`, are notes for the
-reader. Nothing compares them with the program.
+reader. Nothing compares them with the program. They are still fixed texts, like the
+parameter of every other capability.
 
 **Scoped capability labels.** For `memory.kv`, `event.log`, `process.spawn`,
 and `timer`, the capability parameter names a *scope label* — a memory
@@ -284,9 +285,12 @@ A declaration that no call could ever match is a compile error (`E0048`). For
 `http.out` that is everything but a plain host name or IP address: a URL
 (`"https://api.stripe.com"`), a host with a port or a path, a pattern
 (`"*.stripe.com"`), an empty text. An IPv6 address is written without its brackets,
-and an international name in its `xn--` form. For `http.out`, `model`,
-`topic.publish` and `queue.publish` it is also a parameter that is not a string, or
-one with `${...}` in it.
+and an international name in its `xn--` form.
+
+A parameter that is not a string, or one with `${...}` in it, is an `E0048` in every
+capability: nobody could read from the source what it allows. So is an empty namespace,
+`memory.kv("")`. The two exceptions are `tool.use`, which has the names of tools
+(anything else is an `E0048` as well), and `store.table` (`E0043`).
 
 ### 3.3 Functions
 
@@ -1583,11 +1587,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type |
-| E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
+| E0044 | Capability | error | Unknown capability kind (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
-| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |

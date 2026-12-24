@@ -59,6 +59,8 @@ capability <namespace>.<kind>(<params>)
 
 This is the whole list. Any other kind is a compile error, E0044. If a real kind is close to what you wrote, the error offers it as the fix. A parameter marked "not checked" is a note for the reader: nothing compares it with the program.
 
+A parameter is a fixed text between quotes, without `${...}`, so that the source says what the program may do. Anything else is a compile error, E0048. Only `tool.use` has the name of a tool, without quotes, and `store.table` has the name of a type after the name of the table. A table has one record type in the whole module, also if several agents declare it (E0043).
+
 ### Wildcard Capabilities
 
 A capability without parameters acts as a wildcard:

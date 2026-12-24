@@ -10,8 +10,9 @@ defmodule Skein.Analyzer.Capabilities do
     call (a host, model, topic or queue)
   - E0014: the same for a tool name
   - E0044: a declaration of a kind that does not exist, and E0048: one limited
-    to a target that no call can ever name (both are checked before all other
-    passes, see `resolve_declarations/1`)
+    to a target that no call can ever name, or with a parameter that is not a
+    fixed text (both are checked before all other passes, see
+    `resolve_declarations/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
@@ -62,14 +63,14 @@ defmodule Skein.Analyzer.Capabilities do
 
     program = as_intended(program, &intended_kind/1)
 
-    target_errors =
+    parameter_errors =
       for declaration <- declarations_in(program),
-          target <- limited_to(declaration),
-          error = target_error(declaration.kind, target),
+          parameter <- declaration.params,
+          error = parameter_error(declaration, parameter),
           do: error
 
     {as_intended(program, &intended_targets/1),
-     kind_errors ++ target_errors ++ second_record_type_errors(program)}
+     kind_errors ++ parameter_errors ++ second_record_type_errors(program)}
   end
 
   defp declarations_in(program),
@@ -151,6 +152,47 @@ defmodule Skein.Analyzer.Capabilities do
 
   defp limited_to(%AST.Capability{kind: kind, params: params}),
     do: if(Effects.target_word(kind), do: params, else: [])
+
+  defp parameter_error(%AST.Capability{kind: kind} = declaration, parameter) do
+    if parameter in limited_to(declaration),
+      do: target_error(kind, parameter),
+      else: name_error(kind, parameter)
+  end
+
+  # The parameters that are not a target: a tool, a label such as the namespace of
+  # `memory.kv`, or a note such as the path of `http.in`. Without a fixed text, nothing
+  # would be left of them in the compiled program. nil for a good one, and for those of
+  # `store.table`, which get E0043.
+  defp name_error("store.table", _parameter), do: nil
+
+  defp name_error("tool.use", parameter) do
+    if Analyzer.extract_tool_name_from_param(parameter) == nil do
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message: "The parameter of capability 'tool.use' has to be the name of a tool",
+        location: Analyzer.location_from_meta(parameter.meta, "unknown"),
+        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+      }
+    end
+  end
+
+  defp name_error(kind, parameter) do
+    text = fixed_text(parameter)
+
+    # The runtime refuses every call to a namespace without a name
+    if known_kind?(kind) and (is_nil(text) or {kind, text} == {"memory.kv", ""}) do
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message:
+          "A parameter of capability '#{kind}' has to be a fixed text" <>
+            if(text, do: " that is not empty", else: ""),
+        location: Analyzer.location_from_meta(parameter.meta, "unknown"),
+        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out"
+      }
+    end
+  end
 
   # nil for a target that some call can name.
   defp target_error(kind, target) do
@@ -240,7 +282,7 @@ defmodule Skein.Analyzer.Capabilities do
           do: if(kind == "http.out", do: host_in(fixed_text(target)), else: fixed_text(target))
 
     cond do
-      nil in intended ->
+      nil in intended or (kind == "tool.use" and Enum.any?(params, &name_error(kind, &1))) ->
         %{capability | params: []}
 
       kind != "http.out" ->
