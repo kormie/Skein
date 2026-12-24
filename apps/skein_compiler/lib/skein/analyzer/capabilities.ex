@@ -15,7 +15,7 @@ defmodule Skein.Analyzer.Capabilities do
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
-  `store.table` without a usable record type).
+  `store.table` without a usable record type, or a table with two of them).
 
   The target rules are the runtime's (`Skein.Runtime.Capability` and the check
   in each effect module). A call the runtime would let through is never
@@ -43,7 +43,8 @@ defmodule Skein.Analyzer.Capabilities do
   @doc """
   Every capability declaration in the program is of a kind that exists (E0044)
   and limited to something a call can name (E0048), in the module, in its agents
-  and in scenario envelopes.
+  and in scenario envelopes. A store table has the same record type everywhere
+  (E0043).
 
   Returns the errors, and the program with each mistake replaced by what its error
   suggests. The other checks work on that program, so one mistake is one error.
@@ -67,7 +68,8 @@ defmodule Skein.Analyzer.Capabilities do
           error = target_error(declaration.kind, target),
           do: error
 
-    {as_intended(program, &intended_targets/1), kind_errors ++ target_errors}
+    {as_intended(program, &intended_targets/1),
+     kind_errors ++ target_errors ++ second_record_type_errors(program)}
   end
 
   defp declarations_in(program),
@@ -249,6 +251,33 @@ defmodule Skein.Analyzer.Capabilities do
           capability
           | params: Enum.zip_with(params, intended, &%{&1 | segments: [{:literal, &2}]})
         }
+    end
+  end
+
+  # A table holds records of one type. All agents of a program share its tables, so the
+  # declarations of a module and of all its agents are compared.
+  defp second_record_type_errors(program) do
+    tables =
+      for %AST.Capability{
+            kind: "store.table",
+            params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
+            meta: meta
+          } <- declarations_in(program),
+          do: {table, type, meta}
+
+    for {table, type, meta} <- tables,
+        {^table, first_type, first_meta} = List.keyfind(tables, table, 0),
+        type != first_type do
+      %Error{
+        code: "E0043",
+        severity: :error,
+        message:
+          "Store table \"#{table}\" is declared with two record types, '#{first_type}' on " <>
+            "line #{first_meta.line} and '#{type}' here",
+        location: Analyzer.location_from_meta(meta, "unknown"),
+        fix_hint:
+          "Write the same type in both declarations, or give one of the tables another name"
+      }
     end
   end
 
@@ -591,37 +620,10 @@ defmodule Skein.Analyzer.Capabilities do
   # type with exactly one `@primary` field, which is the key. A nested agent checks its
   # own.
   defp check_store_table_declarations(env) do
-    {declared, inherited} =
-      env.capabilities
-      |> Enum.filter(&match?(%AST.Capability{kind: "store.table"}, &1))
-      |> Enum.split_with(&(&1 in Map.get(env, :own_capabilities, env.capabilities)))
-
-    Enum.flat_map(declared, &store_table_declaration_errors(&1, env)) ++
-      second_record_type_errors(record_types(declared), record_types(inherited), env)
-  end
-
-  defp record_types(declarations) do
-    for %AST.Capability{
-          params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
-          meta: meta
-        } <- declarations,
-        do: {table, type, meta}
-  end
-
-  # A table holds records of one type. `inherited` are the tables that an agent has from
-  # its module.
-  defp second_record_type_errors(declared, inherited, env) do
-    for {table, type, meta} <- declared,
-        {^table, first_type, _meta} = List.keyfind(inherited ++ declared, table, 0),
-        type != first_type do
-      store_table_error(
-        "Store table \"#{table}\" is declared with two record types, '#{first_type}' and " <>
-          "'#{type}'",
-        "Delete one of the two declarations, or give this table another name",
-        meta,
-        env
-      )
-    end
+    env
+    |> Map.get(:own_capabilities, env.capabilities)
+    |> Enum.filter(&match?(%AST.Capability{kind: "store.table"}, &1))
+    |> Enum.flat_map(&store_table_declaration_errors(&1, env))
   end
 
   defp store_table_declaration_errors(%AST.Capability{params: params, meta: meta}, env) do

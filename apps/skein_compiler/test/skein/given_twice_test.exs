@@ -142,41 +142,59 @@ defmodule Skein.GivenTwiceTest do
     end
 
     test "is an error: two types for the records of one table" do
-      module = fn first, second ->
+      # All agents of a program share its tables, so it makes no difference where the
+      # two declarations are
+      module = fn in_module, in_agent, in_other_agent ->
         """
         module M {
-          capability store.table("games", #{first})
-          capability store.table("games", #{second})
+          #{in_module}
           type Game { id: Int @primary }
           type Player { id: Int @primary }
-          fn get(id: Int) -> Result[Game, StoreError] { store.games.get(id) }
+          agent A {
+            #{in_agent}
+            on start() -> { store.games.delete(1)! stop() }
+          }
+          agent B {
+            #{in_other_agent}
+            on start() -> { store.games.delete(1)! stop() }
+          }
         }
         """
       end
 
-      assert [%{code: "E0043"} = error] = errors(module.("Game", "Player"))
+      games = ~s|capability store.table("games", Game)|
+      players = ~s|capability store.table("games", Player)|
 
-      assert error.message ==
-               "Store table \"games\" is declared with two record types, 'Game' and 'Player'"
+      for {source, first, second} <- [
+            {module.(games <> "\n" <> players, "", ""), 2, 3},
+            {module.(games, players, ""), 2, 6},
+            {module.(games, "", players), 2, 10},
+            {module.("", games, players), 6, 10},
+            {"agent A {\n#{games}\n#{players}\non start() -> { store.games.delete(1)! stop() } }",
+             2, 3}
+          ] do
+        # Only this one: an agent in a file of its own has no types, which is an error too
+        assert [error] =
+                 for(
+                   %{message: "Store table \"games\" is declared" <> _} = e <- errors(source),
+                   do: e
+                 )
 
-      assert error.fix_hint ==
-               "Delete one of the two declarations, or give this table another name"
+        assert error.code == "E0043"
 
-      assert error.location.line == 3
+        assert error.message ==
+                 "Store table \"games\" is declared with two record types, 'Game' on line " <>
+                   "#{first} and 'Player' here"
 
-      # An agent has the tables of its module too
-      agent = """
-      agent A {
-        capability store.table("games", Player)
-        on start() -> { store.games.delete(1)! stop() }
-      }
-      """
+        assert error.fix_hint ==
+                 "Write the same type in both declarations, or give one of the tables another name"
 
-      assert [%{code: "E0043", location: %{line: 8}}] =
-               errors(String.replace(module.("Game", "Game"), ~r/}\n\z/, agent <> "}"))
+        assert error.location.line == second
+      end
 
       # The same declaration again takes nothing away
-      assert errors(module.("Game", "Game")) == []
+      assert errors(module.(games <> "\n" <> games, games, games)) == []
+      assert errors(module.("", games, games)) == []
     end
 
     test "is an error: fields of the state of an agent, and of an event" do

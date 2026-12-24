@@ -1195,10 +1195,13 @@ is that type: `put` takes a `Game` (nominally constructed, argument-checked at
 compile time), `get`/`delete` take the `@primary` field's type, and
 `get`/`query` return `Game` values. A declaration missing the record type, or
 naming an unknown type, or whose type does not have exactly one `@primary`
-field, is `E0043`. So is a second declaration of a table with another record
-type. At runtime every `put` is additionally schema-checked
+field, is `E0043`. At runtime every `put` is additionally schema-checked
 against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
+
+**One name is one table**, in the whole program. So it is an `E0043` too if a module and
+its agents declare one table with two record types. The compiler reads one file at a
+time, so it does not find two files that disagree.
 
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
