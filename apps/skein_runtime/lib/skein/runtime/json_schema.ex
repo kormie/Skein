@@ -47,6 +47,7 @@ defmodule Skein.Runtime.JsonSchema do
   alias Skein.CodeGen.SchemaGen
   alias Skein.CodeGen.TextFormat
   alias Skein.Runtime.Tool
+  alias Skein.Runtime.ValidationError
 
   @type schema :: map()
 
@@ -196,6 +197,9 @@ defmodule Skein.Runtime.JsonSchema do
 
   defp violations(%MapSet{} = set, %{"type" => "array"} = schema, path, ctx),
     do: violations(MapSet.to_list(set), schema, path, ctx)
+
+  defp violations(%ValidationError{} = error, %{"type" => "object"} = schema, path, ctx),
+    do: violations(json_error(error), schema, path, ctx)
 
   defp violations(value, %{"type" => "object"} = schema, path, ctx)
        when is_map(value) and not is_struct(value) do
@@ -350,6 +354,9 @@ defmodule Skein.Runtime.JsonSchema do
         List.to_tuple([String.to_atom(tag) | Enum.map(field_names, &fields[String.to_atom(&1)])])
     end
   end
+
+  # It stays what it is, so that a handler can still pass it on.
+  defp convert(%ValidationError{} = error, %{"type" => "object"}, _ctx), do: error
 
   # A record has the fields that its type declares and no others: one that came with a
   # name that the type does not have is left out. An absent Option field becomes None, so
@@ -514,6 +521,8 @@ defmodule Skein.Runtime.JsonSchema do
 
   defp write_unknown(%MapSet{} = set, ctx),
     do: set |> MapSet.to_list() |> write_unknown(ctx)
+
+  defp write_unknown(%ValidationError{} = error, _ctx), do: json_error(error)
 
   defp write_unknown(%_{} = struct, ctx) do
     if Jason.Encoder.impl_for(struct) == Jason.Encoder.Any,
@@ -682,6 +691,10 @@ defmodule Skein.Runtime.JsonSchema do
       _ -> %{}
     end
   end
+
+  # The error of `req.json[T]()` as the record that a program sees, a `JsonError`. It is a
+  # struct because the handler that gets it back has to know it.
+  defp json_error(error), do: Map.take(error, [:message, :violations])
 
   # The schema of the value inside an Option.
   defp required(%{"anyOf" => [inner, _null]}), do: inner

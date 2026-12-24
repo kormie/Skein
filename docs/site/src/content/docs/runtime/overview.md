@@ -335,7 +335,7 @@ Provides request body parsing and validation for `req.json[T]()` and `msg.json[T
 
 ```elixir
 Skein.Runtime.Request.json(req_map, json_schema)
-#=> {:ok, value} | {:error, reason}
+#=> {:ok, value} | {:error, %Skein.Runtime.ValidationError{}}
 ```
 
 **Features:**
@@ -343,7 +343,7 @@ Skein.Runtime.Request.json(req_map, json_schema)
 - Validates against compile-time JSON Schema derived from Skein type declarations
 - Checks required fields and field types (string, integer, number, boolean, array, object), and that an enum holds the name of a variant
 - Turns the JSON into a value of the program: atom keys for record fields, variants for enum names, `Some`/`None` for `Option` fields
-- Returns structured error messages for validation failures
+- Returns a list of what is wrong if the body does not fit. A program sees the error as a `JsonError`
 
 ### `Skein.Runtime.EventStore`
 

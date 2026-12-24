@@ -314,12 +314,13 @@ defmodule Skein.Analyzer do
   }
 
   # Types of the effects API (spec section 6) that a program can name, in the signature
-  # of a fn for example. `builtin_type_decls/0` has the fields of the four types for
-  # stand-ins. The error enums, such as HttpError, are not here: `builtin_enum_decls/0`
-  # makes real enums of them.
+  # of a fn for example, and the error of `req.json[T]()`. `builtin_type_decls/0` has the
+  # fields of that one and of the four types for stand-ins. The error enums, such as
+  # HttpError, are not here: `builtin_enum_decls/0` makes real enums of them.
   @effect_type_names ~w(
     ToolInfo ToolName
     HttpRequest HttpResponse LlmRequest LlmResponse
+    JsonError
   )
 
   # The types that take others as parameters, and what the spec calls these
@@ -1592,8 +1593,9 @@ defmodule Skein.Analyzer do
 
   @builtin_meta %{line: 0, col: 0, file: "<builtin>"}
 
-  # The types that the stand-ins for http.out and model use, as ordinary types, so that
-  # they can be built, read and turned into a JSON Schema like others.
+  # The types that the stand-ins for http.out and model use, and the error of
+  # `req.json[T]()`, as ordinary types, so that they can be built, read and turned into a
+  # JSON Schema like others.
   # `HttpRequest.body` is `Json`. `HttpResponse.body` is whatever the server sent, and a
   # program may read its fields, so it is `:dynamic`. That type has no name in Skein, so
   # it gets one here that no source can spell.
@@ -1622,6 +1624,11 @@ defmodule Skein.Analyzer do
       "LlmResponse" =>
         type_decl("LlmResponse", [
           field("text", "String")
+        ]),
+      "JsonError" =>
+        type_decl("JsonError", [
+          field("message", "String"),
+          field("violations", list_type("String"))
         ])
     }
   end
@@ -1651,13 +1658,7 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  defp error_enum_field({name, {"List", inner}}) do
-    field(name, %AST.TypeRef{
-      name: "List",
-      params: [%AST.TypeRef{name: inner, params: [], meta: @builtin_meta}],
-      meta: @builtin_meta
-    })
-  end
+  defp error_enum_field({name, {"List", inner}}), do: field(name, list_type(inner))
 
   defp error_enum_field({name, type_name}) when is_binary(type_name) do
     field(name, type_name)
@@ -1673,6 +1674,14 @@ defmodule Skein.Analyzer do
 
   defp field(name, type_name) when is_binary(type_name) do
     field(name, %AST.TypeRef{name: type_name, params: [], meta: @builtin_meta})
+  end
+
+  defp list_type(item) do
+    %AST.TypeRef{
+      name: "List",
+      params: [%AST.TypeRef{name: item, params: [], meta: @builtin_meta}],
+      meta: @builtin_meta
+    }
   end
 
   defp map_type(key, value) do
@@ -3007,7 +3016,7 @@ defmodule Skein.Analyzer do
 
           # req.json[T]() and msg.json[T](), on what the handler got.
           fn_name == "json" and Requests.json?(mod_name, env) ->
-            {{:result, json_type(type_param, env), :unknown},
+            {{:result, json_type(type_param, env), {:user_type, "JsonError"}},
              args_errors ++
                missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
                json_argument_errors(mod_name, args, meta, env)}

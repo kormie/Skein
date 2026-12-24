@@ -2248,6 +2248,21 @@ defmodule Skein.CodeGen.CoreErlang do
     |> :cerl.c_map()
   end
 
+  # The error of `req.json[T]()` is a struct, because the runtime has to know it: a handler
+  # that passes it on answers 400. One that a program makes is the same.
+  defp generate_expr(%AST.RecordLit{type_name: "JsonError", fields: fields}, scope) do
+    fields =
+      Enum.map(fields, fn {name, value} ->
+        :cerl.c_tuple([:cerl.c_atom(String.to_atom(name)), generate_expr(value, scope)])
+      end)
+
+    :cerl.c_call(
+      :cerl.c_atom(:"Elixir.Skein.Runtime.ValidationError"),
+      :cerl.c_atom(:exception),
+      [:cerl.make_list(fields)]
+    )
+  end
+
   # A record is a map with atoms as keys. All Option fields are in it: one that is given
   # is `{:some, v}`, and one that is not is `:none`. JSON, the store and the tools give
   # records of the same form. The body of an `HttpResponse` is what a server would have

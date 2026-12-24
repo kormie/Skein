@@ -340,7 +340,8 @@ type_expr   = UpperIdent                              -- simple type: String, In
 No two fields of a type have the same name, and a field has an annotation at most once
 (`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
 cannot have the name of a type of the language (`E0011`). Those are the built-in types
-(§4.1) and the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
+(§4.1), the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6), and
+`JsonError` (§3.6).
 
 `Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
 type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
@@ -399,8 +400,18 @@ error (`E0020`):
 | `method` | `String` | `"GET"`, `"POST"` and so on |
 | `path` | `String` | the path as it was sent, without the query |
 
-`req.json[T]()` reads the body as a `T`. It gives a `Result`: an `Err` if the body is not
-JSON or does not fit `T`. There are no query parameters: what comes after `?` in an address
+`req.json[T]()` reads the body as a `T`. It gives a `Result[T, JsonError]`: an `Err` if the
+body is not JSON or does not fit `T`.
+
+```
+type JsonError {
+  message: String            -- all violations as one text
+  violations: List[String]   -- one for each thing that is wrong: "age: expected integer"
+}
+```
+
+`Err(why) -> respond.json(400, { error: why })` sends it to the client. A `?` in place of the
+`match` answers 400 as well (below). There are no query parameters: what comes after `?` in an address
 does not reach the handler. The type of a request has no name in the language, so a function
 takes the parts of it that it needs.
 
@@ -425,7 +436,7 @@ one that crashed:
 
 | Kind | What happens |
 |---|---|
-| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is a `JsonError`, from `req.json[T]()` or made by the program: the answer is 400 with the body `{"error": "validation_failed", "violations": [...]}`. |
 | `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
 | `schedule` | The handler runs again at its next time. |
 | a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |

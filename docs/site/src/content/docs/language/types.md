@@ -142,7 +142,7 @@ type User {
 
 There is no short form for a copy with one field changed. Write the record out again, with the new value.
 
-No two fields of a type have the same name (E0011). A type or an enum cannot have the name of a type of the language either: a built-in type such as `Duration` or `List`, or a type or an error of the effects such as `HttpResponse` or `HttpError`.
+No two fields of a type have the same name (E0011). A type or an enum cannot have the name of a type of the language either: a built-in type such as `Duration` or `List`, a type or an error of the effects such as `HttpResponse` or `HttpError`, or `JsonError`, the error of `req.json[T]()`.
 
 Enum types define variants with optional associated data:
 

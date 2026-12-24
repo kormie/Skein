@@ -349,7 +349,7 @@ defmodule Skein.Lsp.Completions do
     json = %CompletionItem{
       label: "json",
       detail: "Read the body as a type",
-      documentation: "#{request}.json[T]() -> Result[T, _]",
+      documentation: "#{request}.json[T]() -> Result[T, JsonError]",
       kind: CompletionItemKind.method()
     }
 
