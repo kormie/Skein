@@ -16,6 +16,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Annotations
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.Library
   alias Skein.Analyzer.Names
   alias Skein.Analyzer.Patterns
   alias Skein.Analyzer.Purity
@@ -53,11 +54,16 @@ defmodule Skein.Analyzer do
           | :dynamic
           | :unknown
           | {:widened, skein_type, skein_type}
-          # The output of a tool, and the value slot of a map literal. It checks
-          # like :dynamic, but keeps the type of each field, which decides how
-          # the field is written as JSON. The output of a tool in another module
-          # is known only when the program runs, so there the tool and the path
-          # to the value in its output stand in for the types.
+          # The output of a tool. It checks like :dynamic, but keeps the type of
+          # each field, which decides how the field is written as JSON. The output
+          # of a tool in another module is known only when the program runs, so
+          # there the tool and the path to the value in its output stand in for
+          # the types.
+          #
+          # In {:map, _, {:fields, types}} it is what a map literal holds. Such a
+          # map fits a `Map[String, V]` if each of its values is a `V`. The slot
+          # of the key is :dynamic if it was taken out of a list or an Option, and
+          # then its fields can be read as if it were a record.
           | {:fields, %{String.t() => skein_type} | {:tool, String.t(), [String.t()]}}
 
   # ------------------------------------------------------------------
@@ -105,184 +111,8 @@ defmodule Skein.Analyzer do
     "unless" => String.replace(@match_hint, "%{kw}", "unless")
   }
 
-  # Standard library function registry: {Module, function} -> {param_types, return_type}
-  @stdlib_registry %{
-    "String" => %{
-      "length" => %{params: [:string], return_type: :int},
-      "slice" => %{params: [:string, :int, :int], return_type: :string},
-      "contains" => %{params: [:string, :string], return_type: :bool},
-      "split" => %{params: [:string, :string], return_type: {:list, :string}},
-      "trim" => %{params: [:string], return_type: :string},
-      "upcase" => %{params: [:string], return_type: :string},
-      "downcase" => %{params: [:string], return_type: :string},
-      "starts_with" => %{params: [:string, :string], return_type: :bool},
-      "ends_with" => %{params: [:string, :string], return_type: :bool},
-      "replace" => %{params: [:string, :string, :string], return_type: :string}
-    },
-    "Int" => %{
-      "parse" => %{params: [:string], return_type: {:result, :int, :string}},
-      "to_string" => %{params: [:int], return_type: :string},
-      "abs" => %{params: [:int], return_type: :int},
-      "min" => %{params: [:int, :int], return_type: :int},
-      "max" => %{params: [:int, :int], return_type: :int},
-      "clamp" => %{params: [:int, :int, :int], return_type: :int}
-    },
-    "Float" => %{
-      "parse" => %{params: [:string], return_type: {:result, :float, :string}},
-      "to_string" => %{params: [:float], return_type: :string},
-      "round" => %{params: [:float, :int], return_type: :float},
-      "ceil" => %{params: [:float], return_type: :int},
-      "floor" => %{params: [:float], return_type: :int}
-    },
-    "List" => %{
-      "length" => %{params: [{:list, :dynamic}], return_type: :int},
-      "map" => %{
-        params: [{:list, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:list, :dynamic}
-      },
-      "filter" => %{
-        params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}],
-        return_type: {:list, :dynamic}
-      },
-      "reduce" => %{
-        params: [{:list, :dynamic}, :dynamic, {:fn, [:dynamic, :dynamic], :dynamic}],
-        return_type: :dynamic
-      },
-      "find" => %{
-        params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}],
-        return_type: {:option, :dynamic}
-      },
-      "first" => %{params: [{:list, :dynamic}], return_type: {:option, :dynamic}},
-      "last" => %{params: [{:list, :dynamic}], return_type: {:option, :dynamic}},
-      "head" => %{params: [{:list, :dynamic}], return_type: {:option, :dynamic}},
-      "tail" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "take" => %{params: [{:list, :dynamic}, :int], return_type: {:list, :dynamic}},
-      "drop" => %{params: [{:list, :dynamic}, :int], return_type: {:list, :dynamic}},
-      "sort" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "sort_by" => %{
-        params: [{:list, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:list, :dynamic}
-      },
-      "reverse" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "flatten" => %{params: [{:list, {:list, :dynamic}}], return_type: {:list, :dynamic}},
-      "concat" => %{
-        params: [{:list, :dynamic}, {:list, :dynamic}],
-        return_type: {:list, :dynamic}
-      },
-      "contains" => %{params: [{:list, :dynamic}, :dynamic], return_type: :bool},
-      "any" => %{params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}], return_type: :bool},
-      "all" => %{params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}], return_type: :bool},
-      "none" => %{params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}], return_type: :bool},
-      "zip" => %{params: [{:list, :dynamic}, {:list, :dynamic}], return_type: {:list, :dynamic}},
-      "uniq" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "count" => %{params: [{:list, :dynamic}, {:fn, [:dynamic], :bool}], return_type: :int},
-      "group_by" => %{
-        params: [{:list, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:map, :dynamic, {:list, :dynamic}}
-      }
-    },
-    "Map" => %{
-      "get" => %{params: [{:map, :dynamic, :dynamic}, :dynamic], return_type: {:option, :dynamic}},
-      "put" => %{
-        params: [{:map, :dynamic, :dynamic}, :dynamic, :dynamic],
-        return_type: {:map, :dynamic, :dynamic}
-      },
-      "delete" => %{
-        params: [{:map, :dynamic, :dynamic}, :dynamic],
-        return_type: {:map, :dynamic, :dynamic}
-      },
-      "keys" => %{params: [{:map, :dynamic, :dynamic}], return_type: {:list, :dynamic}},
-      "values" => %{params: [{:map, :dynamic, :dynamic}], return_type: {:list, :dynamic}},
-      "entries" => %{params: [{:map, :dynamic, :dynamic}], return_type: {:list, :dynamic}},
-      "size" => %{params: [{:map, :dynamic, :dynamic}], return_type: :int},
-      "has" => %{params: [{:map, :dynamic, :dynamic}, :dynamic], return_type: :bool},
-      "merge" => %{
-        params: [{:map, :dynamic, :dynamic}, {:map, :dynamic, :dynamic}],
-        return_type: {:map, :dynamic, :dynamic}
-      },
-      "map_values" => %{
-        params: [{:map, :dynamic, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:map, :dynamic, :dynamic}
-      },
-      "filter" => %{
-        params: [{:map, :dynamic, :dynamic}, {:fn, [:dynamic, :dynamic], :bool}],
-        return_type: {:map, :dynamic, :dynamic}
-      }
-    },
-    "Set" => %{
-      "from" => %{params: [{:list, :dynamic}], return_type: {:set, :dynamic}},
-      "add" => %{params: [{:set, :dynamic}, :dynamic], return_type: {:set, :dynamic}},
-      "remove" => %{params: [{:set, :dynamic}, :dynamic], return_type: {:set, :dynamic}},
-      "contains" => %{params: [{:set, :dynamic}, :dynamic], return_type: :bool},
-      "size" => %{params: [{:set, :dynamic}], return_type: :int},
-      "union" => %{params: [{:set, :dynamic}, {:set, :dynamic}], return_type: {:set, :dynamic}},
-      "intersection" => %{
-        params: [{:set, :dynamic}, {:set, :dynamic}],
-        return_type: {:set, :dynamic}
-      },
-      "difference" => %{
-        params: [{:set, :dynamic}, {:set, :dynamic}],
-        return_type: {:set, :dynamic}
-      },
-      "to_list" => %{params: [{:set, :dynamic}], return_type: {:list, :dynamic}}
-    },
-    "Option" => %{
-      "unwrap" => %{params: [{:option, :dynamic}, :dynamic], return_type: :dynamic},
-      "map" => %{
-        params: [{:option, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:option, :dynamic}
-      },
-      "flat_map" => %{
-        params: [{:option, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:option, :dynamic}
-      },
-      "is_some" => %{params: [{:option, :dynamic}], return_type: :bool},
-      "is_none" => %{params: [{:option, :dynamic}], return_type: :bool}
-    },
-    "Result" => %{
-      "unwrap" => %{params: [{:result, :dynamic, :dynamic}, :dynamic], return_type: :dynamic},
-      "map" => %{
-        params: [{:result, :dynamic, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:result, :dynamic, :dynamic}
-      },
-      "map_err" => %{
-        params: [{:result, :dynamic, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:result, :dynamic, :dynamic}
-      },
-      "flat_map" => %{
-        params: [{:result, :dynamic, :dynamic}, {:fn, [:dynamic], :dynamic}],
-        return_type: {:result, :dynamic, :dynamic}
-      },
-      "is_ok" => %{params: [{:result, :dynamic, :dynamic}], return_type: :bool},
-      "is_err" => %{params: [{:result, :dynamic, :dynamic}], return_type: :bool},
-      "ok" => %{params: [:dynamic], return_type: {:result, :dynamic, :dynamic}},
-      "err" => %{params: [:dynamic], return_type: {:result, :dynamic, :dynamic}}
-    },
-    "Uuid" => %{
-      # `uuid.new()` is an effect, so it is not here.
-      "parse" => %{params: [:string], return_type: {:result, :uuid, :string}},
-      "to_string" => %{params: [:uuid], return_type: :string}
-    },
-    "Instant" => %{
-      # `instant.now()` is an effect, so it is not here.
-      "parse" => %{params: [:string], return_type: {:result, :instant, :string}},
-      "to_string" => %{params: [:instant], return_type: :string},
-      "add" => %{params: [:instant, :duration], return_type: :instant},
-      "subtract" => %{params: [:instant, :duration], return_type: :instant},
-      "diff" => %{params: [:instant, :instant], return_type: :duration},
-      "is_before" => %{params: [:instant, :instant], return_type: :bool},
-      "is_after" => %{params: [:instant, :instant], return_type: :bool}
-    },
-    "Duration" => %{
-      "seconds" => %{params: [:int], return_type: :duration},
-      "minutes" => %{params: [:int], return_type: :duration},
-      "hours" => %{params: [:int], return_type: :duration},
-      "days" => %{params: [:int], return_type: :duration},
-      "to_seconds" => %{params: [:duration], return_type: :int},
-      "to_string" => %{params: [:duration], return_type: :string}
-    }
-  }
-
+  # The functions of the standard library, with their types (spec §5)
+  @stdlib_registry Library.signatures()
   @stdlib_modules Map.keys(@stdlib_registry)
 
   # Environment tracks types, functions, variables, and capabilities in scope
@@ -1223,109 +1053,6 @@ defmodule Skein.Analyzer do
 
   def normalize_enum_refs(other, _env), do: other
 
-  # What a function such as List.map returns depends on the function that it is given.
-  # If the type of that one is known, so is the type of the result.
-  defp stdlib_return_type("List", "map", table_return, _args, [_list, {:fn, _params, ret}]) do
-    if permissive_type?(ret), do: table_return, else: {:list, ret}
-  end
-
-  defp stdlib_return_type("List", "reduce", table_return, _args, [_, init, {:fn, _params, ret}]) do
-    cond do
-      not permissive_type?(ret) -> ret
-      not permissive_type?(init) -> init
-      true -> table_return
-    end
-  end
-
-  defp stdlib_return_type(module, name, table_return, args, arg_types) do
-    case held_type(module, name, args, arg_types) do
-      nil -> table_return
-      {:map, _key, {:fields, _}} = map -> map
-      type -> taken_out(type)
-    end
-  end
-
-  # The type of what a stdlib function hands back out of the collection, Option
-  # or Result it was given. nil when that is not known.
-  @same_list ~w(filter tail take drop sort sort_by reverse uniq)
-  @one_of_list ~w(find first last head)
-
-  defp held_type("List", name, _args, [{:list, _} = list | _]) when name in @same_list, do: list
-
-  defp held_type("List", name, _args, [{:list, element} | _]) when name in @one_of_list,
-    do: {:option, element}
-
-  defp held_type("List", "concat", _args, [{:list, a}, {:list, b}]), do: {:list, either(a, b)}
-
-  defp held_type("List", "zip", _args, [{:list, a}, {:list, b}]),
-    do: {:list, {:list, either(a, b)}}
-
-  defp held_type("List", "flatten", _args, [{:list, {:list, _} = inner}]), do: inner
-
-  defp held_type("List", "group_by", _args, [{:list, _} = list, {:fn, _params, key}]),
-    do: {:map, key, list}
-
-  defp held_type("Map", name, _args, [{:map, _, _} = map | _]) when name in ["delete", "filter"],
-    do: map
-
-  defp held_type("Map", "get", _args, [map | _]), do: {:option, value_type(map)}
-  defp held_type("Map", "values", _args, [map | _]), do: {:list, value_type(map)}
-  defp held_type("Map", "keys", _args, [{:map, {:enum, _} = key, _value}]), do: {:list, key}
-
-  defp held_type("Map", "map_values", _args, [map, {:fn, _params, value}]),
-    do: {:map, key_type(map), value}
-
-  defp held_type("Map", "put", [_, key, _], [map, key_type, value]) do
-    case {map_literal(map), key} do
-      {%{} = fields, %AST.StringLit{segments: [{:literal, name}]}} ->
-        {:map, :string, {:fields, Map.put(fields, name, value)}}
-
-      _ ->
-        {:map, either(key_type(map), key_type), either(value_type(map), value)}
-    end
-  end
-
-  defp held_type("Map", "merge", _args, [a, b]) do
-    case {map_literal(a), map_literal(b)} do
-      {%{} = fields, %{} = over} -> {:map, :string, {:fields, Map.merge(fields, over)}}
-      _ -> {:map, either(key_type(a), key_type(b)), either(value_type(a), value_type(b))}
-    end
-  end
-
-  defp held_type("Set", "from", _args, [{:list, element}]), do: {:set, element}
-  defp held_type("Set", "to_list", _args, [{:set, element}]), do: {:list, element}
-  defp held_type("Set", "add", _args, [{:set, a}, b]), do: {:set, either(a, b)}
-  defp held_type("Set", "union", _args, [{:set, a}, {:set, b}]), do: {:set, either(a, b)}
-
-  defp held_type("Set", name, _args, [{:set, _} = set | _])
-       when name in ["remove", "intersection", "difference"],
-       do: set
-
-  defp held_type("Option", "map", _args, [_, {:fn, _params, inner}]), do: {:option, inner}
-
-  defp held_type("Option", "flat_map", _args, [_, {:fn, _params, {:option, _} = option}]),
-    do: option
-
-  defp held_type("Option", "unwrap", _args, [{:option, inner}, default]),
-    do: if(types_compatible?(default, inner), do: inner)
-
-  defp held_type("Result", "ok", _args, [ok]), do: {:result, ok, :unknown}
-  defp held_type("Result", "err", _args, [error]), do: {:result, :unknown, error}
-
-  defp held_type("Result", "map", _args, [{:result, _, error}, {:fn, _params, ok}]),
-    do: {:result, ok, error}
-
-  defp held_type("Result", "map_err", _args, [{:result, ok, _}, {:fn, _params, error}]),
-    do: {:result, ok, error}
-
-  defp held_type("Result", "flat_map", _args, [{:result, _, a}, {:fn, _, {:result, ok, b}}]),
-    do: {:result, ok, either(a, b)}
-
-  defp held_type("Result", "unwrap", _args, [{:result, ok, _}, default]),
-    do: if(types_compatible?(default, ok), do: ok)
-
-  defp held_type(_module, _name, _args, _arg_types), do: nil
-
   # A `Json` value that was in a collection or an Option is not checked once it
   # is out. A program has no way to decode it there, so it could not be used.
   @doc false
@@ -1334,47 +1061,13 @@ defmodule Skein.Analyzer do
   # `[]`, or `Set.from([])`.
   def taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
   def taken_out({:fields, _} = fields), do: fields
-  def taken_out({:map, _key, {:fields, _} = fields}), do: fields
+  # A map literal: its names can be read as fields now, see `skein_type`.
+  def taken_out({:map, _key, {:fields, _} = fields}), do: {:map, :dynamic, fields}
 
   def taken_out(type) when is_tuple(type),
     do: type |> Tuple.to_list() |> Enum.map(&taken_out/1) |> List.to_tuple()
 
   def taken_out(type), do: type
-
-  # The type of something that is an `a` or a `b`. The arms of a match must agree
-  # (unify_types/2), but these need not, and then the type is not known. The
-  # element of `[]` is :unknown, and says nothing about the other side.
-  defp either(same, same), do: same
-  defp either(:unknown, type), do: type
-  defp either(type, :unknown), do: type
-  defp either({:map, _key, {:fields, _} = a}, b), do: either(a, b)
-  defp either(a, {:map, _key, {:fields, _} = b}), do: either(a, b)
-
-  defp either({:fields, %{} = a}, {:fields, %{} = b}),
-    do: {:fields, Map.merge(a, b, fn _name, a, b -> either(a, b) end)}
-
-  defp either({tag, a}, {tag, b}) when tag in [:list, :set, :option], do: {tag, either(a, b)}
-
-  defp either({tag, a1, b1}, {tag, a2, b2}) when tag in [:map, :result],
-    do: {tag, either(a1, a2), either(b1, b2)}
-
-  defp either(_, _), do: :dynamic
-
-  defp map_literal({:map, _key, {:fields, _} = fields}), do: map_literal(fields)
-  defp map_literal({:fields, %{} = fields}), do: fields
-  defp map_literal(_), do: nil
-
-  defp key_type({:map, key, _value}), do: key
-  defp key_type({:fields, %{}}), do: :string
-  defp key_type(_), do: :dynamic
-
-  defp value_type({:map, _key, {:fields, _} = fields}), do: value_type(fields)
-  defp value_type({:map, _key, value}), do: value
-
-  defp value_type({:fields, %{} = fields}),
-    do: fields |> Map.values() |> Enum.reduce(:unknown, &either/2)
-
-  defp value_type(_), do: :dynamic
 
   defp unknown_effect_method_error(namespace, method, meta, env) do
     known = Map.get(@effect_methods, namespace, [])
@@ -2905,8 +2598,8 @@ defmodule Skein.Analyzer do
                 ]
             }
 
-          fn_info ->
-            expected_arity = length(fn_info.params)
+          %{params: params} ->
+            expected_arity = length(params)
             actual_arity = length(args)
 
             arity_errors =
@@ -2928,12 +2621,13 @@ defmodule Skein.Analyzer do
               end
 
             arg_types = Enum.map(args_results, &elem(&1, 0))
+            {expected_types, return_type} = Library.call(mod_name, fn_name, args, arg_types)
 
             type_errors =
               if expected_arity == actual_arity do
-                Enum.zip([fn_info.params, arg_types, 0..max(actual_arity - 1, 0)//1])
-                |> Enum.flat_map(fn {expected, actual, _idx} ->
-                  if actual != :unknown and not types_compatible?(actual, expected) do
+                Enum.zip(expected_types, arg_types)
+                |> Enum.flat_map(fn {expected, actual} ->
+                  if not types_compatible?(actual, expected) do
                     [
                       %Error{
                         code: "E0020",
@@ -2954,9 +2648,6 @@ defmodule Skein.Analyzer do
               else
                 []
               end
-
-            return_type =
-              stdlib_return_type(mod_name, fn_name, fn_info.return_type, args, arg_types)
 
             {return_type, args_errors ++ arity_errors ++ type_errors}
         end
@@ -3242,19 +2933,23 @@ defmodule Skein.Analyzer do
     infer_type(value, env)
   end
 
-  # The elements of a list have one type: that of the first one whose type is known. If
-  # there is none, as in `[]`, the element is `:unknown`, which fits any List.
+  # The elements of a list have one type: what they have in common, or else that of the
+  # first one. If there is none, as in `[]`, the element is `:unknown`, which fits any List.
   def infer_type(%AST.ListLit{elements: elements, meta: meta}, env) do
     results = Enum.map(elements, &infer_type(&1, env))
     element_errors = Enum.flat_map(results, &elem(&1, 1))
     element_types = Enum.map(results, &elem(&1, 0))
 
-    canonical = Enum.find(element_types, :unknown, &(&1 != :unknown))
+    # A map literal comes last, because it can become a Map[K, V], and not the other way.
+    canonical =
+      element_types
+      |> Enum.sort_by(&(Library.literal_fields(&1) != nil))
+      |> Enum.reduce(:unknown, &(Library.common(&2, &1) || &2))
+
+    {fitting, others} = Enum.split_with(element_types, &types_compatible?(&1, canonical))
 
     homogeneity_errors =
-      element_types
-      |> Enum.filter(fn t -> t != :unknown and not types_compatible?(t, canonical) end)
-      |> Enum.map(fn t ->
+      for t <- others do
         %Error{
           code: "E0020",
           severity: :error,
@@ -3265,11 +2960,11 @@ defmodule Skein.Analyzer do
             "Every element of a List[#{format_type(canonical)}] must be a #{format_type(canonical)}",
           fix_code: nil
         }
-      end)
+      end
 
     # Map literals may differ from one element to the next.
     elem_type =
-      Enum.reduce(element_types, canonical, fn type, acc ->
+      Enum.reduce(fitting, canonical, fn type, acc ->
         case unify_types(acc, type) do
           :incompatible -> acc
           unified -> unified
@@ -3586,9 +3281,50 @@ defmodule Skein.Analyzer do
       actual == :string and is_map_key(@parsers, expected) ->
         "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
 
+      part = mismatched_part(actual, expected) ->
+        {text, actual, expected} = part
+        mismatch_hint(text, actual, expected, env)
+
       true ->
         usual
     end
+  end
+
+  # The part of a function or a map literal that does not fit, as a hint and two types
+  defp mismatched_part({:fn, takes, gives}, {:fn, gets, needs}) do
+    if length(takes) != length(gets) do
+      {"It is called with #{length(gets)} argument(s), and takes #{length(takes)}", nil, nil}
+    else
+      wrong =
+        Enum.find(Enum.zip(gets, takes), fn {got, taken} -> not types_compatible?(got, taken) end)
+
+      case wrong do
+        {got, taken} ->
+          {"It is called with a value of type #{format_type(got)}, and takes #{a_type(taken)}",
+           got, taken}
+
+        nil ->
+          {"It has to give #{a_type(needs)}, and gives #{a_type(gives)}", gives, needs}
+      end
+    end
+  end
+
+  defp mismatched_part({:map, _, {:fields, %{} = fields}}, {:map, key, value}) do
+    wrong = Enum.find(Enum.sort(fields), fn {_, type} -> not types_compatible?(type, value) end)
+
+    with {name, type} <- wrong, true <- types_compatible?(:string, key) do
+      {"The value of '#{name}' is of type #{format_type(type)}, and has to be #{format_type(value)}",
+       type, value}
+    else
+      _ -> nil
+    end
+  end
+
+  defp mismatched_part(_actual, _expected), do: nil
+
+  defp a_type(type) do
+    name = format_type(type)
+    if name =~ ~r/^[AEIO]/, do: "an #{name}", else: "a #{name}"
   end
 
   defp optional_field?(%AST.Field{type: type}, env) do
@@ -3624,6 +3360,10 @@ defmodule Skein.Analyzer do
         {{:fields, {:tool, name, path ++ [field]}}, subject_errors}
 
       {:fields, fields} ->
+        {fields |> Map.get(field, :dynamic) |> taken_out(), subject_errors}
+
+      # A map literal that was in a list, see `taken_out/1`
+      {:map, :dynamic, {:fields, fields}} ->
         {fields |> Map.get(field, :dynamic) |> taken_out(), subject_errors}
 
       {:user_type, type_name} ->
@@ -4153,9 +3893,14 @@ defmodule Skein.Analyzer do
   defp unify_types(t, :unknown), do: t
   defp unify_types(:dynamic, t), do: t
   defp unify_types(t, :dynamic), do: t
-  defp unify_types({:fields, _} = a, {:fields, _} = b), do: either(a, b)
-  defp unify_types({:fields, _} = a, {:map, _, {:fields, _}} = b), do: either(a, b)
-  defp unify_types({:map, _, {:fields, _}} = a, {:fields, _} = b), do: either(a, b)
+
+  defp unify_types({:fields, %{} = a}, {:fields, %{} = b}),
+    do: {:fields, Library.merge_fields(a, b)}
+
+  defp unify_types({:fields, _} = a, {:map, _, {:fields, _} = b}), do: unify_types(a, b)
+  defp unify_types({:map, _, {:fields, _} = a}, {:fields, _} = b), do: unify_types(a, b)
+  defp unify_types({:fields, {:tool, _, _}}, {:fields, _}), do: :dynamic
+  defp unify_types({:fields, _}, {:fields, {:tool, _, _}}), do: :dynamic
   defp unify_types({:fields, _}, t), do: t
   defp unify_types(t, {:fields, _}), do: t
   defp unify_types({:widened, _, _} = widened, _), do: widened
@@ -4166,6 +3911,21 @@ defmodule Skein.Analyzer do
 
   defp unify_types({:result, a1, b1}, {:result, a2, b2}),
     do: {:result, unify_or_unknown(a1, a2), unify_or_unknown(b1, b2)}
+
+  defp unify_types({:map, _, {:fields, _} = a}, {:map, _, {:fields, _} = b}),
+    do: {:map, :string, unify_types(a, b)}
+
+  defp unify_types({:map, _, {:fields, _}} = literal, {:map, _, _} = map),
+    do: unify_types(map, literal)
+
+  defp unify_types({:map, key, value} = map, {:map, _, {:fields, _}} = literal) do
+    if types_compatible?(literal, map) do
+      map
+    else
+      {:map, unify_or_unknown(key, Library.key_type(literal)),
+       {:widened, value, Library.value_type(literal)}}
+    end
+  end
 
   defp unify_types({:map, k1, v1}, {:map, k2, v2}),
     do: {:map, unify_or_unknown(k1, k2), unify_or_unknown(v1, v2)}
@@ -4259,6 +4019,9 @@ defmodule Skein.Analyzer do
   def types_compatible?(_, :dynamic), do: true
   def types_compatible?({:widened, _, _}, _), do: true
   def types_compatible?(_, {:widened, _, _}), do: true
+  # A letter of a signature that nothing says the type of, see `Skein.Analyzer.Library`
+  def types_compatible?({:var, _}, _), do: true
+  def types_compatible?(_, {:var, _}), do: true
   def types_compatible?({:fields, _}, _), do: true
   def types_compatible?(_, {:fields, _}), do: true
   # Everything in Skein is a JSON value, so any type fits Json. The other way round
@@ -4283,6 +4046,18 @@ defmodule Skein.Analyzer do
         types_compatible?(expected_param, actual_param)
       end) and
       types_compatible?(actual_ret, expected_ret)
+  end
+
+  # The values of a map literal can have several types. Each of them has to fit.
+  def types_compatible?({:map, _, {:fields, _}}, {:map, _, {:fields, _}}), do: true
+
+  def types_compatible?({:map, _, {:fields, %{} = fields}} = literal, {:map, key, value}) do
+    types_compatible?(Library.key_type(literal), key) and
+      Enum.all?(fields, fn {_name, type} -> types_compatible?(type, value) end)
+  end
+
+  def types_compatible?({:map, _, _} = map, {:map, _, {:fields, _}} = literal) do
+    types_compatible?(map, {:map, Library.key_type(literal), Library.value_type(literal)})
   end
 
   def types_compatible?({:map, k1, v1}, {:map, k2, v2}),
@@ -4510,10 +4285,15 @@ defmodule Skein.Analyzer do
   def format_type({:option, inner}), do: "Option[#{format_type(inner)}]"
   def format_type({:result, ok, err}), do: "Result[#{format_type(ok)}, #{format_type(err)}]"
   def format_type({:list, elem}), do: "List[#{format_type(elem)}]"
+
+  def format_type({:map, _key, {:fields, _}} = literal),
+    do: "Map[String, #{format_type(literal_value_type(literal))}]"
+
   def format_type({:map, k, v}), do: "Map[#{format_type(k)}, #{format_type(v)}]"
   def format_type({:set, elem}), do: "Set[#{format_type(elem)}]"
   def format_type({:user_type, name}), do: name
   def format_type({:enum, name}), do: name
+  def format_type({:var, letter}), do: letter
 
   def format_type({:fn, params, ret}),
     do: "fn(#{Enum.map_join(params, ", ", &format_type/1)}) -> #{format_type(ret)}"
@@ -4524,12 +4304,24 @@ defmodule Skein.Analyzer do
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)
 
+  # What `{}` holds is not known, and as a type that is Json.
+  defp literal_value_type(literal) do
+    case Library.value_type(literal) do
+      :unknown -> :json
+      type -> type
+    end
+  end
+
   # A type as a fix can write it. What is not known, or not one type, has no name.
   defp type_template(type), do: type |> nameable() |> format_type()
 
   defp nameable(type) when type in [:unknown, :dynamic], do: {:user_type, "Type"}
   defp nameable({:fields, _}), do: {:user_type, "Type"}
   defp nameable({:widened, _, _}), do: {:user_type, "Type"}
+
+  defp nameable({:map, _key, {:fields, _}} = literal),
+    do: {:map, :string, literal |> literal_value_type() |> nameable()}
+
   defp nameable({head, inner}), do: {head, nameable(inner)}
   defp nameable({head, first, second}), do: {head, nameable(first), nameable(second)}
   defp nameable(type), do: type

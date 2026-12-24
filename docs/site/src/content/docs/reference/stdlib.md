@@ -9,6 +9,22 @@ Skein ships with 11 standard library modules available in every Skein program wi
 Full API documentation with typespecs is available in the [ExDoc API Reference](/Skein/api/). Generate locally with `mix docs` from the project root.
 :::
 
+## What the letters mean
+
+In the tables below a letter such as `T` stands for one type in the whole call. The first argument
+that has the letter says which type it is, and the others have to fit. If they do not, that is
+error E0020:
+
+```skein
+List.map([1], &shout)       -- wrong if shout takes a String: it is called with an Int
+List.concat([1], ["a"])     -- wrong: a List[Int] and a List[String]
+List.contains([1], "1")     -- wrong: there can be no String in a List[Int]
+```
+
+A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
+`Json` that comes out of a list, a map or an `Option`. If such a value has another type than the
+function takes, the program crashes when it uses the value.
+
 ## String
 
 Text operations. All functions operate on UTF-8 binaries.
@@ -114,7 +130,7 @@ List.reverse(nums)             -- [5, 4, 3, 2, 1]
 | `any` | `(List[T], (T) -> Bool) -> Bool` | True if any element matches |
 | `all` | `(List[T], (T) -> Bool) -> Bool` | True if all elements match |
 | `none` | `(List[T], (T) -> Bool) -> Bool` | True if no element matches |
-| `zip` | `(List[T], List[U]) -> List[[T, U]]` | Pair elements from two lists |
+| `zip` | `(List[T], List[U]) -> List[[T, U]]` | Pair elements from two lists. A pair is a list. If `T` and `U` differ, the type of what is in it is not known |
 | `uniq` | `(List[T]) -> List[T]` | Remove duplicates |
 | `count` | `(List[T], (T) -> Bool) -> Int` | Count matching elements |
 | `group_by` | `(List[T], (T) -> K) -> Map[K, List[T]]` | Group by key function |
@@ -134,6 +150,10 @@ A map literal is the same kind of map, so `{ name: "Alice" }` equals the map
 above and `Map.get({ name: "Alice" }, "name")` is `Some("Alice")`. A record, such
 as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 
+The values of a map literal can have several types. `{ name: "Alice", age: 30 }` is a
+`Map[String, Json]`, and does not fit a `Map[String, String]`. `Map.put` and `Map.merge` on a map
+literal can add a value of any type too. On a `Map[K, V]` they take only a `K` and a `V`.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `get` | `(Map[K,V], K) -> Option[V]` | Lookup by key |
@@ -141,7 +161,7 @@ as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 | `delete` | `(Map[K,V], K) -> Map[K,V]` | Remove key |
 | `keys` | `(Map[K,V]) -> List[K]` | All keys |
 | `values` | `(Map[K,V]) -> List[V]` | All values |
-| `entries` | `(Map[K,V]) -> List[[K,V]]` | All key-value pairs |
+| `entries` | `(Map[K,V]) -> List[[K,V]]` | All key-value pairs. A pair is a list, as with `List.zip` |
 | `size` | `(Map[K,V]) -> Int` | Number of entries |
 | `has` | `(Map[K,V], K) -> Bool` | Key existence check |
 | `merge` | `(Map[K,V], Map[K,V]) -> Map[K,V]` | Merge maps (second wins on conflicts) |
