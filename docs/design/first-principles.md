@@ -25,7 +25,7 @@ Checked against the code in December 2026.
 | Agents have typed `state` | Changed | `state` holds the parameters of `on start`, and does not change after that. What an agent works out goes into `memory` |
 | Records are structural | Changed | Records are nominal: a plain map, or another record with the same fields, is not a `User` |
 | `${...}` takes any expression | Changed | It takes a name or a field path, and only simple values |
-| Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. It can start an agent, but cannot wait for its phases |
+| Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. It can start an agent, and goes on when the agent waits or has ended |
 | `llm.stream` gives a typed result | Changed | It gives plain text. The callback for each chunk was kept |
 | Replay in three modes: recorded, live and mixed | Changed | Recorded only, through `golden` tests |
 | Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is a compile error |

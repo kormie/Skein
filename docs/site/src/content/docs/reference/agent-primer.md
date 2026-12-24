@@ -210,6 +210,9 @@ let id = RefundAgent.start(ticket_id: "t-1")!    -- does not wait for the phases
 RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the graph
 ```
 
+In a `scenario` or a `golden` both calls do wait, until the agent waits for a `resume`
+or has ended. So a test can start an agent and resume it on the next line.
+
 ## Known Gotchas
 
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,

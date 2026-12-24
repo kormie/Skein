@@ -626,17 +626,20 @@ assertion     = "assert" expr
 
 A scenario has one `expect` block, and its items can be in any order.
 
-Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
-`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
-that is a statement follow the same rule. A call to a function of the module that can only give `true`
-is accepted, because that is how a function with asserts of its own ends.
+Only `assert` and `!` check something. A Bool that is written as a statement of its own, such as
+`n == 1` or `is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. So is a
+`Result`, such as `store.games.delete(id)`: write `!` after it, or `let _ =` in front of it if an `Err`
+is fine. The arms of a `match` that is a statement follow the same rule. A call to a function of the
+module that can only give `true` is accepted, because that is how a function with asserts of its own
+ends. An `assert` takes a Bool, and any other type is an error (`E0020`).
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
 scope (an `expect` body can reference them), and a `?` in `given` fails the test like one in
 `expect`. Each has a name of its own (`E0011`). `store`, `memory` and `event.log` belong to the
 scenario under `skein test` (they are empty before each test, see the table below), so `given` is the
 place to **fill them**: `given { seeded: store.games.put(Game { ... })! }` puts the record there that
-the tool under test will read. A plain value in `expect` can use an ordinary `let`.
+the tool under test will read. Without the `!`, a `Result` that nothing uses gets a warning (`W0001`).
+A plain value in `expect` can use an ordinary `let`.
 
 **Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
 the calls that need the capability, in place of the real service. Where it is written says whose
@@ -727,6 +730,26 @@ effect: `--allow-live http.out:api.stripe.com` allows exactly that host, and `--
 every model. The effects that it takes are `http.out`, `model`, `uuid` and `instant`. Under
 `skein run` there are no defaults, and every effect is live.
 
+**What a test starts.** `start`, `resume` and `process.spawn` with work return in a `scenario` when the
+agent or the task has nothing left to do: it has ended or crashed, or the agent waits for a `resume`. So
+the next line of the test sees what it did:
+
+```
+let id = RefundAgent.start(ticket_id: "t-1")!     -- returns when the agent waits for a person
+assert RefundAgent.resume(id, Phase.Refund) == Ok(id)
+```
+
+What is still at work after 5 seconds fails the test, or after 5 minutes if `--allow-live` allows `model`
+or `http.out`. A blocked live effect or a false `assert` in an agent or a task fails the test too. A
+crash does not, because a program can go on after one (§6.11): `skein test` prints it, and the test can
+check what comes after. The ids and times in the table above are counted for the test and all that it
+starts together, so no two of them get the same id.
+
+The work of a timer is different. It runs next to the test, when its time comes, so nothing waits for it
+and nothing that goes wrong in it fails the test. To test that work, call its function.
+
+When a test ends, its agents, tasks and timers end with it.
+
 **Golden tests.** `golden "..." from trace "<file>" { ... }` runs its body against the recording
 of an earlier run, which `skein trace --golden <file>` takes out of the event log (§6.10). A
 relative path is one in the project's directory. The body, and the agents and `process.spawn` tasks
@@ -740,17 +763,17 @@ that it starts, get what the recording has:
 | `process.spawn` with work | the work runs. It must end or crash as recorded |
 | everything else | as in a `scenario` |
 
-`start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to
-do, so the body sees what it did. Timers and the handlers of messages are runs of their own: a
-golden test gives them no answers. A call that crashed in the run crashes in the test too.
+Agents and tasks have the same time limit as in a `scenario`. Timers and the handlers of messages are
+runs of their own: a golden test gives them no answers. A call that crashed in the run crashes in the
+test too, and so does a false `assert` in an agent or a task.
 
 A difference fails the test. So does a call that the recording does not have, and a recorded call
 that the program does not make. Like a blocked live effect, a difference is raised
 (`Skein.Runtime.ReplayError`) and is never an `Err`, so a fallback in the program cannot hide it.
 
 The file is a JSON array of events, oldest first. A field that is left out is not compared, so a
-person can write or shorten one. A mistake in it fails the test. It holds prompts, answers and
-data as plain text.
+person can write or shorten one. A mistake in it fails the test, also a field or a kind of event that
+nobody knows. It holds prompts, answers and data as plain text.
 
 ### 3.11 Expressions
 
@@ -1455,7 +1478,8 @@ ends without any of the three has forgotten what comes next:
 `Ok` holds the instance id: the event log and the keys of the agent's memory
 (§6.3) have the same id. `on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
-answer before the agent has asked a model anything. The agent is not linked to the
+answer before the agent has asked a model anything. (In a test the call waits for the
+phases, §3.10.) The agent is not linked to the
 code that started it, and it is never started again. An agent that starts with the
 service belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
 handler is an error (`E0046`).
@@ -1663,7 +1687,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, an `assert` of a value that is no Bool, a field that a record, a request (§3.6) or its `params` does not have, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -1693,12 +1717,12 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
-| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0053 | Test | error | A Bool or a `Result` in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert`, or a call without `!` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
 | E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, a call that takes none and has one, or a call of `json` without one (§3.4) |
 | E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
-| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
+| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` in a function or a handler whose result nothing looks at, or a value in `given` that is not used and is a `Result` or has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data (§3.11) |

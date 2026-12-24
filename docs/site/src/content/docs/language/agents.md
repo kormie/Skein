@@ -101,7 +101,7 @@ This works in the functions, handlers and tools of the module that declares the 
 
 `start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
 
-The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
+The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. (Only a test waits, see [Testing Agents](#testing-agents).) When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
 
 The `on start` handler runs once. It receives the parameters and goes to a first phase, or stops:
 
@@ -633,7 +633,7 @@ module Refunds {
 }
 ```
 
-**That it starts.** Starting an agent is an effect, so it goes in a `scenario`. The agent gets the test model and the providers of the scenario, and the test runner stops it when the scenario ends:
+**What it does.** Starting an agent is an effect, so it goes in a `scenario`. The agent gets the test model and the providers of the scenario. In a test, `start` and `resume` return when the agent has nothing left to do: it waits for a person, or it has ended or crashed. The test runner stops it when the scenario ends:
 
 ```skein
 module Reviews {
@@ -648,15 +648,21 @@ module Reviews {
     on phase(Phase.Closed) -> { stop() }
   }
 
-  scenario "a review starts" {
-    expect { assert Result.is_ok(Review.start(ticket_id: "t-1")) }
+  scenario "a person closes the review, once" {
+    expect {
+      let id = Review.start(ticket_id: "t-1")!
+      assert Review.resume(id, Phase.Closed) == Ok(id)
+      assert Result.is_err(Review.resume(id, Phase.Closed))
+    }
   }
 }
 ```
 
-**What it does from start to end.** A `golden` test runs the agent against the recording of an earlier run. It gets the answers that the model gave then, and must go through the same phases and stop for a person where it did. See [Agents in a golden test](/Skein/language/testing/#agents-in-a-golden-test).
+Only an agent that waits can be resumed, so the first `assert` also shows that the review did wait. [`refund_agent.skein`](https://github.com/kormie/Skein/blob/main/examples/refund_agent.skein) has a scenario with a model that says yes. [Agents, tasks and timers](/Skein/language/testing/#agents-tasks-and-timers) says what happens if an agent never comes to an end, or crashes.
 
-A scenario cannot wait for the phases that run after `on start`. To follow an agent through its phases without a recording, test it from Elixir. The agent answers a question when it has nothing left to do by itself, so the test needs no waiting:
+**What it did with a real model.** A `golden` test runs the agent against the recording of an earlier run. It gets the answers that the model gave then, and must go through the same phases and stop for a person where it did. See [Agents in a golden test](/Skein/language/testing/#agents-in-a-golden-test).
+
+Elixir code can ask an agent more than a scenario can, such as its phase and why it waits. The agent answers when it has nothing left to do by itself, so this test needs no waiting either:
 
 ```elixir
 test "a review waits for a person" do

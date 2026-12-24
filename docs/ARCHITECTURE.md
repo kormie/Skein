@@ -154,7 +154,7 @@ Each call of an effect goes through the same steps, in the process of the caller
 
 `skein run` has no scenario, recording or policy, so there it is always the last one. A call that a test refuses raises `LiveEffectError`, and one that is not in the recording raises `ReplayError`. These are exceptions on purpose: if they were an `Err`, a program that handles errors would pass its test.
 
-Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test.
+Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test. The ids and times of a test are counted in one place for all its processes.
 
 Some effects have rules of their own:
 
@@ -190,7 +190,9 @@ There is no database behind `store` or `memory`, and nothing restores an agent. 
 
 - `test` has no effects at all. The compiler refuses them (E0029).
 - `scenario` compiles to a function that pushes its stand-ins onto `CapabilityStack` and runs its body.
-- `golden` compiles to a function that loads the recording and runs its body in `Replay.with_replay/2`. `start`, `resume` and `spawn` wait there until the agent or task has nothing left to do.
+- `golden` compiles to a function that loads the recording and runs its body in `Replay.with_replay/2`.
+
+In a `scenario` and a `golden`, `start`, `resume` and `spawn` wait until the agent or task has nothing left to do (`TestPolicy.settle/2`), and raise `EndlessWorkError` if that takes too long. An error that has to fail the test, such as a blocked call or a false `assert`, happens in the process of the agent or task. `TestPolicy` sends it to the process of the test, which raises it. Nobody waits for the work of a timer, and its errors stay in the log. When a test ends, the runner stops all that it started.
 
 [The page about tests](https://kormie.github.io/Skein/language/testing/) has examples of all three.
 
