@@ -13,6 +13,8 @@ defmodule Skein.Integration.PropagateTest do
 
   alias Skein.Compiler
 
+  @root Path.expand("../../../../..", __DIR__)
+
   defp compile!(source) do
     case Compiler.compile_string(source) do
       {:module, mod} ->
@@ -340,6 +342,61 @@ defmodule Skein.Integration.PropagateTest do
 
       assert {:ok, "j1"} = mod.__handler_0__(message)
       assert catch_throw(mod.__handler_0__(message)) == {:idempotent_skip}
+    end
+  end
+
+  describe "`!` and `?` where the compiler knows no type" do
+    test "a value that is no Result raises, and the program compiles" do
+      mod =
+        compile!("""
+        module PropNoResult {
+          tool Shop.Price {
+            input { sku: String }
+            output { price: Int }
+            errors { SoldOut }
+            implement { Ok({ price: 1 }) }
+          }
+          fn unwrap() -> Int { let _a = SoldOut.from("x")! 1 }
+          fn propagate() -> Result[Int, String] { let _a = SoldOut.from("x")? Ok(1) }
+        }
+        """)
+
+      for run <- [&mod.unwrap/0, &mod.propagate/0] do
+        assert {:case_clause, {:sold_out, "x"}} = catch_error(run.())
+      end
+    end
+
+    test "the phase handlers of an agent may use both" do
+      source = File.read!(Path.join(@root, "examples/refund_agent.skein"))
+      assert source =~ ~s|memory.get("order_id")!|
+
+      assert {:ok, %{errors: []}} =
+               source
+               |> String.replace(~s|memory.get("order_id")!|, ~s|memory.get("order_id")?|)
+               |> Compiler.check_string()
+    end
+
+    property "one more of them in a real program never ends in an error of the OTP compiler" do
+      programs =
+        for pattern <- ["examples/**/*.skein", "conformance/dogfood/**/*.skein"],
+            path <- Path.wildcard(Path.join(@root, pattern)),
+            source = File.read!(path),
+            # What decides the next step of an agent is not a value
+            ends =
+              Regex.scan(~r/^(?!.*\b(?:transition|stop|suspend)\().*?\)/m, source, return: :index),
+            ends != [],
+            do: {source, for([{at, length}] <- ends, do: at + length)}
+
+      check all(
+              {source, ends} <- member_of(programs),
+              at <- member_of(ends),
+              sign <- member_of(["!", "?"]),
+              max_runs: 150
+            ) do
+        <<before::binary-size(at), rest::binary>> = source
+        {:ok, %{errors: errors}} = Compiler.check_string(before <> sign <> rest)
+        for error <- errors, do: refute(error.message =~ "Core Erlang", before <> sign)
+      end
     end
   end
 end

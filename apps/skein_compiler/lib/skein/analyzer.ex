@@ -2824,6 +2824,33 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # A response has no type of its own, so `!` and `?` would let it through
+  def infer_type(
+        %AST.UnaryOp{
+          op: op,
+          operand:
+            %AST.Call{
+              target: %AST.FieldAccess{subject: %AST.Identifier{name: "respond"}, field: name}
+            } = call,
+          meta: meta
+        },
+        env
+      )
+      when op in [:unwrap, :propagate] and name in @respond_functions do
+    {type, errors} = infer_type(call, env)
+    {sign, code} = if op == :unwrap, do: {"!", "E0022"}, else: {"?", "E0023"}
+
+    error = %Error{
+      code: code,
+      severity: :error,
+      message: "Operator '#{sign}' requires a Result type, and respond.#{name} gives a response",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "Remove the '#{sign}': to make a response cannot fail"
+    }
+
+    {type, errors ++ [error]}
+  end
+
   # Unwrap (!) operator
   def infer_type(%AST.UnaryOp{op: :unwrap, operand: operand, meta: meta}, env) do
     {operand_type, operand_errors} = infer_operand(operand, env)

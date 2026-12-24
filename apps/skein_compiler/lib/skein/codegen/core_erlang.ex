@@ -1791,7 +1791,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -1829,7 +1829,7 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_let(
       [result_var],
       result_expr,
-      :cerl.c_case(result_var, [ok_clause, err_clause])
+      :cerl.c_case(result_var, [ok_clause, err_clause, no_match_clause()])
     )
   end
 
@@ -2798,30 +2798,29 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp declared_field?(_node, _scope), do: false
 
-  # A case whose clauses can all fail (e.g. only literal patterns) needs an
-  # explicit failure clause: the BEAM validator rejects implicit fail paths
-  # for binary patterns. The added clause preserves the runtime semantics of
-  # a non-exhaustive match (a case_clause error).
   defp ensure_catch_all(clauses, arms) do
     exhaustive? =
       Enum.any?(arms, fn %AST.MatchArm{pattern: pattern, guard: guard} ->
         is_nil(guard) and catch_all_pattern?(pattern)
       end)
 
-    if exhaustive? do
-      clauses
-    else
-      var = :cerl.c_var(gen_var())
+    if exhaustive?, do: clauses, else: clauses ++ [no_match_clause()]
+  end
 
-      raise_case_clause =
-        :cerl.c_call(
-          :cerl.c_atom(:erlang),
-          :cerl.c_atom(:error),
-          [:cerl.c_tuple([:cerl.c_atom(:case_clause), var])]
-        )
+  # The last clause of a case whose other clauses can all fail. Without it the
+  # OTP compiler has no way out of the case, and rejects the module or crashes.
+  # It raises the usual error of a match that covers nothing (case_clause).
+  defp no_match_clause do
+    value = :cerl.c_var(gen_var())
 
-      clauses ++ [:cerl.c_clause([var], raise_case_clause)]
-    end
+    raise_case_clause =
+      :cerl.c_call(
+        :cerl.c_atom(:erlang),
+        :cerl.c_atom(:error),
+        [:cerl.c_tuple([:cerl.c_atom(:case_clause), value])]
+      )
+
+    :cerl.c_clause([value], raise_case_clause)
   end
 
   defp catch_all_pattern?(%AST.Wildcard{}), do: true

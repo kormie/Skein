@@ -3563,6 +3563,22 @@ defmodule Skein.AnalyzerTest do
       assert Enum.any?(errors, &(&1.code == "E0022"))
     end
 
+    test "! and ? after a response say that it cannot fail" do
+      for {sign, code} <- [{"!", "E0022"}, {"?", "E0023"}], name <- ["json", "text", "html"] do
+        errors =
+          analyze_errors("""
+          module M {
+            capability http.in
+            handler http GET "/" (req) -> { respond.#{name}(200, "x")#{sign} }
+          }
+          """)
+
+        assert [%{code: ^code, message: message, fix_hint: hint}] = errors
+        assert message =~ "respond.#{name} gives a response"
+        assert hint =~ "Remove the '#{sign}'"
+      end
+    end
+
     test "! on Bool produces E0022" do
       errors =
         analyze_errors("""
