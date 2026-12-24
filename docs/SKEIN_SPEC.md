@@ -789,9 +789,11 @@ instead: `t if t == 3.14 -> ...`.
 A pattern has the shape of its variant. A variant with data has parentheses with one
 pattern for each field, `Paid(_)` or `Paid(amount)`, and a variant without data has
 none: `Open`, not `Open()`. The same goes for `Some`, `None`, `Ok` and `Err`, at any
-depth. The type can stand before the name, as in `Order.Paid(_)`. A pattern that can
-never match is an error: another shape, or a literal or variant of another type than
-the value (`E0020`), or a name that is no variant (`E0010`).
+depth. The type can stand before the name, as in `Order.Paid(_)`. Another shape is an
+error, and so is a literal or a variant of another type than the value (`E0020`), and
+a name that is no variant (`E0010`). A text is also a pattern for an `Email` or a
+`Url`. A `Uuid`, an `Instant` or a `Duration` is converted first:
+`match Uuid.to_string(id) { ... }`.
 
 Prefix operators bind tighter than binary operators: `-2 + 3` is `(-2) + 3`,
 and `-(2 + 3)` negates the sum. There is no negative-literal token; negative
@@ -1636,7 +1638,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern that can never match because it has another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

@@ -139,17 +139,18 @@ defmodule Skein.CompleteMatchTest do
   end
 
   describe "a pattern of another type" do
-    test "is an error, because its arm can never match" do
+    test "is an error at the pattern, which says what can stand there" do
       for {type, pattern, hint} <- [
             {"Float", "1", "'x if x == 1.5'"},
-            {"String", "1", ~s("draft")},
+            {"String", "1", "a text in quotes"},
+            {"Email", "1", "a text in quotes"},
+            {"Url", "true", "a text in quotes"},
             {"Int", ~s("1"), "such as 0"},
             {"Int", "true", "such as 0"},
             {"Bool", "0", "true, false"},
-            {"Uuid", ~s("a"), "Uuid.to_string"},
-            {"Instant", ~s("2026-01-01T00:00:00Z"), "Instant.to_string"},
-            {"Duration", "60", "Duration.to_seconds"},
-            {"Email", ~s("a@b.example"), "a name or '_'"},
+            {"Uuid", ~s("a"), "Uuid.to_string(value)"},
+            {"Instant", ~s("2026-01-01T00:00:00Z"), "Instant.to_string(value)"},
+            {"Duration", "60", "Duration.to_seconds(value)"},
             {"User", ~s("ann"), "a name or '_'"},
             {"List[Int]", "None", "a name or '_'"},
             {"E", "1", "A(_), B, Pair(_, _)"},
@@ -158,11 +159,11 @@ defmodule Skein.CompleteMatchTest do
             {"Int", "E.B", "such as 0"},
             {"Option[Int]", "Ok(_)", "Some(_), None"},
             {"Option[Int]", "Some(B)", "such as 0"},
-            {"Result[Int, String]", ~s|Err(1)|, ~s("draft")}
+            {"Result[Int, String]", ~s|Err(1)|, "a text in quotes"}
           ] do
         assert [error] = errors(type, ["#{pattern} -> 1", "_ -> 2"]), "#{type}: #{pattern}"
         assert %{code: "E0020", severity: :error, location: %{line: 2}} = error
-        assert error.message =~ "this arm can never match"
+        assert error.message =~ "but the value has type"
         assert error.fix_hint =~ hint, error.fix_hint
       end
     end
@@ -170,14 +171,37 @@ defmodule Skein.CompleteMatchTest do
     test "says both types" do
       assert [error] = errors("Float", ["1 -> 1", "_ -> 2"])
 
-      assert error.message ==
-               "Pattern 1 has type Int, but the value has type Float — this arm can never match"
+      assert error.message == "Pattern 1 has type Int, but the value has type Float"
 
       assert [error] = errors("E", ["Other.A -> 1", "_ -> 2"])
+      assert error.message == "Pattern 'Other.A' has type Other, but the value has type E"
+    end
 
-      assert error.message ==
-               "Pattern 'Other.A' has type Other, but the value has type E — " <>
-                 "this arm can never match"
+    # There is no other way to ask if an Email or a Url is a certain one. The other types
+    # that are written as a text or a number have a function that gives it.
+    test "is not a text for an Email or a Url" do
+      {:module, module} =
+        Skein.Compiler.compile_string("""
+        module TextPatterns {
+          fn email(v: Email) -> Int { match v { "ann@x.example" -> 1 _ -> 2 } }
+          fn url(v: Option[Url]) -> Int { match v { Some("https://x.example/") -> 1 _ -> 2 } }
+          fn uuid(v: Uuid) -> Int { match Uuid.to_string(v) { "u" -> 1 _ -> 2 } }
+          fn instant(v: Instant) -> Int {
+            match Instant.to_string(v) { "2026-01-01T00:00:00Z" -> 1 _ -> 2 }
+          }
+          fn duration(v: Duration) -> Int { match Duration.to_seconds(v) { 60 -> 1 _ -> 2 } }
+        }
+        """)
+
+      assert [module.email("ann@x.example"), module.email("bob@x.example")] == [1, 2]
+      assert [module.url({:some, "https://x.example/"}), module.url(:none)] == [1, 2]
+      assert [module.uuid("u"), module.uuid("v")] == [1, 2]
+      assert module.instant("2026-01-01T00:00:00Z") == 1
+      assert [module.duration(60), module.duration(61)] == [1, 2]
+
+      for type <- ["Email", "Url"] do
+        assert [%{code: "E0024", fix_code: "_ -> value"}] = errors(type, [~s("a" -> 1)])
+      end
     end
 
     test "is the variant of the value if two enums have a variant with this name" do
@@ -395,6 +419,7 @@ defmodule Skein.CompleteMatchTest do
     {"Int", [0, 1, 7], ["0", "1"], []},
     {"String", ["", "a", "z"], [~s|""|, ~s|"a"|], []},
     {"Float", [0.0, 2.5], [], []},
+    {"Email", ["ann@x.example", "bob@x.example"], [~s|"ann@x.example"|], []},
     {"Uuid", ["6f9b1c1e-0000-4000-8000-000000000000"], [], []},
     {"Duration", [60], [], []},
     {"Json", [nil, 0, "a", true, %{"a" => 1}], ["0", ~s|"a"|, "true", "None"], []}

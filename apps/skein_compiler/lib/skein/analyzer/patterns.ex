@@ -2,8 +2,8 @@ defmodule Skein.Analyzer.Patterns do
   @moduledoc """
   The patterns of a `match`. A match that passes takes every value of its type.
 
-  - A pattern can match: a literal has the type of the value (E0020), a variant is one of
-    its type (E0010, E0020), and it has a pattern for each of its fields (E0020).
+  - A pattern fits the type of the value: a literal has this type (E0020), a variant is one
+    of its variants (E0010, E0020), and it has a pattern for each of its fields (E0020).
   - No value is left without an arm (E0021 for `Bool`, E0024 for every other type). An arm
     with a guard does not count, because the guard can be false.
 
@@ -63,9 +63,12 @@ defmodule Skein.Analyzer.Patterns do
         %AST.StringLit{segments: segments} -> {segments, :string}
       end
 
-    if Analyzer.types_compatible?(literal_type, type),
-      do: {{value, []}, [], []},
-      else: {:_, [], [type_error(literal, written(literal), literal_type, type, env)]}
+    # An Email or a Url is a text, and no function gives it as a String. So a text is a
+    # pattern for them. `Uuid.to_string` and its like do this for the other types.
+    if Analyzer.types_compatible?(literal_type, type) or
+         (literal_type == :string and type in [:email, :url]),
+       do: {{value, []}, [], []},
+       else: {:_, [], [type_error(literal, written(literal), literal_type, type, env)]}
   end
 
   # `args` is nil for a pattern without parentheses.
@@ -336,7 +339,7 @@ defmodule Skein.Analyzer.Patterns do
       severity: :error,
       message:
         "Pattern #{written} has type #{Analyzer.format_type(pattern_type)}, but the value has " <>
-          "type #{Analyzer.format_type(type)} — this arm can never match",
+          "type #{Analyzer.format_type(type)}",
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: type_hint(type, variants(type, env))
     }
@@ -352,7 +355,9 @@ defmodule Skein.Analyzer.Patterns do
   end
 
   defp type_hint(:int, _), do: "Write a whole number, such as 0, or a name for the value"
-  defp type_hint(:string, _), do: ~s(Write a text, such as "draft", or a name for the value)
+
+  defp type_hint(type, _) when type in [:string, :email, :url],
+    do: "Write a text in quotes, or a name for the value"
 
   defp type_hint(:float, _),
     do: "A Float has no literal patterns. Compare it in a guard: 'x if x == 1.5'"

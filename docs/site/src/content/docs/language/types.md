@@ -101,7 +101,7 @@ When a type mismatch is detected, the analyzer produces a structured error:
 | E0010 | Undefined identifier |
 | E0011 | Duplicate definition |
 | E0012 | Missing capability declaration |
-| E0020 | Type mismatch — including operator type errors and wrong argument counts for fn, stdlib, and effect calls, and patterns that can never match |
+| E0020 | Type mismatch — including operator type errors and wrong argument counts for fn, stdlib, and effect calls, and patterns of another type or shape than the value |
 | E0021 | Non-exhaustive match on a `Bool` |
 | E0024 | Unknown type name; non-exhaustive match on a value of any other type |
 | E0025 | Invalid constraint annotation |

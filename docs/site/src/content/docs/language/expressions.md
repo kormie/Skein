@@ -141,13 +141,13 @@ end
 Match arms can have:
 - **Boolean patterns:** `true`, `false`
 - **Integer patterns:** `0`, `42`
-- **String patterns:** `"active"`, `"paused"`
+- **String patterns:** `"active"`, `"paused"` (also for an `Email` or a `Url`)
 - **Variable patterns:** `x` (binds the matched value)
 - **Wildcard pattern:** `_` (matches anything, discards value)
 - **Enum variant patterns:** `Active`, `Status.Active` (matches atom variants)
 - **Enum variant with fields:** `Event.Charge(amt)` (destructures into bound variables)
 
-A pattern has the shape and the type of the value. A variant with fields has parentheses with one pattern for each field, and a variant without fields has none: `Event.Charge(_)` and `Active`, not `Event.Charge` and `Active()`. The same goes for `Some(_)`, `None`, `Ok(_)` and `Err(_)`. A pattern that can never match is an error (E0020, or E0010 for a name that is no variant).
+A pattern has the shape and the type of the value. A variant with fields has parentheses with one pattern for each field, and a variant without fields has none: `Event.Charge(_)` and `Active`, not `Event.Charge` and `Active()`. The same goes for `Some(_)`, `None`, `Ok(_)` and `Err(_)`. Any other pattern is an error (E0020, or E0010 for a name that is no variant). Convert a `Uuid`, an `Instant` or a `Duration` first: `match Uuid.to_string(id) { ... }`.
 
 The first arm that fits a value takes it. An arm that never runs, because one arm above it takes all its values, gets a warning (W0009): it is below `_` or a plain name, it is the second one for the same literal, or it is for a variant and the arm above takes all its data. Below `Ok(_)` an arm `Ok(1)` never runs, but below `Ok(1)` an arm `Ok(2)` does. An arm above that has a guard does not count.
 
