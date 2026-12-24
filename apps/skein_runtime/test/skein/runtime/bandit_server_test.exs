@@ -53,6 +53,52 @@ defmodule Skein.Runtime.BanditServerTest do
     end
   end
 
+  describe "what a handler gets from a real request" do
+    test "header names are in lower case, and the query is not there" do
+      mod =
+        compile_module!("""
+        module BanditRequestTest {
+          capability http.in
+
+          fn header(headers: Map[String, String], name: String) -> String {
+            match Map.get(headers, name) { Some(value) -> value None -> "none" }
+          }
+
+          handler http POST "/a/:id" (req) -> {
+            respond.json(200, [
+              req.method, req.path, req.params.id, req.body,
+              header(req.headers, "x-team"), header(req.headers, "X-Team"),
+              header(req.headers, "x-twice")
+            ])
+          }
+        }
+        """)
+
+      {:ok, pid} = Server.start_link(module: mod, port: 0)
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", server_port(pid), [:binary, active: false])
+
+      # `:httpc` would write the names of the headers in its own way
+      :ok =
+        :gen_tcp.send(socket, [
+          "POST /a/b%20c?page=2 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Team: Blue\r\n",
+          "X-Twice: one\r\nX-Twice: two\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
+        ])
+
+      [_head, body] = socket |> read_all() |> String.split("\r\n\r\n", parts: 2)
+
+      assert Jason.decode!(body) == ["POST", "/a/b%20c", "b c", "body", "Blue", "none", "two"]
+
+      Server.stop(pid)
+    end
+
+    defp read_all(socket, read \\ "") do
+      case :gen_tcp.recv(socket, 0, 5000) do
+        {:ok, more} -> read_all(socket, read <> more)
+        {:error, :closed} -> read
+      end
+    end
+  end
+
   describe "Bandit-based server: start and serve" do
     test "starts and serves GET requests" do
       mod =
