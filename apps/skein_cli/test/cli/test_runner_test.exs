@@ -542,6 +542,7 @@ defmodule Skein.CLI.TestRunnerTest do
 
         fn poll() -> Int { store.polls.put(Poll { id: uuid.new() })! 1 }
         fn poll_again() -> Int { timer.after(1, "poll", &poll_again)! poll() }
+        fn poll_on() -> Int { poll() poll_on() }
         fn polls() -> Int { List.length(store.polls.query({})!) }
         fn wait(n: Int) -> Int { match n { 0 -> 0 _ -> wait(n - 1) } }
 
@@ -549,6 +550,7 @@ defmodule Skein.CLI.TestRunnerTest do
           expect {
             timer.interval(1, "poll", &poll)!
             timer.after(1, "poll", &poll_again)!
+            timer.after(1, "poll", &poll_on)!
             assert wait(5000000) == 0
           }
         }
