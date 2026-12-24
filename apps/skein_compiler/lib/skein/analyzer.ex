@@ -402,6 +402,7 @@ defmodule Skein.Analyzer do
 
     # Pass 6: Unreachable code warnings
     errors = errors ++ check_unreachable(ast.declarations)
+    errors = errors ++ Warnings.check_unreachable_arms(own_declarations, env)
 
     # Pass 7: agent-only lifecycle calls (transition/suspend/stop/emit) outside
     # agent handlers, so codegen never sees these nodes on the module path
@@ -487,6 +488,7 @@ defmodule Skein.Analyzer do
 
     # Pass 6: Unreachable code warnings
     errors = errors ++ check_unreachable(all_decls)
+    errors = errors ++ Warnings.check_unreachable_arms([ast], env)
 
     # Pass 7: Capability checking
     errors = errors ++ Capabilities.check_capabilities(all_decls, env)

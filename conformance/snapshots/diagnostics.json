@@ -140,6 +140,10 @@
       "category": "Warning",
       "severity": "warning"
     },
+    "W0009": {
+      "category": "Warning",
+      "severity": "warning"
+    },
     "E0030": {
       "category": "Agent",
       "severity": "error"

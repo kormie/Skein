@@ -147,6 +147,8 @@ Match arms can have:
 - **Enum variant patterns:** `Active`, `Status.Active` (matches atom variants)
 - **Enum variant with fields:** `Event.Charge(amt)` (destructures into bound variables)
 
+The first arm that fits a value takes it. An arm that never runs gets a warning (W0009): one below `_` or a plain name, and a second one for the same literal or the same variant. A plain name in a pattern never compares. In `match a { b -> ... }`, `b` is a new name for the value of `a`. To compare, write a guard: `other if other == b -> ...`.
+
 ### Enum Variant Patterns
 
 Enum variants can be pattern matched with optional field destructuring:

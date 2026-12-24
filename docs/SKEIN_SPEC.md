@@ -810,6 +810,11 @@ exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
 
+The first arm that fits a value takes it. An arm that never runs gets a warning
+(`W0009`): one below `_` or a plain name, and a second one for the same literal or
+the same variant. An arm that only several others cover together, such as `_` below
+`true` and `false`, gets none.
+
 `&&` and `||` stop as soon as the answer is known, in a guard and everywhere
 else. The left side is evaluated first. The right side is evaluated only when
 the left side does not decide the answer, so `x != 0 && 10 / x > 1` is `false`
@@ -1624,6 +1629,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
+| W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, or the second for one literal or one variant (§3.11) |
 
 ---
 

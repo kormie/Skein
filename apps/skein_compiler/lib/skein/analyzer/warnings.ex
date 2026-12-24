@@ -1,16 +1,19 @@
 defmodule Skein.Analyzer.Warnings do
   @moduledoc """
-  Finds what a program declares and does not use, and matches that may miss a value.
+  Finds what a program declares and does not use, matches that may miss a value, and
+  arms of a match that no value reaches.
 
   - W0001: a `let`, or a value in `given`, that nothing uses.
   - W0002: a capability that no effect and no handler needs.
   - W0004: a match in which a variant only has arms for some values of its data.
+  - W0009: an arm that never runs, because an arm above it takes all its values.
   """
 
   alias Skein.Analyzer
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Effects
   alias Skein.AST
+  alias Skein.CodeGen.Variant
   alias Skein.Error
 
   @doc """
@@ -67,6 +70,76 @@ defmodule Skein.Analyzer.Warnings do
   defp binding_pattern?(%AST.Identifier{}), do: true
   defp binding_pattern?(%AST.Wildcard{}), do: true
   defp binding_pattern?(_), do: false
+
+  # ------------------------------------------------------------------
+  # W0009: Arms that never run
+  # ------------------------------------------------------------------
+
+  @doc """
+  W0009: warn on the arm of a match below one that takes everything it could take. An arm
+  that only several others cover together, such as `_` below `true` and `false`, gets no
+  warning.
+  """
+  @spec check_unreachable_arms([struct()], map()) :: [Error.t()]
+  def check_unreachable_arms(declarations, env) do
+    for declaration <- declarations,
+        %AST.Match{arms: arms} <- AST.walk(declaration),
+        {arm, index} <- Enum.with_index(arms),
+        above = Enum.find(Enum.take(arms, index), &takes_all?(&1, arm)) do
+      %Error{
+        code: "W0009",
+        severity: :warning,
+        message:
+          "This arm never runs, because the arm on line #{above.meta.line} takes all its values",
+        location: Analyzer.location_from_meta(arm.meta, env.file),
+        fix_hint: unreachable_arm_hint(above, arm)
+      }
+    end
+  end
+
+  # A condition may fail, and then the value goes on to the arms below
+  defp takes_all?(%AST.MatchArm{guard: nil, pattern: above}, %AST.MatchArm{pattern: pattern}),
+    do: covers?(shape(above), shape(pattern))
+
+  defp takes_all?(_above, _arm), do: false
+
+  # Does every value of the second shape have the first one too?
+  defp covers?(:_, _shape), do: true
+
+  defp covers?({variant, args}, {variant, other_args}) when length(args) == length(other_args),
+    do: args |> Enum.zip(other_args) |> Enum.all?(fn {arg, other} -> covers?(arg, other) end)
+
+  defp covers?(shape, other), do: shape == other
+
+  # A pattern as the compiled program has it: `:_` for one that fits every value, the atom
+  # of a variant, a pair for a variant with data, or the literal.
+  defp shape(%AST.Wildcard{}), do: :_
+  defp shape(%AST.Identifier{name: <<first, _::binary>>}) when first not in ?A..?Z, do: :_
+  defp shape(%AST.Identifier{name: name}), do: Variant.atom(name)
+
+  defp shape(%AST.Call{target: %AST.Identifier{name: name}, args: args}),
+    do: {Variant.atom(name), Enum.map(args, &shape/1)}
+
+  defp shape(%AST.StringLit{segments: segments}), do: segments
+  defp shape(%{value: value}), do: value
+
+  defp unreachable_arm_hint(%AST.MatchArm{pattern: pattern, meta: %{line: line}} = above, arm) do
+    what_to_do =
+      if takes_all?(%{arm | guard: nil}, above),
+        do: "Delete one of the two arms",
+        else: "Delete this arm, or move it above the one on line #{line}"
+
+    case pattern do
+      %AST.Identifier{name: <<first, _::binary>> = name} when first in ?a..?z ->
+        what_to_do <>
+          ". The pattern '#{name}' is a new name for any value. To compare with a '#{name}' " <>
+          "from outside the match, write a guard: 'other if other == #{name} -> ...'"
+
+      _ ->
+        what_to_do
+    end
+  end
+
   # ------------------------------------------------------------------
   # W0001: Unused binding detection
   # ------------------------------------------------------------------
