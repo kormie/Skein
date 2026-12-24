@@ -517,6 +517,30 @@
   error.
 - Syntax errors show the text that they found (`got 'x'`) and not the name of the token (`got 'ident'`). The
   refusal of a model lists the model names that a call can use.
+- **Changed: the output of a tool in the same file has the type that the tool declares.** A field that is not
+  in the `output` block is an error (E0020) that lists the fields.
+- **Changed: the whole output of a tool is an object, like a record.** It can be returned as a record type or as
+  `Json`, and no longer as a `String`, an `Int`, a `List` or a `Map`. `Map.get(result, "id")` always gave `None`,
+  and is an error now. Read the field that is needed, as in `result.id`. This holds for tools of other files
+  too. A map literal can take the place of an output if the call fails:
+  `Result.unwrap(tool.call(Shop.Buy, order), { total: 0 }).total`.
+- When an `implement` block gives its result through a variable, a function or another tool, the compiler
+  compares that result with the `output` block, by the same rules as the input of a tool.
+- **Changed: `http.get` and the other http calls give `Result[HttpResponse, HttpError]`.** A program that returned
+  the whole response as a `String` compiled before and gave the wrong value. It is now an error; use
+  `response.body`.
+- **Changed: only a function of the module itself can be called or handed over as a function.** A value whose
+  type is not known, such as one from `memory.get`, a message or a tool output, cannot be called.
+- **Changed: a function is no data.** To store, publish, log, emit or return one as `Json` is an error (E0020).
+  The compiler misses a function that is mixed with a value of unknown type, as in the arms of a `match`, and
+  one in the pairs of `List.zip` or `Map.entries`. Whoever gets such a value cannot call it.
+- **Fixed:** `None -> None` in a `match` is accepted when the other arm gives any `Option`.
+- **Fixed:** `List.first([])`, `List.find([], ...)` and `Map.get({}, ...)` give a `None` that fits every `Option`.
+  `Option.unwrap(List.first([]), "")` is a `String`, and is no longer accepted as an `Int`.
+- **Fixed:** `timer.after` and `timer.interval` give an `Err` with a clear message when the time is negative or
+  longer than 1,000,000,000,000 milliseconds (about 31 years). Before, the call crashed. The shortest interval is
+  1 millisecond.
+- **Fixed:** `Uuid.parse` gives an `Err` for a text that ends in a line break.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
