@@ -183,11 +183,13 @@ defmodule Skein.AST do
             name: String.t(),
             children: [Skein.AST.Child.t()],
             strategy: atom() | nil,
-            max_restarts: {pos_integer(), pos_integer()} | nil,
+            max_restarts: {integer(), integer()} | nil,
+            max_restarts_span: Skein.Error.span() | nil,
             meta: Skein.AST.meta()
           }
 
-    defstruct [:name, :children, :strategy, :max_restarts, :meta]
+    # The span covers the value of `max_restarts`, for the fix of an E0041.
+    defstruct [:name, :children, :strategy, :max_restarts, :max_restarts_span, :meta]
   end
 
   defmodule Child do

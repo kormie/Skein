@@ -1,26 +1,18 @@
 defmodule Skein.Runtime.EtsTables do
   @moduledoc """
-  Single long-lived owner for the runtime's named ETS tables.
+  Owns the named ETS tables of the runtime.
 
-  ETS tables are destroyed when their owning process exits. The runtime's
-  tables were previously created lazily by whichever process first touched
-  them — when that process was transient (an HTTP request, a queue dispatch,
-  an agent instance, a test process), the table silently died with it,
-  wiping state for every other user of the table (#118).
-
-  All named runtime tables are therefore created through this GenServer.
-  It is supervised by the runtime application (first child, so tables can
-  be requested from sibling `init/1` callbacks) and does nothing but own
-  tables, so it never crashes and the tables live for the lifetime of the
-  application. The `ensure_started/0` fallback covers `--no-start`
-  environments and deliberately starts the owner *unlinked* — a linked
-  owner would die with its transient starter, recreating the original bug.
+  An ETS table ends with the process that made it. If a request or an agent made the table
+  that all of them share, everything in it would be gone when that process ends. So every
+  named table is made by this process, which does nothing else and therefore does not
+  crash. It is the first child of the runtime application, because its siblings ask for
+  tables when they start.
   """
 
   use GenServer
 
   @doc """
-  Starts the table owner. Called by the application supervisor.
+  Starts the process that owns the tables.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -28,9 +20,8 @@ defmodule Skein.Runtime.EtsTables do
   end
 
   @doc """
-  Ensures `name` exists as a named ETS table with `opts`, created by (and
-  therefore owned by) the table owner process. Idempotent and race-safe;
-  tables must be `:public` for callers to read and write them.
+  Makes the table `name` with these options, unless it is there. The options must have
+  `:public`, because the callers read and write it themselves.
   """
   @spec ensure_table(atom(), list()) :: :ok
   def ensure_table(name, opts) when is_atom(name) and is_list(opts) do
@@ -63,8 +54,7 @@ defmodule Skein.Runtime.EtsTables do
   # Internal
   # ------------------------------------------------------------------
 
-  # The owner can disappear between the whereis check and the call (e.g. an
-  # application shutdown race in tests) — retry rather than crash the caller.
+  # The owner can end just before the call, when the application stops in a test.
   defp request_table(name, opts, retries) do
     ensure_started()
     GenServer.call(__MODULE__, {:ensure_table, name, opts})
@@ -72,9 +62,8 @@ defmodule Skein.Runtime.EtsTables do
     :exit, _ when retries > 0 -> request_table(name, opts, retries - 1)
   end
 
-  # Fallback for environments where the application supervisor isn't running
-  # (e.g. tests with --no-start). Tolerates concurrent start races. Must NOT
-  # link to the caller: the whole point is outliving transient callers.
+  # For a VM in which the application is not started (`--no-start`). It is not linked to
+  # the caller, because the tables must outlive it.
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

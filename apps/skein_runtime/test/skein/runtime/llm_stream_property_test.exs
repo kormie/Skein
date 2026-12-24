@@ -1,6 +1,6 @@
 defmodule Skein.Runtime.LlmStreamPropertyTest do
   @moduledoc """
-  Property-based tests for LLM streaming (Phase 8f).
+  Property-based tests for LLM streaming.
 
   Verifies that for any list of chunks:
   1. All chunks are delivered to the callback in order

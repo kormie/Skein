@@ -1,8 +1,8 @@
 defmodule Skein.Runtime.TestPolicyEffectsTest do
   @moduledoc """
-  The test-runner policy (#283) wired through the effect modules: uuid/instant
-  get deterministic defaults, http.out/model are blocked unless allowed, and
-  production (no policy) is untouched.
+  Under the policy of `skein test`, `uuid.new()` and `instant.now()` give the same values
+  in every run, and `http.out` and `model` are blocked unless they are allowed. Without a
+  policy all of them are live.
   """
   # async: false — the `llm` cases mutate the node-global LLM backend
   # (`Llm.set_backend/1`, backed by `:persistent_term`), so this module must not
@@ -129,7 +129,7 @@ defmodule Skein.Runtime.TestPolicyEffectsTest do
 end
 
 defmodule Skein.Runtime.TestPolicyIsolationTest do
-  @moduledoc "reset_scenario_state/0 clears store/memory/event so state never leaks (#283)."
+  @moduledoc "reset_scenario_state/0 clears store/memory/event so state never leaks."
   use ExUnit.Case, async: false
 
   alias Skein.Runtime.{Memory, Store, TestPolicy}

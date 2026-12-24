@@ -1,25 +1,18 @@
 defmodule Skein.CLI.Json do
   @moduledoc """
-  Pure, framework-neutral JSON output for the CLI (`--json`, #284).
-
-  Every `--json`-capable command emits one stable, documented envelope:
+  What a command prints with `--json`. Every command prints one object:
 
       %{"schema" => "skein.<cmd>/v1", "ok" => boolean, "data" => map}
 
-  This is the agent contract — schemas are versioned (`/v1`) so the shape can
-  evolve without silently breaking consumers. The `ok` flag is the machine
-  success signal (the CLI also mirrors it in the process exit code: 0 when
-  `ok`, 1 otherwise). `data` is per-command; its shape is documented in
+  Programs read this, so the schema has a version. The exit code of the command says the
+  same as `ok`. `data` differs per command, see
   `docs/site/src/content/docs/reference/json-output.md`.
 
-  The builder functions take the raw `{:ok, ...}` / `{:error, ...}` tuple a
-  `Skein.CLI` command returns and produce the envelope as a plain map (atom
-  keys); `encode/1` renders that to a newline-terminated JSON string. Building
-  and encoding are separate so the envelope structure can be asserted directly
-  in tests without depending on byte-level JSON ordering.
+  The functions take what a `Skein.CLI` command returned and build the object as a map.
+  `encode/1` makes the text.
 
-  Span maps are projected down to a fixed field set (`@trace_span_fields`), so that
-  what a live span holds besides (tuples, pids, ...) cannot break the contract. The
+  Of an event only the fields in `@trace_span_fields` are printed. An event can hold
+  other things too (tuples, pids, ...) that have no place in JSON. The
   prompts, answers and bodies of calls are not in it. `:reason` and `:error` are text
   of the program or the runtime, and can quote some of that data.
   """
@@ -94,7 +87,7 @@ defmodule Skein.CLI.Json do
   def test({:error, message}), do: error_envelope("skein.test/v1", message)
 
   # Keep only the documented, JSON-safe fields; `error`/`location` appear only
-  # on failures (they carry the Wave 3 structured failure detail).
+  # on failures.
   defp test_result(result) do
     base = %{
       description: result.description,

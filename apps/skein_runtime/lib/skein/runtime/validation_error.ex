@@ -1,15 +1,10 @@
 defmodule Skein.Runtime.ValidationError do
   @moduledoc """
-  Structured validation failure for the JSON request boundary (`req.json[T]`).
+  What `req.json[T]` returns if the request body does not fit the type `T`.
 
-  `req.json[T]` returns `{:error, %ValidationError{}}` when the body is missing
-  a required field or violates a field constraint (`@min`/`@max`/`@one_of`). The
-  HTTP handler dispatch maps this to a clean **400** (rather than a 500) whether
-  it is propagated with `?` or raised with `!` — so callers get a structured
-  client error naming exactly which field/constraint failed (skein-testing#25).
-
-  It is an exception so the `!` unwrap (`erlang:error/1`) raises it as a
-  first-class exception the dispatch can `rescue`.
+  The router answers with status 400 and the list of violations, so that the client learns
+  which field is wrong. It does so if the handler passes the error on with `?`, and if it
+  unwraps the result with `!`. That raises the error, which is why this is an exception.
   """
 
   defexception [:message, :violations, status: 400]

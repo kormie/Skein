@@ -1,8 +1,8 @@
 defmodule Skein.CLI.TestPolicyTest do
   @moduledoc """
-  End-to-end coverage of the conservative `skein test` effect policy (#283):
-  live http/llm blocked unless allowed, deterministic uuid/instant defaults,
-  and scenario-local state isolation between tests.
+  What `skein test` allows a test to do: calls to servers and models are blocked unless
+  they are allowed, `uuid.new()` and `instant.now()` give the same values in every run, and
+  no test sees the data of another one.
   """
   use ExUnit.Case, async: false
 
@@ -71,8 +71,7 @@ defmodule Skein.CLI.TestPolicyTest do
   test "--allow-live permits exactly the named host", %{tmp_dir: tmp, test_dir: test_dir} do
     http_tool_project(test_dir, "      capability http.out(\"api.example.com\")")
 
-    # With the host allowed, the effect is no longer blocked: the tool always
-    # returns ok regardless of the live call's outcome, so the scenario passes.
+    # The tool returns Ok whatever the call to the host gives, so this needs no network.
     assert {:ok, result} = CLI.test_all([tmp, "--allow-live", "http.out:api.example.com"])
     assert result.passed == 1
     assert result.failed == 0

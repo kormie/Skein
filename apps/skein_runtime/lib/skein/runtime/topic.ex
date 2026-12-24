@@ -1,26 +1,9 @@
 defmodule Skein.Runtime.Topic do
   @moduledoc """
-  In-memory pub/sub topic dispatch for compiled Skein topic handlers.
+  Hands each message of a topic to all handlers of that topic.
 
-  Manages subscriptions between topic names and handler functions,
-  and dispatches published messages to ALL subscribers (fan-out semantics).
-
-  ## Usage
-
-  Topic handlers declared in Skein source:
-
-      handler topic "order.events" (msg) -> {
-        let data = msg.body
-        respond.json(200, data)
-      }
-
-  Are compiled and registered at startup:
-
-      Skein.Runtime.Topic.subscribe("order.events", MyModule, :__handler_0__)
-
-  Messages are published and dispatched to all subscribers:
-
-      Skein.Runtime.Topic.publish("order.events", %{body: "payload"}, capabilities)
+  It works like `Skein.Runtime.Queue`: one process, which runs the handlers one after the
+  other, with the messages that wait in its mailbox.
   """
 
   use GenServer
@@ -29,7 +12,7 @@ defmodule Skein.Runtime.Topic do
   alias Skein.Runtime.Trace
 
   @doc """
-  Starts the topic dispatcher process.
+  Starts the process.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -38,7 +21,7 @@ defmodule Skein.Runtime.Topic do
   end
 
   @doc """
-  Subscribes a module's handler function to a named topic.
+  Registers a handler of a compiled module for a topic.
   """
   @spec subscribe(String.t(), module(), atom()) :: :ok
   def subscribe(topic_name, module, handler_fn) do
@@ -47,7 +30,7 @@ defmodule Skein.Runtime.Topic do
   end
 
   @doc """
-  Subscribes a function to a named topic (for testing).
+  Registers a function for a topic, for tests.
   """
   @spec subscribe_fn(String.t(), function()) :: :ok
   def subscribe_fn(topic_name, fun) when is_function(fun, 1) do
@@ -56,14 +39,8 @@ defmodule Skein.Runtime.Topic do
   end
 
   @doc """
-  Publishes a message to a named topic. The message is dispatched
-  asynchronously to ALL subscribers (fan-out).
-
-  Returns `{:ok, topic_name}` once the broadcast is dispatched, or
-  `{:error, reason}` when the `topic.publish` capability is missing —
-  matching the spec's `Result[String, PublishError]`. Returning a Result
-  lets `topic.publish(...)!`/`?` behave like every other effect rather
-  than crashing on the un-wrapped `:ok`.
+  Runs `topic.publish(name, data)` of a Skein program. Returns `{:ok, topic_name}` and does
+  not wait for the handlers.
   """
   @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
   def publish(topic_name, message, capabilities) do
@@ -81,7 +58,7 @@ defmodule Skein.Runtime.Topic do
   end
 
   @doc """
-  Returns a list of all subscribed topic names.
+  Returns the names of the topics that have a handler.
   """
   @spec list_topics() :: [String.t()]
   def list_topics do
@@ -90,7 +67,7 @@ defmodule Skein.Runtime.Topic do
   end
 
   @doc """
-  Resets all subscriptions. Used in tests.
+  Forgets all handlers, for tests.
   """
   @spec reset_all() :: :ok
   def reset_all do
@@ -174,8 +151,7 @@ defmodule Skein.Runtime.Topic do
     end
   end
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

@@ -1,14 +1,10 @@
-defmodule Skein.CLI.DogfoodPinsFreezeTest do
+defmodule Skein.CLI.DogfoodPinsTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Wave F freeze gate (#332) for the pinned dogfood revisions.
-
-  The dogfood gate is only executable when the pins are exact: every
-  project must pin a full commit SHA (not a branch or tag, which move)
-  and an exact expected test count, and the checked-in corpus must have a
-  directory per pin. The corpus itself is executed by
-  `dogfood_corpus_test.exs` and by CI's dogfood job.
+  Checks `conformance/dogfood.json`, which says from where the programs in
+  `conformance/dogfood/` were copied: each must name a full commit, because a branch or a
+  tag can move, and the number of tests it has. `dogfood_corpus_test.exs` runs them.
   """
 
   @pins_file Path.expand("../../../../conformance/dogfood.json", __DIR__)

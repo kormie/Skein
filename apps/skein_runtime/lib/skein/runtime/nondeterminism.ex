@@ -1,23 +1,12 @@
 defmodule Skein.Runtime.Nondeterminism do
   @moduledoc """
-  Resolution of nondeterministic generator effects — `uuid.new()` and
-  `instant.now()` (#261, #282).
+  Decides what `uuid.new()` and `instant.now()` return. The first of these that applies:
 
-  These are capability-gated effects, not ambient stdlib, so their values are
-  controlled. Resolution order:
-
-    1. **implement** — a scenario `implement` provider on the active capability
-       stack (`Skein.Runtime.CapabilityStack`) wins.
-    2. **replay** — under an active recorded trace, the recorded value is served
-       (and live values are recorded so a trace reproduces exactly).
-    3. **test-default** — under `skein test` (`Skein.Runtime.TestPolicy` active),
-       a deterministic generator (incrementing UUID / stepping instant), unless
-       the run opted into live values with `--allow-live`.
-    4. **live** — a real v4 UUID / the wall clock, in production.
-
-  (The legacy process-dictionary override and `Skein.Runtime.Dependencies` are
-  retired; deterministic values under test now come from scenario envelopes or
-  the test-runner default policy.)
+  1. the stand-in of the scenario (`Skein.Runtime.CapabilityStack`)
+  2. the recorded value, in a golden test (`Skein.Runtime.Replay`)
+  3. in any other test, a value that is the same in each run of the test
+     (`Skein.Runtime.TestPolicy`), unless `--allow-live` names the effect
+  4. a random id, or the time of the clock
   """
 
   alias Skein.Runtime.CapabilityStack
@@ -26,11 +15,11 @@ defmodule Skein.Runtime.Nondeterminism do
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
-  @doc "Produces a UUID through the implement → replay → live order."
+  @doc "The answer to `uuid.new()`."
   @spec uuid() :: binary()
   def uuid, do: generate(:uuid)
 
-  @doc "Produces an instant through the implement → replay → live order."
+  @doc "The answer to `instant.now()`."
   @spec instant() :: binary()
   def instant, do: generate(:instant)
 
@@ -59,8 +48,6 @@ defmodule Skein.Runtime.Nondeterminism do
     end
   end
 
-  # Under `skein test`, an unimplemented/unrecorded generator gets a deterministic
-  # value unless the run allowed live values for it; in production it is live.
   defp test_default_or_live(kind) do
     if TestPolicy.block_live?(Atom.to_string(kind)) do
       deterministic(kind)

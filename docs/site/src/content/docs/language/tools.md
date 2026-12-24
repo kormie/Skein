@@ -67,6 +67,11 @@ invokes it and matches on `Ok`/`Err`, so a bare value is a compile error
 (`E0020`). `Ok({ ... })` payloads are checked field-by-field against the
 declared `output { ... }` shape.
 
+When the tool is called, the runtime checks the arguments against the `input`
+block, and the result against the `output` block. What does not fit is an
+`Err(ToolError.ValidationError(tool, violations))` for the caller. This catches
+what the compiler cannot see, such as a number below its `@min`.
+
 ### Dotted Names
 
 Tool names can use dots for namespacing:
@@ -133,9 +138,8 @@ The `input_schema` and `output_schema` fields are proper JSON Schema objects sui
 
 A tool is the only way to call another module. A `tool.call` finds the tool
 by its name in a table that the runtime keeps. When `skein build`, `skein test`, or `skein run` loads a compiled
-module, every tool it declares is registered automatically — the declared
-schemas are kept for input validation and the `implement` block becomes the
-tool's executable body. Registration is idempotent: reloading a module
+module, every tool it declares is registered automatically: its schemas, against which
+the input and the output of each call are checked, and its `implement` block. Registration is idempotent: reloading a module
 overwrites its previous entries.
 
 From Elixir, you can register the tools of a module yourself:

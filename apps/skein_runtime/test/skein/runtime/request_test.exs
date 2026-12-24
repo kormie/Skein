@@ -22,8 +22,7 @@ defmodule Skein.Runtime.RequestTest do
       req = %{body: ~s({"email":"test@example.com","name":"Alice"})}
 
       assert {:ok, parsed} = Request.json(req, @user_schema)
-      # Schema-declared keys are atomized so compiled field access works
-      # (skein-testing #2); fields outside the schema stay strings.
+      # The fields of the type have atom keys, as a record has. Other fields keep strings.
       assert parsed.email == "test@example.com"
       assert parsed.name == "Alice"
     end
@@ -56,7 +55,7 @@ defmodule Skein.Runtime.RequestTest do
       assert Enum.any?(violations, &(&1 =~ "name"))
     end
 
-    test "enforces @one_of / @min / @max constraints (skein-testing#25)" do
+    test "enforces @one_of / @min / @max constraints" do
       schema = %{
         "type" => "object",
         "properties" => %{
@@ -84,7 +83,7 @@ defmodule Skein.Runtime.RequestTest do
       assert Enum.any?(v3, &(&1 =~ "qty"))
     end
 
-    test "coerces Option fields to Some/None (skein-testing#32)" do
+    test "coerces Option fields to Some/None" do
       schema = %{
         "type" => "object",
         "properties" => %{

@@ -23,11 +23,11 @@ prints the number of the last version, although its code is newer.
 
 ## Snapshots of the public surface
 
-`conformance/freeze/` holds snapshots of what other people and programs can see: the keywords,
+`conformance/snapshots/` holds snapshots of what other people and programs can see: the keywords,
 the error codes, the signature of every effect (a call that reaches outside the program, such
 as `http.get`), the JSON Schemas made from types, the help text, and the versions of the
-`--json` output. Two test files hold their snapshots themselves: `metadata_freeze_test.exs` for
-the functions that every compiled module has, and `event_store_freeze_test.exs` for the shape
+`--json` output. Two test files hold their snapshots themselves: `metadata_snapshot_test.exs` for
+the functions that every compiled module has, and `event_store_snapshot_test.exs` for the shape
 of saved events.
 
 A test fails when one of these changes. That is not a promise of stability. It makes sure that
@@ -36,8 +36,8 @@ somebody meant the change, and that it shows in the diff.
 If you meant it, update the snapshot in the same commit:
 
 ```bash
-FREEZE_REGEN=1 mix test apps/skein_compiler/test/skein/freeze/ apps/skein_cli/test/cli/cli_surface_freeze_test.exs
-git diff conformance/freeze/
+SNAPSHOT_REGEN=1 mix test apps/skein_compiler/test/skein/snapshots/ apps/skein_cli/test/cli/cli_surface_snapshot_test.exs
+git diff conformance/snapshots/
 ```
 
 The first command writes the files and then fails on purpose, so that nobody leaves it switched

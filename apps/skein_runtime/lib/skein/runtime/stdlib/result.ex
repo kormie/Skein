@@ -8,10 +8,12 @@ defmodule Skein.Runtime.Stdlib.Result do
 
   ## Examples (Skein)
 
-      let r = Ok(42)
-      Result.unwrap(r, 0)                 -- 42
-      Result.map(r, fn(n) { n + 1 })     -- Ok(43)
-      Result.is_ok(r)                     -- true
+      fn next(n: Int) -> Int { n + 1 }
+
+      let r = Int.parse("42")
+      Result.unwrap(r, 0)      -- 42
+      Result.map(r, &next)     -- Ok(43)
+      Result.is_ok(r)          -- true
   """
 
   @doc "Extracts the value from `Ok`, or returns `default` for `Err`."

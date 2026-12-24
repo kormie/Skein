@@ -1,13 +1,7 @@
 defmodule Skein.CLI.Render do
   @moduledoc """
-  Pure, framework-neutral rendering of CLI output (#284).
-
-  All functions are total over the span/result shapes the runtime produces, take
-  plain data and return a `String.t()` — no IO, no TTY, no TUI. Output is
-  ASCII-only and byte-stable so it can be pinned by golden tests and piped
-  deterministically. The `skein trace` command and any future TTY/TUI front-end
-  both render through this module; non-TTY/MCP/LSP output never routes through a
-  TUI.
+  Turns the results of commands into text. The functions print nothing and do not ask what
+  kind of terminal there is, so the same result always gives the same text.
   """
 
   alias Skein.Runtime.Agent

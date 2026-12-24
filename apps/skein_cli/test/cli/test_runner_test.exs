@@ -251,7 +251,7 @@ defmodule Skein.CLI.TestRunnerTest do
     end
   end
 
-  describe "test_all/1 with scenario and golden tests (Phase 8a)" do
+  describe "test_all/1 with scenario and golden tests" do
     test "discovers and runs scenario tests", %{tmp_dir: tmp, test_dir: test_dir} do
       File.write!(Path.join(test_dir, "scenario_test.skein"), """
       module ScenarioRunner {

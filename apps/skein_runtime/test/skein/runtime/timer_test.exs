@@ -22,8 +22,7 @@ defmodule Skein.Runtime.TimerTest do
     apply(Timer, :after, [group, delay_ms, callback, caps])
   end
 
-  # Resolves the "uuid" effect through the active capability stack, returning the
-  # provider's value or :no_provider — used to observe envelope propagation.
+  # What the scenario answers to `uuid.new()`, if there is one.
   defp resolve_uuid do
     case CapabilityStack.resolve("uuid") do
       {:implement, provider} -> provider.()
@@ -99,7 +98,7 @@ defmodule Skein.Runtime.TimerTest do
     end
   end
 
-  describe "scenario capability-context propagation to work bodies (#282)" do
+  describe "timer work runs under the scenario that set the timer" do
     test "after/5 work body inherits the active capability envelope" do
       parent = self()
       caps = [%{kind: "timer", params: []}]

@@ -1,24 +1,16 @@
 defmodule Skein.Runtime.EffectABIMatrixTest do
   @moduledoc """
-  The registry-driven **runtime ABI-matrix** (C1/#296): for every effect
-  method in `Skein.EffectABI`, this file asserts
+  Calls every effect method that `Skein.EffectABI` lists, and checks that the runtime
+  has the function and returns what the compiler promises: `{:ok, _}` and `{:error, _}`
+  for an effect of type `Result`, and the bare value for the others (`memory.list`,
+  `uuid.new`, `instant.now`, `trace.annotate`).
 
-  1. the runtime dispatch target exists (module + function exported), and
-  2. the **live success and failure value shapes** the compiled code will
-     see — `{:ok, _}`/`{:error, _}` for `Result`-typed effects (failure =
-     capability/scope denial, plus method-specific failures), bare values
-     for the non-`Result` effects (`memory.list`, `uuid.new`,
-     `instant.now`, `trace.annotate`), where a capability denial raises
-     (defense-in-depth behind the compile-time check).
+  Three of the others need a capability. If it is missing, `uuid.new` and `instant.now`
+  raise, and `memory.list` returns an error that its type does not have. Only Elixir code
+  can see that, because the compiler refuses such a call (E0012).
 
-  **Completeness is enforced**: a registry entry without a shape check here
-  fails the completeness test, so a new/renamed effect method cannot ship
-  without its runtime shape pinned. This is the gate that turns
-  analyzer/runtime drift (the old `timer.cancel` `Result` vs bare `:ok`)
-  into a test failure.
-
-  Replay shapes are pinned separately by `replay_test.exs`/`llm` golden
-  tests (replay intercepts http/llm/tool/uuid/instant only).
+  A method without a check here fails the test. What an effect returns in a golden test
+  is checked in `replay_test.exs` and `replay_injection_test.exs`.
   """
   use ExUnit.Case, async: false
 
@@ -167,6 +159,7 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
     assert {:error, _} = Memory.put("abi_ns", "abi_k", "v", [])
 
     assert is_list(Memory.list("abi_ns", "abi", caps))
+    assert {:error, {:denied, _}} = Memory.list("abi_ns", "abi", [])
   end
 
   # ── LLM (deterministic test backend) ────────────────────────────────────
@@ -211,7 +204,7 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
       :ok
     end
 
-    test "tool.call/list/schema return {:ok, _} | {:error, <ToolError ABI tuple>}" do
+    test "tool.call/list/schema return {:ok, _} | {:error, <ToolError tuple>}" do
       caps = cap("tool.use")
 
       assert {:ok, %{"x" => 1}} = Tool.call("abi_matrix_echo", %{"x" => 1}, caps)
@@ -281,7 +274,7 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
     assert {:error, _} = Timer.cancel(nil, "any", [])
   end
 
-  # ── Nondeterminism (bare values; denial raises behind the compile gate) ─
+  # ── Time and ids (bare values; a missing capability raises) ─────────────
 
   test "uuid.new returns a bare uuid string; denial raises" do
     value = Uuid.new(cap("uuid"))

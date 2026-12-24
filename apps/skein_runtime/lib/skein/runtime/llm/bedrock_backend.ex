@@ -1,6 +1,6 @@
 defmodule Skein.Runtime.Llm.BedrockBackend do
   @moduledoc """
-  Amazon Bedrock LLM backend for Skein (issue #173).
+  Amazon Bedrock LLM backend for Skein.
 
   Speaks the Bedrock Converse API (`POST /model/{modelId}/converse`) —
   the uniform request shape across every Bedrock-hosted model family, so
@@ -8,8 +8,8 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
   are SigV4-signed via Req's built-in signer; STS session credentials
   are supported through the `:session_token`.
 
-  Skein source never changes between providers — `capability
-  model("anthropic", "claude-sonnet-4-6")` stays the contract, and the
+  Skein source never changes between providers. `capability
+  model("anthropic", "claude-sonnet-4-6")` stays as it is, and the
   `model_map` config remaps the declared name to the Bedrock model ID or
   inference profile that serves it (e.g.
   `"global.anthropic.claude-sonnet-4-6"`). Unmapped models pass through
@@ -196,7 +196,7 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
   # ARN-form model IDs contain `/`: sent raw, the `/` splits the URL path
   # into extra segments (Bedrock 404); pre-encoded as %2F, Req's SigV4
   # canonicalization re-encodes the `%` (signature mismatch). Reject
-  # before any request with the supported alternatives (issue #180).
+  # before any request with the supported alternatives.
   @doc false
   @spec validated_model(String.t(), config()) :: {:ok, String.t()} | {:error, Error.t()}
   def validated_model(model, config) do

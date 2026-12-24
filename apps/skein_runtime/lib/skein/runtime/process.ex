@@ -1,9 +1,9 @@
 defmodule Skein.Runtime.Process do
   @moduledoc """
-  Supervised process spawning for compiled Skein process.spawn effect calls.
+  Runs `process.spawn` of a Skein program: a task of its own, under a DynamicSupervisor.
 
-  Spawns short-lived tasks under a DynamicSupervisor, providing crash isolation
-  and automatic cleanup. Each spawned process is monitored and traced.
+  If the task crashes, the process that started it goes on, and the task is not started
+  again.
   """
 
   use DynamicSupervisor
@@ -17,7 +17,7 @@ defmodule Skein.Runtime.Process do
   alias Skein.Runtime.Trace
 
   @doc """
-  Starts the process supervisor.
+  Starts the supervisor of the tasks.
   """
   @spec start_link(keyword()) :: Supervisor.on_start()
   def start_link(opts \\ []) do
@@ -31,18 +31,13 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc """
-  Spawns a supervised task that executes the given function.
-
-  Returns `{:ok, pid}` on success or `{:error, reason}` on failure.
-  The capabilities argument is passed by compiled Skein code for consistency.
+  Runs `fun` in a task, for a caller in Elixir.
   """
   @spec spawn(function(), list()) :: {:ok, pid()} | {:error, term()}
   def spawn(fun, capabilities) when is_function(fun, 0) do
     case check_capability(capabilities) do
       :ok ->
         ensure_started()
-        # Capture the scenario capability context here, in the spawning process,
-        # so the spawned body resolves effects identically to inline work (#282).
         bound = SpawnContext.bind(fun)
 
         Trace.with_span(%{kind: :process, method: :spawn}, fn ->
@@ -62,17 +57,10 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc """
-  Spawns a supervised task: either a compiled `process.spawn("name")` call
-  or a function with arguments.
+  Runs `process.spawn("name")` of a Skein program. There is no work, so all that happens is
+  an event with the name. `spawn/4` says what `pool` is.
 
-  For the pool/task form, the pool is the scoped capability label (spec
-  §3.2) threaded in by the compiler from the module's
-  `capability process.spawn(pool)` declaration (`nil` when the declaration
-  is parameterless). Calls outside the declared pool are blocked. The task
-  is spawned as a supervised no-op carrying the name and pool in its trace
-  span; user-defined task bodies are a planned extension.
-
-  Returns `{:ok, pid}` on success or `{:error, reason}` on failure.
+  Elixir code can also pass a function and its arguments.
   """
   @spec spawn(String.t() | nil | function(), String.t() | list(), list()) ::
           {:ok, pid()} | {:error, term()}
@@ -121,14 +109,10 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc """
-  Spawns a supervised task that executes a task body — the runtime entry
-  point for compiled `process.spawn("name", &some_fn)` calls.
+  Runs `process.spawn("name", &some_fn)` of a Skein program.
 
-  The pool is the scoped capability label (spec §3.2); see `spawn/3`. The
-  zero-arity function runs in the supervised task; crashes are isolated by
-  the supervisor and never take down the caller.
-
-  Returns `{:ok, pid}` on success or `{:error, reason}` on failure.
+  The compiler takes `pool` from `capability process.spawn("...")` of the module, or passes
+  `nil` if the declaration names none (spec §3.2).
   """
   @spec spawn(String.t() | nil, String.t(), function(), list()) ::
           {:ok, pid()} | {:error, term()}
@@ -142,8 +126,6 @@ defmodule Skein.Runtime.Process do
         id = recorded_id(task_name) || Run.new_id()
         span = %{kind: :process, method: :spawn, task: task_name, pool: pool, instance_id: id}
 
-        # Capture the scenario capability context here, in the spawning process,
-        # so the spawned body resolves effects identically to inline work (#282).
         work =
           SpawnContext.bind_part(
             fn ->
@@ -169,8 +151,7 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc false
-  # Runs `fun` in a temporary supervised Task — the crash-isolation primitive
-  # behind `process.spawn` work bodies, also used by Timer task bodies.
+  # Runs `fun` in a task of this supervisor. The work of a timer runs in one too.
   @spec start_supervised_task((-> any())) :: {:ok, pid()} | {:error, String.t()}
   def start_supervised_task(fun) when is_function(fun, 0) do
     ensure_started()
@@ -220,7 +201,7 @@ defmodule Skein.Runtime.Process do
   end
 
   @doc """
-  Resets the supervisor by terminating all children. Used in tests.
+  Ends all tasks, for tests.
   """
   @spec reset_all() :: :ok
   def reset_all do
@@ -247,8 +228,7 @@ defmodule Skein.Runtime.Process do
     end
   end
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

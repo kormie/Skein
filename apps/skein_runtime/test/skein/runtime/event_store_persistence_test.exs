@@ -1,29 +1,9 @@
 defmodule Skein.Runtime.EventStore.PersistenceTest do
   @moduledoc """
-  Restart-durability tests for the opt-in EventStore SQLite persistence
-  (`Skein.Runtime.EventStore.Persistence`, issue #299 / roadmap C6).
-
-  Events flow through the ORDINARY `EventStore.append/1` / `EventStore.log/4`
-  path; persistence is an async side channel enabled by `Persistence.enable/1`
-  (which `skein run` calls by default). A restart is simulated by wiping the
-  ETS log (`EventStore.clear/0`) and re-enabling persistence against the same
-  database file.
-
-  ## Pinned persisted-and-reloaded event shape
-
-  Persisted events round-trip through JSON (`SqliteBackend`), so a reloaded
-  event is NOT bit-identical to the original:
-
-  - keys in the backend's known metadata set (`id`, `kind`, `timestamp`,
-    `event`, `stream`, `data`, `method`, `operation`, `namespace`, `key`,
-    `value`, `order`, `outcome`, `duration_us`, `wall_time`) come back as
-    atom keys; all other keys come back as STRING keys (e.g. `"url"`)
-  - `kind`/`method`/`operation`/`outcome` values are re-atomized; all other
-    atom values come back as strings (`nil`/booleans are preserved as JSON
-    null/booleans)
-  - nested map data keeps its JSON shape: string keys throughout
-  - `id`, `timestamp` and `wall_time` are the original values assigned at
-    append time
+  Events that were appended while `Skein.Runtime.EventStore.Persistence` was on are there
+  after a restart. The tests act a restart by emptying the log and turning persistence on
+  again for the same file. The moduledoc of that module says what an event looks like
+  when it is read back.
   """
   use ExUnit.Case, async: false
   use ExUnitProperties

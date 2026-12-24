@@ -1,20 +1,13 @@
 defmodule Skein.Runtime.Tool do
   @moduledoc """
-  Runtime dispatcher for compiled Skein tool calls.
+  Runs `tool.call(...)`, `tool.list()` and `tool.schema(...)` of a compiled program.
 
-  Provides `call/3` for executing registered tools, `list/1` for listing
-  available tools, and `schema/2` for retrieving a tool's input/output schema.
+  The tools of a module are registered when the module is loaded (`register_module/1`), in
+  an ETS table with the name of the tool as the key.
 
-  Called by compiled Skein code when `tool.call(...)`, `tool.list()`, or
-  `tool.schema(...)` effect calls are encountered.
-
-  Every operation is:
-  1. Checked against the module's declared `tool.use` capabilities
-  2. Traced with tool name, timing, and outcome metadata
-  3. Returns `{:ok, result}` or `{:error, %Tool.Error{}}`
-
-  Tools are registered at module load time from compiled Skein `tool` declarations.
-  The registry is an ETS table keyed by tool name.
+  Every operation checks the `tool.use` capability first, and leaves an event in the log. A
+  call checks the input against the schema of the tool, and the output too. An error comes
+  back as the tuple that a `ToolError` pattern matches, see `t:Skein.Runtime.Tool.Error.abi/0`.
   """
 
   alias Skein.Runtime.CapabilityStack
@@ -27,7 +20,7 @@ defmodule Skein.Runtime.Tool do
   @registry_table :skein_tool_registry
 
   @doc """
-  Starts the tool registry. Called during application startup.
+  Creates the table of tools, if there is none.
   """
   @spec init() :: :ok
   def init do
@@ -100,8 +93,8 @@ defmodule Skein.Runtime.Tool do
   @doc """
   Calls a registered tool by name with the given input.
 
-  Returns `{:ok, result_map}` or `{:error, <ToolError ABI tuple>}` — the
-  frozen matchable form (C2/#297), e.g. `{:validation_error, tool, violations}`.
+  Returns `{:ok, result_map}`, or an error such as
+  `{:error, {:validation_error, tool, violations}}`.
 
   Requires `tool.use` capability in the capabilities list.
   """
@@ -181,7 +174,7 @@ defmodule Skein.Runtime.Tool do
   @doc """
   Returns the schema for a registered tool.
 
-  Returns `{:ok, schema_map}` or `{:error, <ToolError ABI tuple>}` (C2/#297).
+  Returns `{:ok, schema_map}`, or an error such as `{:error, {:not_found, name}}`.
 
   Requires `tool.use` capability.
   """
@@ -285,11 +278,8 @@ defmodule Skein.Runtime.Tool do
     end
   end
 
-  # C3/#298: tool OUTPUT is now VALIDATED against the declared output
-  # schema (it was only coerced before) — a tool implementation returning
-  # a shape that violates its own declaration is a validation error naming
-  # the violations, not silent nonsense at the caller. Tools registered
-  # without an output schema (hand-registered test doubles) pass through.
+  # A tool that returns something else than it declares is a ValidationError, and its
+  # violations start with "output:". Without an output schema nothing is checked.
   defp conform_output(name, result, schema) when is_map(result) do
     case JsonSchema.conform(result, schema) do
       {:ok, result} ->
@@ -367,10 +357,7 @@ defmodule Skein.Runtime.Tool do
     end
   end
 
-  # C3/#298: JSON-Schema-format tool inputs validate through the one shared
-  # recursive engine — nested shapes, formats, uniqueItems and constraints
-  # included — instead of the former shallow field walk. Missing-field
-  # messages keep the historical wording.
+  # Only the message about a missing field is worded differently here than in JsonSchema.
   defp check_fields(input, {:json_schema, schema}) do
     case JsonSchema.validate(input, schema) do
       :ok ->
@@ -448,7 +435,7 @@ defmodule Skein.Runtime.Tool.Error do
   - `:capability_error` — missing `tool.use` capability declaration
   - `:not_found` — tool name not registered
   - `:execution_error` — tool implementation returned an error
-  - `:validation_error` — input didn't match tool's input schema
+  - `:validation_error` — the input or the output did not match the schema of the tool
   """
 
   defstruct [:kind, :detail]
@@ -481,9 +468,8 @@ defmodule Skein.Runtime.Tool.Error do
   end
 
   @typedoc """
-  The frozen structured-error ABI form (C2/#297): the tuple a Skein
-  `ToolError` variant pattern lowers to, so `Err(ToolError.NotFound(name))`
-  really matches. See `Skein.EffectABI.error_enums/0` and spec §6.5.
+  The error as the program sees it: `Err(ToolError.NotFound(name))` matches
+  `{:error, {:not_found, name}}`. See `Skein.EffectABI.error_enums/0`.
   """
   @type abi ::
           {:not_found, String.t()}
@@ -491,7 +477,7 @@ defmodule Skein.Runtime.Tool.Error do
           | {:execution_error, String.t(), String.t()}
           | {:denied, String.t()}
 
-  @doc "Converts the internal error struct to its frozen ABI tuple (C2/#297)."
+  @doc "Converts the error to the tuple that the program sees."
   @spec to_abi(t() | abi()) :: abi()
   def to_abi(%__MODULE__{kind: :not_found, detail: d}), do: {:not_found, d.name}
 
@@ -511,8 +497,7 @@ defmodule Skein.Runtime.Tool.Error do
   def to_abi_result({:error, error}), do: {:error, to_abi(error)}
   def to_abi_result(other), do: other
 
-  # Tool implement bodies return arbitrary Err payloads; render non-string
-  # reasons canonically so the ABI field stays a String.
+  # An implement block can return any value in its Err, but the field is a String.
   defp to_string_error(error) when is_binary(error), do: error
   defp to_string_error(error), do: inspect(error)
 end

@@ -189,7 +189,7 @@
       "severity": "error"
     }
   },
-  "comment": "Snapshot of the error codes with their category and severity, the fields of an error, the edit kinds, and what a fix may change. diagnostics_freeze_test.exs compares this file with spec section 7 and with the compiler.",
+  "comment": "Snapshot of the error codes with their category and severity, the fields of an error, the edit kinds, and what a fix may change. diagnostics_snapshot_test.exs compares this file with spec section 7 and with the compiler.",
   "edit_kinds": [
     "delete_line",
     "insert_after",

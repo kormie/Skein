@@ -1,26 +1,11 @@
 defmodule Skein.Runtime.Queue do
   @moduledoc """
-  In-memory message queue dispatch for compiled Skein queue handlers.
+  Hands each message of a queue to the handlers of that queue.
 
-  Manages subscriptions between queue names and handler functions,
-  and dispatches published messages to the appropriate handlers.
-
-  ## Usage
-
-  Queue handlers declared in Skein source:
-
-      handler queue "order-events" (msg) -> {
-        let data = msg.body
-        respond.json(200, data)
-      }
-
-  Are compiled and registered at startup:
-
-      Skein.Runtime.Queue.subscribe("order-events", MyModule, :__handler_0__)
-
-  Messages are published and dispatched asynchronously:
-
-      Skein.Runtime.Queue.publish("order-events", %{body: "payload"})
+  `Skein.Runtime.Server` registers the `handler queue "..."` declarations of a module when
+  a service starts. One process does all the work: it takes the messages in the order in
+  which they were published, and runs the handlers one after the other. The messages that
+  wait are in its mailbox, so they are gone when the VM stops.
   """
 
   use GenServer
@@ -29,7 +14,7 @@ defmodule Skein.Runtime.Queue do
   alias Skein.Runtime.Trace
 
   @doc """
-  Starts the queue dispatcher process.
+  Starts the process.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -38,7 +23,7 @@ defmodule Skein.Runtime.Queue do
   end
 
   @doc """
-  Subscribes a module's handler function to a named queue.
+  Registers a handler of a compiled module for a queue.
   """
   @spec subscribe(String.t(), module(), atom()) :: :ok
   def subscribe(queue_name, module, handler_fn) do
@@ -47,7 +32,7 @@ defmodule Skein.Runtime.Queue do
   end
 
   @doc """
-  Subscribes a function to a named queue (for testing).
+  Registers a function for a queue, for tests.
   """
   @spec subscribe_fn(String.t(), function()) :: :ok
   def subscribe_fn(queue_name, fun) when is_function(fun, 1) do
@@ -56,8 +41,7 @@ defmodule Skein.Runtime.Queue do
   end
 
   @doc """
-  Publishes a message to a named queue. The message is dispatched
-  asynchronously to all subscribers.
+  Puts a message in a queue, for a caller in Elixir. Does not wait for the handlers.
   """
   @spec publish(String.t(), map()) :: :ok
   def publish(queue_name, message) do
@@ -66,15 +50,8 @@ defmodule Skein.Runtime.Queue do
   end
 
   @doc """
-  Publishes a message to a named queue, checking the `queue.publish`
-  capability first. This is the entry point for compiled Skein code
-  (`queue.publish(name, data)`), mirroring `Skein.Runtime.Topic.publish/3`.
-
-  Returns `{:ok, queue_name}` once the message is enqueued, or
-  `{:error, reason}` when the `queue.publish` capability is missing —
-  matching the spec's `Result[String, PublishError]`. Returning a Result
-  lets `queue.publish(...)!`/`?` behave like every other effect rather
-  than crashing on the un-wrapped `:ok`.
+  Runs `queue.publish(name, data)` of a Skein program. Returns `{:ok, queue_name}` as soon
+  as the message is in the queue.
   """
   @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
   def publish(queue_name, message, capabilities) do
@@ -85,14 +62,13 @@ defmodule Skein.Runtime.Queue do
           {:ok, queue_name}
 
         {:error, reason} ->
-          # PublishError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
   end
 
   @doc """
-  Returns a list of all subscribed queue names.
+  Returns the names of the queues that have a handler.
   """
   @spec list_queues() :: [String.t()]
   def list_queues do
@@ -101,7 +77,7 @@ defmodule Skein.Runtime.Queue do
   end
 
   @doc """
-  Resets all subscriptions. Used in tests.
+  Forgets all handlers, for tests.
   """
   @spec reset_all() :: :ok
   def reset_all do
@@ -158,8 +134,7 @@ defmodule Skein.Runtime.Queue do
   # Internal
   # ------------------------------------------------------------------
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

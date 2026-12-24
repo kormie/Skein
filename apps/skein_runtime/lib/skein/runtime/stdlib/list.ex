@@ -4,15 +4,18 @@ defmodule Skein.Runtime.Stdlib.List do
 
   Lists are ordered, homogeneous sequences: `List[T]` holds elements that all
   share one type `T`, and a list literal is type-checked accordingly (a mixed
-  literal like `[1, "two"]` is a compile error). In Skein source code these
-  are called as `List.map(items, fn(x) { x * 2 })`, etc.
+  literal like `[1, "two"]` is a compile error).
 
   ## Examples (Skein)
 
+      fn double(x: Int) -> Int { x * 2 }
+      fn big(x: Int) -> Bool { x > 3 }
+      fn add(acc: Int, x: Int) -> Int { acc + x }
+
       let nums = [1, 2, 3, 4, 5]
-      List.map(nums, fn(x) { x * 2 })       -- [2, 4, 6, 8, 10]
-      List.filter(nums, fn(x) { x > 3 })    -- [4, 5]
-      List.reduce(nums, 0, fn(acc, x) { acc + x }) -- 15
+      List.map(nums, &double)       -- [2, 4, 6, 8, 10]
+      List.filter(nums, &big)       -- [4, 5]
+      List.reduce(nums, 0, &add)    -- 15
   """
 
   @doc "Returns the number of elements in `list`."
@@ -34,9 +37,7 @@ defmodule Skein.Runtime.Stdlib.List do
   @doc "Folds `list` from the left using `initial` as the starting accumulator."
   @spec reduce(list(), any(), (any(), any() -> any())) :: any()
   def reduce(list, initial, func) when is_list(list) and is_function(func, 2) do
-    # Spec §5.4: the callback is `f(acc, element)` — accumulator first. Elixir's
-    # `Enum.reduce/3` invokes `fun.(element, acc)`, so adapt the order here rather
-    # than threading the raw callback (which silently reversed the fold).
+    # A Skein callback takes the accumulator first, an Elixir one takes it last.
     Enum.reduce(list, initial, fn element, acc -> func.(acc, element) end)
   end
 

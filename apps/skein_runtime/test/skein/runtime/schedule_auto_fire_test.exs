@@ -1,8 +1,7 @@
 defmodule Skein.Runtime.ScheduleAutoFireTest do
   @moduledoc """
-  Schedule handler auto-firing (issue #71): cron expressions are
-  evaluated on a periodic tick and matching handlers fire through the
-  existing dispatch path, at most once per cron minute.
+  A schedule handler fires when the clock reaches the time of its cron expression, and at
+  most once in that minute.
   """
   use ExUnit.Case, async: false
   use ExUnitProperties
@@ -126,10 +125,9 @@ defmodule Skein.Runtime.ScheduleAutoFireTest do
   # ------------------------------------------------------------------
   # Ticking and dedup
   #
-  # Every deterministic test pins its cron to the simulated date
-  # (2026-06-10 12:xx — forever in the past), so no stray wall-clock
-  # tick, whatever its source, can ever match and fire it (#272). Only
-  # the dedicated auto-tick test registers a wall-clock-matching cron.
+  # These tests pretend that it is 2026-06-10, 12 o'clock, and their cron
+  # expressions name that day, so that the real clock cannot fire them too.
+  # Only the test of the real clock uses the present time.
   # ------------------------------------------------------------------
 
   describe "tick_at/1" do

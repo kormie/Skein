@@ -1,14 +1,11 @@
 defmodule Skein.CLI.Bench.History do
   @moduledoc """
-  Append-only history of live agent-writability benchmark runs (#320),
-  plus the SVG trend chart rendered from it.
+  The history of live runs of `Skein.CLI.Bench`, and the SVG chart drawn from it.
 
   Every live run appends one JSON line to
   `conformance/writability/history.jsonl` and regenerates the chart at
   `docs/site/public/writability-history.svg`, so the README and the docs
-  site show the measured writability trend — first-try compile rate and
-  tasks-green rate over recorded runs. Both land in the same PR as the
-  refreshed recordings; nothing regenerates outside a live run.
+  site show how the numbers changed from run to run.
   """
 
   @type entry :: %{

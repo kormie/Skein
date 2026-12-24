@@ -1,6 +1,6 @@
 defmodule Skein.CLI.Bench.Tasks do
   @moduledoc """
-  The fixed task suite for the agent-writability benchmark (#320).
+  The tasks of `Skein.CLI.Bench`.
 
   Each task asks a code-generating agent for a small, complete Skein
   program exercising one slice of the language surface: pure functions,
@@ -9,10 +9,9 @@ defmodule Skein.CLI.Bench.Tasks do
   agents, LLM effects, and scenario capability environments.
 
   Tasks pin their module names so recordings and reports stay stable
-  across runs. The optional `context` supplements the agent primer with
-  the effect signatures a task needs — the primer is deliberately compact,
-  and the benchmark measures diagnostic-loop convergence, not recall of
-  surface the provided context never mentioned.
+  across runs. The optional `context` gives the effect signatures that a task
+  needs and the short agent primer leaves out. The benchmark does not measure
+  what a model knows by heart.
   """
 
   @type task :: %{

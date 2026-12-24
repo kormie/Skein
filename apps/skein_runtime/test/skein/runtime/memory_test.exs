@@ -16,7 +16,7 @@ defmodule Skein.Runtime.MemoryTest do
   end
 
   # ------------------------------------------------------------------
-  # Table ownership (#118)
+  # Table ownership
   # ------------------------------------------------------------------
 
   describe "table ownership" do
@@ -29,8 +29,7 @@ defmodule Skein.Runtime.MemoryTest do
       ref = Process.monitor(task.pid)
       assert_receive {:DOWN, ^ref, :process, _, _}, 1000
 
-      # The table must be owned by the long-lived owner, never the caller —
-      # a caller-owned table would vanish with the caller (#118).
+      # An ETS table is gone when the process that owns it ends.
       assert :ets.info(:skein_memory, :owner) == Process.whereis(Skein.Runtime.EtsTables)
       assert {:ok, 42} = Memory.get("owner_test_ns", "k", caps)
 

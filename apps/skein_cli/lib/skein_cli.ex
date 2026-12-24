@@ -78,7 +78,7 @@ defmodule Skein.CLI do
 
   Creates a project structure with:
   - `skein.toml` — project configuration (`--backend` selects the `[llm]`
-    profile: `anthropic` (default), `openai_compatible`, or `test`)
+    profile: `anthropic` (default), `bedrock`, `openai_compatible` or `test`)
   - `README.md` — project readme
   - `AGENTS.md` — Skein primer for coding agents (skip with `--no-agents`)
   - `CLAUDE.md` — one-line pointer to AGENTS.md
@@ -160,14 +160,8 @@ defmodule Skein.CLI do
       # a parent repo (keeps .beam/_build noise out of git status)
       File.write!(Path.join(project_dir, ".gitignore"), gitignore())
 
-      # Linguist override so .skein renders with syntax highlighting on
-      # GitHub instead of monochrome plain text, until Skein is recognized
-      # natively (skein-testing#7).
       File.write!(Path.join(project_dir, ".gitattributes"), gitattributes())
 
-      # Project-scoped MCP registration so MCP-aware agents pick up the
-      # Skein server (spec lookup + compile_check) zero-config
-      # (skein-testing#12).
       File.write!(Path.join(project_dir, ".mcp.json"), mcp_json())
 
       if write_agents_md? do
@@ -240,11 +234,8 @@ defmodule Skein.CLI do
     """
   end
 
-  # GitHub's syntax highlighting and language detection are driven by
-  # github/linguist, which has no .skein entry yet, so .skein files render
-  # as flat monochrome text. Aliasing to Rust (a close fit for Skein's
-  # fn/let/match/-> surface) gives reasonable highlighting as a stopgap
-  # until Skein is recognized natively. Remove this once that lands.
+  # GitHub does not know Skein and would show .skein files without colours. Rust is close
+  # enough. Remove this when GitHub knows the language.
   defp gitattributes do
     """
     # Highlight .skein as Rust on GitHub until Skein is natively recognized.
@@ -432,7 +423,7 @@ defmodule Skein.CLI do
     [llm]
     backend = "bedrock"
     region = "us-east-1"
-    # Capabilities keep the canonical model name; map it to the Bedrock
+    # Capabilities keep the usual model name; map it to the Bedrock
     # model ID or inference profile that serves it:
     # model_map = { "claude-sonnet-4-6" = "global.anthropic.claude-sonnet-4-6" }
     """
@@ -500,10 +491,9 @@ defmodule Skein.CLI do
     blocks in both `src/` and `test/` (everything in `src/` is compiled and
     loaded before any test runs).
 
-    Modules can't call each other's functions — tools are the one
-    cross-module seam in Skein. `test/main_test.skein` exercises the
-    `#{module_name}.Greet` tool that `src/main.skein` declares, the same way
-    another service or agent would call it.
+    A module can't call the functions of another module, only its tools.
+    `test/main_test.skein` calls the `#{module_name}.Greet` tool that
+    `src/main.skein` declares, the same way another service or agent would.
     """
   end
 
@@ -552,11 +542,10 @@ defmodule Skein.CLI do
     module_name = module_name_from(name)
 
     """
-    -- Integration scenarios exercise src/ modules through their tools — the one
-    -- cross-module seam in Skein. `skein test` compiles and loads everything in
-    -- src/ before running these. Effects live in `scenario` (not `test`); a
-    -- scenario declares the capability environment the tool may exercise. Greet
-    -- is pure, so a bare `tool.use` envelope is enough.
+    -- A module reaches another one only through its tools, and so do the tests in
+    -- this directory. `skein test` loads everything in src/ before it runs them.
+    -- A tool call is an effect, so it needs a `scenario` and not a `test`. The
+    -- scenario names what the tool may use. Greet uses nothing, so its block is empty.
     module #{module_name}Test {
       capability tool.use(#{module_name}.Greet)
 
@@ -688,7 +677,7 @@ defmodule Skein.CLI do
   end
 
   # ------------------------------------------------------------------
-  # test (single file) — existing behavior
+  # test — one file, without a project
   # ------------------------------------------------------------------
 
   @doc """
@@ -718,21 +707,17 @@ defmodule Skein.CLI do
   @doc """
   Discovers and runs all tests across a Skein project.
 
-  Runs in two phases. First, every discovered `.skein` file — `src/`
-  before `test/` — is compiled and loaded (registering any declared
-  tools); files that fail to compile are tracked separately. Then tests
-  run for the modules that compiled. This ordering lets a test in
-  `test/` exercise anything provided by a `src/` module, most
-  importantly `tool.call` to a tool declared there.
+  All files are compiled and loaded before the first test runs, `src/` before `test/`, so a
+  test can call the tools of every module. A file that does not compile does not stop the
+  tests of the others.
 
   Given a single `.skein` file instead of a project directory, only the tests of
   that file run. If the file is part of the project in the current directory, all
   of `src/` is still loaded first.
 
   Returns `{:ok, %{total: n, passed: n, failed: n, files: n, compile_errors: n,
-  compile_failed: [...], results: [...]}}`. `compile_failed` carries the
-  structured errors for each file that did not compile, so callers can
-  surface them instead of silently skipping the file.
+  compile_failed: [...], results: [...]}}`. `compile_failed` has the errors of each file
+  that did not compile.
   """
   @spec test_all([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def test_all(args) do
@@ -741,11 +726,9 @@ defmodule Skein.CLI do
          {:ok, _llm} <- apply_env_profile(sources.project_dir, opts) do
       allow_live = Keyword.get_values(opts, :allow_live)
 
-      # Phase 1: compile and load everything before any test runs
       {compiled, compile_failed} = compile_files(sources.load)
 
-      # Phase 2: run tests for the modules that compiled. The recording of a golden
-      # test is in the project, wherever the command was started.
+      # The recording of a golden test is in the project, wherever the command was started.
       all_results =
         File.cd!(sources.project_dir, fn ->
           for {file, mod} <- compiled,
@@ -790,14 +773,12 @@ defmodule Skein.CLI do
   service, unless that agent is `temporary`. If a supervisor gives up later, the service
   ends too, and `stop_reason/1` says why.
 
-  Event persistence is enabled by default (#299): every EventStore append
-  is also written to SQLite at `<project>/.skein/events.db`, and previously
-  persisted events are reloaded on startup so a restarted service sees its
-  history.
+  The event log is also written to `<project>/.skein/events.db`, and read back when the
+  service starts again.
 
   Options:
   - `--port <n>` — Port to listen on (default: 4000)
-  - `--no-persist` — Skip SQLite event persistence (in-memory log only)
+  - `--no-persist` — Do not write the event log to the file
 
   Prints the startup notices, then returns `{:ok, pid}` where `pid` is the server
   process. Errors are those of `run_config/1`.
@@ -994,9 +975,7 @@ defmodule Skein.CLI do
     %{"--env" => fn env_name -> {:ok, {:env, env_name}} end}
   end
 
-  # `skein test` flags: env profile selection plus the repeatable live-effect
-  # escape hatch `--allow-live <effect>[:<scope>]` (#283). Each occurrence adds
-  # an allow entry; an unknown effect is a structured parse error.
+  # `--allow-live <effect>[:<scope>]` can be given more than once.
   defp test_flag_spec do
     Map.merge(env_flag_spec(), %{
       "--allow-live" => fn arg ->
@@ -1351,10 +1330,8 @@ defmodule Skein.CLI do
     end)
   end
 
-  # Run one test/scenario/golden under the conservative test-runner policy
-  # (#283): scenario-local store/memory/event state is reset first so it never
-  # leaks between tests, and the body runs with deterministic uuid/instant
-  # defaults and live http/llm blocked unless `--allow-live` opted in.
+  # Every test starts with an empty store, memory and event log, and under the policy that
+  # keeps it away from the real world.
   defp execute_test(mod, %{description: desc, fn: test_fn} = test_meta, allow_live) do
     kind = Map.get(test_meta, :kind, :test)
     Skein.Runtime.TestPolicy.reset_scenario_state()

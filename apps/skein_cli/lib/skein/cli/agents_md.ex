@@ -5,8 +5,8 @@ defmodule Skein.CLI.AgentsMd do
   `AGENTS.md` is the cross-tool convention read automatically by coding
   agents (Claude Code, Codex, Cursor, ...). The generated content is a
   compact Skein language primer embedded into this module at build time
-  from the docs site source (`reference/agent-primer.md`), so it tracks
-  the installed toolchain version instead of drifting from the docs.
+  from the docs site source (`reference/agent-primer.md`), so it fits the
+  installed version of Skein.
 
   The generated section lives between marker comments; everything outside
   the markers is user content and survives regeneration.

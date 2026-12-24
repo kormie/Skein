@@ -23,7 +23,7 @@ what was cut. Do not put anything back that was cut, unless you are asked to.
 | `apps/skein_lsp/` | The language server |
 | `editors/vscode/` | The VS Code extension. The docs site uses its grammar too |
 | `examples/` | Example programs, all compiled and run by tests |
-| `conformance/freeze/` | Snapshots of the public surface, see below |
+| `conformance/snapshots/` | Snapshots of the public surface, see below |
 | `conformance/dogfood/` | Two larger Skein programs that CI runs |
 | `conformance/writability/` | Recorded runs of the benchmark that asks a model to write Skein |
 | `docs/SKEIN_SPEC.md` | The language. It decides when documents disagree |
@@ -118,19 +118,19 @@ every new project.
   whole module in a `skein` code block, there and on the site, must compile without a warning,
   unless a comment in it names the error it shows.
 - The tables in sections 2.3, 6 and 7 of the specification are compared with the code. A new error
-  code goes into section 7, `compiler/errors.md` on the site, `conformance/freeze/diagnostics.json`
-  and the list in `diagnostics_freeze_test.exs`.
+  code goes into section 7, `compiler/errors.md` on the site,
+  `conformance/snapshots/diagnostics.json` and the list in `diagnostics_snapshot_test.exs`.
 - `docs/ROADMAP.md` and `docs/STABILITY.md` are on the site too, with the same words. Change both.
 - Links between files, pages and headings must lead somewhere.
 
 ## Snapshots
 
-`conformance/freeze/` records what others can see: keywords, error codes, effect signatures, JSON
-Schemas, the help text. A test fails when one changes, so that a change is on purpose and shows in
-the diff. If you meant it, run this, and commit the new snapshot with the change:
+`conformance/snapshots/` records what others can see: keywords, error codes, effect signatures,
+JSON Schemas, the help text. A test fails when one changes, so that a change is on purpose and
+shows in the diff. If you meant it, run this, and commit the new snapshot with the change:
 
 ```bash
-FREEZE_REGEN=1 mix test apps/skein_compiler/test/skein/freeze/ apps/skein_cli/test/cli/cli_surface_freeze_test.exs
+SNAPSHOT_REGEN=1 mix test apps/skein_compiler/test/skein/snapshots/ apps/skein_cli/test/cli/cli_surface_snapshot_test.exs
 ```
 
 That run fails on purpose after it wrote the files. `keywords.json`, `diagnostics.json` and

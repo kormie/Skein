@@ -1,10 +1,10 @@
 defmodule Skein.Runtime.Timer do
   @moduledoc """
-  Timer management for compiled Skein timer effect calls.
+  Runs `timer.after`, `timer.interval` and `timer.cancel` of a Skein program.
 
-  Provides one-shot (`after`) and recurring (`interval`) timers with
-  cancellation support. Timers are tracked in an ETS table and
-  associated with trace spans.
+  One process waits for all timers. The work of a timer runs in a task of its own
+  (`Skein.Runtime.Process`), so work that crashes or takes long does not hold up the others.
+  The timers are in an ETS table, and are gone when the VM stops.
   """
 
   use GenServer
@@ -17,7 +17,7 @@ defmodule Skein.Runtime.Timer do
   @table :skein_runtime_timers
 
   @doc """
-  Starts the timer manager process.
+  Starts the process.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -26,21 +26,17 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Schedules a one-shot timer that fires the callback after `delay_ms` milliseconds.
+  Runs `timer.after(delay, "task")` of a Skein program. There is no work, so when the time
+  is up all that happens is an event with the name. Elixir code can also pass a function,
+  which runs in the process that waits for the timers.
 
-  The group is the scoped capability label (spec §3.2) threaded in by the
-  compiler from the module's `capability timer(group)` declaration (`nil`
-  when the declaration is parameterless). Calls outside the declared group
-  are blocked. The callback may be a zero-arity function or a string task
-  name from compiled `timer.after(delay, "task")` calls — string tasks fire
-  as named no-ops recorded in the trace (see `after/5` for task bodies).
+  The compiler takes `group` from `capability timer("...")` of the module, or passes `nil`
+  if the declaration names none (spec §3.2).
 
-  Returns `{:ok, timer_ref}` where timer_ref is a unique string identifier.
-
-  Note: Named `unquote(:after)` because `after` is a reserved word in Elixir,
-  but the BEAM function atom must be `:after` to match codegen output.
+  Returns `{:ok, timer_ref}`, which is what `cancel/3` needs, or `{:error, reason}` if the
+  group is not declared.
   """
-  # Use unquote(:after) to define a function named :after (reserved word in Elixir)
+  # `after` is a reserved word of Elixir, so the name is written with `unquote`.
   def unquote(:after)(group, delay_ms, callback, capabilities)
 
   def unquote(:after)(group, delay_ms, callback, capabilities)
@@ -71,16 +67,13 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Schedules a one-shot timer whose named task runs `work` (a zero-arity
-  function) inside a supervised task when it fires (spec §6.11) — compiled
-  `timer.after(delay, "task", &fn)` calls land here.
+  Runs `timer.after(delay, "task", &some_fn)` of a Skein program.
   """
   def unquote(:after)(group, delay_ms, task, work, capabilities)
       when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and delay_ms >= 0 and
              is_binary(task) and is_function(work, 0) do
-    # Capture the scenario capability context here, at schedule time, so the body
-    # resolves effects under the scheduling scenario's envelope/policy when it
-    # later fires inside the timer manager — not in that manager's bare context (#282).
+    # `work` runs in another process, so it takes the stand-ins and the test policy of
+    # this one with it.
     apply(__MODULE__, :after, [
       group,
       delay_ms,
@@ -90,13 +83,8 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Schedules a recurring timer that fires the callback every `interval_ms`
-  milliseconds.
-
-  The group is the scoped capability label (spec §3.2); see `after/4`.
-  The callback may be a zero-arity function or a string task name.
-
-  Returns `{:ok, timer_ref}` where timer_ref is a unique string identifier.
+  Runs `timer.interval(every, "task")` of a Skein program: like `after/4`, again and again
+  until it is cancelled.
   """
   @spec interval(String.t() | nil, integer(), function() | String.t(), list()) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -132,29 +120,22 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Schedules a recurring timer whose named task runs `work` (a zero-arity
-  function) inside a supervised task on every fire (spec §6.11) — compiled
-  `timer.interval(every, "task", &fn)` calls land here.
+  Runs `timer.interval(every, "task", &some_fn)` of a Skein program.
   """
   @spec interval(String.t() | nil, integer(), String.t(), (-> any()), list()) ::
           {:ok, String.t()} | {:error, String.t()}
   def interval(group, interval_ms, task, work, capabilities)
       when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and interval_ms > 0 and
              is_binary(task) and is_function(work, 0) do
-    # Capture the scenario capability context at schedule time so every fire runs
-    # the body under the scheduling scenario's envelope/policy (#282).
+    # As in `after/5`.
     interval(group, interval_ms, {:named_work, task, SpawnContext.bind(work)}, capabilities)
   end
 
   @doc """
-  Cancels a previously scheduled timer.
+  Cancels a timer. For `group`, see `after/4`.
 
-  The group is the scoped capability label (spec §3.2); see `after/4`.
-
-  Cancellation is idempotent: an unknown or already-fired ref still
-  succeeds. Returns `{:ok, timer_ref}` — the spec §6.11 contract is
-  `timer.cancel(ref) -> Result[String, String]` (C1/#296); `Err` is a
-  scope-label denial.
+  An unknown timer, or one that has fired, is no error. Returns `{:ok, timer_ref}`, or
+  `{:error, reason}` if the group is not declared.
   """
   @spec cancel(String.t() | nil, String.t(), list()) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -187,7 +168,7 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Resets all timers. Used in tests.
+  Cancels all timers, for tests.
   """
   @spec reset_all() :: :ok
   def reset_all do
@@ -205,9 +186,8 @@ defmodule Skein.Runtime.Timer do
       ArgumentError -> :ok
     end
 
-    # Note: do NOT stop the GenServer here. The timer table holds all state,
-    # and the process is supervised — repeated stops would exhaust the
-    # supervisor's restart intensity and take the whole application down.
+    # The process goes on. If each test ended it, its supervisor would soon give up, and the
+    # whole application would end.
     :ok
   end
 
@@ -231,7 +211,6 @@ defmodule Skein.Runtime.Timer do
   def handle_info({:fire, timer_ref, :recurring, callback}, state) do
     case :ets.lookup(@table, timer_ref) do
       [{^timer_ref, _old_ref, :recurring, ^callback, interval_ms}] ->
-        # Reschedule
         new_erlang_ref =
           :erlang.send_after(interval_ms, __MODULE__, {:fire, timer_ref, :recurring, callback})
 
@@ -239,7 +218,7 @@ defmodule Skein.Runtime.Timer do
         safe_execute(callback)
 
       [] ->
-        # Timer was cancelled, don't fire
+        # It was cancelled when this message was on its way.
         :ok
     end
 
@@ -250,10 +229,6 @@ defmodule Skein.Runtime.Timer do
   # Internal
   # ------------------------------------------------------------------
 
-  # Compiled `timer.after(delay, "task")` calls carry a string task name;
-  # the task fires as a named no-op recorded in the trace. With a `work`
-  # fn (`timer.after(delay, "task", &fn)`) the body runs in a supervised
-  # task on fire. Bare function callbacks execute as-is.
   defp normalize_callback(task) when is_binary(task), do: {:task, task}
   defp normalize_callback({:named_work, _task, _work} = callback), do: callback
   defp normalize_callback(callback) when is_function(callback, 0), do: callback
@@ -262,9 +237,7 @@ defmodule Skein.Runtime.Timer do
     Trace.with_span(%{kind: :timer, event: :fire, task: task_name}, fn -> :ok end)
   end
 
-  # Work bodies run in a temporary supervised task (the process.spawn
-  # primitive), so a crashing body never takes down the timer manager. The event says
-  # how the work went, so the task writes it, when it ends.
+  # The event says how the work went, so the task writes it, when it ends.
   defp safe_execute({:named_work, task_name, work}) do
     span = %{kind: :timer, event: :fire, task: task_name}
 
@@ -295,8 +268,7 @@ defmodule Skein.Runtime.Timer do
     )
   end
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

@@ -506,7 +506,9 @@ its model calls. So a failure to expect, such as an outage of another service, i
 handled with a `match` in the agent than with a crash.
 
 A count or a period that is not a positive number is an `E0041`, and a supervisor
-without children a warning (`E0042`). The event log has each start and each end of an agent,
+without children a warning (`E0042`). `strategy` and `max_restarts` are written at most
+once: a second one is a syntax error (`E0001`). No two supervisors of a module have the
+same name (`E0011`). The event log has each start and each end of an agent,
 with the name of its supervisor, and an event when a supervisor gives up.
 
 ### 3.10 Tests
@@ -611,10 +613,9 @@ capability is an error, because nothing would ever call it. Provider bodies are 
 and must be pure, transitively: an effect reached through a local helper fn is the same `E0029` as a
 direct call.
 
-**Test-runner default policy.** `skein test` runs every `scenario`/`golden` under a conservative
-effect policy so offline tests are deterministic and never reach the network by accident. For an
-effect with no `implement` provider and no recorded trace, the resolution order is
-`implement → replay → test-default → live`:
+**Test-runner default policy.** Under `skein test`, a `scenario` or `golden` gives the same result
+in every run and never reaches the network by accident. An effect is answered by the first of these
+that has an answer: `implement → replay → test-default → live`. The defaults are:
 
 | Effect | Default under `skein test` |
 |---|---|
@@ -622,17 +623,15 @@ effect with no `implement` provider and no recorded trace, the resolution order 
 | `instant` | deterministic, stepping +1 s from `2026-01-01T00:00:00Z` |
 | `model` (LLM) | a deterministic test backend (or a golden replay); a *live* backend is blocked |
 | `http.out` | **blocked** |
-| `store` / `memory` / `event.log` | scenario-local state, reset before each test (never leaks) |
+| `store` / `memory` / `event.log` | empty at the start of each test |
 
-A blocked live effect (`http.out`, or a live `model` backend) raises a structured error
-(`Skein.Runtime.LiveEffectError`) that fails the test — it is never returned as an `Err` a program
-could swallow. Blocked-live failures are
-deliberately outside `Result` handling, so no error-handling code path can turn "this test tried to
-reach the network" into a value the program tolerates. Live effects are opt-in via the
-repeatable CLI flag `skein test --allow-live <effect>[:<scope>]`: `--allow-live http.out:api.stripe.com`
-permits exactly that host, a scopeless `--allow-live model` permits every model, and the gatable
-effect tokens are `http.out`, `model`, `uuid`, `instant`. Outside `skein test` (i.e. `skein run` in
-production) no policy is active and effects resolve straight to live.
+A blocked live effect (`http.out`, or a live `model` backend) raises
+`Skein.Runtime.LiveEffectError` and fails the test. It is never an `Err`, so no code in the program
+can take "this test tried to reach the network" for an ordinary failure and go on. The flag
+`skein test --allow-live <effect>[:<scope>]`, which can be given more than once, allows a live
+effect: `--allow-live http.out:api.stripe.com` allows exactly that host, and `--allow-live model`
+every model. The effects that it takes are `http.out`, `model`, `uuid` and `instant`. Under
+`skein run` there are no defaults, and every effect is live.
 
 **Golden tests.** `golden "..." from trace "<file>" { ... }` runs its body against the recording
 of an earlier run, which `skein trace --golden <file>` takes out of the event log (§6.10). A
@@ -1225,9 +1224,9 @@ controlling `model(...)` (§3.10). `LlmResponse.text` carries the raw completion
 decodes that text against the target schema, exactly as the live backend does.
 
 The optional `on_chunk` argument to `llm.stream` is a `&fn` reference to a
-one-parameter local function; it is invoked with each text chunk (a `String`)
-as it arrives. With or without `on_chunk`, the call returns the full
-assembled response text once the stream completes.
+one-parameter local function. It is called with each piece of the text (a `String`),
+in order, when the answer is complete and not while the model writes. With or
+without `on_chunk`, the call returns the whole text.
 
 Under a scenario `model` envelope (§3.10), `llm.chat`/`llm.json`/`llm.stream`
 resolve to the envelope's `implement` provider. `llm.embed` has **no provider
@@ -1254,7 +1253,9 @@ enum ToolError {
 
 **Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 
-Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. Without an input schema nothing is checked.
+**Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
+
+Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. The output part is JSON Schema, `"output_schema"`. A part that is missing is not checked.
 
 ### 6.6 Topics and Queues
 
@@ -1372,15 +1373,18 @@ all handlers of a node share, so two handlers of one queue or topic need differe
 
 ### 6.10 Trace and Event Store
 
-All runtime events — effect spans, the runs of handlers, the lives of agents (§6.8), trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
+Everything that a running program does is written to one event log: its effects, the runs of
+its handlers, the lives of its agents (§6.8), its annotations, its own events (`event.log`) and the
+changes of its memory. The log in memory keeps the newest 100,000 events. `skein run` also writes
+all of them to `.skein/events.db` in the project, where `skein trace` reads them.
 
 An effect that runs leaves an event, with what was called and how it ended. What a program
 writes itself (`emit`, `event.log`, `trace.annotate`) is there as it was written, and
 `idempotent` leaves an event when it skips a handler. The events of `http.*`, `llm.*` and
 `tool.call` also have what was sent and what came back, because a golden test (§3.10) needs
-both. Two things are left out on purpose. The headers of a request can hold a password. The records of `store.*` and the
-messages of `queue.publish` and `topic.publish` are of no use to a golden test, and the log
-should not be one more copy of the data.
+both. Two things are left out on purpose. The headers of a request can hold a password. The
+records of `store.*` and the messages of `queue.publish` and `topic.publish` are of no use to a
+golden test, and the log should not be one more copy of the data.
 
 A **run** is everything that one HTTP request, message, tick of a schedule or firing of a
 timer caused, with the agents and tasks that it started. Its events have the same `run`.
@@ -1390,15 +1394,14 @@ trace.annotate(key: String, value: String) -> ()             -- add metadata to 
 event.log(name: String, data: T) -> Result[String, String]   -- record structured user event
 ```
 
-`trace.annotate` requires no capability and cannot fail (`()` lowers to a
-bare value; no `!`/`?` applies). `event.log` requires
-`capability event.log(...)` — the capability parameter names the stream
-the events are recorded to (a scoped capability label, §3.2); the call
-carries only the event name and data. Like the other scoped effects, a
-scope-label denial is an `Err` visible to the program (the `Ok` payload is
-the event name).
+`trace.annotate` needs no capability and cannot fail, so it has no `Result` and takes no
+`!` or `?`. `event.log` needs `capability event.log(...)`. The parameter of the capability
+names the stream that the events go to (a scoped capability label, §3.2), so a call has only
+the name of the event and the data. `Ok` holds the name of the event. A stream that is not
+declared is an `Err`.
 
-Memory mutations (`memory.put`, `memory.delete`) automatically emit `:state_change` events, making memory state reconstructable from the event stream. The log holds every value in its JSON form (§4.4).
+`memory.put` and `memory.delete` also leave a `:state_change` event with the key and the new
+value. The log holds every value in its JSON form (§4.4).
 
 ### 6.11 Background Work
 
@@ -1518,7 +1521,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1546,7 +1549,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
 | E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
-| E0041 | Supervisor | error | Invalid `max_restarts` value |
+| E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |

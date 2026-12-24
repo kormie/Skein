@@ -1,11 +1,7 @@
 defmodule Skein.Runtime.Http do
   @moduledoc """
-  Runtime HTTP client for Skein effect calls.
-
-  Every call is:
-  1. Checked against the module's declared capabilities
-  2. Traced with timing, metadata, and outcome
-  3. Returns `{:ok, %HttpResponse}` or `{:error, <HttpError>}`
+  Runs `http.get`, `http.post` and the others of a Skein program. Each call is checked
+  against the capabilities of the module, and written to the event log.
 
   ## One call, one request
 
@@ -44,23 +40,17 @@ defmodule Skein.Runtime.Http do
 
   `http.<verb>` returns `Result[HttpResponse, HttpError]`:
 
-  - **2xx success** (`{:ok, %{status, body, headers}}`) — `status` is the
-    integer code, `headers` is a `Map[String, String]`, and `body` is the
-    JSON-decoded value when the response parses as a JSON object/array,
-    otherwise the raw body string. Wire keys inside `body` stay strings (they
-    are arbitrary data, never interned as atoms).
-  - **Non-2xx** (`{:error, {:status, code, body}}`) — the spec `HttpError`
-    `Status(code, body)` variant, which the caller can `match` on to react to
-    upstream 4xx/5xx instead of getting an opaque raise (skein-testing#22).
-  - **Transport failure** (`{:error, error}`) — no complete response came.
-    `error` is `:timeout` (lowered `Timeout`) or `:connection_failed` (lowered
-    `ConnectionFailed`). The server may have received the request all the same.
-  - **Not sent** — `{:error, {:denied, reason}}` when the call, or a redirect of
-    it, is not allowed or the server of an https URL cannot be checked, and
-    `{:error, {:invalid_request, reason}}` when the URL or the body cannot be sent.
-
-  This module is called by compiled Skein code — the codegen emits calls
-  like `Skein.Runtime.Http.get(url, capabilities)`.
+  - `{:ok, %{status: code, body: body, headers: headers}}` for a 2xx status. If the body is
+    a JSON object or array, it is decoded. Its keys stay strings: they come from outside,
+    and atoms are never freed.
+  - `{:error, {:status, code, body}}` for any other status, with the body as text. A
+    program matches on it as `Status(code, body)`.
+  - `{:error, :timeout}` or `{:error, :connection_failed}` when no complete response came.
+    The server may have received the request all the same.
+  - `{:error, {:denied, reason}}` when the call is not allowed, or the server of an https
+    URL cannot be checked, and `{:error, {:invalid_request, reason}}` when the URL or the
+    body cannot be sent. Nothing was sent, unless a redirect led there. The requests before
+    the redirect were sent then, and the reason names the server that answered with it.
   """
 
   alias Skein.Runtime.Capability
@@ -79,9 +69,7 @@ defmodule Skein.Runtime.Http do
   @timeout_ms 30_000
 
   @doc """
-  Performs an HTTP GET request.
-
-  Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
+  Sends a GET request. The module doc has the results.
   """
   @spec get(String.t(), [map()]) :: {:ok, map()} | {:error, term()}
   def get(url, capabilities) when is_binary(url) and is_list(capabilities) do
@@ -89,44 +77,32 @@ defmodule Skein.Runtime.Http do
   end
 
   @doc """
-  Performs an HTTP POST request.
+  Sends a POST request.
 
   A string is sent as it is, and anything else as JSON. Compiled code has written
   the body already, since only the compiler knows how the enums in it are written
   (`Skein.Runtime.JsonSchema.encode_body/2`).
-
-  Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
   """
   @spec post(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
   def post(url, body, capabilities) when is_binary(url) and is_list(capabilities),
     do: send_body(:post, url, body, capabilities)
 
   @doc """
-  Performs an HTTP PUT request.
-
-  Accepts the same bodies as `post/3`.
-
-  Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
+  Sends a PUT request, with a body as for `post/3`.
   """
   @spec put(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
   def put(url, body, capabilities) when is_binary(url) and is_list(capabilities),
     do: send_body(:put, url, body, capabilities)
 
   @doc """
-  Performs an HTTP PATCH request.
-
-  Accepts the same bodies as `post/3`.
-
-  Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
+  Sends a PATCH request, with a body as for `post/3`.
   """
   @spec patch(String.t(), term(), [map()]) :: {:ok, map()} | {:error, term()}
   def patch(url, body, capabilities) when is_binary(url) and is_list(capabilities),
     do: send_body(:patch, url, body, capabilities)
 
   @doc """
-  Performs an HTTP DELETE request.
-
-  Returns `{:ok, %{status, body, headers}}` or `{:error, <HttpError>}`.
+  Sends a DELETE request.
   """
   @spec delete(String.t(), [map()]) :: {:ok, map()} | {:error, term()}
   def delete(url, capabilities) when is_binary(url) and is_list(capabilities) do
@@ -139,8 +115,8 @@ defmodule Skein.Runtime.Http do
 
   defp method_string(method), do: method |> Atom.to_string() |> String.upcase()
 
-  # The host used as the `http.out` block scope, matching the capability check's
-  # host extraction so `--allow-live http.out:<host>` lines up with declarations.
+  # Taken from the URL as the capability check does, so that `--allow-live http.out:<host>`
+  # and the declaration mean the same host.
   defp host(url) do
     case Capability.extract_host(url) do
       {:ok, host} -> host
@@ -301,11 +277,9 @@ defmodule Skein.Runtime.Http do
     origin <> URI.encode(rest, &(&1 == ?% or (&1 not in ~c"[]" and URI.char_unescaped?(&1))))
   end
 
-  # Resolution order: a scenario `implement` provider for this host wins; then
-  # an active replay context serves recorded
-  # responses; otherwise the live network. The recorded event must match the
-  # live call's method and URL — divergence is a clear error. A provider sees the
-  # URL as the program wrote it, so a scenario can compare it with that text.
+  # The stand-in of a scenario answers first, then the recording of a golden test, and
+  # then the network. A stand-in sees the URL as the program wrote it, so that a scenario
+  # can compare it with that text.
   defp dispatch(%{method: method, written_url: url, body: body} = request) do
     case CapabilityStack.resolve("http.out", host(request.url)) do
       {:implement, provider} ->
@@ -323,9 +297,6 @@ defmodule Skein.Runtime.Http do
   defp dispatch_replay_or_live(%{method: method, url: url, body: body} = request) do
     case Replay.next_response(:http, %{method: method, url: url, request_body: body}) do
       :no_replay ->
-        # Under `skein test`, an outbound request with no implement/replay is
-        # blocked unless the host was explicitly allowed — raising so a program's
-        # own error handling cannot swallow it and let an offline test pass.
         if TestPolicy.block_live?("http.out", host(url)) do
           raise LiveEffectError.new("http.out", host(url))
         end
@@ -337,9 +308,9 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  # A provider stands in for the server, so its response takes the same path as
-  # one that came over the network: the body is written as text and read back.
-  # Otherwise a program could pass its tests and fail against a real service.
+  # The response of a stand-in takes the same way as one that came over the network: the
+  # body is written as text and read back. Otherwise a program could pass its tests and
+  # fail against a real service.
   defp implemented_result({:ok, %{status: status, body: body} = response}) do
     text = if is_binary(body), do: body, else: body |> JsonSchema.encode() |> Jason.encode!()
     headers = response |> Map.get(:headers, %{}) |> JsonSchema.encode() |> normalize_headers()
@@ -349,10 +320,9 @@ defmodule Skein.Runtime.Http do
 
   defp implemented_result(other), do: {other, %{implemented: true}}
 
-  # Replayed responses reconstruct the spec Result from the recorded
-  # status/body/headers. A redirect leads to the next recorded event, but only if
-  # the recording shows that it was followed: older recordings hold redirects that
-  # went to the program as Status. A call that got no answer has no status.
+  # A redirect leads to the next recorded event, but only if the recording shows that it
+  # was followed: in an old one, it can have gone to the program as Status. A call that got
+  # no answer has no status.
   defp recorded_result(request, %{"status" => status} = recorded) when status != nil do
     body = recorded["response_body"] || ""
     headers = recorded["response_headers"] || %{}
@@ -375,8 +345,8 @@ defmodule Skein.Runtime.Http do
   defp recorded_error(%{"error" => "Timeout"}), do: :timeout
   defp recorded_error(%{"error" => "ConnectionFailed"}), do: :connection_failed
 
-  # Older recordings do not name the error. They gave every call 30 seconds, so a
-  # call that took that long was a timeout.
+  # A recording can lack the name of the error. A call that took 30 seconds was then a
+  # timeout.
   defp recorded_error(%{"duration_us" => duration})
        when is_integer(duration) and duration >= @timeout_ms * 1000,
        do: :timeout
@@ -391,7 +361,6 @@ defmodule Skein.Runtime.Http do
       {:ok, %{status: status, headers: headers, body: body}} ->
         body_string = to_text(body)
         headers_map = normalize_headers(headers)
-        # Status/body/headers are recorded on the span so the trace replays.
         extra = %{status: status, response_body: body_string, response_headers: headers_map}
 
         case answer(request, status, body_string, headers_map) do
@@ -399,7 +368,6 @@ defmodule Skein.Runtime.Http do
           result -> {result, extra}
         end
 
-      # The name of the error is recorded so that it replays as itself.
       {:error, :timeout} ->
         {{:error, :timeout}, %{error: "Timeout"}}
 
@@ -445,9 +413,6 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  # Map a completed response to the spec Result[HttpResponse, HttpError]:
-  # a 2xx is {:ok, HttpResponse}; any other status is Err(Status(code, body))
-  # (the spec §6.1 HttpError.Status variant), which the caller can match on.
   defp classify_response(status, body_string, headers) when status >= 200 and status < 300 do
     {:ok, build_response(status, body_string, headers)}
   end
@@ -456,8 +421,6 @@ defmodule Skein.Runtime.Http do
     {:error, {:status, status, body_string}}
   end
 
-  # Build the spec HttpResponse: status (Int), body (decoded JSON when the
-  # payload is a JSON object/array, else the raw string), headers (Map).
   defp build_response(status, body_string, headers) do
     %{status: status, body: decode_body(body_string), headers: normalize_headers(headers)}
   end

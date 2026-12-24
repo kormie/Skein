@@ -8,13 +8,13 @@ defmodule Skein.Runtime.Stdlib.Uuid do
 
   ## Examples (Skein)
 
-      let id = Uuid.new()        -- "550e8400-e29b-41d4-a716-446655440000"
+      let id = uuid.new()         -- "550e8400-e29b-41d4-a716-446655440000"
       Uuid.parse("...")           -- Ok(uuid)
   """
 
   import Bitwise
 
-  @doc "Generates a new random v4 UUID string."
+  @doc "Generates a new random v4 UUID string. `uuid.new()` asks for it."
   @spec new() :: binary()
   def new do
     # Generate v4 (random) UUID

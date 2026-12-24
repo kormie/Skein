@@ -1,25 +1,18 @@
 defmodule Skein.Runtime.Uuid do
   @moduledoc """
-  The `uuid.new()` effect (#261).
+  Runs `uuid.new()` of a Skein program.
 
-  UUID generation is nondeterministic, so it's a capability-gated effect, not
-  ambient stdlib: `uuid.new()` requires `capability uuid`. The value is resolved
-  by `Skein.Runtime.Nondeterminism` (scenario `implement` provider → replay →
-  live).
-
-  The pure operations (`Uuid.parse`, `Uuid.to_string`) remain stdlib.
-  Compiled Skein code lowers `uuid.new()` to `Skein.Runtime.Uuid.new(capabilities)`.
+  A new id is another one each time, so it is an effect and needs `capability uuid`.
+  `Skein.Runtime.Nondeterminism` decides what the answer is. The functions that only work
+  with an id, such as `Uuid.parse`, are in the standard library.
   """
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.Nondeterminism
 
   @doc """
-  Produces a new UUID. Requires `capability uuid`.
-
-  Returns the UUID string directly (generation cannot fail). A missing
-  capability raises — it is already a compile-time error (E0012); the runtime
-  check is defense-in-depth.
+  Returns a new id as text. It cannot fail, so it returns no `Result`. Raises if the
+  capability is missing, which the compiler reports as E0012.
   """
   @spec new([map()]) :: binary()
   def new(capabilities) when is_list(capabilities) do

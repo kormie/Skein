@@ -1,20 +1,12 @@
 defmodule Skein.Runtime.Store do
   @moduledoc """
-  Runtime store for Skein `store.<table>.<method>` effect calls.
+  Runs the `store.<table>.<method>` calls of a compiled program.
 
-  Provides typed record storage with get, put, delete, and query operations.
-  Backed by ETS for local development. All logical tables share a single ETS
-  table (`:skein_store`) keyed by `{table_name, id}`, so table names never
-  need to be converted to atoms (table names can come from arbitrary program
-  input, and atoms are never garbage-collected).
+  Records live in memory, in one ETS table (`:skein_store`) with the key
+  `{table_name, id}`. They are gone when the VM stops. One ETS table for all means that a
+  table name is never made into an atom.
 
-  Every operation is:
-  1. Checked against the module's declared capabilities
-  2. Traced with timing, metadata, and outcome
-  3. Returns `{:ok, result}` or `{:error, reason}`
-
-  This module is called by compiled Skein code — the codegen emits calls like
-  `Skein.Runtime.Store.get("users", id, capabilities)`.
+  Every operation checks the capability first, and leaves an event in the log.
   """
 
   alias Skein.Runtime.Trace
@@ -24,9 +16,8 @@ defmodule Skein.Runtime.Store do
   @doc """
   Retrieves a record by its primary key (id).
 
-  Returns `{:ok, record}` or `{:error, :not_found}`. The miss value is the
-  atom `:not_found` so it matches the spec's `Result[T, NotFound]` contract —
-  the `Err(NotFound)` pattern lowers to `{:error, :not_found}` (skein-testing#3).
+  Returns `{:ok, record}` or `{:error, :not_found}`, which is what the pattern
+  `Err(NotFound)` matches.
   """
   @spec get(String.t(), any(), [map()]) :: {:ok, map()} | {:error, :not_found | String.t()}
   def get(table_name, id, capabilities) when is_binary(table_name) and is_list(capabilities) do
@@ -41,7 +32,6 @@ defmodule Skein.Runtime.Store do
           end
 
         {:error, reason} ->
-          # StoreError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
@@ -50,9 +40,8 @@ defmodule Skein.Runtime.Store do
   @doc """
   Inserts or updates a record, keyed by its primary field.
 
-  Direct Elixir callers default the primary field to `"id"`; compiled
-  Skein code threads the record type's declared `@primary` field name
-  (see `put/5`). Returns `{:ok, record}` or `{:error, reason}`.
+  For callers in Elixir: the record is not checked, and its primary field is `"id"`. A
+  compiled program calls `put/5`. Returns `{:ok, record}` or `{:error, reason}`.
   """
   @spec put(String.t(), map(), [map()]) :: {:ok, map()} | {:error, tuple()}
   def put(table_name, record, capabilities)
@@ -61,17 +50,8 @@ defmodule Skein.Runtime.Store do
   end
 
   @doc """
-  Inserts or updates a record, schema-checking it first (C5/#255).
-
-  Compiled `store.<table>.put(record)` calls land here: the compiler
-  threads the table's derived JSON Schema (from the typed
-  `capability store.table("name", RecordType)` declaration) so every
-  write is validated — defense in depth behind the analyzer's record
-  typing, and a real gate for data that reached the record through
-  dynamic seams. A `nil` schema skips validation (direct Elixir callers).
-
-  A schema violation is `{:error, {:failed, reason}}` —
-  `StoreError.Failed(reason)` in Skein.
+  Inserts or updates a record with the primary field `"id"`, after a check against the
+  schema. See `put/5`.
   """
   @spec put(String.t(), map(), map() | nil, [map()]) :: {:ok, map()} | {:error, tuple()}
   def put(table_name, record, schema, capabilities)
@@ -80,14 +60,15 @@ defmodule Skein.Runtime.Store do
   end
 
   @doc """
-  Inserts or updates a record, schema-checked and keyed by the declared
-  primary field (#340).
+  Inserts or updates a record. `store.<table>.put(record)` in a program is compiled to this.
 
-  Compiled `store.<table>.put(record)` calls land here: alongside the
-  derived JSON Schema, the compiler threads the record type's `@primary`
-  field name (the analyzer guarantees exactly one, E0043), so tables
-  whose primary is not named `id` — `sku: String @primary` — key their
-  rows by the declared field, exactly as spec §3.2/§6.2 promise.
+  The schema comes from the record type of the table. The compiler has checked the type of
+  the record already, but data from outside, such as a request body, can still break a rule
+  like `@min`. That gives `{:error, {:failed, reason}}`, which is `StoreError.Failed(reason)`
+  in Skein. If the schema is `nil`, nothing is checked.
+
+  `primary_field` is the field with `@primary`. The compiler makes sure that there is exactly
+  one (E0043).
   """
   @spec put(String.t(), map(), map() | nil, String.t(), [map()]) ::
           {:ok, map()} | {:error, tuple()}
@@ -112,7 +93,7 @@ defmodule Skein.Runtime.Store do
     end)
   end
 
-  # StoreError.Denied(reason) — the frozen ABI form (C2/#297).
+  # What the pattern `StoreError.Denied(reason)` matches.
   defp denied(:ok), do: :ok
   defp denied({:error, reason}), do: {:error, {:denied, reason}}
 
@@ -145,7 +126,6 @@ defmodule Skein.Runtime.Store do
           {:ok, id}
 
         {:error, reason} ->
-          # StoreError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
@@ -154,16 +134,12 @@ defmodule Skein.Runtime.Store do
   @doc """
   Queries records matching the given filters.
 
-  Filters is a map of field names (atoms or strings) to values.
-  Returns all records where every filter field matches.
+  Filters is a map of field names (atoms or strings) to values. A record matches if all
+  of them are equal.
 
-  Returns `{:ok, records}` with the matching records (the list may be
-  empty), or `{:error, reason}` when the `store` capability is missing or
-  a filter names a field the table's records don't have. Surfacing an
-  unknown filter field as an error (rather than silently returning `[]`)
-  keeps typos and bad column names from masquerading as "no results", and
-  makes `!`/`?` fail loudly. Returning a Result also keeps
-  `store.<table>.query(...)` consistent with `get`/`put`/`delete`.
+  Returns `{:ok, records}`, where the list may be empty, or `{:error, reason}`. A filter
+  on a field that the records do not have is an error, so that a typing mistake does not
+  look like "no results".
   """
   @spec query(String.t(), map(), [map()]) :: {:ok, [map()]} | {:error, String.t()}
   def query(table_name, filters, capabilities)
@@ -186,7 +162,6 @@ defmodule Skein.Runtime.Store do
           end
 
         {:error, reason} ->
-          # StoreError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
@@ -203,8 +178,7 @@ defmodule Skein.Runtime.Store do
   end
 
   @doc """
-  Clears every table's records. The test runner calls this between scenarios so
-  store state never leaks from one test to the next (#283).
+  Clears all tables. The test runner does it before every test.
   """
   @spec clear_all() :: :ok
   def clear_all do
@@ -230,13 +204,8 @@ defmodule Skein.Runtime.Store do
     Map.get(record, String.to_atom(primary_field)) || Map.get(record, primary_field)
   end
 
-  # Validate that every filter key names a field the table actually has.
-  #
-  # The ETS store is schemaless, so the table's field set is reconstructed
-  # from the keys present across its stored records. An unknown filter key
-  # (a typo or bad column) returns an error instead of silently matching no
-  # rows. When the table holds no records there is no schema to validate
-  # against, so any filter is allowed (the query simply yields no matches).
+  # The ETS table has no schema, so the known fields are the fields of its records. In an
+  # empty table every filter is allowed, and matches nothing.
   defp validate_filter_keys(table_name, records, filters) do
     known = known_fields(records)
 
@@ -264,7 +233,6 @@ defmodule Skein.Runtime.Store do
     end
   end
 
-  # The union of field names (as strings) across all stored records.
   defp known_fields(records) do
     Enum.reduce(records, MapSet.new(), fn record, acc ->
       record

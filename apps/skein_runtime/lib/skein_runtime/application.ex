@@ -5,14 +5,12 @@ defmodule SkeinRuntime.Application do
 
   @impl true
   def start(_type, _args) do
-    # Effect-backing processes are owned by the application supervisor so
-    # they get proper restart semantics. Their ensure_started/0 fallbacks
-    # remain only for environments where the app isn't started (--no-start).
+    # Most of these also have an ensure_started/0, for programs that use the runtime
+    # without the application (`mix run --no-start`).
     children = [
-      # First: owns all named ETS tables, so sibling init/1 callbacks (and
-      # everything after app start) can request tables that outlive callers.
+      # First, because it owns the ETS tables that the others ask for.
       Skein.Runtime.EtsTables,
-      # Owns the opt-in EventStore SQLite persistence lifecycle (#299).
+      # Writes the event log to a file, if somebody turns it on.
       Skein.Runtime.EventStore.Persistence,
       Skein.Runtime.Process,
       Skein.Runtime.AgentSupervisor,

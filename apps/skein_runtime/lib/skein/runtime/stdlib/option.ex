@@ -8,10 +8,12 @@ defmodule Skein.Runtime.Stdlib.Option do
 
   ## Examples (Skein)
 
-      let x = Some(42)
-      Option.unwrap(x, 0)                 -- 42
-      Option.map(x, fn(n) { n + 1 })     -- Some(43)
-      Option.is_some(x)                   -- true
+      fn next(n: Int) -> Int { n + 1 }
+
+      let x = List.first([42])
+      Option.unwrap(x, 0)      -- 42
+      Option.map(x, &next)     -- Some(43)
+      Option.is_some(x)        -- true
   """
 
   @doc "Extracts the value from `Some`, or returns `default` for `None`."

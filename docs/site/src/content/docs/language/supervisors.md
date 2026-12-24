@@ -203,5 +203,7 @@ mod.__supervisors__()
 | E0026 | error | An option that `on start` does not have, one that is missing, or one that is given twice |
 | E0020 | error | An option with a value of the wrong type, or one that is not written out |
 | E0040 | error | A strategy other than the three above |
-| E0041 | error | The numbers in `max_restarts` are not positive |
+| E0041 | error | A number in `max_restarts` is not greater than 0 |
+| E0011 | error | Two supervisors of the module have the same name |
+| E0001 | error | `strategy`, `max_restarts` or `restart` is written twice |
 | E0042 | warning | The supervisor has no children |

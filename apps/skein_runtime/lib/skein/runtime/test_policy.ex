@@ -1,39 +1,26 @@
 defmodule Skein.Runtime.TestPolicy do
   @moduledoc """
-  The conservative effect policy `skein test` installs around each scenario and
-  golden test (#283, Wave 3).
+  Keeps tests away from the real world.
 
-  Production code (`skein run`) and the live runtime never install a policy, so
-  effects resolve exactly as before: `implement → replay → live`. Under
-  `skein test`, a policy context is active for the duration of each test, and the
-  effect modules consult it as the **test-default** step between replay and live:
+  `skein test` puts a policy around each test. An effect asks for it after the stand-ins of
+  the scenario (`CapabilityStack`) and the recorded trace (`Replay`) had no answer. Under a
+  policy, `uuid.new()` and `instant.now()` give the same values in every run, and `http.out`
+  and `model` are blocked. `skein run` has no policy, so there the effect is live.
 
-    1. **implement** — a scenario `implement` provider (`CapabilityStack`).
-    2. **replay** — a golden trace (`Replay`).
-    3. **test-default** *(this module)* — deterministic generators for `uuid` /
-       `instant`; outbound effects (`http.out`, `model`) are **blocked** unless
-       explicitly allowed.
-    4. **live** — the real world, only when allowed.
+  `skein test --allow-live <effect>[:<scope>]` makes exceptions: `--allow-live model` for
+  all models, `--allow-live http.out:api.stripe.com` for one host. Only `http.out`, `model`,
+  `uuid` and `instant` can be allowed. `store`, `memory` and `event.log` never leave the VM
+  and are empty at the start of each test.
 
-  The policy is process-scoped (process dictionary), mirroring `CapabilityStack`
-  and `Replay`. `snapshot/0` + `restore/1` hand it to spawned work.
-
-  ## Live-effect allow-list
-
-  `skein test --allow-live <effect>[:<scope>]` (repeatable) records exceptions to
-  the block. An effect with no scope (`--allow-live model`) allows every scope;
-  `--allow-live http.out:api.stripe.com` allows exactly that host. Only the
-  outbound / nondeterministic effects are gatable:
-  `#{inspect(["http.out", "model", "uuid", "instant"])}`. Isolated effects
-  (`store`, `memory`, `event.log`) are never "live" — they get scenario-local
-  state, not a block.
+  The policy is in the process dictionary. `snapshot/0` and `restore/1` pass it to a process
+  that the test starts.
   """
 
   alias Skein.Runtime.Capability
 
   @key {__MODULE__, :policy}
 
-  # The deterministic instant base; each call steps one second further.
+  # The first `instant.now()` of a test. Each call is one second later.
   @instant_base ~U[2026-01-01 00:00:00Z]
 
   @gatable_effects ["http.out", "model", "uuid", "instant"]
@@ -73,9 +60,7 @@ defmodule Skein.Runtime.TestPolicy do
   def active?, do: Process.get(@key) != nil
 
   @doc """
-  True when the effect must be blocked from going live: a policy is active and
-  the effect/scope is not on the allow-list. Outside a policy (production), this
-  is always false.
+  True if there is a policy and it does not allow this effect and scope.
   """
   @spec block_live?(String.t(), scope()) :: boolean()
   def block_live?(effect_key, scope \\ :all) when is_binary(effect_key) do
@@ -129,9 +114,7 @@ defmodule Skein.Runtime.TestPolicy do
   end
 
   @doc """
-  Resets the scenario-local effect state (store, memory, event log) so it never
-  leaks from one test to the next (#283). The test runner calls this before each
-  scenario/golden.
+  Empties the store, the memory and the event log. The test runner does it before each test.
   """
   @spec reset_scenario_state() :: :ok
   def reset_scenario_state do

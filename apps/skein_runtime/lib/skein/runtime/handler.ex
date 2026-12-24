@@ -1,27 +1,16 @@
 defmodule Skein.Runtime.Handler do
   @moduledoc """
-  HTTP request dispatch for compiled Skein handler modules.
+  Finds the HTTP handler of a module that a request is for, and runs it.
 
-  Matches incoming requests against handler metadata from compiled modules,
-  extracts route parameters, builds request maps, and dispatches to the
-  appropriate handler function.
+  A route has parameters: `/hello/:name` matches `/hello/Ada%20Lovelace`, with `name` as
+  `"Ada Lovelace"`.
 
-  ## Route Matching
-
-  Routes use `:param` syntax for path parameters. For example:
-  - `/users/:id` matches `/users/123` and binds `id` to `"123"`
-  - `/hello/:name` matches `/hello/Ada%20Lovelace` and binds `name` to
-    `"Ada Lovelace"`
-  - `/users` matches exactly `/users`
-
-  ## Request Map
-
-  Handler functions receive a request map with:
-  - `:params` — Map of path parameters extracted from the route
-  - `:headers` — Map of request headers
-  - `:body` — Raw request body string
-  - `:method` — HTTP method atom (`:get`, `:post`, etc.)
-  - `:path` — Request path string
+  The handler gets the request as a map:
+  - `:params`: the parameters of the route
+  - `:headers`: a map of the request headers
+  - `:body`: the body as it was sent
+  - `:method`: `:get`, `:post` and so on
+  - `:path`: the path as it was sent
   """
 
   alias Skein.Runtime.HandlerError
@@ -31,7 +20,7 @@ defmodule Skein.Runtime.Handler do
   alias Skein.Runtime.Trace
 
   @doc """
-  Dispatches an HTTP request to the appropriate handler in the given module.
+  Runs the handler of the module that this request is for.
 
   Returns `{:ok, status, body, content_type}`, or `{:error, reason}` if the
   module has no handler for the request. The `content_type` is one of `:json`,
@@ -101,8 +90,7 @@ defmodule Skein.Runtime.Handler do
         HandlerError.check!(failed, "#{method_name(req.method)} #{req.path}")
     end
   rescue
-    # A `req.json[T]!` that fails validation raises the error; map it
-    # to a 400 rather than letting it surface as a 500.
+    # A `req.json[T]!` raises it.
     error in Skein.Runtime.ValidationError ->
       validation_response(error)
 
@@ -126,7 +114,7 @@ defmodule Skein.Runtime.Handler do
   def response(value, schema), do: {:respond_json, 200, JsonSchema.encode(value, schema)}
 
   @doc """
-  Finds a matching handler for the given method and path.
+  Finds the handler for this method and path.
 
   Returns `{:ok, handler_info, params}` or `:not_found`.
   """
@@ -181,7 +169,6 @@ defmodule Skein.Runtime.Handler do
     ArgumentError -> segment
   end
 
-  # Split a path into segments, filtering out empty strings
   defp split_path(path) do
     path
     |> String.split("/")

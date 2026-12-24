@@ -1,20 +1,14 @@
 defmodule Skein.Runtime.Llm.ProviderBackend do
   @moduledoc """
-  LLM backend that serves responses from a scenario `implement` provider for the
-  model that is called.
+  LLM backend that answers from the `implement` block that a scenario has for the model.
 
-  When a `model` provider is installed (the `capability model(...) { implement(req:
-  LlmRequest) -> Result[LlmResponse, LlmError] { ... } }` block in a scenario
-  envelope), `Skein.Runtime.Llm` resolves through this backend instead of replay
-  or a live provider. The provider receives an `LlmRequest` (`%{model, system,
-  prompt}`) and returns `Result[LlmResponse, LlmError]`; `LlmResponse.text`
-  carries the completion, which `llm.json[T]` then decodes against the target
-  schema exactly as a live response would be.
+  The block gets an `LlmRequest` (`%{model, system, prompt}`) and returns
+  `Result[LlmResponse, LlmError]`. `llm.json[T]` decodes the text of the response like the
+  text of a real model.
 
-  `llm.embed` has no `implement` provider — `LlmResponse` is text-only — so
-  `Skein.Runtime.Llm.embed/3` never resolves to this backend (#279): it
-  resolves past the provider (replay → configured backend under the live
-  policy). The `embed/2` callback below is defensive only.
+  An `LlmResponse` holds only text, so there is no block for `llm.embed`, and
+  `Skein.Runtime.Llm.embed/3` never calls this backend. `embed/2` is here because the
+  behaviour asks for it.
   """
 
   @behaviour Skein.Runtime.Llm.Backend

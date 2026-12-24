@@ -4,9 +4,8 @@ defmodule Skein.Runtime.QueueTest do
   alias Skein.Runtime.Queue
 
   setup do
-    # Reset BEFORE each test as well as after: the Queue registry is
-    # app-global and other suites can leave registrations behind. The
-    # list_queues/0 emptiness test depends on this pre-test reset (#338).
+    # Also before the test, because the queues are global and another test file may have
+    # left subscribers.
     Queue.reset_all()
     on_exit(fn -> Queue.reset_all() end)
   end

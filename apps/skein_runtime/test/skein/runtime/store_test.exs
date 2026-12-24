@@ -142,9 +142,7 @@ defmodule Skein.Runtime.StoreTest do
     end
 
     test "returns an error for an unknown filter field" do
-      # Regression: an unknown filter field used to silently return Ok([]),
-      # so typos/bad columns masqueraded as "no results". It must now surface
-      # as a matchable error so `!`/`?` fail loudly.
+      # An empty list would make a typing mistake look like "no results".
       {:ok, _} = Store.put("users", %{id: "u1", name: "Alice", role: "admin"}, @caps)
       {:ok, _} = Store.put("users", %{id: "u2", name: "Bob", role: "user"}, @caps)
 
@@ -279,8 +277,7 @@ defmodule Skein.Runtime.StoreTest do
   end
 
   # ------------------------------------------------------------------
-  # Declared @primary threading (#340): compiled puts carry the record
-  # type's primary field name; the key is no longer hard-coded to id.
+  # The key is the field that the record type marks with @primary
   # ------------------------------------------------------------------
 
   describe "put/5 with a declared primary field" do

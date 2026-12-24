@@ -1,4 +1,4 @@
-defmodule Skein.Freeze.MetadataFreezeTest do
+defmodule Skein.Snapshots.MetadataSnapshotTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
@@ -9,21 +9,21 @@ defmodule Skein.Freeze.MetadataFreezeTest do
   """
 
   @module_source """
-  module Frozen {
+  module Sample {
     capability http.in
-    capability memory.kv("frozen")
-    capability tool.use(Frozen.Do)
+    capability memory.kv("sample")
+    capability tool.use(Sample.Do)
 
     type Payload { id: String @primary, note: String }
 
     fn helper(n: Int) -> Int { n + 1 }
 
-    handler http GET "/frozen/:id" (req) -> {
+    handler http GET "/samples/:id" (req) -> {
       respond.json(200, { id: req.params.id })
     }
 
-    tool Frozen.Do {
-      description: "frozen fixture tool"
+    tool Sample.Do {
+      description: "doubles a number"
       input  { amount: Int }
       output { doubled: Int }
       implement { Ok({ doubled: amount * 2 }) }
@@ -32,9 +32,9 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     test "pure" { assert helper(1) == 2 }
 
     scenario "effectful" {
-      capability tool.use(Frozen.Do) { }
+      capability tool.use(Sample.Do) { }
       expect {
-        let result = tool.call(Frozen.Do, { amount: 2 })!
+        let result = tool.call(Sample.Do, { amount: 2 })!
         assert result.doubled == 4
       }
     }
@@ -62,7 +62,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
 
   setup_all do
     {:module, mod} = Skein.Compiler.compile_string(@module_source)
-    %{mod: mod, agent_mod: Module.concat(["Skein", "Agent", "Frozen", "Worker"])}
+    %{mod: mod, agent_mod: Module.concat(["Skein", "Agent", "Sample", "Worker"])}
   end
 
   test "a module has these generated functions", %{mod: mod} do

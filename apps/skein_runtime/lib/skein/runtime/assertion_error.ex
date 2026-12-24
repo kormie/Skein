@@ -1,12 +1,9 @@
 defmodule Skein.Runtime.AssertionError do
   @moduledoc """
-  Structured assertion failure raised by compiled Skein `assert`
-  expressions.
+  Raised by a Skein `assert` that fails.
 
-  Carries the comparison operator and both operand values (for
-  comparison asserts), the rendered source expression, and the assert's
-  source location — so test failures show expected vs actual instead of
-  a bare "Assertion failed".
+  It has the asserted expression as text and its place in the source. If the expression is
+  a comparison, it also has the operator and the two values.
   """
 
   defexception [:op, :left, :right, :expr, :file, :line]
@@ -38,7 +35,7 @@ defmodule Skein.Runtime.AssertionError do
   end
 
   @doc """
-  The assert's source location as `file:line`, or nil when unknown.
+  The place of the `assert` as `file:line`, or `nil` if it is not known.
   """
   @spec location(t()) :: String.t() | nil
   def location(%__MODULE__{file: file, line: line})

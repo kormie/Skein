@@ -1,8 +1,6 @@
 defmodule Skein.Runtime.LlmStreamTest do
   @moduledoc """
-  Tests for LLM streaming support (Phase 8f).
-
-  TDD: These tests are written first, before the implementation.
+  Tests for `llm.stream`.
   """
   use ExUnit.Case, async: false
 

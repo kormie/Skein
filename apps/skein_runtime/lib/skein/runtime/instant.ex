@@ -1,29 +1,19 @@
 defmodule Skein.Runtime.Instant do
   @moduledoc """
-  The `instant.now()` effect (#261).
+  Runs `instant.now()` of a Skein program.
 
-  Reading the wall clock is nondeterministic, so it's a capability-gated effect,
-  not ambient stdlib: `instant.now()` requires `capability instant`. The value is
-  resolved by `Skein.Runtime.Nondeterminism` (scenario `implement` provider →
-  replay → live).
-
-  (The capability is `instant`, not `clock` — "clock" is the timer/scheduling
-  concept, which Skein already exposes as the `timer` effect.)
-
-  The pure operations (`Instant.parse`, `Instant.add`, `Instant.diff`, ...)
-  remain stdlib. Compiled Skein code lowers `instant.now()` to
-  `Skein.Runtime.Instant.now(capabilities)`.
+  Reading the clock gives another answer each time, so it is an effect and needs
+  `capability instant`. `Skein.Runtime.Nondeterminism` decides what the answer is. The
+  functions that only work with a time, such as `Instant.add`, are in the standard
+  library.
   """
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.Nondeterminism
 
   @doc """
-  Produces the current instant. Requires `capability instant`.
-
-  Returns the instant string directly (reading the clock cannot fail). A missing
-  capability raises — it is already a compile-time error (E0012); the runtime
-  check is defense-in-depth.
+  Returns the time now as text. It cannot fail, so it returns no `Result`. Raises if the
+  capability is missing, which the compiler reports as E0012.
   """
   @spec now([map()]) :: binary()
   def now(capabilities) when is_list(capabilities) do

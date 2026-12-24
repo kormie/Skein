@@ -41,7 +41,7 @@ defmodule Skein.CLI.NewTest do
       assert attrs =~ "*.skein linguist-language="
     end
 
-    test "scaffolds a project .mcp.json registering the Skein MCP server (#12)", %{tmp_dir: tmp} do
+    test "scaffolds a project .mcp.json registering the Skein MCP server", %{tmp_dir: tmp} do
       project_dir = Path.join(tmp, "mcp_app")
       {:ok, _} = CLI.new([project_dir])
 
@@ -166,7 +166,7 @@ defmodule Skein.CLI.NewTest do
       assert {:ok, _tokens} = Skein.Lexer.tokenize(source)
     end
 
-    test "scaffold sources analyze without warnings (issue #104)", %{tmp_dir: tmp} do
+    test "scaffold sources analyze without warnings", %{tmp_dir: tmp} do
       project_dir = Path.join(tmp, "warn_free")
       {:ok, _} = CLI.new([project_dir])
 
@@ -417,14 +417,14 @@ defmodule Skein.CLI.NewTest do
       assert readme =~ "documented_app"
     end
 
-    test "README describes the co-located test model and the tool seam", %{tmp_dir: tmp} do
+    test "README describes where tests go and how modules call each other", %{tmp_dir: tmp} do
       project_dir = Path.join(tmp, "doc_model_app")
       {:ok, _} = CLI.new([project_dir])
 
       readme = File.read!(Path.join(project_dir, "README.md"))
       assert readme =~ "test"
       assert readme =~ "tool"
-      assert readme =~ "cross-module"
+      assert readme =~ "only its tools"
     end
   end
 end

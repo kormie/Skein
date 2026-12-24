@@ -1,9 +1,8 @@
 defmodule Skein.Runtime.AgentEventStoreTest do
   @moduledoc """
-  Agent `emit` events flush to the EventStore (issue #72): events are
-  appended as `:user_event` records after each handler completes, tagged
-  with agent name, instance id, and phase — so they survive crashes and
-  are visible to `EventStore.query/1`.
+  What an agent emits is in the event log as `:user_event` as soon as the handler is
+  done, with the name and id of the agent and its phase, and is still there after the
+  agent has crashed.
   """
   use ExUnit.Case, async: false
   use ExUnitProperties

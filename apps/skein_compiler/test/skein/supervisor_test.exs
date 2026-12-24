@@ -315,6 +315,73 @@ defmodule Skein.SupervisorTest do
     end
   end
 
+  describe "max_restarts" do
+    test "needs two positive numbers, and the fix keeps the number that is right" do
+      for {written, fixed} <- [
+            {"-3 per 60s", "3 per 60s"},
+            {"3 per -60s", "3 per 60s"},
+            {"- 3 per - 60 s", "3 per 60s"},
+            {"0 per 60s", "3 per 60s"},
+            {"7 per 0s", "7 per 5s"}
+          ] do
+        assert %{code: "E0041", severity: :error, fix_code: ^fixed} =
+                 error = error("child Plain\n    max_restarts: #{written}")
+
+        # The place of the numbers, and not of the supervisor
+        assert %{line: 4, col: 19} = error.location
+        assert error.message =~ "greater than 0"
+
+        assert error.fix_hint =~
+                 "'max_restarts: 3 per 60s' allows at most 3 restarts in 60 seconds"
+      end
+    end
+
+    test "that is not of the form 'N per Ns' is a syntax error" do
+      for written <- ["3", "3 per", "per 5s", "3 per 5", "3 per 5m", "3.0 per 5s", "+3 per 5s"] do
+        assert %{code: "E0001", message: message} = error("child Plain max_restarts: #{written}")
+        assert message =~ "'N per Ns'"
+      end
+    end
+  end
+
+  test "strategy and max_restarts are written once" do
+    for {name, one, other} <- [
+          {"strategy", "one_for_one", "one_for_all"},
+          {"strategy", "one_for_one", "one_for_one"},
+          {"max_restarts", "3 per 5s", "9 per 60s"}
+        ] do
+      # The second one can come right after the first, or later, and need not be complete.
+      for between <- ["", "child Plain"], second <- [other, ""] do
+        body = "#{name}: #{one}\n#{between}\n#{name}: #{second}"
+        assert %{code: "E0001", location: %{line: 5, col: 1}} = error = error(body)
+        assert error.message == "'#{name}' is given twice for this supervisor"
+        assert error.fix_hint == "Keep one of the two"
+      end
+    end
+  end
+
+  describe "the name of a supervisor" do
+    test "belongs to one supervisor of the module" do
+      second = "supervisor Main { child Plain }"
+
+      assert %{code: "E0011", severity: :error, location: %{line: 31}} =
+               error = error("child Plain", second)
+
+      assert error.message ==
+               "Duplicate definition: supervisor 'Main' is already defined in this scope"
+
+      assert [%{code: "E0011"}, %{code: "E0011"}] =
+               diagnostics(desk("child Plain", second <> "\n" <> second))
+    end
+
+    # Nothing in a program refers to a supervisor by its name.
+    test "can be that of an agent, a type or an enum" do
+      for name <- ~w(Plain Shift Priority) do
+        assert [] = diagnostics(desk("child Plain", "supervisor #{name} { child Plain }"))
+      end
+    end
+  end
+
   test "an empty supervisor: the fix is an agent that needs no options" do
     assert %{code: "E0042", severity: :warning, fix_code: "child Plain"} = error("")
 
@@ -334,6 +401,20 @@ defmodule Skein.SupervisorTest do
   # ------------------------------------------------------------------
   # Properties
   # ------------------------------------------------------------------
+
+  property "max_restarts takes two positive numbers, and the fix of any other two works" do
+    check all(count <- integer(), period <- integer()) do
+      source = desk("child Plain\n    max_restarts: #{count} per #{period}s")
+
+      if count > 0 and period > 0 do
+        assert diagnostics(source) == []
+      else
+        assert [%{code: "E0041"} = error] = diagnostics(source)
+        assert {:ok, fixed} = Skein.Error.Edit.apply_fix(source, error)
+        assert diagnostics(fixed) == []
+      end
+    end
+  end
 
   # A type, with the source text of a value of that type.
   defp typed_value do

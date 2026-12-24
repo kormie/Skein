@@ -291,10 +291,10 @@ defmodule Skein.Runtime.LlmTest do
   end
 
   # ------------------------------------------------------------------
-  # Test backend conformance / leniency (skein-testing #4, #19, #27)
+  # What the test backend answers, and what counts as JSON
   # ------------------------------------------------------------------
 
-  describe "test backend conforms to the requested schema (#4)" do
+  describe "test backend conforms to the requested schema" do
     test "json/5 synthesizes a value shaped like T, not a fixed canned map" do
       schema = %{
         "type" => "object",
@@ -332,7 +332,7 @@ defmodule Skein.Runtime.LlmTest do
     end
   end
 
-  describe "test backend implements stream (#19)" do
+  describe "test backend implements stream" do
     test "stream/5 assembles deterministic non-empty text offline" do
       assert {:ok, text} =
                Llm.stream(
@@ -348,7 +348,7 @@ defmodule Skein.Runtime.LlmTest do
     end
   end
 
-  describe "lenient JSON parsing (#27)" do
+  describe "lenient JSON parsing" do
     test "extracts JSON wrapped in a ```json code fence" do
       Llm.set_backend(Skein.Runtime.LlmTest.FencedJsonBackend)
 

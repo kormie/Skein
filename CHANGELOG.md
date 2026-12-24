@@ -263,6 +263,13 @@
 - **The event log holds whole prompts, inputs and request bodies as plain text.** Before, prompts were cut after 200 characters. The headers that a request sends are not recorded. A recording holds the same data, so read it before you commit it.
 - `skein trace --json` has new fields: `run`, `instance_id`, `supervisor`, `phase`, `to`, `reason` and `error`. `reason` and `error` can quote data of the program.
 - `skein test` writes warnings and crash reports to stderr, so standard output has only the result.
+- A negative number in `max_restarts` is an `E0041` now, as 0 already was, and no longer a syntax error. The error points at the two numbers, its hint shows the form with real numbers, and its fix can be applied.
+- **Breaking:** a second `strategy:` or `max_restarts:` in a supervisor is a syntax error (`E0001`). Before, one of the two won without a word.
+- **Breaking:** two supervisors of a module cannot have the same name (`E0011`).
+- The specification says that `tool.call` checks the output of a tool too. Output that does not fit is an `Err(ToolError.ValidationError(tool, violations))`, and each message starts with `output:`. The runtime has always done this.
+- The specification says that `llm.stream` calls `on_chunk` when the answer is complete, and not while the model writes. The behaviour is the same as before, and the roadmap lists it as a known gap.
+- `docs/ARCHITECTURE.md` is a short tour of the code as it is.
+- The texts that `skein new` writes are plainer.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

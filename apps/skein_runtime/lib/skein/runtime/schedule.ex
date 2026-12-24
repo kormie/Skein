@@ -1,42 +1,23 @@
 defmodule Skein.Runtime.Schedule do
   @moduledoc """
-  Cron-style schedule dispatch for compiled Skein schedule handlers.
+  Runs schedule handlers at the times that their cron expressions name.
 
-  Manages registrations between cron expressions and handler functions.
-  Registered handlers fire automatically: a periodic tick (1s by default)
-  evaluates every registered cron expression against the wall clock and
-  fires matching handlers through the dispatch path, at most once per
-  cron minute. Handlers can also be triggered manually.
-
-  ## Usage
-
-  Schedule handlers declared in Skein source:
-
-      handler schedule "*/5 * * * *" () -> {
-        respond.json(200, "tick")
-      }
-
-  Are compiled and registered at startup (`Skein.Runtime.Server` does this
-  for every `:schedule` entry in the module's `__handlers__/0`):
-
-      Skein.Runtime.Schedule.register("*/5 * * * *", MyModule, :__handler_0__)
-
-  For testing, handlers can be triggered manually (no dedup applies):
-
-      Skein.Runtime.Schedule.trigger("*/5 * * * *")
+  `Skein.Runtime.Server` registers the `handler schedule "..."` declarations of a module
+  when a service starts. One process looks at the clock every second. It runs the handlers
+  that are due one after the other, each at most once in a minute.
 
   ## Configuration
 
-  - `config :skein_runtime, schedule_auto_tick: false` — disable the
-    periodic tick (the test suite does this; ticks are injected instead)
-  - `config :skein_runtime, schedule_tick_ms: 1_000` — tick granularity
+  - `config :skein_runtime, schedule_auto_tick: false`: do not look at the clock. The tests
+    of the runtime do this, and pass a time to `tick_at/1`
+  - `config :skein_runtime, schedule_tick_ms: 1_000`: how often to look
 
   ## Cron expressions
 
-  Standard 5 fields (minute, hour, day-of-month, month, weekday), each
-  a comma-separated list of `*`, `n`, `a-b`, `*/n`, or `a-b/n`. Weekday
-  is 0-7 with both 0 and 7 meaning Sunday. When both day-of-month and
-  weekday are restricted, the match is their OR (standard cron rule).
+  There are five fields: minute, hour, day of the month, month and weekday. The time is UTC.
+  Each field is a list, with commas, of `*`, `n`, `a-b`, `*/n` or `a-b/n`. Weekday 0 and 7
+  are both Sunday. If both the day of the month and the weekday are given, one of them is
+  enough, as cron does it.
   """
 
   use GenServer
@@ -52,12 +33,10 @@ defmodule Skein.Runtime.Schedule do
   ]
 
   @doc """
-  Starts the schedule dispatcher process.
+  Starts the process.
 
-  Options:
-  - `:name` — process name (default `#{inspect(__MODULE__)}`)
-  - `:auto_tick` — start the periodic tick (default from app env, `true`)
-  - `:tick_ms` — tick interval in ms (default from app env, 1000)
+  Options: `:name`, and `:auto_tick` and `:tick_ms`, which go before the configuration in
+  the module doc.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -66,9 +45,8 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Registers a module's handler function for a cron expression.
-
-  Returns `{:error, reason}` for an invalid cron expression.
+  Registers a handler of a compiled module. Returns `{:error, reason}` if the cron
+  expression is wrong.
   """
   @spec register(String.t(), module(), atom()) :: :ok | {:error, String.t()}
   def register(cron_expr, module, handler_fn) do
@@ -77,9 +55,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Registers a function for a cron expression (for testing).
-
-  Returns `{:error, reason}` for an invalid cron expression.
+  Registers a function, for tests.
   """
   @spec register_fn(String.t(), function()) :: :ok | {:error, String.t()}
   def register_fn(cron_expr, fun) when is_function(fun, 1) do
@@ -88,9 +64,8 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Manually triggers all handlers registered for the given cron expression.
-  Returns `:ok` even if no handlers are registered. Manual triggering is
-  not deduplicated against automatic firing.
+  Runs all handlers of this cron expression now, however often they have run in this
+  minute. Returns `:ok` also if there are none.
   """
   @spec trigger(String.t()) :: :ok
   def trigger(cron_expr) do
@@ -99,9 +74,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Evaluates all registered cron expressions at the given time, firing
-  matching handlers (with per-minute dedup) exactly as the periodic tick
-  does. Used by tests to drive the clock deterministically.
+  Runs the handlers that are due at this time, as the process does every second. For tests.
   """
   @spec tick_at(DateTime.t()) :: :ok
   def tick_at(%DateTime{} = datetime) do
@@ -110,7 +83,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Returns a list of all registered cron expressions.
+  Returns the cron expressions that have a handler.
   """
   @spec list_schedules() :: [String.t()]
   def list_schedules do
@@ -119,7 +92,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Resets all registrations. Used in tests.
+  Forgets all handlers, for tests.
   """
   @spec reset_all() :: :ok
   def reset_all do
@@ -135,9 +108,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Parses a standard 5-field cron expression into a structured map.
-
-  Fields: minute, hour, day (of month), month, weekday
+  Splits a cron expression into its five fields.
 
   ## Examples
 
@@ -168,10 +139,8 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Compiles a cron expression into a matcher usable with `cron_match?/2`.
-
-  Each field compiles to `:any` (for `*`) or the set of matching integer
-  values. Weekday 7 normalizes to 0 (Sunday).
+  Prepares a cron expression for `cron_match?/2`. A field becomes `:any` for `*`, or the set
+  of its numbers.
   """
   @spec compile_cron(String.t()) :: {:ok, map()} | {:error, String.t()}
   def compile_cron(expr) when is_binary(expr) do
@@ -194,10 +163,7 @@ defmodule Skein.Runtime.Schedule do
   end
 
   @doc """
-  Returns true when the compiled cron expression matches the given time.
-
-  Standard cron rule: when both day-of-month and weekday are restricted
-  (non-`*`), the date matches if either field matches.
+  If the handlers of this cron expression are due at this time.
   """
   @spec cron_match?(map(), DateTime.t()) :: boolean()
   def cron_match?(compiled, %DateTime{} = datetime) do
@@ -271,8 +237,7 @@ defmodule Skein.Runtime.Schedule do
   # Internal
   # ------------------------------------------------------------------
 
-  # Fires every registration whose cron expression matches the given
-  # time and hasn't already fired in this cron minute.
+  # The process looks at the clock many times in a minute, so it notes who has run.
   defp do_tick(datetime, state) do
     minute_key = {datetime.year, datetime.month, datetime.day, datetime.hour, datetime.minute}
 
@@ -299,8 +264,6 @@ defmodule Skein.Runtime.Schedule do
   # Cron field compilation and matching
   # ------------------------------------------------------------------
 
-  # A field compiles to :any (wildcard with no step) or a MapSet of the
-  # matching integers. Comma-separated terms union together.
   defp compile_field("*", _min, _max), do: {:ok, :any}
 
   defp compile_field(field, min, max) do
@@ -392,8 +355,7 @@ defmodule Skein.Runtime.Schedule do
   defp field_match?(:any, _value), do: true
   defp field_match?(values, value), do: MapSet.member?(values, value)
 
-  # Standard cron: when both day-of-month and weekday are restricted, the
-  # date matches if EITHER matches; otherwise the restricted one decides.
+  # If both the day of the month and the weekday are given, one of them is enough.
   defp date_match?(:any, weekday_matcher, _day, weekday),
     do: field_match?(weekday_matcher, weekday)
 
@@ -403,8 +365,7 @@ defmodule Skein.Runtime.Schedule do
     field_match?(day_matcher, day) or field_match?(weekday_matcher, weekday)
   end
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

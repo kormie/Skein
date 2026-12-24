@@ -1,9 +1,7 @@
 defmodule Skein.Runtime.NondeterminismTest do
   @moduledoc """
-  Resolution of the `uuid`/`instant` generator effects (#282): scenario
-  `implement` provider (via the capability stack) → replay → live. The legacy
-  `Skein.Runtime.Dependencies` / `with_overrides` is retired; deterministic test
-  values now come from a pushed capability envelope.
+  Where `uuid.new()` and `instant.now()` get their value: from the `implement` block of
+  the scenario, else from the recorded trace, else from the real source.
   """
   use ExUnit.Case, async: false
 
@@ -19,8 +17,7 @@ defmodule Skein.Runtime.NondeterminismTest do
     :ok
   end
 
-  # An incrementing uuid provider closure, mirroring the old `:incrementing`
-  # override but installed through a capability envelope.
+  # A stand-in that counts.
   defp incrementing_uuid do
     counter = :counters.new(1, [])
 
