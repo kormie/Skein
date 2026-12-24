@@ -291,6 +291,7 @@ defmodule Skein.CodeGen.CoreErlang do
     end)
   end
 
+  # The analyzer refuses every program that is wrong, so an error here is ours.
   defp compile_core_forms(mod, meta) do
     case :compile.forms(mod, [:from_core, :binary, :return_errors]) do
       {:ok, _, beam_binary} ->
@@ -303,10 +304,15 @@ defmodule Skein.CodeGen.CoreErlang do
         {:error,
          [
            %Error{
-             code: "E0001",
+             code: "E0055",
              severity: :error,
-             message: "Core Erlang compilation failed: #{inspect(errors)}",
-             location: %{file: meta.file, line: 1, col: 1}
+             message:
+               "This is a bug in the Skein compiler, not in your program. The Erlang " <>
+                 "compiler refused the code that Skein made: #{inspect(errors)}",
+             location: %{file: meta.file, line: 1, col: 1},
+             fix_hint:
+               "Please report it, with this message and the source of the program: " <>
+                 "https://github.com/kormie/Skein/issues/new/choose"
            }
          ]}
     end

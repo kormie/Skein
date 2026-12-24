@@ -108,6 +108,10 @@
       "category": "Name",
       "severity": "error"
     },
+    "E0055": {
+      "category": "Compiler",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"

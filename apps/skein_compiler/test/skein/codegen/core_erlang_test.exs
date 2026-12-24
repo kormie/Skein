@@ -34,6 +34,23 @@ defmodule Skein.CodeGen.CoreErlangTest do
     compile!(source)
   end
 
+  # Every program that the analyzer accepts must compile, so this one goes around it.
+  test "code that the Erlang compiler refuses is a bug of the Skein compiler, and says so" do
+    source = "module M { fn f() -> Int { 1 } fn f() -> Int { 2 } }"
+    {:ok, tokens} = Skein.Lexer.tokenize(source)
+    {:ok, ast} = Skein.Parser.parse(tokens, "twice.skein")
+
+    assert {:error, [error]} = Skein.CodeGen.CoreErlang.generate(ast)
+    assert %{code: "E0055", severity: :error, location: %{file: "twice.skein"}} = error
+
+    assert error.message =~
+             ~r/\AThis is a bug in the Skein compiler, not in your program. The Erlang compiler refused the code that Skein made: ./
+
+    assert error.fix_hint =~ "https://github.com/kormie/Skein/issues/new/choose"
+    assert error.fix_code == nil
+    assert {:ok, _} = Jason.encode(error)
+  end
+
   describe "hello.skein" do
     test "greet/1 returns interpolated greeting" do
       mod =

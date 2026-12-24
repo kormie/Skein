@@ -139,8 +139,8 @@ Errors are returned as lists throughout the pipeline:
 # Parser error
 {:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'ident'"}]}
 
-# Code generator error
-{:error, [%Skein.Error{message: "Core Erlang compilation failed: ..."}]}
+# Code generator error: a bug in the compiler
+{:error, [%Skein.Error{code: "E0055", message: "This is a bug in the Skein compiler, not in your program. ..."}]}
 ```
 
 The compiler's `with` chain short-circuits on the first error list.
@@ -244,6 +244,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+
+### Compiler Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0055 | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. Please [report it](https://github.com/kormie/Skein/issues/new/choose), with the message and the source |
 
 ### Warnings
 
