@@ -115,7 +115,7 @@ defmodule Skein.Runtime.ToolTest do
   end
 
   # ------------------------------------------------------------------
-  # Output Option coercion (#294 / B5)
+  # Output Option coercion
   # ------------------------------------------------------------------
 
   describe "output Option coercion" do

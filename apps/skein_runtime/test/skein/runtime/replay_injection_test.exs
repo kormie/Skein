@@ -1,11 +1,8 @@
 defmodule Skein.Runtime.ReplayInjectionTest do
   @moduledoc """
-  Tests for replay interception of LLM, HTTP, and tool effects (issue #73).
-
-  When `Replay.with_replay/2` is active in the calling process, effect calls
-  are served from the recorded trace instead of reaching real backends. A
-  failing LLM backend and dead network endpoints prove that replayed calls
-  never leave the process.
+  Under `Replay.with_replay/2`, calls to models, HTTP servers and tools are answered from
+  the recorded trace. A model backend that always fails and addresses where nobody
+  listens show that a replayed call never goes out.
   """
   use ExUnit.Case, async: false
 
@@ -233,8 +230,7 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         }
       ]
 
-      # A non-2xx is the spec HttpError.Status variant the caller can match on
-      # (skein-testing#22), no longer an opaque raise.
+      # What the pattern `HttpError.Status(code, body)` matches.
       Replay.with_replay(trace, fn ->
         assert {:error, {:status, 404, "not found"}} =
                  Http.get("http://localhost:1/missing", @http_caps)

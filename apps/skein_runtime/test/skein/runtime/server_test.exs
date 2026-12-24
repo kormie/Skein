@@ -46,7 +46,6 @@ defmodule Skein.Runtime.ServerTest do
     {String.to_integer(status_code), body}
   end
 
-  # Servers bind port 0; read the OS-assigned port back (#338)
   defp server_port(server), do: Skein.Runtime.TestPorts.server_port(server)
 
   describe "schedule handler registration" do
@@ -221,7 +220,7 @@ defmodule Skein.Runtime.ServerTest do
     end
   end
 
-  describe "multi-module routing (#21)" do
+  describe "multi-module routing" do
     test "mounts HTTP handlers from every module behind one server" do
       mod_a =
         compile_module!("""
@@ -239,8 +238,7 @@ defmodule Skein.Runtime.ServerTest do
         }
         """)
 
-      # A module with no HTTP handlers must not shadow the others (the
-      # original bug mounted exactly one module's router, often this kind).
+      # A module with no HTTP handlers must not hide the others.
       mod_c =
         compile_module!("""
         module ServerMultiC {

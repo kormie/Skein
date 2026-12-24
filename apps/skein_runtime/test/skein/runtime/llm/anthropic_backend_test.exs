@@ -193,10 +193,8 @@ defmodule Skein.Runtime.Llm.AnthropicBackendTest do
   end
 
   describe "stream/3 against a stub SSE server" do
-    # Regression for the receive loop matching on the whole
-    # Req.Response.Async struct instead of its ref — real streaming
-    # received nothing and timed out (found while building the Bedrock
-    # event-stream loop, issue #178).
+    # A test backend gives its pieces directly, so only a real response over HTTP shows
+    # that the messages of the connection are recognised.
 
     defmodule StubServer do
       @behaviour Plug

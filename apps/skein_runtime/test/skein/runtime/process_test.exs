@@ -236,7 +236,7 @@ defmodule Skein.Runtime.ProcessTest do
     end
   end
 
-  describe "scenario capability-context propagation to spawned work (#282)" do
+  describe "spawned work runs under the scenario that spawned it" do
     test "spawn/4 work body inherits the active capability envelope" do
       parent = self()
       caps = [%{kind: "process.spawn", params: []}]
@@ -277,8 +277,7 @@ defmodule Skein.Runtime.ProcessTest do
     end
   end
 
-  # Resolves the "uuid" effect through the active capability stack, returning the
-  # provider's value or :no_provider — used to observe envelope propagation.
+  # What the scenario answers to `uuid.new()`, if there is one.
   defp resolve_uuid do
     case CapabilityStack.resolve("uuid") do
       {:implement, provider} -> provider.()

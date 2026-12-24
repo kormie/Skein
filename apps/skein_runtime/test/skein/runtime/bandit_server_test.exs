@@ -17,7 +17,6 @@ defmodule Skein.Runtime.BanditServerTest do
   defp analyze_ok!({:ok, ast, _warnings}), do: ast
   defp analyze_ok!({:error, errors}), do: raise("Compilation failed: #{inspect(errors)}")
 
-  # Servers bind port 0; read the OS-assigned port back (#338)
   defp server_port(server), do: Skein.Runtime.TestPorts.server_port(server)
 
   # Helper to make HTTP requests using :httpc

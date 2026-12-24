@@ -1,6 +1,5 @@
-# Shared helper for test HTTP servers (#338): never pick a random port.
-# Bind port 0 and read the OS-assigned port back, so concurrently running
-# suites (or lingering listeners) can never collide with `:eaddrinuse`.
+# HTTP servers of tests ask the operating system for a free port (port 0), so two of them
+# never want the same one.
 defmodule Skein.Runtime.TestPorts do
   @doc """
   Starts a Bandit server bound to an OS-assigned port on 127.0.0.1 and

@@ -1,8 +1,7 @@
 defmodule Skein.Runtime.Llm.AwsSsoProviderTest do
   @moduledoc """
   Tests for the IAM Identity Center (SSO) credential provider against a
-  stub SSO portal — the AWS-free CI path for `aws sso login`-based
-  local dev (issue #236).
+  stub SSO portal, for people who log in with `aws sso login`.
   """
   use ExUnit.Case, async: false
 

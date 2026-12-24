@@ -1,30 +1,18 @@
 defmodule Skein.CLI.DogfoodCorpusTest do
   @moduledoc """
-  The **dogfood conformance gate** (#262, Wave D): compiles, loads, and RUNS
-  the checked-in reductions of the two external dogfood ports on every
-  `mix test` — so every Skein PR executes real downstream programs, not just
-  first-party examples.
+  Compiles and runs the tests of two real programs that other repositories keep, so that a
+  change to Skein is tried on more than our own examples. `conformance/dogfood/<name>/`
+  has a small copy of each, and `conformance/dogfood.json` says of which commit:
 
-  The corpus lives at `conformance/dogfood/<name>/` (a full `skein test`
-  project each) and is pinned to an upstream revision in
-  `conformance/dogfood.json`:
+  - `dungeon`, from kormie/skein-testing: HTTP, store, llm and tool.call, in scenarios
+  - `fablepool`, from kormie/FablePool-skein: a larger program that is mostly plain code
 
-  - `dungeon` — kormie/skein-testing (HTTP + store + llm + tool.call through
-    scenario envelopes)
-  - `fablepool` — kormie/FablePool-skein (the reduced FablePool conformance
-    program: deterministic string-fingerprint canonicalization, convergence,
-    cascade invalidation, conflict resolution, provenance walk, capability
-    grants/attestations/revocation — all as application code)
+  Each names how many tests it has. Otherwise a file that no longer compiles would take
+  its tests with it, and the rest would pass.
 
-  Each project's declared `expected_tests` count is asserted exactly, so a
-  file that silently stops compiling (API drift — e.g. the ambient
-  `Uuid.new()` removal that broke both ports before this gate existed) can
-  never fake green by running fewer tests. Compile failures print the full
-  structured diagnostics.
-
-  When a Skein change legitimately breaks the corpus: migrate the upstream
-  port, bump its pin in dogfood.json, and refresh the checked-in copy in the
-  same PR.
+  If a change to Skein breaks one of them for a good reason, change the program in its own
+  repository, name the new commit in `dogfood.json`, and copy it here, all in the same
+  pull request.
   """
   use ExUnit.Case, async: false
 
@@ -36,8 +24,7 @@ defmodule Skein.CLI.DogfoodCorpusTest do
   @pins @pins_file |> File.read!() |> Jason.decode!()
 
   setup do
-    # `skein test` applies each project's skein.toml LLM profile, which
-    # mutates the process-global backend — restore it afterwards.
+    # `skein test` sets the model backend of the project, for the whole VM.
     previous_backend = Skein.Runtime.Llm.get_backend()
     on_exit(fn -> Skein.Runtime.Llm.set_backend(previous_backend) end)
     :ok
@@ -80,7 +67,7 @@ defmodule Skein.CLI.DogfoodCorpusTest do
 
         flunk(
           "dogfood project '#{name}' no longer compiles against this revision " <>
-            "(API drift — migrate the port, bump the pin, refresh the corpus copy):\n" <>
+            "(change the program, then the commit in dogfood.json and the copy):\n" <>
             details
         )
       end
@@ -95,8 +82,8 @@ defmodule Skein.CLI.DogfoodCorpusTest do
 
       assert result.total == expected_tests,
              "dogfood project '#{name}' ran #{result.total} tests but the pin " <>
-               "expects exactly #{expected_tests} — a file was silently skipped " <>
-               "or the corpus copy drifted from conformance/dogfood.json"
+               "expects exactly #{expected_tests} — a file was skipped, or the copy " <>
+               "is not the one that conformance/dogfood.json describes"
     end
   end
 end

@@ -1,8 +1,6 @@
 defmodule Skein.CLI.ConfigTest do
   @moduledoc """
-  Tests for skein.toml parsing and LLM environment profile resolution
-  (issue #107): the capability declaration never changes — only the
-  backend serving the call does, selected by SKEIN_ENV / --env.
+  Tests for reading `skein.toml` and choosing the model backend with SKEIN_ENV or --env.
   """
   use ExUnit.Case, async: false
 

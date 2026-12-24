@@ -1,11 +1,10 @@
 defmodule Skein.Runtime.JsonSchemaTest do
   @moduledoc """
-  The one recursive schema engine (C3/#298): `validate/2` enforces every
-  feature the derived schemas emit — nested objects/arrays, `required`,
-  `enum`, `minimum`/`maximum`, `uniqueItems`, `format`, `oneOf`,
-  `additionalProperties`. `decode/2` checks JSON and turns it into a program
-  value, and `encode/2` is the way back, so `req.json[T]`, `llm.json[T]`,
-  tools, responses and request bodies all share one contract.
+  `validate/2` enforces every feature that the derived schemas use: nested objects and
+  arrays, `required`, `enum`, `minimum`/`maximum`, `uniqueItems`, `format`, `oneOf` and
+  `additionalProperties`. `decode/2` checks JSON and turns it into a program value, and
+  `encode/2` is the way back. `req.json[T]`, `llm.json[T]`, tools and request bodies all
+  go through them.
   """
   # Not async: a variant of unknown type is looked up in every loaded program.
   use ExUnit.Case, async: false
@@ -84,20 +83,20 @@ defmodule Skein.Runtime.JsonSchemaTest do
       assert violation =~ "city"
     end
 
-    test "array ELEMENT types are enforced (dead until C3)" do
+    test "array element types are enforced" do
       value = Map.put(valid_user(), "tags", ["ok", 42])
       assert {:error, [violation]} = JsonSchema.validate(value, @user_schema)
       assert violation =~ "tags[1]"
     end
 
-    test "uniqueItems is enforced (dead until C3)" do
+    test "uniqueItems is enforced" do
       value = Map.put(valid_user(), "scores", [1, 2, 1])
       assert {:error, [violation]} = JsonSchema.validate(value, @user_schema)
       assert violation =~ "scores"
       assert violation =~ "unique"
     end
 
-    test "uuid format is enforced (dead until C3)" do
+    test "uuid format is enforced" do
       value = Map.put(valid_user(), "id", "not-a-uuid")
       assert {:error, [violation]} = JsonSchema.validate(value, @user_schema)
       assert violation =~ "id"

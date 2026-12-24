@@ -1,7 +1,7 @@
 defmodule Skein.CLI.RenderTest do
   @moduledoc """
-  Golden tests for the pure CLI renderer (#284). Output is byte-stable and
-  total over every span kind, so `skein trace` never crashes on a real span.
+  The exact text that `skein trace` and `skein build` print, and that no kind of event
+  makes it crash.
   """
   use ExUnit.Case, async: true
 

@@ -1,11 +1,7 @@
 defmodule Skein.CLI.JsonTest do
   @moduledoc """
-  Contract tests for the versioned JSON output envelope (#284).
-
-  Every command's `--json` output is a stable, documented envelope:
-  `%{"schema" => "skein.<cmd>/v1", "ok" => bool, "data" => {...}}`. These
-  tests pin the schema string, the `ok` flag semantics, and the `data` shape
-  for each command — the agent contract.
+  What each command prints with `--json`: the name of the schema, `ok`, and the fields of
+  `data`. Programs depend on it, so a change here is a change for them.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties

@@ -1,9 +1,6 @@
 defmodule Skein.Runtime.EventStore.SqliteBackendTest do
   @moduledoc """
-  Tests for the SQLite-backed persistent EventStore.
-
-  Verifies events survive process restarts, ETS acts as read cache,
-  and the API is identical to the ETS-only EventStore.
+  Events in a SQLite file: writing them, and loading them into the log.
   """
   use ExUnit.Case, async: false
 

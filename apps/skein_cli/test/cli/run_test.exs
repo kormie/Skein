@@ -514,7 +514,7 @@ defmodule Skein.CLI.RunTest do
     end
   end
 
-  describe "event persistence (#299)" do
+  describe "event persistence" do
     test "run enables persistence at <project>/.skein/events.db by default",
          %{tmp_dir: tmp, src_dir: src} do
       write_service(src, "PersistApi")

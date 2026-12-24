@@ -1,6 +1,6 @@
 defmodule Skein.Runtime.Llm.EventStreamTest do
   @moduledoc """
-  Tests for the AWS event-stream binary codec (issue #178): byte
+  Tests for the AWS event-stream binary codec: byte
   fixtures, frames split across transport-chunk boundaries, and CRC
   corruption.
   """

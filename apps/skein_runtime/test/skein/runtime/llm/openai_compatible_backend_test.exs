@@ -1,7 +1,6 @@
 defmodule Skein.Runtime.Llm.OpenAiCompatibleBackendTest do
   @moduledoc """
-  Tests for the OpenAI-compatible backend against a stub local server —
-  the inference-free CI path for local-model development (issue #107).
+  Tests for the OpenAI-compatible backend against a stub local server.
   """
   use ExUnit.Case, async: false
 
@@ -226,8 +225,7 @@ defmodule Skein.Runtime.Llm.OpenAiCompatibleBackendTest do
             {200, %{"data" => [%{"embedding" => [0.5, -0.25, 1.0]}]}}
         end)
 
-      # The capability keeps the production model name; the per-environment
-      # profile remaps it to the locally hosted embedding model (issue #146).
+      # The program names one model, and `model_map` sends the call to another.
       Llm.set_backend(
         {OpenAiCompatibleBackend,
          %{base_url: base_url, model_map: %{"voyage-3-large" => "nomic-embed-text"}}}

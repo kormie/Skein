@@ -106,7 +106,7 @@ defmodule Skein.CLI.AgentsTest do
       assert AgentsMd.generated_block() =~ "(skein #{vsn})"
     end
 
-    test "matches the docs-site primer source (no drift)" do
+    test "is the text of the primer page on the docs site" do
       primer_path =
         Path.expand(
           "../../../../docs/site/src/content/docs/reference/agent-primer.md",

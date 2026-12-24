@@ -1,7 +1,6 @@
 defmodule Skein.Runtime.Llm.BedrockBackendTest do
   @moduledoc """
-  Tests for the Amazon Bedrock backend against a stub Converse server —
-  the inference-free CI path for Bedrock deployments (issue #173).
+  Tests for the Amazon Bedrock backend against a stub Converse server.
   """
   use ExUnit.Case, async: false
   use ExUnitProperties

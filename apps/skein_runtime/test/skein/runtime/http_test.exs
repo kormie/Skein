@@ -194,8 +194,7 @@ defmodule Skein.Runtime.HttpTest do
       # This will likely fail to connect but should not be blocked by capability check
       result = Http.get("https://api.example.com/data", capabilities)
       # The result will be either {:ok, _} or {:error, _} from the HTTP call,
-      # but NOT a capability denial. A transport failure is an HttpError
-      # variant atom (:timeout / :connection_failed), unchanged by C2.
+      # but NOT a capability denial.
       case result do
         {:error, {:denied, reason}} -> flunk("wildcard capability was denied: #{reason}")
         {:error, reason} when is_atom(reason) -> assert reason in [:timeout, :connection_failed]

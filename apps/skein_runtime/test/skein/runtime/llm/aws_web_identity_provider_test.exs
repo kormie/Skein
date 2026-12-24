@@ -1,8 +1,7 @@
 defmodule Skein.Runtime.Llm.AwsWebIdentityProviderTest do
   @moduledoc """
   Tests for the EKS IRSA web-identity credential provider against a
-  stub STS server — the inference- and AWS-free CI path for the
-  Bedrock credential chain (issue #179).
+  stub STS server.
   """
   use ExUnit.Case, async: false
 
