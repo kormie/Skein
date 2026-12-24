@@ -103,9 +103,9 @@ defmodule Skein.FixCodeSyntaxTest do
 
     for {capability, call, missing} <- [
           {~s|http.out("api.example")|, ~s|http.get("https://api.example/")|,
-           ~s|capability http.out("host")|},
+           ~s|capability http.out("api.example")|},
           {~s|model("anthropic", "claude")|, ~s|llm.chat("claude", "a", "b")|,
-           ~s|capability model("provider", "model")|},
+           ~s|capability model("anthropic", "claude")|},
           {"uuid", "uuid.new()", "capability uuid"}
         ],
         {envelope, fix} <- [{"", whole}, {"capability tool.use(A.B) { }", missing}] do

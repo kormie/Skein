@@ -203,7 +203,7 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 
 **Finding effects.** Four checks need to know where a program calls effects: capability
 checking, the unused-capability warning (W0002), the purity of `test` bodies and providers
-(E0029), and scenario envelopes (E0028). All four ask `Skein.Analyzer.Effects`, which walks
+(E0029), and what a scenario declares (E0028). All four ask `Skein.Analyzer.Effects`, which walks
 the tree with `Skein.AST.children/1`. That function has one clause per AST struct and no
 fallback, so a new struct without a clause raises instead of hiding the effects inside it.
 A test lists every struct in `Skein.AST` and checks each one.
@@ -376,8 +376,8 @@ failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `ht
 `Skein.Runtime.Http`, both consulting the stack first; in production the stack is empty. `Skein.Runtime.Http` follows redirects itself, so every hop passes the capability
 check and these same steps. Each hop is one request over a connection of its own
 (`Skein.Runtime.Http.Exchange`, on Mint), which is never sent again. The analyzer
-computes each tool's transitive effect summary and rejects a scenario
-whose envelope does not cover it (E0028); `implement` providers and `test` bodies must be pure
+follows each scenario and each tool through the functions they use, and rejects a scenario that
+does not declare the tools it calls and what they use (`Skein.Analyzer.Scenarios`, E0028); `implement` providers and `test` bodies must be pure
 (E0029). The earlier process-dictionary override (`Skein.Runtime.Dependencies`) is retired.
 
 **Test-runner default policy (`Skein.Runtime.TestPolicy`, #283).** The `skein test` runner installs a

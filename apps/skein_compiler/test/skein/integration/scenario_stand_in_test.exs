@@ -253,6 +253,31 @@ defmodule Skein.Integration.ScenarioStandInTest do
       """)
     end
 
+    test "keeps its envelope when it calls itself" do
+      run!("""
+      module StandInRecursive {
+        capability uuid
+        capability tool.use(Ids.Down)
+        tool Ids.Down {
+          input { left: Int }
+          output { id: String }
+          implement {
+            match left > 0 {
+              true -> Ok({ id: tool.call(Ids.Down, { left: left - 1 })!.id })
+              false -> { let id = uuid.new() Ok({ id: "${id}" }) }
+            }
+          }
+        }
+        scenario "three levels down" {
+          capability tool.use(Ids.Down) { capability uuid { #{uuid_stand_in("aa")} } }
+          expect {
+            assert tool.call(Ids.Down, { left: 3 })!.id == "00000000-0000-4000-8000-0000000000aa"
+          }
+        }
+      }
+      """)
+    end
+
     test "must have an envelope, also when only the running program knows the tool" do
       # The compiler cannot see what a tool of another module calls.
       compile!("""

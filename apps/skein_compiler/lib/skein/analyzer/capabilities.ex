@@ -424,7 +424,11 @@ defmodule Skein.Analyzer.Capabilities do
     "Use a declared #{word}, or, if this one is meant to be allowed, declare it: #{declaration}"
   end
 
-  defp declaration(capability, target), do: ~s|capability #{capability}("#{escape(target)}")|
+  @doc "The declaration of a capability of this kind for a target, or for several names."
+  @spec declaration(String.t(), String.t() | [String.t()]) :: String.t()
+  def declaration(capability, names) do
+    "capability #{capability}(#{names |> List.wrap() |> Enum.map_join(", ", &~s|"#{escape(&1)}"|)})"
+  end
 
   # The text as it is written between quotes in Skein source.
   defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))

@@ -3,9 +3,9 @@ defmodule Skein.Integration.C4RemainderTest do
   The two verified remainders of #279 (C4), end to end:
 
   1. **`llm.embed` under a scenario `model` envelope** resolves PAST the
-     chat-shaped `implement` provider — `LlmResponse` is text-only, so there
-     is no embed provider form — landing on the deterministic test backend
-     instead of erroring (spec §6.4).
+     chat-shaped `implement` provider, also one for the same model:
+     `LlmResponse` is text-only, so there is no embed provider form. It lands
+     on the deterministic test backend instead of erroring (spec §6.4).
 
   2. **`given` as the home for stateful fixtures** (spec §3.10): its
      bindings evaluate in order before `expect`, in the same scope, so a
@@ -46,18 +46,20 @@ defmodule Skein.Integration.C4RemainderTest do
     mod =
       compile!("""
       module Embedder {
-        capability model("anthropic", "claude-opus-4-8")
         capability model("voyage", "voyage-3-large")
         capability tool.use(Embed.Text)
 
         tool Embed.Text {
           description: "embed a text and report the vector width"
           input { text: String }
-          output { dims: Int }
+          output { dims: Int, said: String }
           errors { EmbedError }
           implement {
             match llm.embed("voyage-3-large", text) {
-              Ok(vector) -> Ok({ dims: List.length(vector) })
+              Ok(vector) -> {
+                let said = llm.chat("voyage-3-large", "sys", text)!
+                Ok({ dims: List.length(vector), said: said })
+              }
               Err(e) -> Err(EmbedError.from(e))
             }
           }
@@ -65,15 +67,16 @@ defmodule Skein.Integration.C4RemainderTest do
 
         scenario "embed works under a chat-shaped model provider" {
           capability tool.use(Embed.Text) {
-            capability model("anthropic", "claude-opus-4-8") {
+            capability model("voyage", "voyage-3-large") {
               implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
-                Ok(LlmResponse { text: "never used by embed" })
+                Ok(LlmResponse { text: "stood in" })
               }
             }
           }
           expect {
             let r = tool.call(Embed.Text, { text: "hello world" })!
             assert r.dims > 0
+            assert r.said == "stood in"
           }
         }
       }

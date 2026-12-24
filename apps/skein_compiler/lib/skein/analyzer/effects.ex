@@ -62,6 +62,40 @@ defmodule Skein.Analyzer.Effects do
   @spec effects(struct()) :: [effect()]
   def effects(node), do: for({:effect, effect} <- reached(node), do: effect)
 
+  @doc """
+  Every effect that a node can cause, in its own code or in the local functions it
+  uses, however many calls away. `functions` has the body of each by name.
+
+  Each effect comes with the functions that lead to it, `[]` when the node calls it
+  itself. A function counts once, where it is used first.
+  """
+  @spec reached_through(struct(), %{String.t() => struct()}) :: [{effect(), [String.t()]}]
+  def reached_through(node, functions) do
+    {effects, _followed} = follow(node, functions, [], MapSet.new())
+    effects
+  end
+
+  defp follow(node, functions, via, followed) do
+    node
+    |> reached()
+    |> Enum.flat_map_reduce(followed, fn
+      {:effect, effect}, followed ->
+        {[{effect, Enum.reverse(via)}], followed}
+
+      {:local_fn, name, _meta}, followed ->
+        if is_map_key(functions, name) and name not in followed,
+          do: follow(functions[name], functions, [name | via], MapSet.put(followed, name)),
+          else: {[], followed}
+    end)
+  end
+
+  @doc """
+  How a message names the functions that lead to an effect. Empty for `[]`.
+  """
+  @spec via([String.t()]) :: String.t()
+  def via([]), do: ""
+  def via(functions), do: " (reached via #{Enum.join(functions, " -> ")})"
+
   defp reached_inside(node), do: node |> AST.children() |> Enum.flat_map(&reached/1)
 
   defp called(%AST.Call{target: %AST.Identifier{name: name}, meta: meta}),
