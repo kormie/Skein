@@ -101,26 +101,30 @@ When a type mismatch is detected, the analyzer produces a structured error:
 | E0010 | Undefined identifier |
 | E0011 | Duplicate definition |
 | E0012 | Missing capability declaration |
-| E0020 | Type mismatch — including operator type errors and wrong argument counts for fn, stdlib, and effect calls |
-| E0021 | Non-exhaustive match on a boolean (error) |
-| E0024 | Unknown type name (error); non-exhaustive match on an enum, Result, or Option (error) |
+| E0020 | Type mismatch — including operator type errors and wrong argument counts for fn, stdlib, and effect calls, and patterns that can never match |
+| E0021 | Non-exhaustive match on a `Bool` |
+| E0024 | Unknown type name; non-exhaustive match on a value of any other type |
 | E0025 | Invalid constraint annotation |
 | E0056 | Wrong number of type parameters |
 
 ### Match Exhaustiveness
 
-A match on a closed type (Bool, enums, Result, Option) must cover every case. A missing arm is a **compile error**, not a warning — this code does not compile:
+A `match` takes every value of its type, so at run time one arm always fits. A match that leaves out a value does not compile, and the error names what is missing:
 
 ```skein
 fn check(x: Bool) -> String {
   match x {
     true -> "yes"
-    -- error E0021: Non-exhaustive match: missing pattern 'false'
+    -- error E0021: Non-exhaustive match on Bool: missing pattern(s) false
   }
 }
 ```
 
 Add a `false -> ...` arm or a wildcard `_` pattern to make it compile.
+
+- **Every depth counts.** `Ok(Some(_))` and `Err(_)` leave out `Ok(None)`. `Err(NotFound)` leaves out the other errors, so add an `Err(_)` arm.
+- **Some types have too many values to list.** `Int`, `Float`, `String`, `Uuid`, `Json`, records, lists and maps need an arm with `_` or a name. So does a value whose type the compiler does not know, such as what `memory.get` returns. A field with `@one_of` is still a `String`. Give it an enum type if you want a match without `_`.
+- **An arm with a guard does not count,** because the guard can be false.
 
 ## Type Declarations
 
@@ -406,11 +410,11 @@ fn area(s: Shape) -> Int {
 
 At runtime, `Shape.Circle(5)` is represented as the tuple `{:circle, 5}` and `Shape.Rect(3, 4)` as `{:rect, 3, 4}`. Simple variants without fields (like `Active`) compile to atoms (`:active`). These forms never reach JSON: see [Values as JSON](#values-as-json).
 
-The analyzer checks that all enum variants are covered in a match expression (a missing variant is error E0024). A wildcard `_` arm satisfies this check.
+A pattern has the shape of its variant. `Circle` has data, so its pattern is `Shape.Circle(_)` or `Shape.Circle(r)`, and `Shape.Circle` alone is an error (E0020). `Active` has none, so its pattern is `Active`, and `Active()` is an error. The error says how to write it.
 
-### Exhaustiveness Caveat
+### Data Counts Too
 
-Exhaustiveness checking operates at the **variant level**, not at the value level within variant fields. For example:
+A match is complete only if it also takes all the data of each variant. This one does not compile:
 
 ```skein
 enum Action {
@@ -420,21 +424,21 @@ enum Action {
 
 fn handle(a: Action) -> String {
   match a {
-    Action.GetUser(5) -> "found user 5"   -- only matches id=5
+    Action.GetUser(5) -> "found user 5"   -- only for id 5
     Action.DeleteUser(id) -> "deleted"
+    -- error E0024: Non-exhaustive match on Action: missing pattern(s) GetUser(_)
   }
 }
 ```
 
-Variant-level coverage is satisfied because an arm exists for `GetUser` — but at runtime, `Action.GetUser(10)` would raise `case_clause` because the literal `5` does not match `10`. The analyzer warns about exactly this (W0004): "Match on Action covers only specific values of GetUser: other GetUser(...) values raise case_clause at runtime". To clear the warning, use a variable pattern or add a wildcard arm:
+Give the data a name, or add a wildcard arm:
 
 ```skein
 fn handle(a: Action) -> String {
   match a {
-    Action.GetUser(id) -> "found user"     -- matches all GetUser values
+    Action.GetUser(5) -> "found user 5"
+    Action.GetUser(id) -> "found user"     -- all other users
     Action.DeleteUser(id) -> "deleted"
   }
 }
 ```
-
-Variant-level coverage is an error-grade check (a missing variant is E0024); value-level coverage inside a variant is warning-grade (W0004) — the match still compiles, but the warning tells you a runtime `case_clause` is possible.

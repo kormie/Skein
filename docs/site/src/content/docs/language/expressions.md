@@ -147,6 +147,8 @@ Match arms can have:
 - **Enum variant patterns:** `Active`, `Status.Active` (matches atom variants)
 - **Enum variant with fields:** `Event.Charge(amt)` (destructures into bound variables)
 
+A pattern has the shape and the type of the value. A variant with fields has parentheses with one pattern for each field, and a variant without fields has none: `Event.Charge(_)` and `Active`, not `Event.Charge` and `Active()`. The same goes for `Some(_)`, `None`, `Ok(_)` and `Err(_)`. A pattern that can never match is an error (E0020, or E0010 for a name that is no variant).
+
 The first arm that fits a value takes it. An arm that never runs, because one arm above it takes all its values, gets a warning (W0009): it is below `_` or a plain name, it is the second one for the same literal, or it is for a variant and the arm above takes all its data. Below `Ok(_)` an arm `Ok(1)` never runs, but below `Ok(1)` an arm `Ok(2)` does. An arm above that has a guard does not count.
 
 A plain name in a pattern never compares. In `match a { b -> ... }`, `b` is a new name for the value of `a`. To compare, write a guard: `other if other == b -> ...`.
@@ -205,8 +207,8 @@ Guards see the pattern's bindings and must be `Bool`. They are restricted to a
 guard-safe subset — literals, bindings, field access, comparisons, boolean
 operators, and `+`/`-`/`*` arithmetic. Calls, effects, division, and string
 interpolation in a guard are compile errors (`E0027`); compute those values in
-a `let` before the match. A guarded arm does not count toward exhaustiveness,
-and a `match` where every arm's guard fails raises `case_clause` at runtime.
+a `let` before the match. A guard can be false, so an arm with one does not count
+when the compiler checks that the `match` takes every value.
 
 A guard can read a field of a value whose type is not known, such as a response
 body, and a field that is not there crashes the `match`. Check on the left of
@@ -219,7 +221,7 @@ match response.body.kind {
 }
 ```
 
-See [Types > Enum Variant Matching](/Skein/language/types/#enum-variant-matching) for details on exhaustiveness checking.
+A `match` takes every value of its type, or it does not compile. See [Types > Match Exhaustiveness](/Skein/language/types/#match-exhaustiveness).
 
 ## Function Calls
 

@@ -2443,9 +2443,10 @@ defmodule Skein.CodeGen.CoreErlang do
     if exhaustive?, do: clauses, else: clauses ++ [no_match_clause()]
   end
 
-  # The last clause of a case whose other clauses can all fail. Without it the
-  # OTP compiler has no way out of the case, and rejects the module or crashes.
-  # It raises the usual error of a match that covers nothing (case_clause).
+  # The analyzer has checked that the arms take every value of the type, but the OTP
+  # compiler does not know the type. Without a last clause it has no way out of the case,
+  # and rejects the module or crashes. A value that is not of its type, such as a message
+  # from another module, gets here, and raises the usual error (case_clause).
   defp no_match_clause do
     value = :cerl.c_var(gen_var())
 

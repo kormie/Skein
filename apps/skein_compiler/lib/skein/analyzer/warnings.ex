@@ -1,11 +1,10 @@
 defmodule Skein.Analyzer.Warnings do
   @moduledoc """
-  Finds what a program declares and does not use, matches that may miss a value, and
-  arms of a match that no value reaches.
+  Finds what a program declares and does not use, and arms of a match that no value
+  reaches.
 
   - W0001: a `let`, or a value in `given`, that nothing uses.
   - W0002: a capability that no effect and no handler needs.
-  - W0004: a match in which a variant only has arms for some values of its data.
   - W0009: an arm that never runs, because an arm above it takes all its values.
   """
 
@@ -15,61 +14,6 @@ defmodule Skein.Analyzer.Warnings do
   alias Skein.AST
   alias Skein.CodeGen.Variant
   alias Skein.Error
-
-  @doc """
-  W0004: an arm such as `Charged(100)` covers one value of a variant only. Warns
-  unless another arm covers the rest: any other value stops the program. Only called
-  when no arm covers everything.
-  """
-  @spec value_level_warnings(String.t(), [AST.MatchArm.t()], map()) :: [Error.t()]
-  def value_level_warnings(enum_name, arms, env) do
-    arms
-    |> Enum.filter(&match?(%AST.MatchArm{pattern: %AST.Call{target: %AST.Identifier{}}}, &1))
-    |> Enum.group_by(fn %AST.MatchArm{
-                          pattern: %AST.Call{target: %AST.Identifier{name: name}}
-                        } ->
-      Analyzer.strip_enum_prefix(name, enum_name)
-    end)
-    |> Enum.sort_by(fn {variant, _arms} -> variant end)
-    |> Enum.flat_map(fn {variant, variant_arms} ->
-      generally_covered =
-        Enum.any?(variant_arms, fn %AST.MatchArm{pattern: %AST.Call{args: args}} ->
-          Enum.all?(args, &binding_pattern?/1)
-        end)
-
-      literal_arm =
-        Enum.find(variant_arms, fn %AST.MatchArm{pattern: %AST.Call{args: args}} ->
-          Enum.any?(args, &(not binding_pattern?(&1)))
-        end)
-
-      if generally_covered or literal_arm == nil do
-        []
-      else
-        %AST.MatchArm{
-          pattern: %AST.Call{target: %AST.Identifier{name: pattern_name}, meta: pattern_meta}
-        } = literal_arm
-
-        [
-          %Error{
-            code: "W0004",
-            severity: :warning,
-            message:
-              "Match on #{enum_name} covers only specific values of #{variant}: " <>
-                "other #{variant}(...) values raise case_clause at runtime",
-            location: Analyzer.location_from_meta(pattern_meta, env.file),
-            fix_hint:
-              "Add a '#{pattern_name}(...)' arm with variable bindings or a wildcard '_' arm",
-            fix_code: "_ -> value",
-            fix_changes: :code
-          }
-        ]
-      end
-    end)
-  end
-
-  defp binding_pattern?(%AST.Identifier{}), do: true
-  defp binding_pattern?(%AST.Wildcard{}), do: true
-  defp binding_pattern?(_), do: false
 
   # ------------------------------------------------------------------
   # W0009: Arms that never run

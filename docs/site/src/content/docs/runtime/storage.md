@@ -29,6 +29,7 @@ module UserService {
     match store.users.get(req.params.id) {
       Ok(u)         -> respond.json(200, u)
       Err(NotFound) -> respond.json(404, { error: "not found" })
+      Err(_)        -> respond.json(500, { error: "the store failed" })
     }
   }
 
