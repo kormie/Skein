@@ -50,6 +50,8 @@ defmodule Skein.CodeGen.CoreErlang do
     "Option" => :"Elixir.Skein.Runtime.Stdlib.Option",
     "Result" => :"Elixir.Skein.Runtime.Stdlib.Result",
     "Uuid" => :"Elixir.Skein.Runtime.Stdlib.Uuid",
+    "Email" => :"Elixir.Skein.Runtime.Stdlib.Email",
+    "Url" => :"Elixir.Skein.Runtime.Stdlib.Url",
     "Instant" => :"Elixir.Skein.Runtime.Stdlib.Instant",
     "Duration" => :"Elixir.Skein.Runtime.Stdlib.Duration"
   }

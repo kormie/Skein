@@ -265,6 +265,14 @@ defmodule Skein.Analyzer do
       "parse" => %{params: [:string], return_type: {:result, :uuid, :string}},
       "to_string" => %{params: [:uuid], return_type: :string}
     },
+    "Email" => %{
+      "parse" => %{params: [:string], return_type: {:result, :email, :string}},
+      "to_string" => %{params: [:email], return_type: :string}
+    },
+    "Url" => %{
+      "parse" => %{params: [:string], return_type: {:result, :url, :string}},
+      "to_string" => %{params: [:url], return_type: :string}
+    },
     "Instant" => %{
       # `instant.now()` is an effect, so it is not here.
       "parse" => %{params: [:string], return_type: {:result, :instant, :string}},
@@ -2546,7 +2554,7 @@ defmodule Skein.Analyzer do
                message:
                  "Operator '#{op}' cannot compare #{format_type(left_type)} and #{format_type(right_type)}",
                location: location_from_meta(meta, env.file),
-               fix_hint: "Ensure operands have compatible types",
+               fix_hint: comparison_hint(op, left_type, right_type, env),
                fix_code: nil
              }
            ]}
@@ -3595,9 +3603,14 @@ defmodule Skein.Analyzer do
                into: %{},
                do: {type, "#{module}.parse"}
 
+  # The library function that gives a value as a text, such as `Url.to_string`
+  @writers for {module, %{"to_string" => %{params: [type]}}} <- @stdlib_registry,
+               into: %{},
+               do: {type, "#{module}.to_string"}
+
   # The hint for a value of another type than the one that is needed. `usual` is enough for
   # most. But a parameter of a route is a String, and a program often needs the Uuid or the
-  # Int in it.
+  # Int in it. The other way round, `http.get` takes a String, and not a Url.
   defp mismatch_hint(usual, actual, expected, env) do
     whole = Requests.whole_value_hint(actual, env)
 
@@ -3608,9 +3621,22 @@ defmodule Skein.Analyzer do
       actual == :string and is_map_key(@parsers, expected) ->
         "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
 
+      expected == :string and is_map_key(@writers, actual) ->
+        "#{usual}. #{@writers[actual]}(value) gives its text"
+
       true ->
         usual
     end
+  end
+
+  # A text and a value of another type are equal if the value has that text.
+  defp comparison_hint(op, left, right, env) do
+    usual = "Ensure operands have compatible types"
+    other = if left == :string, do: right, else: left
+
+    if op in [:==, :!=] and :string in [left, right],
+      do: mismatch_hint(usual, other, :string, env),
+      else: usual
   end
 
   defp optional_field?(%AST.Field{type: type}, env) do
@@ -4211,7 +4237,7 @@ defmodule Skein.Analyzer do
   #
   # A name in upper case is not checked here: `check_interpolation_shapes/2` has
   # reported it.
-  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant]
+  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant, :email, :url]
 
   defp interpolation_segment_errors(%AST.Identifier{name: <<c, _::binary>>}, _env)
        when c in ?A..?Z,
@@ -4241,7 +4267,7 @@ defmodule Skein.Analyzer do
               code: "E0020",
               severity: :error,
               message:
-                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, and Instant",
+                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, Instant, Email, and Url",
               location: location_from_meta(Map.get(expr, :meta), env.file),
               fix_hint: interpolation_fix_hint(segment_type),
               fix_code: nil

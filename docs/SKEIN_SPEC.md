@@ -113,7 +113,7 @@ Number literals are unsigned; negative numbers use the prefix `-` operator
 (`-3`, `-1.5`), which is part of the expression grammar (§3.11), not the token.
 
 **Interpolation is typed.** `${...}` takes the types that have one obvious
-form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, and `Instant`. Any
+form as text: `String`, `Int`, `Float`, `Bool`, `Uuid`, `Instant`, `Email`, and `Url`. Any
 other type is a compile error (`E0020`) with a hint: a record, map, list,
 `&fn` reference, `Option`, `Result`, enum (it would show the name that the
 variant has in the compiled program), or `Duration` (it is a bare number when
@@ -1225,6 +1225,24 @@ Duration.days(n: Int) -> Duration
 Duration.to_seconds(d: Duration) -> Int
 Duration.to_string(d: Duration) -> String
 ```
+
+### 5.12 Email
+
+```
+Email.parse(s: String) -> Result[Email, String]
+Email.to_string(e: Email) -> String
+```
+
+### 5.13 Url
+
+```
+Url.parse(s: String) -> Result[Url, String]
+Url.to_string(u: Url) -> String
+```
+
+> `parse` takes the same texts as JSON that is read into the type (§4.4), and changes nothing in
+> them. A `Url` has a scheme: `https://example.com`. The effects take a URL as a `String`:
+> `http.get(Url.to_string(link.url))`.
 
 ---
 

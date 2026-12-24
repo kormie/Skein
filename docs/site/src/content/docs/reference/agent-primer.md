@@ -108,8 +108,10 @@ Core forms:
   Their values are written out as in JSON: `@min(-5)`, and `@default("Packed")`
   for the variant `Stage.Packed`.
 - Stdlib modules (`String`, `Int`, `Float`, `List`, `Map`, `Set`, `Option`,
-  `Result`, `Uuid`, `Instant`, `Duration`) are ambient — no capability or
-  declaration needed: `String.upcase(s)`, `List.map(items, &double)`.
+  `Result`, `Uuid`, `Instant`, `Duration`, `Email`, `Url`) are ambient — no
+  capability or declaration needed: `String.upcase(s)`, `List.map(items, &double)`.
+- A text is no `Uuid`, `Instant`, `Email` or `Url`: `Email.parse(text)` gives a
+  `Result`, and `Email.to_string(email)` the text, as for `http.get(Url.to_string(url))`.
 
 ## Capabilities and Effects
 

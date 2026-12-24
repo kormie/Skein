@@ -3,7 +3,7 @@ title: Standard Library
 description: Reference for Skein's built-in standard library modules.
 ---
 
-Skein ships with 11 standard library modules available in every Skein program without imports. Stdlib calls compile to static function calls on the corresponding `Skein.Runtime.Stdlib.*` Elixir module.
+Skein ships with 13 standard library modules available in every Skein program without imports. Stdlib calls compile to static function calls on the corresponding `Skein.Runtime.Stdlib.*` Elixir module.
 
 :::tip[Detailed API docs]
 Full API documentation with typespecs is available in the [ExDoc API Reference](/Skein/api/). Generate locally with `mix docs` from the project root.
@@ -284,6 +284,35 @@ Duration.to_string(d)         -- "30m"
 | `days` | `(Int) -> Duration` | Create from days |
 | `to_seconds` | `(Duration) -> Int` | Convert to total seconds |
 | `to_string` | `(Duration) -> String` | Human-readable string |
+
+## Email
+
+An email address. `parse` takes the same texts as JSON that is read into an `Email`, and keeps them as they are.
+
+```skein
+Email.parse("ann@example.com")  -- Ok(email)
+Email.parse("ann")              -- Err("invalid email address: ann")
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parse` | `(String) -> Result[Email, String]` | Check a text and take it as an `Email` |
+| `to_string` | `(Email) -> String` | The address as a `String` |
+
+## Url
+
+A URL with its scheme. `parse` takes the same texts as JSON that is read into a `Url`, and keeps them as they are. The effects take a URL as a `String`, so convert it for them.
+
+```skein
+Url.parse("https://example.com")    -- Ok(url)
+Url.parse("example.com")            -- Err("invalid URL: example.com")
+http.get(Url.to_string(link.url))   -- effect (requires capability http.out)
+```
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `parse` | `(String) -> Result[Url, String]` | Check a text and take it as a `Url` |
+| `to_string` | `(Url) -> String` | The URL as a `String` |
 
 ## Compilation
 
