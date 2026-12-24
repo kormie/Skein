@@ -489,6 +489,7 @@ defmodule Skein.CLI.RunTest do
       assert why =~ "No Review with id '#{id}' is running"
 
       GenServer.stop(pid)
+      Skein.Runtime.EventStore.Persistence.flush()
 
       # `skein trace` names the agent.
       assert {:ok, %{spans: spans}} = CLI.trace([tmp, "--kind", "agent"])

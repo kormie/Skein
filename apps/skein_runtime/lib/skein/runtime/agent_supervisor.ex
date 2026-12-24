@@ -86,8 +86,11 @@ defmodule Skein.Runtime.AgentSupervisor do
   def find(module, instance_id) do
     ensure_started()
 
-    case Registry.lookup(@registry, instance_id) do
-      [{pid, {^module, suspension}}] -> {:ok, pid, suspension}
+    # The registry hears that an agent has ended only a moment later.
+    with [{pid, {^module, suspension}}] <- Registry.lookup(@registry, instance_id),
+         true <- Process.alive?(pid) do
+      {:ok, pid, suspension}
+    else
       _none_or_another_agent -> :error
     end
   end

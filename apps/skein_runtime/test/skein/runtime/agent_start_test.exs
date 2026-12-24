@@ -122,6 +122,12 @@ defmodule Skein.Runtime.AgentStartTest do
     {id, pid}
   end
 
+  # The process of the registry of running agents that notices when one ends.
+  defp registry_partition do
+    [{_, partition, _, _}] = Supervisor.which_children(Skein.Runtime.AgentRegistry)
+    partition
+  end
+
   defp events(name), do: EventStore.query(kind: :user_event, event: name)
 
   describe "start" do
@@ -297,6 +303,21 @@ defmodule Skein.Runtime.AgentStartTest do
       {:ok, id} = mod.begin("waits")
       assert {:ok, ^id} = mod.begin_later(id)
       eventually(fn -> AgentSupervisor.running() == [] end)
+    end
+
+    test "does not take an agent that has just ended for one that is busy", %{mod: mod} do
+      {id, pid} = in_review(mod)
+      ref = Process.monitor(pid)
+
+      # Holds back the news of the end.
+      :ok = :sys.suspend(registry_partition())
+      assert {:ok, ^id} = mod.approve(id)
+      assert_receive {:DOWN, ^ref, _, _, :normal}
+      answer = mod.approve(id)
+      :ok = :sys.resume(registry_partition())
+
+      assert {:error, reason} = answer
+      assert reason =~ "No RefundAgent with id '#{id}' is running"
     end
 
     test "works for an agent of a supervisor, by the id in the event log" do
