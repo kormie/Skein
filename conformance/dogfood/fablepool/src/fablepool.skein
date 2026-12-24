@@ -6,13 +6,11 @@
 -- shared via capability grants as evidence-free attestations, and revoked with
 -- a verifiable purge receipt.
 --
--- Crypto is a deliberate, documented stub: Skein 1.0.0-rc.4 has no hash,
--- signatures, byte type, or encoding (kormie/Skein#245,#246,#250). An op's
--- content id and all commitments are deterministic canonical-string
--- fingerprints; author/node keys are opaque string tags. This preserves the
--- one property that matters — deterministic replay => convergence — and
--- matches FablePool's own "not production-audited cryptography" non-goal.
--- Real crypto becomes possible if Skein gains a crypto capability or FFI (#141).
+-- There is no cryptography here, because Skein has no hashes, signatures or byte
+-- type. The content id of an op and every commitment are plain strings made from
+-- the fields in a fixed order, and the keys of authors and nodes are names. That
+-- keeps the one property that matters: two copies that replay the same log end in
+-- the same state.
 
 module Fablepool {
 
@@ -26,14 +24,14 @@ module Fablepool {
   -- Operation model — the 7 wire op types of FablePool FP/1
   -- ===========================================================================
 
-  -- Skein enums are payload-free (kormie/Skein#247), so an Op is one wide record
-  -- discriminated by `kind`; fields irrelevant to a kind carry empty defaults.
+  -- An Op is one wide record, and `kind` says which it is. A field that a kind does
+  -- not use has an empty value.
   enum OpKind {
     Evidence Claim Refutation Grant Revocation Attestation Receipt
   }
 
-  -- Confidence is an integer in basis points (0..10000), matching the reference
-  -- wire format and sidestepping Skein's thin Float surface.
+  -- Confidence is an integer in basis points (0..10000), as in the reference wire
+  -- format.
   type Op {
     id: String                  -- content address: deterministic fingerprint
     author: String              -- signing key tag (crypto stub)
@@ -72,7 +70,7 @@ module Fablepool {
     commitment: String
   }
 
-  -- Wire-format type strings (normative). kind_str doubles as the canonical tag.
+  -- The names of the kinds in the wire format
   fn kind_str(k: OpKind) -> String {
     match k {
       Evidence    -> "evidence"
@@ -86,12 +84,11 @@ module Fablepool {
   }
 
   -- ---------------------------------------------------------------------------
-  -- Canonicalization + content id (would be SHA-256 with real crypto)
+  -- An op as text, and its content id (with cryptography, a SHA-256 of the text)
   -- ---------------------------------------------------------------------------
 
-  -- Deterministic pipe-join of a string list (no String.join in rc.4, #250).
-  -- NB: List.reduce passes (element, accumulator) at runtime (kormie/Skein#254),
-  -- so `x` is the element and `acc` the running string.
+  -- One text for a list. List.reduce gives the text so far as the first argument, so
+  -- ["a", "b"] becomes "b,a,". Any order will do, as long as it is always the same.
   fn join(xs: List[String]) -> String {
     List.reduce(xs, "", &join_step)
   }
@@ -102,7 +99,7 @@ module Fablepool {
     }
   }
 
-  -- Canonical body string: every field in a fixed order.
+  -- Every field in a fixed order
   fn canon(o: Op) -> String {
     let ks  = kind_str(o.kind)
     let lc  = Int.to_string(o.lamport)
@@ -117,13 +114,13 @@ module Fablepool {
     "v1|${ks}|au=${o.author}|nd=${o.node}|lc=${lc}|prev=[${pj}]|src=${o.source}|content=${o.content}|ek=${o.ekind}|sn=${sn}|subj=${o.subject}|pred=${o.predicate}|val=${o.value}|conf=${cf}|df=[${dj}]|deriver=${o.deriver}|why=${o.rationale}|m=${o.method}|target=${o.target}|del=${o.delegate}|scope=[${scj}]|subjects=[${suj}]|minc=${mc}|exp=${ex}|cmt=${o.commitment}"
   }
 
-  -- With no hash available, the content id is the canonical body (prefixed).
+  -- With no hash, the content id is the text itself behind a prefix.
   fn content_id(b: String) -> String {
     "fp1:${b}"
   }
 
-  -- Central builder: assembles the full record once (no functional record
-  -- update in rc.4, #251), computes the id from the body, and returns the op.
+  -- Makes an op. The record is written twice, because the id comes from the other
+  -- fields and a record cannot be changed.
   fn mk(author: String, node: String, lamport: Int, prev: List[String], k: OpKind,
         source: String, content: String, ekind: String, sensitivity: Int,
         subject: String, predicate: String, value: String, confidence: Int,
@@ -203,7 +200,7 @@ module Fablepool {
   }
 
   -- ---------------------------------------------------------------------------
-  -- Log helpers (explicit recursion — no closures in rc.4, #248)
+  -- Log helpers. They are recursive, because a callback cannot see local variables.
   -- ---------------------------------------------------------------------------
 
   fn find_op(ops: List[Op], id: String) -> Op {
@@ -240,7 +237,6 @@ module Fablepool {
   -- Claim materialization: statuses, cascade invalidation, conflict resolution
   -- ===========================================================================
 
-  -- Claim status as a value (enum, payload-free).
   enum Status { Active Refuted Invalidated Superseded }
 
   fn status_str(s: Status) -> String {
@@ -291,8 +287,8 @@ module Fablepool {
   fn op_id_key(o: Op) -> String { o.id }
   fn op_lc_key(o: Op) -> Int { o.lamport }
 
-  -- Deterministic total order (lamport asc, then id asc) via stable two-pass
-  -- sort (no compound sort key in rc.4).
+  -- By lamport, then by id. List.sort_by takes one key and is stable, so this sorts
+  -- twice, by the second key first.
   fn order_ops(ops: List[Op]) -> List[Op] {
     let by_id = List.sort_by(ops, &op_id_key)
     List.sort_by(by_id, &op_lc_key)
@@ -427,7 +423,7 @@ module Fablepool {
   }
 
   -- ===========================================================================
-  -- Import adapters: parsed source items -> evidence ops (Milestone 3)
+  -- Import adapters: parsed source items -> evidence ops
   -- ===========================================================================
 
   fn ingest(author: String, node: String, lamport: Int, source: String,
@@ -522,7 +518,7 @@ module Fablepool {
 
   -- ===========================================================================
   -- Capabilities: selector match, evidence-free attestations, verifiable
-  -- revocation via purge receipts (Milestone 6)
+  -- revocation via purge receipts
   -- ===========================================================================
 
   -- Glob predicate match: "fitness.*" matches by prefix; otherwise exact.
@@ -583,7 +579,7 @@ module Fablepool {
   }
 
   -- Provenance commitment: a salted (by grant id) fingerprint of the support
-  -- set. Would be a salted SHA-256 with real crypto; here a canonical string.
+  -- set. With cryptography it would be a salted SHA-256.
   fn provenance_commitment(grant_id: String, support: List[String]) -> String {
     let sj = join(support)
     let body = "prov|${grant_id}|[${sj}]"
@@ -684,7 +680,7 @@ module Fablepool {
   }
 
   -- ===========================================================================
-  -- Sync, convergence & equivocation detection (Milestone 6)
+  -- Sync, convergence & equivocation detection
   -- ===========================================================================
 
   fn dedup(ops: List[Op]) -> List[Op] {
@@ -764,7 +760,7 @@ module Fablepool {
   -- ===========================================================================
 
   -- The full demo log (all seven op types), used by the demo summary and the
-  -- inspection/export/audit routes. One pass builds the whole Milestone-6 story.
+  -- inspection/export/audit routes.
   type DemoState { full: List[Op], grant: Op, converged: Bool }
 
   fn demo_build() -> DemoState {
@@ -887,8 +883,8 @@ module Fablepool {
     }
   }
 
-  -- Export: ordered canonical bodies — the deterministic dump a second
-  -- implementation replays to the identical state.
+  -- Export: every op as text, in order. Another implementation that replays them ends
+  -- in the same state.
   fn canon_bodies(ops: List[Op]) -> List[String] {
     match List.head(ops) {
       None -> []
@@ -953,11 +949,8 @@ module Fablepool {
   }
 
   -- ---------------------------------------------------------------------------
-  -- Durable append-only log via Skein's store. NB impedance: the store is
-  -- Uuid-keyed (kormie/Skein#255) while FablePool is content-addressed, so each
-  -- row carries a surrogate Uuid primary key plus the canonical body and the
-  -- content-address op_id. The canonical body string is the durable truth a
-  -- replay reconstructs ops from.
+  -- The log in Skein's store. Each row has a Uuid as its key, the content id of the
+  -- op, and the op as text, from which a replay can make it again.
   -- ---------------------------------------------------------------------------
 
   capability store.table("oplog", StoredOp)
@@ -1154,8 +1147,7 @@ module Fablepool {
     assert has_equivocation([fork_a, fork_b]) == true
   }
 
-  -- Conformance golden vectors: pin the byte-level (string-level)
-  -- canonicalization so a second implementation can validate against these.
+  -- The exact text of some ops, so that another implementation can compare its own.
   test "conformance: canonical id of a fixed evidence op" {
     let e = mk_evidence("k", "n", 7, "notes", "note", "hello world", 1)
     assert e.id == "fp1:v1|evidence|au=k|nd=n|lc=7|prev=[]|src=notes|content=hello world|ek=note|sn=1|subj=|pred=|val=|conf=0|df=[]|deriver=|why=|m=|target=|del=|scope=[]|subjects=[]|minc=0|exp=0|cmt="

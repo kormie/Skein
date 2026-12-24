@@ -1,5 +1,5 @@
 {
-  "comment": "Frozen keyword inventory (#332). reserved = Skein.Lexer.keywords/0; contextual words lex as identifiers and are recognised by position in the parser. Both lists are drift-tested against spec section 2.3.",
+  "comment": "Snapshot of the keywords. A word in reserved is never a name. The words in the other lists are ordinary names that the parser knows by their place. keywords_freeze_test.exs compares this file with the lexer and with spec section 2.3.",
   "contextual": [
     "assert",
     "child",

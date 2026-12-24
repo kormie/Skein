@@ -2,20 +2,15 @@ defmodule Skein.Freeze.EffectAbiFreezeTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Wave F freeze gate (#332) for the full effect-ABI surface.
+  Compares the list of effects with the snapshot `conformance/freeze/effect_abi.json`,
+  so that a change to it is made on purpose: the signature of every effect and store
+  method, the signatures of `implement` blocks, and the error enums.
 
-  The structured-error ABI was declared Stable with C2/#297; this gate
-  extends the freeze to the complete method surface: every effect and
-  store method's signature (params, optionality, return type, capability,
-  scoping), the provider contracts, and the error enums, pinned against
-  `conformance/freeze/effect_abi.json`. The runtime ABI matrix
-  (`effect_abi_matrix_test.exs`) pins the live shapes; the spec §6 drift
-  tests (`effect_abi_test.exs`) pin the documented signatures — this
-  vector pins the registry itself, so nothing can move without a
-  deliberate vector update.
+  Two other tests compare the same list with something else: `effect_abi_test.exs` with
+  the signatures in spec §6, and `effect_abi_matrix_test.exs` in the runtime with what
+  the runtime returns.
 
-  New methods/variants are minors; changing or removing an existing one
-  is a major. Regenerate deliberately with FREEZE_REGEN=1.
+  To write a new snapshot, run this with FREEZE_REGEN=1 and read the diff.
   """
 
   alias Skein.EffectABI
@@ -65,7 +60,7 @@ defmodule Skein.Freeze.EffectAbiFreezeTest do
     }
   end
 
-  test "the effect-ABI registry matches the frozen vector" do
+  test "the list of effects matches the snapshot" do
     current = current() |> Jason.encode!() |> Jason.decode!()
     frozen = @vector |> File.read!() |> Jason.decode!() |> Map.delete("comment")
 
@@ -77,13 +72,12 @@ defmodule Skein.Freeze.EffectAbiFreezeTest do
         Jason.encode!(Map.put(current(), "comment", comment), pretty: true) <> "\n"
       )
 
-      flunk("regenerated #{@vector} — review the diff and commit it deliberately")
+      flunk("wrote #{@vector}. Read the diff before you commit it")
     else
       assert current == frozen,
-             "the effect ABI drifted from conformance/freeze/effect_abi.json — " <>
-               "changing an existing method/variant is a MAJOR-level break; a " <>
-               "deliberate additive change regenerates the vector (FREEZE_REGEN=1) " <>
-               "in the same PR, with ports/pins/corpus moved together"
+             "the list of effects differs from conformance/freeze/effect_abi.json. " <>
+               "If you meant the change, run this test with FREEZE_REGEN=1, read the " <>
+               "diff and commit the snapshot with the change"
     end
   end
 end

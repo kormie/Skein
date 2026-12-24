@@ -1,5 +1,5 @@
--- Positive corpus (#293 / B4): an agent with phase transitions, memory, and
--- a module-level fn called from a phase handler must compile and load.
+-- An agent with phases and memory, and a fn of the module that a phase handler
+-- calls.
 module AgentLifecycle {
   fn double(n: Int) -> Int { n * 2 }
 

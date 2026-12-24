@@ -1,5 +1,4 @@
--- Positive corpus (#293 / B4): a module mixing tools (Result-contract
--- implement bodies), handlers, and fns must load; the pure fn must run.
+-- A module with tools, handlers and fns.
 module ToolService {
   capability http.in
   capability tool.use(Math.Add)

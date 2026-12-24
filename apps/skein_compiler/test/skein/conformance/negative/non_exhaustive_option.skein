@@ -1,5 +1,5 @@
 -- expect: E0024
--- #261: a non-exhaustive match on Option (missing None) is a compile error.
+-- A match on an Option must have an arm for Some and for None, or a wildcard.
 module NonExhaustiveOption {
   fn run(xs: List[String]) -> String {
     match List.first(xs) {

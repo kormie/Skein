@@ -1,6 +1,5 @@
 -- expect: E0020, E0037
--- #252: String + String type-checked then crashed at runtime. Arithmetic is
--- numeric-only; strings are built with interpolation.
+-- `+` is for numbers. Strings are put together with interpolation.
 module StringConcatPlus {
   fn join(a: String, b: String) -> String {
     a + b

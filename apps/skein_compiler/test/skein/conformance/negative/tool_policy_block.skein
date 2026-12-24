@@ -1,7 +1,6 @@
 -- expect: E0001
--- #319: tool `policy` blocks were cut from the language pre-freeze.
--- The removed form gets a targeted structured error, not a generic
--- unexpected-token fallback.
+-- A tool has no `policy` block. Writing one gets an error that says so, not a
+-- general syntax error.
 module PolicyCut {
   capability tool.use(Acme.Do)
 

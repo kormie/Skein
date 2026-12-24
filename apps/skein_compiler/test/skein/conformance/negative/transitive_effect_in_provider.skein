@@ -1,7 +1,6 @@
 -- expect: E0029
--- #295 (B6): a scenario `implement` provider must be pure, transitively — a
--- provider that reaches uuid.new() through a helper fn is re-introducing the
--- exact nondeterminism the envelope exists to control.
+-- An `implement` block must not perform an effect, also not through a fn that it
+-- calls.
 module TransitiveEffectInProvider {
   capability tool.use(Ids.New)
   capability uuid

@@ -2,18 +2,11 @@ defmodule Skein.Freeze.JsonSchemaFreezeTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Wave F freeze gate (#332) for JSON Schema derivation.
+  Compares the JSON Schemas made from a set of declarations with the snapshot
+  `conformance/freeze/json_schema_vectors.json`, so that a change to them is made on
+  purpose. The declarations use every kind of type that a schema can be made from.
 
-  `docs/STABILITY.md`: for a fixed type declaration, the derived schema is
-  stable within a major — same properties, same `required`, same variant
-  encoding. This test derives schemas for a canonical set of declarations
-  covering the derivation surface and compares them byte-for-byte (as
-  JSON) against `conformance/freeze/json_schema_vectors.json`.
-
-  A failing comparison you did not intend is a breaking change. To change
-  the vectors deliberately (new construct mapping to NEW output, never
-  altered output for existing declarations), run with `FREEZE_REGEN=1`
-  and review the diff.
+  To write a new snapshot, run this with FREEZE_REGEN=1 and read the diff.
   """
 
   alias Skein.CodeGen.SchemaGen
@@ -90,8 +83,8 @@ defmodule Skein.Freeze.JsonSchemaFreezeTest do
     end)
   end
 
-  test "derived schemas for the canonical declarations are frozen" do
-    # Round-trip through JSON so atom/string key differences can't hide.
+  test "the schemas made from the declarations match the snapshot" do
+    # Through JSON, because the snapshot has strings where the schema has atoms
     current = derived_schemas() |> Jason.encode!() |> Jason.decode!()
 
     if System.get_env("FREEZE_REGEN") == "1" do
@@ -101,21 +94,19 @@ defmodule Skein.Freeze.JsonSchemaFreezeTest do
           "\n"
       )
 
-      flunk("regenerated #{@vector} — review the diff and commit it deliberately")
+      flunk("wrote #{@vector}. Read the diff before you commit it")
     else
       %{"schemas" => frozen} = @vector |> File.read!() |> Jason.decode!()
 
       assert current == frozen,
-             "JSON Schema derivation drifted from the frozen vectors — " <>
-               "for existing declarations this is a MAJOR-level break " <>
-               "(docs/STABILITY.md). If the change is a deliberate new-construct " <>
-               "mapping, regenerate with FREEZE_REGEN=1 and review the diff."
+             "the JSON Schemas differ from conformance/freeze/json_schema_vectors.json. " <>
+               "If you meant the change, run this test with FREEZE_REGEN=1, read the " <>
+               "diff and commit the snapshot with the change"
     end
   end
 
   defp vector_comment do
-    "Frozen JSON Schema derivation vectors (#332): schemas derived from the " <>
-      "canonical declarations in json_schema_freeze_test.exs. The schema for " <>
-      "a fixed declaration only changes in a major."
+    "Snapshot of the JSON Schemas made from the declarations in " <>
+      "json_schema_freeze_test.exs."
   end
 end

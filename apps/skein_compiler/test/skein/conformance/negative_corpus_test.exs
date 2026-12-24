@@ -1,27 +1,16 @@
 defmodule Skein.Conformance.NegativeCorpusTest do
   @moduledoc """
-  The **negative-fixture corpus** for the GA conformance gate (#262).
-
-  Every `*.skein` file under `conformance/negative/` is a program that MUST be
-  rejected by the compiler — these are the soundness holes Wave 1 closed (the
-  cases that would have caught #259 and friends). Each fixture declares the
-  diagnostic code(s) it must produce in a header line:
+  Every `*.skein` file under `conformance/negative/` is a program that the compiler
+  must refuse. A header line says with which error codes:
 
       -- expect: E0020
       -- expect: E0020, E0022
 
-  The runner compiles each fixture through the full `check_file` pipeline and
-  asserts (a) compilation is NOT clean, (b) the **complete** set of distinct
-  diagnostic codes exactly equals the `expect:` header (#262 — an unexpected
-  extra diagnostic is drift, not noise), and (c) every emitted error honors the
-  structured-diagnostic contract: populated code/severity/message/location and
-  JSON-serializability, with `fix_code` either applicable Skein or nil (never a
-  `//` placeholder). This pins the soundness contract so a future change can't
-  silently make one of these crash-at-runtime programs compile again, nor
-  degrade what an agent sees when they fail.
+  The program must get exactly those codes and no others. Every error must have its
+  code, severity, message and location, and must encode to JSON. Its `fix_code` is
+  Skein or nil, never a `//` placeholder.
 
-  Adding a fixture file (with an `expect:` header) automatically adds a test —
-  no code change required.
+  A new file with an `expect:` header is a new test.
   """
   use ExUnit.Case, async: true
 
@@ -37,9 +26,9 @@ defmodule Skein.Conformance.NegativeCorpusTest do
 
   @fixtures Path.wildcard(Path.join(@fixtures_dir, "*.skein"))
 
-  test "the corpus is non-empty (guards against a glob/path regression)" do
+  test "the programs are found" do
     assert length(@fixtures) >= 8,
-           "expected the negative corpus to hold the Wave 1 soundness fixtures"
+           "no programs in #{@fixtures_dir}"
   end
 
   for fixture <- @fixtures do
@@ -64,7 +53,6 @@ defmodule Skein.Conformance.NegativeCorpusTest do
                "got: #{Enum.join(codes, ", ")} — update the `-- expect:` header if the " <>
                "new diagnostic set is intentional"
 
-      # The structured-diagnostic contract (spec §7): agents consume these.
       for error <- errors do
         assert is_binary(error.code) and error.code =~ ~r/\A[EW]\d{4}\z/,
                "fixture #{unquote(name)}: malformed diagnostic code #{inspect(error.code)}"
@@ -76,7 +64,6 @@ defmodule Skein.Conformance.NegativeCorpusTest do
         assert is_integer(line) and line >= 1
         assert is_integer(col) and col >= 1
 
-        # fix_code is applicable Skein or nil — never a `//` placeholder (#313).
         refute is_binary(error.fix_code) and error.fix_code =~ ~r|\A\s*//|,
                "fixture #{unquote(name)}: placeholder fix_code #{inspect(error.fix_code)}"
 

@@ -1,7 +1,6 @@
 -- expect: E0029
--- #273: a scenario `implement` provider block must be pure — it replaces an
--- effect, so it cannot perform one. Calling uuid.new() inside the provider is a
--- compile error; the provider must return a value directly.
+-- An `implement` block stands in for an effect, so it must not perform one
+-- itself.
 module EffectInProvider {
   capability tool.use(Ids.New)
 

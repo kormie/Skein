@@ -1,7 +1,6 @@
 -- expect: E0020
--- #310: interpolation renders scalar values only (String, Int, Float, Bool,
--- Uuid, Instant). A record or fn-reference segment previously compiled,
--- loaded, and crashed at runtime with {:unsupported_interpolation, value}.
+-- Only a scalar (String, Int, Float, Bool, Uuid, Instant) can be written into a
+-- string.
 module InterpolationUncoercible {
   type User { name: String }
 

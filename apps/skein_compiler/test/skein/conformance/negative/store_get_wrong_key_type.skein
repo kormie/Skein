@@ -1,5 +1,6 @@
 -- expect: E0020
--- C5/#255: store.get takes the record type's @primary key type (Uuid here).
+-- store.get takes the type of the @primary field of the record, which is Uuid
+-- here.
 module StoreGetWrongKey {
   capability store.table("games", Game)
 

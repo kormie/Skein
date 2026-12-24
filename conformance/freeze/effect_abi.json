@@ -1,5 +1,5 @@
 {
-  "comment": "Frozen effect ABI (#332): the full Skein.EffectABI registry — every effect/store method signature, provider contract, and error enum variant (with its lowered shape pinned by the runtime ABI matrix). New methods/variants are minors; changing an existing one is major.",
+  "comment": "Snapshot of Skein.EffectABI: the signature of every effect and store method, the signatures of implement blocks, and the error enums.",
   "entries": [
     {
       "capability": "http.out",

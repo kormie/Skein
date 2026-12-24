@@ -1,6 +1,6 @@
 -- expect: E0043
--- C5/#255: the store record type needs exactly one @primary field — it is
--- the key store.<table>.get/delete take.
+-- The record type of a table needs exactly one @primary field. It is the key
+-- that get and delete take.
 module StoreTableNoPrimary {
   capability store.table("games", Game)
 

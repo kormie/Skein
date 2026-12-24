@@ -1,5 +1,5 @@
--- Positive corpus (#293 / B4): &fn references through stdlib higher-order
--- slots, fn-typed variables called directly, and pipes must load and run.
+-- References to fns in the stdlib functions that take one, a variable that holds
+-- a fn and is called, and pipes.
 module CallbacksAndPipes {
   fn increment(n: Int) -> Int { n + 1 }
 

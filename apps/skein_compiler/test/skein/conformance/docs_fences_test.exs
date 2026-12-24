@@ -1,23 +1,14 @@
 defmodule Skein.Conformance.DocsFencesTest do
   @moduledoc """
-  Compiles every fenced ```skein code block in the language spec and the
-  published docs site (#262 / #202 subset) — published examples that don't
-  compile are exactly the blocker class every release-readiness sweep keeps
-  finding by hand.
-
-  Block classification:
+  Compiles every fenced ```skein code block in the spec and on the docs site. There are
+  three kinds of block:
 
   - **Complete module** (first non-comment line is `module Name {`): must
     compile with **zero errors and zero warnings**.
-  - **Error demo** (a complete module annotated with a diagnostic code in a
-    comment, e.g. `-- ERROR: E0012` or `[E0012]`): must emit every annotated
-    code — so error demos stay accurate too.
+  - **Error demo** (a complete module with an error code in a comment, such as
+    `-- ERROR: E0012` or `[E0012]`): must get every error that it names.
   - **Fragment** (not a complete module, or truncated with a `...`
-    placeholder): skipped; illustrative by design.
-
-  Spec §8's examples are additionally pinned verbatim by
-  `spec_examples_test.exs`. Each (file, block) pair gets its own test, so a
-  regression names the exact page and block index.
+    placeholder): skipped.
   """
   use ExUnit.Case, async: true
 
@@ -57,10 +48,10 @@ defmodule Skein.Conformance.DocsFencesTest do
                     {Path.relative_to(file, @docs_root), index, code}
                   end)
 
-  test "the docs corpus is non-empty (guards against a glob/path regression)" do
+  test "the examples are found" do
     assert length(@module_blocks) >= 15,
-           "expected the docs site to hold complete-module skein fences; " <>
-             "found #{length(@module_blocks)} — did the docs tree move?"
+           "expected at least 15 examples that are a whole module in #{@docs_root}, " <>
+             "found #{length(@module_blocks)}"
   end
 
   for {page, index, code} <- @module_blocks do

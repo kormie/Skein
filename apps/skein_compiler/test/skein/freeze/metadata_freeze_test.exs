@@ -2,14 +2,10 @@ defmodule Skein.Freeze.MetadataFreezeTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Wave F freeze gate (#332) for the compiled-module metadata classes.
-
-  `docs/STABILITY.md` classes this surface **Evolving**: entries may GAIN
-  fields in minors; existing fields never change meaning or disappear
-  before a major. These tests pin the exact dunder-export inventory and
-  the exact key set of every metadata entry — an additive change is made
-  visible by deliberately updating the pins here (and the CHANGELOG); a
-  failing pin you did not intend to change is a breaking change.
+  Pins what every compiled module and agent says about itself: the names of the
+  generated functions and the keys of the entries that they return. The runtime and
+  other programs read these. The snapshot is this file, so if you meant a change,
+  update the expected lists here in the same commit.
   """
 
   @module_source """
@@ -69,14 +65,13 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     %{mod: mod, agent_mod: Module.concat(["Skein", "Agent", "Frozen", "Worker"])}
   end
 
-  test "the module dunder-export inventory is frozen", %{mod: mod} do
+  test "a module has these generated functions", %{mod: mod} do
     metadata_exports =
       :erlang.get_module_info(mod, :exports)
       |> Enum.filter(fn {name, _} -> name |> Atom.to_string() |> String.starts_with?("__") end)
       |> Enum.reject(fn {name, arity} ->
-        # __info__/1 is the BEAM module descriptor; the indexed internal
-        # entry points (one per declaration) are not a metadata class —
-        # their count varies with the program.
+        # Every module on the BEAM has __info__/1. The numbered functions, one for
+        # each declaration, depend on the program.
         {name, arity} == {:__info__, 1} or
           Atom.to_string(name) =~ ~r/\A__(handler|tool_impl|test)_\d+__\z/
       end)
@@ -92,7 +87,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
            ]
   end
 
-  test "the agent dunder-export inventory is frozen", %{agent_mod: agent_module} do
+  test "an agent has these generated functions", %{agent_mod: agent_module} do
     assert Code.ensure_loaded?(agent_module)
 
     dunders =
@@ -127,14 +122,14 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     end
   end
 
-  test "__capabilities__/0 entry keys are frozen", %{mod: mod} do
+  test "an entry of __capabilities__/0 has these keys", %{mod: mod} do
     for entry <- mod.__capabilities__() do
       assert entry |> Map.keys() |> Enum.sort() == [:kind, :params]
       assert is_list(entry.params)
     end
   end
 
-  test "__handlers__/0 entry keys are frozen", %{mod: mod} do
+  test "an entry of __handlers__/0 has these keys", %{mod: mod} do
     assert [handler] = mod.__handlers__()
     assert handler |> Map.keys() |> Enum.sort() == [:handler, :method, :route, :source]
     assert handler.source == :http
@@ -142,7 +137,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     assert is_atom(handler.handler)
   end
 
-  test "__tools__/0 entry keys are frozen", %{mod: mod} do
+  test "an entry of __tools__/0 has these keys", %{mod: mod} do
     assert [tool] = mod.__tools__()
 
     assert tool |> Map.keys() |> Enum.sort() == [
@@ -163,7 +158,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     assert is_map(tool.output_schema)
   end
 
-  test "__tests__/0 entry keys and kinds are frozen", %{mod: mod} do
+  test "an entry of __tests__/0 has these keys and one of these kinds", %{mod: mod} do
     tests = mod.__tests__()
     assert length(tests) == 2
 
@@ -173,7 +168,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     end
   end
 
-  test "__supervisors__/0 entry keys are frozen", %{mod: mod} do
+  test "an entry of __supervisors__/0 has these keys", %{mod: mod} do
     assert [supervisor] = mod.__supervisors__()
 
     assert supervisor |> Map.keys() |> Enum.sort() == [
@@ -191,7 +186,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     end
   end
 
-  test "__phases__/0 entry keys are frozen", %{agent_mod: agent_module} do
+  test "an entry of __phases__/0 has these keys", %{agent_mod: agent_module} do
     phases = agent_module.__phases__()
     assert length(phases) == 2
 

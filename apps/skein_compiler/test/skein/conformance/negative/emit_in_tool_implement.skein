@@ -1,6 +1,5 @@
 -- expect: E0010, E0039
--- Tool implement bodies are module-path codegen: `emit` is agent-only
--- there too (previously this walk skipped implement bodies entirely).
+-- `emit` is only for agents, and the body of a tool is not in an agent.
 module EmitInTool {
   capability tool.use(Acme.Do)
 
