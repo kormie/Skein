@@ -17,8 +17,7 @@ defmodule Skein.Analyzer.Arguments do
   @doc """
   Whether a value of the type `given` can be handed to a call that needs `expected`.
 
-  This is a little more strict than `Analyzer.types_compatible?/2`. The whole output of a tool
-  is an object, so a program that needs one of its fields has to say which. And where a
+  This is a little more strict than `Analyzer.types_compatible?/2`. Where a
   function belongs, a value whose type is not known does not fit. It could be a function of
   another module, which would run with the permissions of that module. The name of a tool can
   be a `String` that the program got from somewhere.
@@ -35,6 +34,11 @@ defmodule Skein.Analyzer.Arguments do
 
   def fits?(_given, {:fn, _, _}), do: false
 
+  # The output of a tool of this file is a map with fields that are known, like a literal
+  def fits?({:fields, %{} = fields}, {:map, _, _} = expected),
+    do: Analyzer.types_compatible?({:map, :string, {:fields, fields}}, expected)
+
+  # The whole output is an object. A program that needs one of its fields has to say which.
   def fits?({:fields, _} = type, expected),
     do: not whole_output?(type) or object?(expected)
 

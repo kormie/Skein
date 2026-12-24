@@ -141,7 +141,7 @@ defmodule Skein.ErrorSpanTest do
      """
      module M {
        fn f() -> String {
-         tool.call(Acme.Do, {})!
+         tool.call(Acme.Do, {})!.text
        }
      }
      """},
@@ -151,7 +151,7 @@ defmodule Skein.ErrorSpanTest do
        capability tool.use(Acme.Other)
 
        fn f() -> String {
-         tool.call(Acme.Do, {})!
+         tool.call(Acme.Do, {})!.text
        }
      }
      """},
@@ -383,7 +383,7 @@ defmodule Skein.ErrorSpanTest do
 
        fn f() -> String {
          tool.call(Acme.Other, {})!
-         tool.call(Acme.Do, {})!
+         tool.call(Acme.Do, {})!.text
        }
      }
      """, "E0014"},

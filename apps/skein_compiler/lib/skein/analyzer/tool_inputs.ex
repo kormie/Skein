@@ -1,6 +1,7 @@
 defmodule Skein.Analyzer.ToolInputs do
   @moduledoc """
-  Compares what a program hands to `tool.call` with the `input` of the tool (E0020).
+  Compares what a program hands to `tool.call` with the `input` of the tool, and what an
+  `implement` block gives with its `output` (E0020).
 
   The rules are those of a record literal (spec §3.11): no field that is not declared, none
   missing but an `Option`, and the right types. The input is data that goes to another
@@ -12,8 +13,8 @@ defmodule Skein.Analyzer.ToolInputs do
   - An `Option` field takes the value, or an `Option` with it.
 
   A `Json`, a `Map[String, V]` whose names only the running program knows, and a value whose
-  type is not known go through. The runtime checks every input again, and what does not fit is
-  a `ToolError.ValidationError`.
+  type is not known go through. The runtime checks every input and output again, and what does
+  not fit is a `ToolError.ValidationError`.
   """
 
   alias Skein.Analyzer
@@ -24,21 +25,35 @@ defmodule Skein.Analyzer.ToolInputs do
   alias Skein.Error
 
   @typedoc """
-  A tool, with the types and enums of the file that it is in. No other file sees those. So if
-  the caller is another file (`foreign?`), a type is compared by what is in it, and a variant
-  can be given by its name.
+  The `input` or the `output` of a tool, with the types and enums of the file that it is in. No
+  other file sees those. So if the caller is another file (`foreign?`), a type is compared by
+  what is in it, and a variant can be given by its name.
   """
-  @type tool :: %{fields: [AST.Field.t()], types: map(), enums: map(), foreign?: boolean()}
+  @type tool :: %{
+          side: String.t(),
+          fields: [AST.Field.t()],
+          types: map(),
+          enums: map(),
+          foreign?: boolean()
+        }
 
-  @doc "The tools that `declarations` has, by name."
+  @doc "The inputs of the tools that `declarations` has, by name."
   @spec declared([struct()], map(), map()) :: %{String.t() => tool()}
   def declared(declarations, types, enums) do
     for %AST.ToolDecl{name: name, input: input} <- declarations,
         into: %{},
-        do: {name, %{fields: input || [], types: types, enums: enums, foreign?: false}}
+        do: {name, side("input", input, types, enums)}
   end
 
-  @doc "The errors for `input`, which has the type `given`, as the input of the tool `name`."
+  @doc "The errors for `value`, which has the type `given`, as the output of a tool."
+  @spec check_output(AST.expr(), Analyzer.skein_type(), AST.ToolDecl.t(), map()) :: [Error.t()]
+  def check_output(value, given, %AST.ToolDecl{name: name, output: output, meta: meta}, env),
+    do: check(value, given, {name, side("output", output, env.types, env.enums)}, meta, env)
+
+  defp side(side, fields, types, enums),
+    do: %{side: side, fields: fields || [], types: types, enums: enums, foreign?: false}
+
+  @doc "The errors for `input`, which has the type `given`, as one side of the tool `name`."
   @spec check(AST.expr(), Analyzer.skein_type(), {String.t(), tool()}, AST.meta(), map()) ::
           [Error.t()]
   def check(input, given, {name, %{fields: declared} = tool}, meta, env) do
@@ -261,25 +276,27 @@ defmodule Skein.Analyzer.ToolInputs do
   # Errors
   # ------------------------------------------------------------------
 
-  defp error({:unknown, path, names}, tool, _declared, meta, env) do
+  defp error({:unknown, path, names}, tool, %{side: side}, meta, env) do
     similar = Analyzer.similar_name(List.last(path), names)
 
     %{
-      new("Tool '#{tool}' input has no field '#{shown(path)}'", meta, env)
+      new("Tool '#{tool}' #{side} has no field '#{shown(path)}'", meta, env)
       | fix_hint:
-          if(similar, do: "Did you mean '#{similar}'? ", else: "") <> declares(tool, path, names)
+          if(similar, do: "Did you mean '#{similar}'? ", else: "") <>
+            declares(tool, side, path, names)
     }
   end
 
-  defp error({:missing, path, sometimes?}, tool, _declared, meta, env) do
+  defp error({:missing, path, sometimes?}, tool, %{side: side}, meta, env) do
     name = List.last(path)
+    where = if side == "input", do: "the call to '#{tool}'", else: "the result of '#{tool}'"
 
     %{
-      new("Missing required input field '#{shown(path)}' in the call to '#{tool}'", meta, env)
+      new("Missing required #{side} field '#{shown(path)}' in #{where}", meta, env)
       | fix_hint:
           if(sometimes?,
             do: "One of the values that can get here has no '#{name}'. Add '#{name}: ...' to it",
-            else: "Add '#{name}: ...' to the input"
+            else: "Add '#{name}: ...' to the #{side}"
           ),
         fix_code: "#{name}: ...",
         fix_changes: :code
@@ -315,7 +332,7 @@ defmodule Skein.Analyzer.ToolInputs do
 
   defp error({:type, path, given, expected}, tool, declared, meta, env) do
     message =
-      "Tool '#{tool}' input field '#{shown(path)}' expects #{Analyzer.format_type(expected)}, " <>
+      "Tool '#{tool}' #{declared.side} field '#{shown(path)}' expects #{Analyzer.format_type(expected)}, " <>
         "got #{Analyzer.format_type(given)}"
 
     usual =
@@ -329,13 +346,14 @@ defmodule Skein.Analyzer.ToolInputs do
     %{new(message, meta, env) | fix_hint: Analyzer.mismatch_hint(usual, given, expected, env)}
   end
 
-  defp error({:not_a_map, given}, tool, %{fields: fields, types: types}, meta, env) do
-    fields = listed_fields(fields, types)
-    usual = "Pass a map with these fields. An Option can be left out"
+  defp error({:not_a_map, given}, tool, %{side: side} = declared, meta, env) do
+    fields = listed_fields(declared.fields, declared.types)
+    verb = if side == "input", do: "Pass", else: "Return"
+    usual = "#{verb} a map with these fields. An Option can be left out"
 
     %{
       new(
-        "Tool '#{tool}' input expects { #{fields} }, got #{Analyzer.format_type(given)}",
+        "Tool '#{tool}' #{side} expects { #{fields} }, got #{Analyzer.format_type(given)}",
         meta,
         env
       )
@@ -366,10 +384,12 @@ defmodule Skein.Analyzer.ToolInputs do
     end)
   end
 
-  defp declares(tool, _path, []), do: "'#{tool}' declares no input fields"
-  defp declares(tool, [_name], names), do: "'#{tool}' declares input fields: #{listed(names)}"
+  defp declares(tool, side, _path, []), do: "'#{tool}' declares no #{side} fields"
 
-  defp declares(_tool, path, names),
+  defp declares(tool, side, [_name], names),
+    do: "'#{tool}' declares #{side} fields: #{listed(names)}"
+
+  defp declares(_tool, _side, path, names),
     do: "'#{path |> Enum.drop(-1) |> shown()}' has fields: #{listed(names)}"
 
   defp listed(names), do: names |> Enum.sort() |> Enum.join(", ")

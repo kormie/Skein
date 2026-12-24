@@ -65,7 +65,9 @@ tool <Name> {
 The `implement` body must evaluate to `Result[output, error]` — the runtime
 invokes it and matches on `Ok`/`Err`, so a bare value is a compile error
 (`E0020`). `Ok({ ... })` payloads are checked field-by-field against the
-declared `output { ... }` shape.
+declared `output { ... }` shape. If a variable or a function makes the value in
+the `Ok`, its type is compared with the `output` block, by the
+[rules for the input](#what-the-input-has-to-be).
 
 When the tool is called, the runtime checks the input against the `input`
 block, and the result against the `output` block. What does not fit is an
@@ -216,7 +218,7 @@ An enum of another file cannot be named. Declare one with the same variants in y
 
 The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. It does not know the names in a `Map[String, Json]` that comes from a function either, or the text in a variable. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
 
-What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)` is an error (E0020), and `add(result.total, 1)` is not.
+What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)`, `result + 1` and `"${result}"` are errors (E0020), and `add(result.total, 1)` is not. If the tool is in the same file, a field that the `output` block does not have is an error too.
 
 ### Capability Required
 

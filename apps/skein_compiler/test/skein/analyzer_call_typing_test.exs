@@ -559,8 +559,7 @@ defmodule Skein.AnalyzerCallTypingTest do
 
       assert mismatch("#{call}.order.totl") == ["Type 'Order' has no field 'totl'"]
       assert mismatch("#{call}.order.id") == []
-      # Not declared in the output, so nothing is known about it.
-      assert mismatch("#{call}.other") == []
+      assert mismatch("#{call}.other") == ["The output of the tool has no field 'other'"]
     end
   end
 end

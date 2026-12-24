@@ -2528,7 +2528,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallSimple {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -2579,7 +2579,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallTrace {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -3008,7 +3008,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallIdent {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -3044,7 +3044,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallDotted {
           capability tool.use(Stripe.CreateRefund)
 
-          fn refund(data: String) -> Result[String, ToolError] {
+          fn refund(data: String) -> Result[Json, ToolError] {
             tool.call(Stripe.CreateRefund, data)
           }
         }
@@ -3062,7 +3062,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolTraceIdent {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }

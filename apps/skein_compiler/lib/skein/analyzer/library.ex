@@ -451,7 +451,9 @@ defmodule Skein.Analyzer.Library do
 
   def common(a, b) do
     cond do
-      open?(a) or open?(b) or Arguments.whole_output?(a) or Arguments.whole_output?(b) -> :dynamic
+      open?(a) or open?(b) -> :dynamic
+      Arguments.whole_output?(a) -> if Arguments.fits?(a, b), do: :dynamic
+      Arguments.whole_output?(b) -> if Arguments.fits?(b, a), do: :dynamic
       a == :json or b == :json -> if json?(a) and json?(b), do: :json
       literal?(a) and literal?(b) -> common_literal(a, b)
       literal?(a) -> if Analyzer.types_compatible?(a, b), do: b

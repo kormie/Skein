@@ -53,7 +53,6 @@ defmodule Skein.FunctionValueTest do
     ~s|http.get("https://a.example/")!.body|,
     "tool.call(Worker.Here, { n: 1 })!.go",
     "tool.call(Gateway.There, { n: 1 })!.go",
-    "tool.call(Gateway.There, { n: 1 })!",
     "match msg.ok { true -> msg.go _ -> &id }",
     "match msg.ok { true -> &id _ -> msg.go }",
     "match msg.ok { true -> tool.call(Gateway.There, { n: 1 })!.go _ -> &id }",
@@ -97,6 +96,17 @@ defmodule Skein.FunctionValueTest do
         assert error.message =~ "got a value whose type is not known"
         assert error.fix_hint =~ "make it a tool there"
       end
+    end
+
+    test "is no more a function if it is known to be an object" do
+      whole = "let go = tool.call(Gateway.There, { n: 1 })!"
+
+      assert refused!(~s|#{whole}  let _text = go("x")  1|).message =~
+               "'go' is a tool output"
+
+      error = refused!(~s|#{whole}  let _all = List.map(["x"], go)  1|)
+      assert error.message =~ "got the output of a tool"
+      assert error.fix_hint =~ "make it a tool there"
     end
 
     test "is reported once, and not behind another error" do
