@@ -5363,6 +5363,12 @@ defmodule Skein.Analyzer do
           call = "#{module}.#{name}(#{head}#{if args != [], do: ", ..."})"
           {"E0020", "'#{head}.#{name}' cannot be called", "Write #{call}", call}
 
+        # The parameter of the handler gets here only if something else has its name now
+        name == "json" and match?(%{handler: %AST.Handler{param: ^head}}, env) ->
+          {"E0020", "'#{head}.json' cannot be called",
+           "'#{head}' is another value here, and not what the handler got. " <>
+             "Give that value another name", nil}
+
         name == "json" ->
           {"E0020", "'#{head}.json' cannot be called",
            "A request body is read with req.json[T]()", nil}

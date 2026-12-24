@@ -431,8 +431,9 @@ defmodule Skein.RequestTypeTest do
     test "is for the request, and not for a value of any type with its name" do
       body = ~s|let req = memory.get("k")! respond.json(200, req.json[Order]()!)|
       source = program(~s|capability memory.kv("m") handler http GET "/" (req) -> { #{body} }|)
-      assert [%{code: "E0020", message: message}] = errors(source)
-      assert message =~ "json"
+      assert [%{code: "E0020", message: message, fix_hint: hint}] = errors(source)
+      assert message == "'req.json' cannot be called"
+      assert hint =~ "'req' is another value here"
     end
 
     test "goes with the request to another name" do

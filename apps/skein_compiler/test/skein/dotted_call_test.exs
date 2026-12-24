@@ -201,16 +201,17 @@ defmodule Skein.DottedCallTest do
 
     test "gets the form that reads a request body" do
       # Only a request has this function
-      for body <- [
-            "{ let r = req.body r.json[User]() }",
-            "{ let req = 1 req.json[User]() }"
+      for {body, expected} <- [
+            {"{ let r = req.body r.json[User]() }", "A request body is read with req.json[T]()"},
+            {"{ let req = 1 req.json[User]() }",
+             "'req' is another value here, and not what the handler got. Give that value another name"}
           ] do
         source =
           "module M { capability http.in type User { id: String } " <>
             ~s|handler http GET "/" (req) -> { let _x = #{body} respond.text(200, "") } }|
 
         assert [%{code: "E0020", fix_hint: hint}] = errors(source), body
-        assert hint == "A request body is read with req.json[T]()"
+        assert hint == expected
       end
     end
 
