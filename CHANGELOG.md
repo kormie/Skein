@@ -464,6 +464,33 @@
 - **Changed: a slip in a golden recording fails the test.** An unknown kind of event, or a field that the
   event cannot have, such as `sytem`, is named. It was ignored before.
 - **Added: `examples/refund_agent.skein` has a scenario** that starts the agent and approves the refund.
+- **Changed: `tool.call` checks its input when the program is compiled.** An unknown field, a missing
+  field and a value of the wrong type are errors (E0020). `skein build`, `skein test` and `skein run`
+  know the tools of all files of a project and compare types and enums by what is in them.
+  `skein compile` and the editor know the tools of one file.
+- **Changed: a function that you hand to the standard library has to fit.** `List.map([1], &shout)` is
+  an error if `shout` takes a `String`. So are `List.concat([1], ["a"])`, and `Map.get(m, 1)` on a map
+  with `String` keys. These ran, and crashed or gave `None`.
+- **Changed: a map literal with values of several types is a `Map[String, Json]`.** It had the type of
+  one of its values.
+- **Changed: a `String`, an `Email` and a `Url` fit each other** in the standard library, in the input
+  of a tool, in the filter of a query and in map literals. `String.trim(user.email)` works.
+- **Changed: `req.headers["host"]` and `xs[0]` are syntax errors** (E0001) that say what to write. Such a
+  `[` began a new list, and nothing looked at it. A list that starts behind a value needs a space or a
+  line break in front of it.
+- **Changed: the status of `respond.*` is an `Int`** from 100 to 599. The body of `respond.text` and
+  `respond.html`, and the key of `idempotent`, are texts. The whole output of a tool is no number, text
+  or list, so read one of its fields.
+- **Changed: `store.<table>.query` checks its filter.** The names are fields of the record, and the
+  values have their types. **Fixed:** a filter on an `Option` field finds the records with that value.
+  It found nothing.
+- **Fixed: the keys of a `Map` from JSON are read as their type.** After `req.json[Map[Int, V]]()`,
+  `Map.get(m, 1)` finds its entry. A text that is no such key is a validation error. A key that JSON
+  cannot have, such as a record, is an error in `json[T]`.
+- **Fixed: a `Uuid` from JSON is read in lower case, and an `Instant` in UTC,** as `Uuid.parse` and
+  `Instant.parse` give them. So an id in capitals finds its record.
+- **Fixed: `{ ... } |> tool.call(Shop.Buy)` crashed the compiler.** It says now that the name of the
+  tool comes first.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
