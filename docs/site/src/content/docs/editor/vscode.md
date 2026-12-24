@@ -115,6 +115,7 @@ Context-aware completions triggered automatically or with `Ctrl+Space`:
 | After `.` | Methods for the namespace (`llm.` → `chat`, `json`, `stream`), with their signatures |
 | After `store.` | The tables that the file declares. After `store.users.`, the methods of a table |
 | After the name of an agent | `start` and `resume` |
+| After the parameter of an HTTP handler | The fields of the request, and `json`. After `req.params.`, the parameters of the route |
 | After `@` | Annotation names (`@description`, `@min`, `@max`, etc.) |
 | Type position | Built-in and user-defined types |
 
@@ -128,9 +129,11 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 |------|-----------|----------|
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
 | `E0001` | Comma between statements or between the arms of a `match` | Removes the comma |
+| `E0001` | `req.json[T]` or `msg.json[T]` without `()` | Adds the `()` |
 | `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing on the line looks like code that comes after the string |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
+| `E0020` | Unknown field of a request or of its `params` | Replaces it with the closest real field |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
 | `E0052` | Stand-in or envelope in a scenario that no call uses | Writes the host, model, or tool that is called, if only one can be meant |

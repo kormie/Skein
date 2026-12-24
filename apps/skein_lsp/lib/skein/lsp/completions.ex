@@ -6,6 +6,7 @@ defmodule Skein.Lsp.Completions do
   - Keywords and declaration starters
   - Built-in types
   - Effect namespaces and their methods
+  - The fields of a request, and the parameters of its route
   - User-defined symbols from the current file's AST
   """
 
@@ -16,6 +17,7 @@ defmodule Skein.Lsp.Completions do
     Position
   }
 
+  alias Skein.Analyzer.Requests
   alias Skein.EffectABI
 
   @doc """
@@ -34,6 +36,7 @@ defmodule Skein.Lsp.Completions do
 
           store_table_completions(namespace, source) ++
             agent_completions(namespace, source) ++
+            request_completions(source, line, character) ++
             effect_method_completions(namespace) ++ type_method_completions(namespace, ast)
 
         # After "@" — provide annotation completions
@@ -302,6 +305,54 @@ defmodule Skein.Lsp.Completions do
     else
       []
     end
+  end
+
+  # The handler that the cursor is in is the last one that starts above it. This too is read
+  # from the text
+  defp request_completions(source, line, character) do
+    lines =
+      source
+      |> String.split("\n")
+      |> Enum.take(line + 1)
+      |> List.update_at(-1, &String.slice(&1, 0, character))
+
+    handlers =
+      Regex.scan(~r/^\s*handler\s+(\w+)[^"\n]*"([^"]*)"\s*\(\s*(\w+)/m, Enum.join(lines, "\n"))
+
+    with [_, "http", route, request] <- List.last(handlers),
+         [_, ^request | params] <- Regex.run(~r/\b(\w+)\.(params\.)?\s*$/, List.last(lines)) do
+      if params == [], do: request_fields(request), else: route_parameters(route)
+    else
+      _ -> []
+    end
+  end
+
+  defp request_fields(request) do
+    fields =
+      for name <- Requests.fields(),
+          do: %CompletionItem{
+            label: name,
+            detail: "Part of the request",
+            kind: CompletionItemKind.field()
+          }
+
+    json = %CompletionItem{
+      label: "json",
+      detail: "Read the body as a type",
+      documentation: "#{request}.json[T]() -> Result[T, _]",
+      kind: CompletionItemKind.method()
+    }
+
+    fields ++ [json]
+  end
+
+  defp route_parameters(route) do
+    for name <- Requests.readable_parameters(route),
+        do: %CompletionItem{
+          label: name,
+          detail: "Parameter of the route",
+          kind: CompletionItemKind.field()
+        }
   end
 
   defp effect_method_completions(namespace) do

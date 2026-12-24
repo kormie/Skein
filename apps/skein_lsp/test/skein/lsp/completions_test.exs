@@ -161,6 +161,34 @@ defmodule Skein.Lsp.CompletionsTest do
       assert offered_after(source <> "Refund.") == []
     end
 
+    test "a request offers its fields, and the parameters of its route" do
+      source = """
+      module M {
+        handler http GET "/users/:id/:name" (req) -> { respond.json(200, req.path) }
+        handler queue "q" (msg) -> { msg.id }
+        -- handler http GET "/later/:day" (request) -> {
+      """
+
+      labels = fn text -> for {label, _} <- offered_after(source <> text), do: label end
+      fields = ~w(params headers body method path json)
+
+      assert labels.(~s|  handler http POST "/orders/:id" (req) -> { req.|) == fields
+      assert labels.(~s|  handler http POST "/orders/:id" (r) -> {\n let a = r.|) == fields
+      assert labels.(~s|  handler http POST "/orders/:id" (req) -> { req.params.|) == ["id"]
+      assert labels.(~s|  handler http POST "/a/:b/:user-id" (req) -> { req.params.|) == ["b"]
+      assert labels.(~s|  handler http POST "/orders" (req) -> { req.params.|) == []
+
+      assert {"json", "req.json[T]() -> Result[T, _]"} in offered_after(
+               source <> ~s|  handler http POST "/orders" (req) -> { req.|
+             )
+
+      # Not a request, or not the one of this handler
+      assert labels.(~s|  handler http POST "/orders" (req) -> { msg.|) == []
+      assert labels.(~s|  handler http POST "/orders" (req) -> { user.params.|) == []
+      assert labels.(~s|  handler queue "orders" (req) -> { req.|) == []
+      assert labels.(~s|  fn f() -> Int { request.|) == []
+    end
+
     test "a type is described the way it is written" do
       items = Completions.complete(nil, "", %Position{line: 0, character: 0})
       details = Map.new(items, &{&1.label, &1.detail})
