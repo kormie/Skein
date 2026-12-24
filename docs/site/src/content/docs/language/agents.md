@@ -576,25 +576,7 @@ A top-level agent named `RefundAgent` compiles to `Elixir.Skein.Agent.RefundAgen
 
 ### Using from Elixir
 
-```elixir
-# Start the agent, linked to the calling process
-{:ok, pid} = Skein.Agent.Refunds.RefundAgent.start_link(%{ticket_id: "t-1"})
-
-# These answer while the agent is alive
-Skein.Runtime.Agent.get_phase(pid)
-#=> :suspended
-
-Skein.Runtime.Agent.get_state(pid)
-#=> %{ticket_id: "t-1"}
-
-# Emitted events are keyed by :event
-Skein.Runtime.Agent.get_events(pid)
-#=> []
-
-# The id that the event log and `RefundAgent.resume(id, ...)` use
-Skein.Runtime.Agent.instance_id(pid)
-#=> "0a1b..."
-```
+`start_link/1` takes a map with the parameters of `on start`, and links the agent to the calling process. `Skein.Runtime.Agent` can then ask the agent for its phase, state, events and id. See [Runtime > Agents: Querying Agent State](/Skein/runtime/agents/#querying-agent-state).
 
 ## Supervision
 

@@ -166,11 +166,10 @@ There are three ways to start one:
 
 ### Querying Agent State
 
-The query API works on agents that are alive. An agent that waits for a person is:
+The query API works on agents that are alive. An agent that waits for a person is. This is the `Review` agent from [Testing Agents](/Skein/language/agents/#testing-agents), which suspends in its first phase:
 
 ```elixir
-# examples/refund_agent.skein suspends in Phase.Review
-{:ok, pid} = Skein.Agent.Refunds.RefundAgent.start_link(%{ticket_id: "t-1"})
+{:ok, pid} = Skein.Agent.Reviews.Review.start_link(%{ticket_id: "t-1"})
 
 Skein.Runtime.Agent.get_phase(pid)
 #=> :suspended
@@ -181,6 +180,11 @@ Skein.Runtime.Agent.get_state(pid)
 Skein.Runtime.Agent.is_suspended?(pid)
 #=> true
 
+# What it has emitted so far
+Skein.Runtime.Agent.get_events(pid)
+#=> []
+
+# The id that the event log and `Review.resume(id, ...)` use
 Skein.Runtime.Agent.instance_id(pid)
 #=> "0a1b..."
 ```
@@ -218,20 +222,17 @@ A compiled handler returns `{outcome, events}`. The events are the ones that it 
 
 After `suspend(reason)` the process is alive and runs no handler. See [Language > Agents: Suspending and Resuming](/Skein/language/agents/#suspending-and-resuming) for `RefundAgent.resume(id, Phase.Refund)`, the way to resume an agent from Skein.
 
-From Elixir:
+From Elixir, with the `Review` agent from above:
 
 ```elixir
-Skein.Runtime.Agent.is_suspended?(pid)
-#=> true
-
 Skein.Runtime.Agent.get_suspend_reason(pid)
-#=> "Approve the refund for ticket t-1?"
+#=> "Close t-1?"
 
-# The phase graph has no arrow from Review to Analyze
-Skein.Runtime.Agent.resume(pid, :analyze)
-#=> {:error, {:invalid_transition, :review, :analyze, [:refund, :denied]}}
+# The phase graph has no arrow from Waiting to Waiting
+Skein.Runtime.Agent.resume(pid, :waiting)
+#=> {:error, {:invalid_transition, :waiting, :waiting, [:closed]}}
 
-Skein.Runtime.Agent.resume(pid, :refund)
+Skein.Runtime.Agent.resume(pid, :closed)
 #=> :ok
 ```
 
