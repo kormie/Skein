@@ -358,7 +358,9 @@ provider on the active stack → **(2)** replay (golden trace) → **(3)** the d
 test-runner default (Wave 3) → **(4)** live (only if explicitly allowed) → **(5)** a structured
 failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
 `Skein.Runtime.Http`, both consulting the stack first; production callers (no registered envelope)
-are unaffected. The analyzer computes each tool's transitive effect summary and rejects a scenario
+are unaffected. `Skein.Runtime.Http` follows redirects itself (`:httpc` runs with
+`autoredirect: false`), so every hop passes the capability check and these same steps. The analyzer
+computes each tool's transitive effect summary and rejects a scenario
 whose envelope does not cover it (E0028); `implement` providers and `test` bodies must be pure
 (E0029). The earlier process-dictionary override (`Skein.Runtime.Dependencies`) is retired.
 
@@ -619,10 +621,10 @@ A compiled golden test calls two of these:
 **Effect interception.** Inside `with_replay/2`, the effect runtimes consult the replay context before touching the outside world:
 
 - **LLM** — `Skein.Runtime.Llm` swaps the configured backend for `Skein.Runtime.Llm.ReplayBackend`, which consumes recorded `llm` events (chat/json/stream/embed)
-- **HTTP** — `Skein.Runtime.Http` serves recorded `status`/`response_body` instead of dialing the network
+- **HTTP** — `Skein.Runtime.Http` serves recorded `status`/`response_body`/`response_headers` instead of dialing the network. A redirected call was recorded as one span for each hop, and replays through the same checks, one recorded event for each hop. A span whose redirect was followed carries `redirected_to`; a recorded redirect without it replays as `Status`, which is what the program got
 - **Tool calls** — `Skein.Runtime.Tool.call/3` returns the recorded `response` without executing the registered implementation (`tool.list`/`tool.schema` are local registry reads and re-execute live)
 
-Consumption is sequential per kind and validated: the recorded event's `model`/`method`/`url`/`name` must match the live call, otherwise a structured "Replay mismatch" error is returned (the event is left unconsumed). An exhausted trace is an error too — replay never falls back to a real call. Capability checks run exactly as in live mode, before the replay context is consulted. To make live traces replayable, effect spans record full response payloads: `response` on `llm` and `tool` spans, `response_body` + `status` on `http` spans.
+Consumption is sequential per kind and validated: the recorded event's `model`/`method`/`url`/`name` must match the live call, otherwise a structured "Replay mismatch" error is returned (the event is left unconsumed). A recorded `url` is percent-encoded before it is compared, so a hand-written trace may hold it as the program wrote it. An exhausted trace is an error too — replay never falls back to a real call. Capability checks run exactly as in live mode, before the replay context is consulted. To make live traces replayable, effect spans record full response payloads: `response` on `llm` and `tool` spans, `response_body` + `response_headers` + `status` on `http` spans. An `http` span marked `not_sent` was refused before it reached the network; it has no answer, so replay skips it and the live check refuses the call again.
 
 ---
 

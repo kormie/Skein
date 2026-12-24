@@ -165,6 +165,10 @@ defmodule Skein.Runtime.Replay do
     to_string(method) == "call"
   end
 
+  # A call that was refused before it was sent has no answer to serve. The
+  # replayed program is refused again by the same check.
+  defp replayable_event?(%{"not_sent" => true}), do: false
+
   defp replayable_event?(_event), do: true
 
   defp validate_expected(kind_str, event, expected) do
@@ -188,10 +192,15 @@ defmodule Skein.Runtime.Replay do
   end
 
   # HTTP methods are recorded as atoms (:get) but may appear as "GET" in
-  # hand-written traces — method comparison is case-insensitive. Everything
-  # else (URLs, model names, tool names) must match exactly.
+  # hand-written traces — method comparison is case-insensitive. The live URL is
+  # percent-encoded, and a hand-written trace may hold it as the program wrote it.
+  # Everything else (model names, tool names) must match exactly.
   defp values_match?(:method, recorded, expected) do
     String.downcase(to_string(recorded)) == String.downcase(to_string(expected))
+  end
+
+  defp values_match?(:url, recorded, expected) do
+    Skein.Runtime.Http.encode_url(to_string(recorded)) == to_string(expected)
   end
 
   defp values_match?(_key, recorded, expected) do
@@ -204,7 +213,9 @@ defmodule Skein.Runtime.Replay do
   defp extract_response(:http, event) do
     %{
       "status" => event["status"],
-      "response_body" => event["response_body"]
+      "response_body" => event["response_body"],
+      "response_headers" => event["response_headers"],
+      "redirected_to" => event["redirected_to"]
     }
   end
 
