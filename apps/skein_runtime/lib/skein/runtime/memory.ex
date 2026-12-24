@@ -7,6 +7,11 @@ defmodule Skein.Runtime.Memory do
   not write it in the call, the compiler passes it. In an agent, the key also gets the name
   and the id of the agent, so that two agents never see each other's values.
 
+  Which agent that is, is in the process dictionary. The work that an agent gives to
+  another process still belongs to the agent, so `process.spawn` and `timer.*` hand the
+  agent on with `bind/1`. A tool does not belong to the agent that calls it, although it
+  runs in the same process, so `tool.call` runs it with `outside_agents/1`.
+
   Names stay strings all the way. An atom for each would be a leak, because the VM never
   frees atoms.
 
@@ -150,6 +155,22 @@ defmodule Skein.Runtime.Memory do
   end
 
   @doc """
+  Returns a function that runs `fun` with the memory of the agent that calls `bind/1`, for
+  work that it gives to another process. Outside an agent it changes nothing.
+  """
+  @spec bind((-> result)) :: (-> result) when result: var
+  def bind(fun) when is_function(fun, 0) do
+    agent = agent()
+    fn -> as(agent, fun) end
+  end
+
+  @doc """
+  Runs `fun` with the memory that all code outside agents uses, also in an agent.
+  """
+  @spec outside_agents((-> result)) :: result when result: var
+  def outside_agents(fun) when is_function(fun, 0), do: as({nil, nil}, fun)
+
+  @doc """
   Deletes everything in a namespace, for tests.
   """
   @spec clear(String.t()) :: :ok
@@ -180,8 +201,27 @@ defmodule Skein.Runtime.Memory do
     )
   end
 
+  # The name and the id of the agent that is calling. Both are `nil` outside an agent.
+  defp agent, do: {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)}
+
+  defp put_agent({name, id}) do
+    Process.put(:skein_agent_name, name)
+    Process.put(:skein_agent_instance_id, id)
+  end
+
+  defp as(agent, fun) do
+    before = agent()
+    put_agent(agent)
+
+    try do
+      fun.()
+    after
+      put_agent(before)
+    end
+  end
+
   defp scope_key(key) do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
+    case agent() do
       {name, id} when is_binary(name) and is_binary(id) ->
         "#{name}:#{id}:#{key}"
 
@@ -192,7 +232,7 @@ defmodule Skein.Runtime.Memory do
 
   # The key as the program wrote it.
   defp unscope_key(scoped_key) do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
+    case agent() do
       {name, id} when is_binary(name) and is_binary(id) ->
         prefix = "#{name}:#{id}:"
 
@@ -209,7 +249,7 @@ defmodule Skein.Runtime.Memory do
 
   # What the keys of the agent that is calling start with. `nil` outside an agent.
   defp agent_prefix do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
+    case agent() do
       {name, id} when is_binary(name) and is_binary(id) -> "#{name}:#{id}:"
       _ -> nil
     end

@@ -200,7 +200,8 @@ agent RefundAgent {
 `transition(Phase.X)`, `stop()` and `suspend(reason)` work only in agent
 handlers. They leave the handler at once, from any expression, and every handler
 should end in one of them. `state` never changes: put what a phase works out for a
-later one in `memory.kv`, whose keys are scoped per agent instance.
+later one in `memory.kv`, whose keys are scoped per agent instance. A task or timer
+of the agent sees them. A tool does not, so pass it what it needs.
 
 The module that declares the agent starts and resumes it. Both calls need
 `capability process.spawn` and return `Result[String, String]`:

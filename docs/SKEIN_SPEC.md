@@ -1333,6 +1333,16 @@ enum MemoryError { NotFound Failed(reason: String) Denied(reason: String) }
 
 As everywhere, unwrap with the postfix operator: `memory.get("k")!`.
 
+**Whose memory.** Each running agent has a memory of its own. All other code with the same
+namespace shares one: handlers, the functions that they call, and tools.
+
+- Work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent,
+  also after the agent has ended.
+- The `implement` block of a tool uses the shared memory, also when an agent calls the
+  tool. So a tool finds the same keys whoever calls it. What it has to know about its
+  caller goes into its input.
+- An agent that is started by another agent, a task, a timer or a tool has its own memory.
+
 ### 6.4 LLM
 
 ```

@@ -157,7 +157,7 @@ memory.delete(key)
 memory.list(prefix)
 ```
 
-Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call.
+Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call. Each running agent has a [memory of its own](/Skein/language/agents/#memory) in the namespace, and all other code shares one.
 
 The compiler does not know what a key holds, so it lets a program use the value of `memory.get` as any type, and a wrong one is found only when the program runs.
 

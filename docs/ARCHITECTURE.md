@@ -156,6 +156,8 @@ Each call of an effect goes through the same steps, in the process of the caller
 
 Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test.
 
+Which agent the code works for is in the process dictionary as well, and `memory` keeps the keys of the agents apart by it. `Memory.bind/1` hands it on to a task or timer of the agent. `tool.call` takes it away while the `implement` block runs, so a tool finds the same memory whoever calls it.
+
 Some effects have rules of their own:
 
 - **`http`** sends each request once, over a new connection, and follows redirects itself. Each hop goes through all the steps above.
@@ -177,7 +179,7 @@ An event belongs to a **run** (`Skein.Runtime.Run`): everything that one request
 |---|---|---|
 | State of an agent | lost | lost |
 | What an agent wrote to `memory` | kept under the id of that agent, so another agent does not find it | lost |
-| What a handler wrote to `memory` | kept | lost |
+| What a handler or tool wrote to `memory` | kept | lost |
 | `store` | kept | lost |
 | Messages sent, timers set | kept | lost |
 | Event log | kept | in the SQLite file, unless `--no-persist` |

@@ -10,6 +10,7 @@ defmodule Skein.Runtime.Process do
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.HandlerError
+  alias Skein.Runtime.Memory
   alias Skein.Runtime.Replay
   alias Skein.Runtime.ReplayError
   alias Skein.Runtime.Run
@@ -125,6 +126,7 @@ defmodule Skein.Runtime.Process do
         # In a golden test a task has the id that it had in the recording.
         id = recorded_id(task_name) || Run.new_id()
         span = %{kind: :process, method: :spawn, task: task_name, pool: pool, instance_id: id}
+        fun = Memory.bind(fun)
 
         work =
           SpawnContext.bind_part(

@@ -370,6 +370,8 @@ agent SessionTracker {
 }
 ```
 
+Every agent has a memory of its own, also when two agents of the same kind run at the same time. The work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent. A tool does not, whoever calls it: handlers, the functions that they call, and tools share one memory. So give a tool what it needs in its input.
+
 Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, key}`.
 
 ## Events
