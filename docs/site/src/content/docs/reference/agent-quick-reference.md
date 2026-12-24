@@ -116,7 +116,7 @@ Source (.skein) → Lexer → Parser → Analyzer → CodeGen → BEAM bytecode
 
 ## Error Format
 
-Every compiler error is a `%Skein.Error{}` struct with fields: `code`, `severity`, `message`, `location`, `context`, `fix_hint`, `fix_code`, `span`, `edit_kind`, `fix_changes`. Errors serialize to JSON. `fix_changes` is `"code"` or `"rules"`: never apply a `rules` fix to an existing program without a person's approval.
+Every compiler error is a `%Skein.Error{}` struct with fields: `code`, `severity`, `message`, `location`, `context`, `fix_hint`, `fix_code`, `span`, `edit_kind`, `fix_changes`. Errors serialize to JSON. `fix_code` is an exact edit only if `edit_kind` has a value, and a pattern to fill in if it is `null`. `fix_changes` is `"code"` or `"rules"`: never apply a `rules` fix to an existing program without a person's approval.
 
 ## Terminology
 
