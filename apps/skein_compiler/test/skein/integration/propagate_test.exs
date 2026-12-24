@@ -74,6 +74,37 @@ defmodule Skein.Integration.PropagateTest do
       assert {:error, _} = mod.double_it("x")
     end
 
+    # The Erlang compiler takes a comparison for something that cannot fail.
+    test "in the operand of an operator" do
+      expressions = [
+        "n? == 3",
+        "n? != 4",
+        "2 < n?",
+        "n? > 2",
+        "n? <= 3",
+        "n? * 2 + 1 >= 7",
+        "-n? < 0",
+        "[n?] == [3]",
+        "(n? > 2) == true",
+        "!(n? > 3)",
+        "!!(n? > 2)"
+      ]
+
+      for {expression, index} <- Enum.with_index(expressions) do
+        mod =
+          compile!("""
+          module PropOperand#{index} {
+            fn check(s: String) -> Result[Bool, String] {
+              Ok(#{String.replace(expression, "n?", "Int.parse(s)?")})
+            }
+          }
+          """)
+
+        assert {expression, mod.check("3")} == {expression, {:ok, true}}
+        assert {^expression, {:error, _}} = {expression, mod.check("x")}
+      end
+    end
+
     test "in a match subject" do
       mod =
         compile!("""
@@ -189,7 +220,7 @@ defmodule Skein.Integration.PropagateTest do
         }
         """)
 
-      assert {:ok, %{n: 7}} = mod.__tool_impl_0__(%{s: "7"})
+      assert {:ok, %{"n" => 7}} = mod.__tool_impl_0__(%{s: "7"})
       assert {:error, _} = mod.__tool_impl_0__(%{s: "seven"})
     end
   end
@@ -368,11 +399,11 @@ defmodule Skein.Integration.PropagateTest do
 
     test "the phase handlers of an agent may use both" do
       source = File.read!(Path.join(@root, "examples/refund_agent.skein"))
-      assert source =~ ~s|memory.get("order_id")!|
+      assert source =~ "store.tickets.get(state.ticket_id)!"
 
       assert {:ok, %{errors: []}} =
                source
-               |> String.replace(~s|memory.get("order_id")!|, ~s|memory.get("order_id")?|)
+               |> String.replace("get(state.ticket_id)!", "get(state.ticket_id)?")
                |> Compiler.check_string()
     end
 

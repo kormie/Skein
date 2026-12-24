@@ -506,6 +506,65 @@ defmodule Skein.Integration.ScenarioStandInTest do
   end
 
   # The value of `check` once it is `{:ok, value}`, for work in another process.
+  describe "an agent that a scenario starts" do
+    # The agent asks a model as it starts, so its answer is in the store when
+    # `start` returns.
+    defp agent(expect, declares) do
+      """
+      module AskingAgent {
+        capability process.spawn
+        capability store.table("notes", Note)
+        type Note { id: String @primary text: String }
+
+        tool Math.Two { description: "2" input { n: Int } output { n: Int } implement { Ok({ n: 2 }) } }
+
+        agent Asker {
+          capability model("anthropic", "claude-opus-4-8")
+          capability store.table("notes", Note)
+          capability tool.use(Math.Two)
+          enum Phase { Later -> [] }
+          on start() -> {
+            store.notes.put(Note { id: "1", text: ask() })!
+            transition(Phase.Later)
+          }
+          on phase(Phase.Later) -> { let _two = tool.call(Math.Two, { n: 1 }) stop() }
+          fn ask() -> String { llm.chat("claude-opus-4-8", "sys", "hi")! }
+        }
+
+        scenario "s" {
+          #{declares}
+          expect { #{expect} }
+        }
+      }
+      """
+    end
+
+    @model ~s|capability model("anthropic", "claude-opus-4-8") { #{@reply} { Ok(LlmResponse { text: "stood in" }) } }|
+    @two "capability tool.use(Math.Two)"
+
+    test "gets the stand-ins of the scenario" do
+      run!(
+        agent(
+          ~s|let _id = Asker.start()! assert store.notes.get("1")!.text == "stood in"|,
+          @model <> @two
+        )
+      )
+    end
+
+    test "needs an envelope for each tool that a phase calls" do
+      assert {:error, [%{code: "E0028", message: message}]} =
+               Compiler.compile_string(agent("let _id = Asker.start()! assert true", @model))
+
+      assert message =~ "Math.Two"
+      assert message =~ "Asker.start"
+    end
+
+    test "is the only one that these are for" do
+      assert {:error, errors} = Compiler.compile_string(agent("assert true", @model <> @two))
+      assert ["E0052", "E0052"] = for(%{severity: :error, code: code} <- errors, do: code)
+    end
+  end
+
   defp eventually(check, tries \\ 100) do
     case check.() do
       {:ok, value} ->

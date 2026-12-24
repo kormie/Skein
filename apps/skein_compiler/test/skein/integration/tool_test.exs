@@ -442,7 +442,7 @@ defmodule Skein.Integration.ToolTest do
         }
         """)
 
-      assert {:ok, %{sum: 5}} = mod.__tool_impl_0__(%{a: 2, b: 3})
+      assert {:ok, %{"sum" => 5}} = mod.__tool_impl_0__(%{a: 2, b: 3})
     end
 
     test "implement block can call module-local functions" do
@@ -461,7 +461,7 @@ defmodule Skein.Integration.ToolTest do
         }
         """)
 
-      assert {:ok, %{greeting: "Hello, Ada!"}} = mod.__tool_impl_0__(%{name: "Ada"})
+      assert {:ok, %{"greeting" => "Hello, Ada!"}} = mod.__tool_impl_0__(%{name: "Ada"})
     end
 
     test "each tool's impl entry point follows its declaration index" do
@@ -485,8 +485,8 @@ defmodule Skein.Integration.ToolTest do
       [first, second] = mod.__tools__()
       assert first.impl == :__tool_impl_0__
       assert second.impl == :__tool_impl_1__
-      assert {:ok, %{y: 10}} = mod.__tool_impl_0__(%{x: 9})
-      assert {:ok, %{y: 11}} = mod.__tool_impl_1__(%{x: 9})
+      assert {:ok, %{"y" => 10}} = mod.__tool_impl_0__(%{x: 9})
+      assert {:ok, %{"y" => 11}} = mod.__tool_impl_1__(%{x: 9})
     end
   end
 

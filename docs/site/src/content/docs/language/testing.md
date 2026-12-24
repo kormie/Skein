@@ -248,6 +248,8 @@ scenario "<description>" {
 
 A scenario has one `expect` block. The capabilities and `given` can be left out. It compiles to a test function just like `test`, and appears in `__tests__/0` with `kind: :scenario`.
 
+An agent that a scenario starts gets the stand-ins of the scenario. It is stopped when the scenario ends, and the scenario cannot wait for its phases. See [Testing Agents](/Skein/language/agents/#testing-agents).
+
 ## Golden Tests
 
 Golden tests load a recorded trace file and run assertions against it. They are used for regression testing — recording a known-good execution and verifying it still produces the expected outcomes.

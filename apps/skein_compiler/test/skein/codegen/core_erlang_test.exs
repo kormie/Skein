@@ -243,6 +243,29 @@ defmodule Skein.CodeGen.CoreErlangTest do
       assert mod.negate(0) == 0
     end
 
+    test "a double negation" do
+      mod =
+        compile!("""
+        module DoubleNegation {
+          fn subject(flag: Bool) -> String {
+            match !!flag {
+              true -> "yes"
+              false -> "no"
+            }
+          }
+          fn guard(flag: Bool) -> String {
+            match flag {
+              f if !!f -> "yes"
+              _ -> "no"
+            }
+          }
+        }
+        """)
+
+      assert {mod.subject(true), mod.subject(false)} == {"yes", "no"}
+      assert {mod.guard(true), mod.guard(false)} == {"yes", "no"}
+    end
+
     test "negative number as a map literal value" do
       mod =
         compile!("""
@@ -253,7 +276,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert mod.offsets() == %{number: -3}
+      assert mod.offsets() == %{"number" => -3}
     end
 
     test "prefix minus binds tighter than binary addition" do
@@ -577,8 +600,8 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :high, _state, _events} = mod.__start_handler__(%{n: 15}, [])
-      assert {:transition, :low, _state, _events} = mod.__start_handler__(%{n: 3}, [])
+      assert {{:transition, :high}, _events} = mod.__start_handler__(%{n: 15}, [])
+      assert {{:transition, :low}, _events} = mod.__start_handler__(%{n: 3}, [])
     end
   end
 
@@ -722,7 +745,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :done, _state, _events} =
+      assert {{:transition, :done}, _events} =
                mod.__phase_handler__(:decide, %{ticket_id: "go"}, [])
     end
 
@@ -3415,7 +3438,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      assert {:transition, :done, _state, events} =
+      assert {{:transition, :done}, events} =
                mod.__phase_handler__(:working, %{order_id: "ord-42"}, [])
 
       assert Enum.any?(events, fn event -> Map.get(event, :msg) == "id: ord-42" end)
@@ -3464,7 +3487,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
 
       # Call the phase handler directly to verify the returned tuple
       result = mod.__phase_handler__(:working, %{}, [])
-      assert {:suspend, "Need more data", %{}, []} = result
+      assert {{:suspend, "Need more data"}, []} = result
     end
 
     test "agent suspend in match arm" do
@@ -3494,7 +3517,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       result = mod.__phase_handler__(:review, %{}, [])
-      assert {:suspend, "Needs escalation", %{}, []} = result
+      assert {{:suspend, "Needs escalation"}, []} = result
     end
 
     test "full suspend/resume lifecycle via runtime" do
@@ -4105,7 +4128,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       result = mod.user()
-      assert result == %{name: "Alice", role: "admin"}
+      assert result == %{"name" => "Alice", "role" => "admin"}
     end
 
     test "compiles map literal with mixed value types" do
@@ -4119,9 +4142,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         """)
 
       result = mod.record()
-      assert result.label == "test"
-      assert result.count == 42
-      assert result.active == true
+      assert result == %{"label" => "test", "count" => 42, "active" => true}
     end
 
     test "compiles map literal with variable references" do
@@ -4134,7 +4155,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
           }
         """)
 
-      assert mod.make("Bob") == %{name: "Bob", kind: "user"}
+      assert mod.make("Bob") == %{"name" => "Bob", "kind" => "user"}
     end
 
     test "compiles nested map literal" do
@@ -4147,8 +4168,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
           }
         """)
 
-      result = mod.nested()
-      assert result.inner == %{key: "value"}
+      assert mod.nested() == %{"inner" => %{"key" => "value"}}
     end
 
     test "map literal works in respond.json" do
@@ -4161,7 +4181,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
           }
         """)
 
-      assert mod.make_response() == %{status: "ok", message: "done"}
+      assert mod.make_response() == %{"status" => "ok", "message" => "done"}
     end
   end
 

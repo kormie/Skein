@@ -3,10 +3,11 @@ defmodule Skein.Analyzer.Scenarios do
   What a scenario declares, held against what its code does.
 
   A scenario has capabilities for two kinds of code. Those written directly in it
-  are for the calls it makes itself, in `given`, in `expect` and in the functions
-  they use. Those inside `capability tool.use(T) { ... }`, the envelope of the tool,
-  are for the calls that `T` makes. `Skein.Runtime.CapabilityStack` keeps the two
-  apart in the same way when the scenario runs.
+  are for the calls it makes itself, in `given`, in `expect`, in the functions they
+  use and in the agents they start. Those inside `capability tool.use(T) { ... }`,
+  the envelope of the tool, are for the calls that `T` makes.
+  `Skein.Runtime.CapabilityStack` keeps the two apart in the same way when the
+  scenario runs.
 
   E0028: something is not declared. Every tool that a scenario calls has an
   envelope, and the envelope declares each host and model that the tool uses, each
@@ -71,7 +72,12 @@ defmodule Skein.Analyzer.Scenarios do
   @spec check([struct()], map(), boolean()) :: [Error.t()]
   def check(declarations, env, rest_is_right?) do
     context = %{
-      functions: for(%AST.Fn{} = function <- declarations, into: %{}, do: named(function)),
+      functions:
+        for(
+          %kind{} = code when kind in [AST.Fn, AST.Agent] <- declarations,
+          into: %{},
+          do: named(code)
+        ),
       tools: for(%AST.ToolDecl{} = tool <- declarations, into: %{}, do: named(tool)),
       env: env
     }
@@ -82,6 +88,7 @@ defmodule Skein.Analyzer.Scenarios do
   end
 
   defp named(%AST.Fn{name: name, body: body}), do: {name, body}
+  defp named(%AST.Agent{name: name} = agent), do: {{:agent, name}, agent}
   defp named(%AST.ToolDecl{name: name, implement: body}), do: {name, body}
 
   defp check_scenario(scenario, rest_is_right?, context) do

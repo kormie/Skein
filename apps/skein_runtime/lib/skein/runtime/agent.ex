@@ -12,14 +12,262 @@ defmodule Skein.Runtime.Agent do
   occurs, the gen_statem moves to the new state and queues an `:execute_phase`
   internal event, which then runs the phase handler.
 
+  ## How a handler ends
+
+  `transition`, `stop` and `suspend` leave the handler from wherever they are, by
+  throwing. `run_handler/1` catches that and says how the handler ended. Any other
+  end is `{:value, value}`, so no value of a program can be taken for a transition.
+
+  A handler that ends with an `Err` takes the agent down, with the error in the
+  reason. After any other value the agent stays where it is, and a warning in the
+  log says so.
+
   ## Generated Module Interface
 
   Each compiled Skein agent generates a module with:
   - `start_link/1` — Start the agent with initial params
   - `__phases__/0` — Return phase metadata (variants and transitions)
+  - `__state_fields__/0`: The start parameters that the agent keeps as its state
   - `__start_handler__/2` — The `on start(...)` handler
   - `__phase_handler__/3` — Phase-specific handlers dispatched by phase name
   """
+
+  require Logger
+
+  alias Skein.Runtime.AgentSupervisor
+  alias Skein.Runtime.Capability
+  alias Skein.Runtime.EventStore
+  alias Skein.Runtime.JsonSchema
+  alias Skein.Runtime.LiveEffectError
+  alias Skein.Runtime.SpawnContext
+  alias Skein.Runtime.Trace
+
+  # Thrown to leave a handler, and caught by `run_handler/1`. A program cannot
+  # throw, so it cannot make one of these.
+  @leave :"$skein_leave_handler"
+
+  # Process dictionary keys: the events of the handler that runs, and its phase.
+  @emitted :skein_agent_emitted
+  @phase :skein_agent_phase
+
+  @typedoc "How a handler ended."
+  @type outcome ::
+          {:transition, phase :: atom()}
+          | {:suspend, reason :: String.t()}
+          | :stop
+          | {:value, term()}
+
+  # ------------------------------------------------------------------
+  # Called by the generated handlers
+  # ------------------------------------------------------------------
+
+  @doc """
+  Runs the body of a handler. Returns how it ended, and the events it emitted.
+  """
+  @spec run_handler((-> term())) :: {outcome(), [map()]}
+  def run_handler(body) when is_function(body, 0) do
+    Process.put(@emitted, [])
+
+    outcome =
+      try do
+        {:value, body.()}
+      catch
+        :throw, {@leave, outcome} -> outcome
+      end
+
+    {outcome, @emitted |> Process.delete() |> Enum.reverse()}
+  end
+
+  @doc """
+  Leaves the handler that is running: `transition`, `suspend` or `stop`.
+  """
+  @spec leave_handler(outcome()) :: no_return()
+  def leave_handler(outcome), do: throw({@leave, outcome})
+
+  @doc """
+  Records an event of an agent, at once, so that it is there whatever happens
+  next.
+  """
+  @spec emit(String.t(), map()) :: :ok
+  def emit(name, data) do
+    Process.put(@emitted, [Map.put(data, :event, name) | Process.get(@emitted, [])])
+
+    if instance_id = Process.get(:skein_agent_instance_id) do
+      EventStore.append(%{
+        kind: :user_event,
+        event: name,
+        data: data,
+        agent: Process.get(:skein_agent_name),
+        instance_id: instance_id,
+        phase: Process.get(@phase),
+        wall_time: System.system_time(:microsecond)
+      })
+    end
+
+    :ok
+  end
+
+  # ------------------------------------------------------------------
+  # Called by `RefundAgent.start(...)` and `RefundAgent.resume(...)`
+  # ------------------------------------------------------------------
+
+  @doc """
+  Starts an agent for a program, and returns its instance id.
+
+  Runs under `Skein.Runtime.AgentSupervisor`, with the test policy and the scenario
+  capabilities of the caller, like `process.spawn`. Returns when `on start` has
+  ended. The phases run after that, and nobody waits for them.
+  """
+  @spec start_instance(module(), map(), String.t() | nil, [map()]) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def start_instance(module, args, pool, capabilities) do
+    with :ok <- Capability.check_scoped("process.spawn", pool, capabilities) do
+      instance_id = generate_instance_id()
+      reply_to = {self(), make_ref()}
+
+      init = %{
+        instance_id: instance_id,
+        context: SpawnContext.bind(fn -> :ok end),
+        reply_to: reply_to
+      }
+
+      Trace.with_span(span(:start, module, instance_id, pool), fn ->
+        with {:ok, pid} <-
+               AgentSupervisor.start_agent(
+                 {:gen_statem, :start_link, [__MODULE__, {module, args, init}, []]}
+               ),
+             :started <- await_start(pid, reply_to) do
+          {:ok, instance_id}
+        else
+          # Fails the test, as it does without an agent. No program sees it as an Err.
+          {:error, {%LiveEffectError{} = blocked, _stacktrace}} ->
+            raise blocked
+
+          {:error, reason} ->
+            {:error, "#{agent_name(module)} did not start: #{describe_reason(reason)}"}
+        end
+      end)
+    end
+  end
+
+  # `on start` is a handler like any other, and may take long. It does not run as
+  # part of the start of the process, because the supervisor could then start no
+  # other agent until it ends.
+  defp await_start(pid, {_caller, ref}) do
+    monitor = Process.monitor(pid)
+
+    receive do
+      {^ref, :started} ->
+        Process.demonitor(monitor, [:flush])
+        :started
+
+      # The process is gone before the caller hears about it.
+      {^ref, {:error, _reason} = failed} ->
+        receive do: ({:DOWN, ^monitor, :process, ^pid, _reason} -> failed)
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Resumes the suspended agent with this instance id in the given phase, for a
+  program. The phase must be one that the suspended phase has an arrow to.
+  """
+  @spec resume_instance(module(), String.t(), atom(), String.t() | nil, [map()]) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def resume_instance(module, instance_id, phase, pool, capabilities) do
+    with :ok <- Capability.check_scoped("process.spawn", pool, capabilities) do
+      span = :resume |> span(module, instance_id, pool) |> Map.put(:to, phase)
+
+      Trace.with_span(span, fn ->
+        with {:ok, pid, suspension} when suspension != nil <-
+               AgentSupervisor.find(module, instance_id),
+             :ok <- request_resume(pid, phase, suspension, {module, instance_id}) do
+          {:ok, instance_id}
+        else
+          refused -> {:error, describe_refusal(refused, module, instance_id)}
+        end
+      end)
+    end
+  end
+
+  # Two people can approve at the same moment. The agent answers the second one only
+  # after the phase that the first one sent it to, so this does not wait for that.
+  defp request_resume(pid, phase, suspension, {module, instance_id}) do
+    unchanged? = fn -> AgentSupervisor.find(module, instance_id) == {:ok, pid, suspension} end
+
+    case await_answer(:gen_statem.send_request(pid, {:resume, phase, suspension}), unchanged?) do
+      {:reply, answer} -> answer
+      {:error, _gone} -> :error
+      :timeout -> {:error, :not_suspended}
+    end
+  end
+
+  # An agent that is still in the same suspension will answer. One that is not has
+  # taken this request or another, and an answer to this one is already on its way.
+  defp await_answer(request, unchanged?) do
+    if unchanged?.() do
+      with :timeout <- :gen_statem.wait_response(request, 100),
+           do: await_answer(request, unchanged?)
+    else
+      :gen_statem.receive_response(request, 100)
+    end
+  end
+
+  defp describe_refusal(:error, module, id) do
+    "No #{agent_name(module)} with id '#{id}' is running. It has finished, the service " <>
+      "was restarted, or the id is wrong"
+  end
+
+  defp describe_refusal({:error, {:invalid_transition, from, to, allowed}}, module, id) do
+    [from, to | allowed] = Enum.map([from, to | allowed], &phase_name(module, &1))
+    allowed = if allowed == [], do: "nowhere", else: "only to: #{Enum.join(allowed, ", ")}"
+
+    "#{agent_name(module)} '#{id}' cannot go from phase '#{from}' to '#{to}'. The phase " <>
+      "graph lets it go #{allowed}"
+  end
+
+  defp describe_refusal(_not_suspended, module, id),
+    do: "#{agent_name(module)} '#{id}' is not suspended, so there is nothing to resume"
+
+  defp span(method, module, instance_id, pool) do
+    %{
+      kind: :agent,
+      method: method,
+      agent: agent_name(module),
+      instance_id: instance_id,
+      pool: pool
+    }
+  end
+
+  defp describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
+
+  defp describe_reason({reason, [_ | _] = stacktrace}) do
+    case Exception.normalize(:error, reason, stacktrace) do
+      # The error of a failed `!`.
+      %ErlangError{original: error} -> describe_error(error)
+      exception -> Exception.message(exception)
+    end
+  end
+
+  defp describe_reason(reason), do: inspect(reason)
+
+  # An error of the program, with the names that the program uses.
+  defp describe_error(error), do: error |> JsonSchema.encode_for_log() |> describe_value()
+
+  defp describe_value(text) when is_binary(text), do: text
+
+  defp describe_value(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _not_text} -> inspect(value)
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Called from Elixir
+  # ------------------------------------------------------------------
 
   @doc """
   Starts an agent process. Called by the generated `start_link/1`.
@@ -29,12 +277,21 @@ defmodule Skein.Runtime.Agent do
   """
   @spec start(module(), map()) :: {:ok, pid()} | {:error, term()}
   def start(module, args) do
-    :gen_statem.start(__MODULE__, {module, args}, [])
+    :gen_statem.start(__MODULE__, {module, args, %{}}, [])
   end
 
   @spec start_link(module(), map()) :: {:ok, pid()} | {:error, term()}
   def start_link(module, args) do
-    :gen_statem.start_link(__MODULE__, {module, args}, [])
+    :gen_statem.start_link(__MODULE__, {module, args, %{}}, [])
+  end
+
+  @doc """
+  Returns the instance id of the agent, which the event log and the keys of its
+  memory have too.
+  """
+  @spec instance_id(pid()) :: String.t()
+  def instance_id(pid) do
+    :gen_statem.call(pid, :instance_id)
   end
 
   @doc """
@@ -80,12 +337,16 @@ defmodule Skein.Runtime.Agent do
   @doc """
   Resumes a suspended agent, transitioning it to the given phase.
 
-  The agent must be in the `:suspended` state. The `next_phase` atom
-  determines which phase handler will be executed next.
+  A resume follows the phase graph like any transition: the phase that suspended
+  must have an arrow to `next_phase`. An agent that was suspended in `on start` can
+  go to any phase it declares.
   """
-  @spec resume(pid(), atom()) :: :ok | {:error, :not_suspended}
+  @spec resume(pid(), atom()) ::
+          :ok
+          | {:error, :not_suspended}
+          | {:error, {:invalid_transition, from :: atom(), to :: atom(), allowed :: [atom()]}}
   def resume(pid, next_phase) do
-    :gen_statem.call(pid, {:resume, next_phase})
+    :gen_statem.call(pid, {:resume, next_phase, :any})
   end
 
   # ------------------------------------------------------------------
@@ -98,37 +359,59 @@ defmodule Skein.Runtime.Agent do
   def callback_mode, do: :handle_event_function
 
   @impl true
-  def init({module, args}) do
-    # Generate a unique instance ID for memory scoping
-    instance_id = generate_instance_id()
-    agent_name = module |> Atom.to_string() |> String.split(".") |> List.last()
+  def init({module, args, init}) do
+    instance_id = Map.get_lazy(init, :instance_id, &generate_instance_id/0)
 
     # Store in process dictionary so Memory module can scope keys transparently
     Process.put(:skein_agent_instance_id, instance_id)
-    Process.put(:skein_agent_name, agent_name)
+    Process.put(:skein_agent_name, agent_name(module))
+    AgentSupervisor.register(instance_id, module)
 
     data = %{
       module: module,
-      state: %{},
+      state: Map.take(args, module.__state_fields__()),
       events: [],
       args: args,
-      suspend_reason: nil,
+      suspension: nil,
       instance_id: instance_id,
-      agent_name: agent_name
+      agent_name: agent_name(module)
     }
 
-    # Call the start handler which should return a transition action
-    result = module.__start_handler__(args, data.state)
-    handle_init_result(result, data)
+    case init do
+      %{context: install_context, reply_to: reply_to} ->
+        install_context.()
+        {:ok, :__starting__, data, [{:next_event, :internal, {:start, reply_to}}]}
+
+      _from_elixir ->
+        case run_start(data) do
+          {:next_state, phase, data, actions} -> {:ok, phase, data, actions}
+          {:stop, reason, _data} -> {:stop, reason}
+        end
+    end
   end
 
   @impl true
   # Internal event to execute the phase handler after a transition
-  def handle_event(:internal, :execute_phase, phase, data) do
-    module = data.module
-    result = module.__phase_handler__(phase, data.state, data.events)
-    handle_phase_result(result, data, phase)
+  def handle_event(:internal, :execute_phase, phase, data), do: run_phase(phase, data)
+
+  # `on start`, for a caller that waits for it.
+  def handle_event(:internal, {:start, {caller, ref}}, :__starting__, data) do
+    next = run_start(data)
+
+    send(
+      caller,
+      {ref, with({:stop, reason, _data} <- next, do: {:error, reason}, else: (_ -> :started))}
+    )
+
+    next
+  catch
+    kind, reason ->
+      send(caller, {ref, {:error, {reason, __STACKTRACE__}}})
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
+
+  # The end of an agent that stopped in `on start`.
+  def handle_event(:internal, :finish, _phase, data), do: {:stop, :normal, data}
 
   # Query operations via call
   def handle_event({:call, from}, :get_phase, phase, data) do
@@ -143,25 +426,30 @@ defmodule Skein.Runtime.Agent do
     {:keep_state, data, [{:reply, from, data.events}]}
   end
 
-  def handle_event({:call, from}, :is_suspended, phase, data) do
-    {:keep_state, data, [{:reply, from, phase == :suspended}]}
+  def handle_event({:call, from}, :instance_id, _phase, data) do
+    {:keep_state, data, [{:reply, from, data.instance_id}]}
+  end
+
+  def handle_event({:call, from}, :is_suspended, _phase, data) do
+    {:keep_state, data, [{:reply, from, data.suspension != nil}]}
   end
 
   def handle_event({:call, from}, :get_suspend_reason, _phase, data) do
-    {:keep_state, data, [{:reply, from, data.suspend_reason}]}
+    {:keep_state, data, [{:reply, from, data.suspension && data.suspension.reason}]}
   end
 
-  # Resume: transition from :suspended to a new phase
-  def handle_event({:call, from}, {:resume, next_phase}, :suspended, data) do
-    new_data = %{data | suspend_reason: nil}
+  # Resume: `which` is the suspension that the caller has seen, or `:any`.
+  def handle_event({:call, from}, {:resume, next_phase, which}, _phase, data) do
+    case check_resume(data, next_phase, which) do
+      :ok ->
+        AgentSupervisor.put_suspension(data.instance_id, nil)
 
-    {:next_state, next_phase, new_data,
-     [{:reply, from, :ok}, {:next_event, :internal, :execute_phase}]}
-  end
+        {:next_state, next_phase, %{data | suspension: nil},
+         [{:reply, from, :ok}, {:next_event, :internal, :execute_phase}]}
 
-  # Resume when not suspended: error
-  def handle_event({:call, from}, {:resume, _next_phase}, _phase, data) do
-    {:keep_state, data, [{:reply, from, {:error, :not_suspended}}]}
+      {:error, _} = refused ->
+        {:keep_state, data, [{:reply, from, refused}]}
+    end
   end
 
   # Fallback — ignore unknown events
@@ -170,140 +458,85 @@ defmodule Skein.Runtime.Agent do
   end
 
   # ------------------------------------------------------------------
-  # Init result processing
+  # Running a handler
   # ------------------------------------------------------------------
 
-  defp handle_init_result(result, data) do
-    flush_events_to_store(result, data, :start)
+  defp run_start(data) do
+    Process.put(@phase, :start)
+    after_handler(data.module.__start_handler__(data.args, data.state), :on_start, data)
+  end
 
-    case result do
-      {:transition, next_phase, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+  defp run_phase(phase, data) do
+    Process.put(@phase, phase)
+    after_handler(data.module.__phase_handler__(phase, data.state, data.events), phase, data)
+  end
 
-        # Transition to the phase and queue the phase handler execution
-        {:ok, next_phase, new_data, [{:next_event, :internal, :execute_phase}]}
+  # What gen_statem does next.
+  defp after_handler({outcome, events}, handler, data) do
+    data = %{data | events: data.events ++ events}
 
-      {:suspend, reason, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events,
-            suspend_reason: reason
-        }
+    case outcome do
+      {:transition, next_phase} ->
+        {:next_state, next_phase, data, [{:next_event, :internal, :execute_phase}]}
 
-        {:ok, :suspended, new_data}
+      {:suspend, reason} ->
+        suspension = %{ref: make_ref(), handler: handler, reason: reason}
+        AgentSupervisor.put_suspension(data.instance_id, suspension.ref)
+        {:next_state, :suspended, %{data | suspension: suspension}, []}
 
-      {:stop, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+      # A process cannot end as part of a start that works.
+      :stop when handler == :on_start ->
+        {:next_state, :__finished__, data, [{:next_event, :internal, :finish}]}
 
-        {:stop, :normal, new_data}
+      :stop ->
+        {:stop, :normal, data}
 
-      {:keep, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+      {:value, {:error, error}} ->
+        {:stop, {:handler_failed, handler, error}, data}
 
-        {:ok, :__idle__, new_data}
+      {:value, _value} ->
+        Logger.warning(
+          "Agent #{data.agent_name} (#{data.instance_id}) does nothing more: " <>
+            "#{describe_handler(handler, data.module)} ended without transition, stop or suspend"
+        )
 
-      other ->
-        {:stop, {:unexpected_handler_result, :start, other}}
+        stay = if handler == :on_start, do: :__idle__, else: handler
+        {:next_state, stay, data, []}
     end
   end
 
-  # ------------------------------------------------------------------
-  # Phase handler result processing
-  # ------------------------------------------------------------------
+  defp check_resume(%{suspension: nil}, _next_phase, _which), do: {:error, :not_suspended}
 
-  defp handle_phase_result(result, data, phase) do
-    flush_events_to_store(result, data, phase)
+  # It was resumed after the caller looked, and is suspended for another reason now.
+  defp check_resume(%{suspension: %{ref: ref}}, _next_phase, which) when which not in [:any, ref],
+    do: {:error, :not_suspended}
 
-    case result do
-      {:transition, next_phase, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
+  defp check_resume(%{suspension: %{handler: handler}, module: module}, next_phase, _which) do
+    phases = module.__phases__()
 
-        {:next_state, next_phase, new_data, [{:next_event, :internal, :execute_phase}]}
+    allowed =
+      if handler == :on_start,
+        do: Enum.map(phases, & &1.name),
+        else: Enum.find_value(phases, [], &(&1.name == handler && &1.transitions))
 
-      {:suspend, reason, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events,
-            suspend_reason: reason
-        }
-
-        {:next_state, :suspended, new_data}
-
-      {:stop, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        {:stop, :normal, new_data}
-
-      {:keep, new_state, new_events} ->
-        new_data = %{
-          data
-          | state: merge_state(data.state, new_state),
-            events: data.events ++ new_events
-        }
-
-        {:keep_state, new_data}
-
-      _other ->
-        # Non-control-flow return (e.g., bare expression) — keep state
-        {:keep_state, data}
-    end
+    if next_phase in allowed,
+      do: :ok,
+      else: {:error, {:invalid_transition, handler, next_phase, allowed}}
   end
 
-  # Durably records the events a handler emitted (issue #72). Handler
-  # results carry only the events from that invocation; the events list is
-  # always the last tuple element. Flushing happens BEFORE the result is
-  # acted on, so events emitted ahead of a crashing transition survive.
-  defp flush_events_to_store(result, data, phase)
-       when is_tuple(result) and tuple_size(result) >= 3 do
-    case elem(result, tuple_size(result) - 1) do
-      events when is_list(events) ->
-        Enum.each(events, fn
-          %{} = event_map ->
-            Skein.Runtime.EventStore.append(%{
-              kind: :user_event,
-              event: Map.get(event_map, :event),
-              data: Map.delete(event_map, :event),
-              agent: data.agent_name,
-              instance_id: data.instance_id,
-              phase: phase,
-              wall_time: System.system_time(:microsecond)
-            })
+  defp describe_handler(:on_start, _module), do: "'on start'"
 
-          _other ->
-            :ok
-        end)
+  defp describe_handler(phase, module),
+    do: "the handler of phase '#{phase_name(module, phase)}'"
 
-      _ ->
-        :ok
-    end
+  # A phase as the program writes it. The state machine has it in lower case.
+  defp phase_name(module, phase) do
+    phase = Atom.to_string(phase)
+    names = get_in(module.__enums__(), ["Phase", "x-skein-variants"]) || %{}
+    names |> Map.keys() |> Enum.find(phase, &(String.downcase(&1) == phase))
   end
 
-  defp flush_events_to_store(_result, _data, _phase), do: :ok
-
-  defp merge_state(old, new) when is_map(new), do: Map.merge(old, new)
-  defp merge_state(old, _), do: old
+  defp agent_name(module), do: module |> Atom.to_string() |> String.split(".") |> List.last()
 
   # Generates a unique instance ID for memory scoping.
   # Uses 16 cryptographically random bytes, hex-encoded (32 chars).

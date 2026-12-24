@@ -36,10 +36,9 @@ Skein.Runtime.Agent.start_link(module, args)
 Skein.Runtime.Agent.get_phase(pid)
 #=> :review
 
-# State always starts empty — start params are passed to the on start
-# handler but never copied into state; handlers populate memory instead.
+# The fields of `state`, filled from the parameters of `on start`.
 Skein.Runtime.Agent.get_state(pid)
-#=> %{}
+#=> %{ticket_id: "t-1"}
 
 # Events are keyed :event with the PascalCase event name from `emit`.
 Skein.Runtime.Agent.get_events(pid)
@@ -50,15 +49,18 @@ Skein.Runtime.Agent.get_events(pid)
 
 1. `start_link/2` starts a `:gen_statem` process with the agent module and initial args
 2. The `init` callback calls the module's `__start_handler__/2` to run the `on start` handler
-3. `transition(Phase)` in a handler returns `{:transition, phase, state, events}`, which moves the gen_statem to the new state and queues an `:execute_phase` internal event
+3. `transition(Phase)` leaves the handler, moves the gen_statem to the new state and queues an `:execute_phase` internal event
 4. The internal event triggers the module's `__phase_handler__/3` for the target phase
-5. Phase handlers can transition again, emit events, update state, or stop the agent
+5. Phase handlers can transition again, emit events, suspend, or stop the agent
 6. `stop()` terminates the agent process normally
-7. `emit(event)` appends to the event log, queryable via `get_events/1`
+7. `emit` appends to the event log at once, queryable via `get_events/1`
+
+`RefundAgent.start(...)` and `RefundAgent.resume(id, Phase.X)` in a Skein module call `start_instance/4` and `resume_instance/5`. Agents started that way run under `Skein.Runtime.AgentSupervisor`.
 
 Each compiled Skein agent generates:
 - `start_link/1` -- start the agent with initial params
 - `__phases__/0` -- return phase metadata (variants and transitions)
+- `__state_fields__/0` -- return the names of the `state` fields that `on start` fills
 - `__enums__/0` -- return the JSON Schema of the `Phase` enum
 - `__start_handler__/2` -- the `on start(...)` handler
 - `__phase_handler__/3` -- phase-specific handlers dispatched by phase name
@@ -135,7 +137,10 @@ Dispatches incoming HTTP requests to compiled Skein handler functions. Handles r
 Skein.Runtime.Handler.dispatch(module, method, path, headers, body)
 #=> {:ok, status, body, content_type} | {:error, reason}
 # content_type is :json, :text, or :html
+# {:error, reason}: the module has no handler for this request
 ```
+
+It raises if the handler fails, and `Skein.Runtime.Router` answers 500. See [When a Handler Fails](/Skein/language/handlers/#when-a-handler-fails).
 
 **Features:**
 - Route matching with path parameters (`:id` syntax)
@@ -165,6 +170,7 @@ Features:
 - In-order message delivery within a single queue
 - Multiple subscribers per queue
 - Trace span recording for each dispatched message
+- A handler that crashes or ends in an `Err` is logged and does not stop the others. Its message is not delivered again
 - For testing, `subscribe_fn/2` accepts a plain function
 
 ### `Skein.Runtime.Schedule`
@@ -329,9 +335,8 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - Bandit HTTP server with concurrent request handling
 - Plug-based router built dynamically from compiled handler metadata (`Skein.Runtime.Router`)
 - Routes requests to handler functions via `Skein.Runtime.Handler`
-- Serves trace data at `GET /__skein/traces`
 - JSON response encoding with proper content-type headers
-- Exception handling with 500 responses for handler errors
+- A 500 response and a log entry for a handler that crashes or ends in an `Err`
 
 ### `Skein.Runtime.Request`
 
@@ -398,6 +403,7 @@ Skein.Runtime.EventStore.clear()
 | Kind | Source | Description |
 |------|--------|-------------|
 | `:http`, `:memory`, `:llm`, `:store`, `:tool`, `:process`, `:timer` | Effect calls | Effect spans with timing, outcome, method |
+| `:agent` | `RefundAgent.start(...)`, `RefundAgent.resume(...)` | An agent was started or resumed; carries `agent` and `instance_id` |
 | `:annotation` | `trace.annotate(key, value)` | Key-value markers |
 | `:user_event` | `event.log(name, data)`, agent `emit` | User-defined structured events; agent emits carry `agent`/`instance_id`/`phase` tags |
 | `:state_change` | `memory.put` / `memory.delete` | Memory mutation audit trail with key/value data |
@@ -438,8 +444,9 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.Topic` | In-memory pub/sub topic dispatch — published messages fan out to **all** subscribers of a topic |
 | `Skein.Runtime.Timer` | One-shot (`after`) and recurring (`interval`) timers with cancellation, tracked in ETS |
 | `Skein.Runtime.Process` | `process.spawn` — short-lived tasks under a DynamicSupervisor with crash isolation and tracing |
+| `Skein.Runtime.AgentSupervisor` | Runs the agents that a program starts with `RefundAgent.start(...)`, and finds a running agent by its instance id |
 | `Skein.Runtime.Tool` | Tool registry and dispatch — `call/3` executes registered tools with schema-checked input/output |
-| `Skein.Runtime.Idempotent` | `idempotent(key)` guard — tracks processed keys in ETS so handlers skip duplicates |
+| `Skein.Runtime.Idempotent` | `idempotent(key)` guard: at most one run per key succeeds. Handlers run inside `run/2`, which frees the key again if the handler fails. The keys are in ETS |
 | `Skein.Runtime.Replay` | Replay engine for golden trace tests — deterministic playback of recorded event streams |
 | `Skein.Runtime.SupervisorHost` | Boots real OTP supervisors from compiled `supervisor` declarations ([#325](https://github.com/kormie/Skein/issues/325)) — restart policies, `max_restarts` intensity, `:child_started` events |
 | `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |

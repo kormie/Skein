@@ -15,6 +15,9 @@ defmodule Skein.Runtime.AgentStatemTest do
 
   alias Skein.Runtime.Agent, as: RuntimeAgent
 
+  # These agents wait in a phase that ends in a value, and each one warns.
+  @moduletag :capture_log
+
   # ------------------------------------------------------------------
   # Compile test agents at module load time so they're available
   # during PropCheck generation phase (before forall body runs).

@@ -48,17 +48,17 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 
 - Store tables, `memory.kv`, queues, timers and agents live in memory, on one node. A restart
   loses them. Only the event log can be saved, and it holds prompts and responses as plain text.
-- `idempotent(key)` skips work whose key it has seen. It marks the key before the work is done, in
-  memory, for one hour. A crash in the middle loses the work, and two calls at the same moment
-  can both run. So it is not "exactly once", and not even a strict "at most once".
+- `idempotent(key)` lets one run for each key succeed, on one node, for one hour. A failed run frees
+  its key, so a retry can repeat a step that another service already did. That is not "exactly once".
+- Nothing is tried again by itself. A message whose handler failed is gone.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
   topics or timers, and no test controls the order of messages.
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
-- A Skein program cannot start an agent or resume a suspended one. Elixir code can. A supervisor
-  starts the agents that it names, and skips every other child, such as `HttpServer`.
-- An HTTP handler that passes an error up with `?` answers with status 200.
+- Only the module that declares an agent can start or resume it. A program cannot ask which agents
+  are suspended, so it has to keep their ids.
+- A supervisor starts the agents that it names, and skips every other child, such as `HttpServer`.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
 ### Tooling
@@ -74,8 +74,8 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 - Should a permission belong to a phase, so that only `Refund` can refund? A model often decides
   when to enter a phase, and a timer started in one can outlive it. What would the rule be worth?
 - Should Skein run the loop in which a model picks tools? What could the compiler still promise?
-- When should `idempotent` mark a key: before the work, which can lose it, or after, which can do
-  it twice? Can a language choose, or must the program say?
+- A run fails after another service did its part. What may a retry repeat? Can a language help
+  with that, or must every program say?
 - What should survive a restart, and where should it be kept?
 - How could a program call Erlang code and keep a list of permissions that is true?
 

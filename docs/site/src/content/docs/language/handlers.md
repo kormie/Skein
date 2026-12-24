@@ -119,7 +119,7 @@ module OrderWorker {
 
 ### Runtime Behavior
 
-At startup, queue handlers are registered with `Skein.Runtime.Queue`. Messages published to the queue are dispatched to the handler function asynchronously. Messages are delivered in order within a single queue.
+At startup, queue handlers are registered with `Skein.Runtime.Queue`. Messages published to the queue are dispatched to the handler function asynchronously. If a queue has several handlers, each of them gets every message. Messages are delivered in order within a single queue.
 
 ## Schedule Handlers
 
@@ -167,7 +167,7 @@ At startup, schedule handlers are registered with `Skein.Runtime.Schedule`. The 
 
 ## Topic Handlers
 
-Topic handlers subscribe to named topics and receive every message published to that topic. Unlike queue handlers (which deliver each message to a single consumer), topic handlers use **fan-out semantics**: every subscriber receives every message.
+Topic handlers subscribe to named topics and receive every message published to that topic. This is called **fan-out**: every subscriber receives every message.
 
 ### Syntax
 
@@ -212,10 +212,12 @@ module PubsubNotifications {
 
 | | Queue | Topic |
 |---|-------|-------|
-| Delivery | Single consumer | All subscribers (fan-out) |
+| Delivery | All handlers of the queue | All subscribers (fan-out) |
 | Capability | `queue.consume` | `topic.consume` |
 | Use case | Job processing | Notifications, events |
 | Publish | `queue.publish(name, data)` | `topic.publish(name, data)` |
+
+Today both deliver in the same way. A queue does not share its messages out among its handlers, so give it one handler if each message is a job to do once.
 
 ### Runtime Behavior
 
@@ -301,11 +303,50 @@ All three helpers take two arguments:
 
 `respond.json` writes the value as JSON in the form that [Values as JSON](/Skein/language/types/#values-as-json) describes. For `respond.text` and `respond.html`, the body string is sent as-is.
 
-An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`.
+An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`. An `Err` is different: it means that the handler failed.
+
+## When a Handler Fails
+
+A handler failed if it crashed, or if it ended in an `Err`. It makes no difference if the `Err` was passed up with `?` or is the last value of the body:
+
+```skein
+handler http GET "/orders/:id" (req) -> {
+  let order = store.orders.get(req.params.id)?   -- no such order: the handler fails
+  respond.json(200, order)
+}
+```
+
+This is what a failure does:
+
+| Kind | What happens |
+|------|--------------|
+| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong |
+| Queue, topic | The other handlers of the queue or topic still get the message, and later messages are handled as usual |
+| Schedule | The handler runs again at its next time |
+| A function given to `timer.*` or `process.spawn` | The task ends. `timer.interval` still starts the next one |
+
+The log names the handler and the error, so the reason is not lost:
+
+```
+Skein handler failed: GET /orders/9 ended in Err(:not_found)
+```
+
+A crash is logged with its stack trace. For the first three kinds the trace records an error.
+
+**Nothing is tried again.** A message that a handler failed on is not delivered to it a second time. To answer with something better than a 500, `match` on the result:
+
+```skein
+handler http GET "/orders/:id" (req) -> {
+  match store.orders.get(req.params.id) {
+    Ok(order) -> respond.json(200, order)
+    Err(_)    -> respond.json(404, "no such order")
+  }
+}
+```
 
 ## Idempotent Handlers
 
-The `idempotent(key)` guard prevents duplicate processing of messages. Place it at the top of a handler body — if the key has already been processed, the handler skips execution silently.
+The `idempotent(key)` guard keeps a message or request that arrives twice from being processed twice. Place it at the top of a handler body. If a run with the key already succeeded, the handler is skipped.
 
 ```skein
 module BillingWorker {
@@ -314,7 +355,7 @@ module BillingWorker {
   handler queue "billing.events" (msg) -> {
     idempotent(msg.id)
 
-    -- This code only runs once per unique msg.id
+    -- Not reached if a run with this msg.id already succeeded
     let amount = msg.body
     respond.json(200, amount)
   }
@@ -323,23 +364,34 @@ module BillingWorker {
 
 **How it works:**
 
-1. On first call with a given key, `idempotent()` records the key and continues execution
-2. On subsequent calls with the same key, the handler is skipped entirely
-3. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
+1. The first run with a key claims it and goes on. The claim is atomic, so of two requests that arrive at the same moment only one gets it
+2. If that run succeeds, every later run with the key is skipped
+3. If that run fails, the key is free again, and a retry does the work
+4. If that run is still going on, the second run fails. It is not skipped, because nobody knows yet whether the work will be done
+5. A handler may claim more than one key. If it is skipped at a later one, the ones before it are free again, because their work was not done
+6. Keys expire after a configurable TTL (default: 1 hour), allowing reprocessing after expiry
+
+A run fails [in the ways described above](#when-a-handler-fails). An HTTP handler that answers with a status of 400 or more counts as failed too: the caller was told that it did not work, so its retry must not be skipped.
+
+**What it does not do:**
+
+- It is not exactly-once processing. A run that fails halfway does not undo what it did before that, and the retry starts at the beginning. Put the step that must not happen twice last, or send the key on to the service that does it
+- The keys are in memory. They are gone when the VM restarts, and each node has its own
+- It does not try anything again. A failed message is processed only if somebody publishes it again
 
 **Constraints:**
 
 - `idempotent()` can only be used inside handler bodies (not in regular functions or agent handlers). Using it elsewhere produces error `E0035`.
 - The key argument must be a `String` expression.
+- All handlers share one set of keys. Two handlers of one queue or topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
 
-**Dispatch behavior on skip:**
+**What a second run does:**
 
-| Handler Type | Skip Response |
-|-------------|--------------|
-| HTTP | Returns `200 "already processed"` |
-| Queue | Silently drops the message |
-| Topic | Silently drops the message |
-| Schedule | Silently skips the invocation |
+| Handler Type | The first run succeeded | The first run is still going on |
+|-------------|--------------|--------------|
+| HTTP | Answers 200 `"already processed"` | Answers 409 `{"error": "Already in progress"}` |
+| Queue, topic | Drops the message | Fails, with the key in the log |
+| Schedule | Skips the invocation | Fails, with the key in the log |
 
 ## Capability Requirements
 

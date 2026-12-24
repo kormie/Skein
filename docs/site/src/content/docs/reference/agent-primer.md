@@ -89,7 +89,8 @@ Core forms:
   all return the same type.
 - `expr |> fn_name(args)` — pipe.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
-  `Err` to the caller (enclosing function must return `Result`).
+  `Err` to the caller (enclosing function must return `Result`). A handler has no
+  caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.
 - Function params and return types are always annotated:
   `fn add(a: Int, b: Int) -> Int { a + b }`.
 - Calls may pass arguments by name after any positional ones:
@@ -127,7 +128,9 @@ host, model, topic, queue, or tool that the call names (E0013, E0014).
 | `uuid` / `instant` | `uuid.new()` / `instant.now()` — all nondeterminism is capability-gated (deterministic under `skein test`) |
 
 `emit EventName { field: value }` and `trace.annotate(key, value)` need no
-capability. `idempotent(key)` (handlers only) skips re-processing a key.
+capability. `idempotent(key)` (handlers only) skips the handler if a run with
+that key already succeeded. A run that failed can be tried again. Keys are shared
+by all handlers and live in memory, so this is not exactly-once processing.
 
 ## Modules Are Sealed: Tools Are the Only Cross-Module Seam
 
@@ -163,35 +166,44 @@ phase's `-> [...]` list is an error (E0030), and every phase needs an
 
 ```
 agent RefundAgent {
-  capability memory.kv("refund_sessions")
-
-  state { ticket_id: String }
+  state { ticket_id: String }          -- filled from `on start(ticket_id: ...)`
 
   enum Phase {
-    Analyze -> [Refund, Done]
-    Refund  -> [Done]
-    Done    -> []
+    Analyze -> [Review]
+    Review  -> [Refund]
+    Refund  -> []
   }
 
   on start(ticket_id: String) -> {     -- typed params, NOT `on start(ctx)`
-    memory.put("ticket_id", ticket_id)
     transition(Phase.Analyze)
   }
 
   on phase(Phase.Analyze) -> {
     -- decide, then:
-    transition(Phase.Refund)
+    transition(Phase.Review)
   }
 
-  on phase(Phase.Refund) -> { transition(Phase.Done) }
-  on phase(Phase.Done) -> { stop() }   -- stop() needs the parens
+  on phase(Phase.Review) -> { suspend("Refund ${state.ticket_id}?") }
+
+  on phase(Phase.Refund) -> {
+    emit RefundIssued { ticket_id: state.ticket_id }
+    stop()                             -- stop() needs the parens
+  }
 }
 ```
 
-Agent lifecycle calls (inside agents only): `transition(Phase.X)`, `stop()`,
-`suspend(reason)`. There is no in-agent `resume` — a suspended agent is
-resumed from outside by the host-side `Skein.Runtime.Agent.resume(pid, phase)`.
-Memory keys are automatically scoped per agent instance.
+`transition(Phase.X)`, `stop()` and `suspend(reason)` work only in agent
+handlers. They leave the handler at once, from any expression, and every handler
+should end in one of them. `state` never changes: put what a phase works out for a
+later one in `memory.kv`, whose keys are scoped per agent instance.
+
+The module that declares the agent starts and resumes it. Both calls need
+`capability process.spawn` and return `Result[String, String]`:
+
+```
+let id = RefundAgent.start(ticket_id: "t-1")!    -- does not wait for the phases
+RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the graph
+```
 
 ## Known Gotchas
 

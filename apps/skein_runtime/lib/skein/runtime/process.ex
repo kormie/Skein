@@ -9,6 +9,7 @@ defmodule Skein.Runtime.Process do
   use DynamicSupervisor
 
   alias Skein.Runtime.Capability
+  alias Skein.Runtime.HandlerError
   alias Skein.Runtime.SpawnContext
   alias Skein.Runtime.Trace
 
@@ -139,7 +140,7 @@ defmodule Skein.Runtime.Process do
         bound = SpawnContext.bind(fun)
 
         Trace.with_span(%{kind: :process, method: :spawn, task: task_name, pool: pool}, fn ->
-          start_supervised_task(bound)
+          start_supervised_task(~s(task "#{task_name}"), bound)
         end)
 
       {:error, _reason} = error ->
@@ -149,14 +150,16 @@ defmodule Skein.Runtime.Process do
 
   @doc false
   # Runs `fun` in a temporary supervised Task — the crash-isolation primitive
-  # behind `process.spawn` work bodies, also used by Timer task bodies.
-  @spec start_supervised_task((-> any())) :: {:ok, pid()} | {:error, String.t()}
-  def start_supervised_task(fun) when is_function(fun, 0) do
+  # behind `process.spawn` work bodies, also used by Timer task bodies. If `fun`
+  # returns an `Err`, the task crashes with it, so that OTP reports it. `name`
+  # says in that report which task it was.
+  @spec start_supervised_task(String.t(), (-> any())) :: {:ok, pid()} | {:error, String.t()}
+  def start_supervised_task(name, fun) when is_binary(name) and is_function(fun, 0) do
     ensure_started()
 
     case DynamicSupervisor.start_child(__MODULE__, %{
            id: make_ref(),
-           start: {Task, :start_link, [fun]},
+           start: {Task, :start_link, [fn -> HandlerError.check!(fun.(), name) end]},
            restart: :temporary
          }) do
       {:ok, pid} -> {:ok, pid}

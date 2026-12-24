@@ -42,7 +42,7 @@ module MyService {
     }
 
     on phase(Phase.Waiting) -> {
-      0
+      suspend("waiting for work")
     }
   }
 }
@@ -148,7 +148,7 @@ module RefundService {
     }
 
     on phase(Phase.Waiting) -> {
-      0
+      suspend("waiting for work")
     }
   }
 }

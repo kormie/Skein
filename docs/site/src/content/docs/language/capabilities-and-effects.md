@@ -51,7 +51,7 @@ capability <namespace>.<kind>(<params>)
 | `topic.publish` | Publish to a named topic | Topic name |
 | `topic.consume` | Subscribe to a named topic | Topic name (not checked) |
 | `schedule.trigger` | Cron-based schedule handlers | Cron expression (optional, not checked) |
-| `process.spawn` | Spawn supervised processes | Pool name (optional) |
+| `process.spawn` | Background tasks, and starting and resuming agents | Pool name (optional) |
 | `timer` | One-shot and recurring timers | Timer namespace (optional) |
 | `event.log` | Structured event logging | Log namespace (optional) |
 | `uuid` | `uuid.new()` — capability-gated randomness | None |
@@ -251,7 +251,7 @@ capability topic.publish("order.events")
 topic.publish("order.events", data)
 ```
 
-The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic. Unlike queues (which deliver to a single consumer), topics broadcast to every subscriber.
+The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic.
 
 To consume from a topic, declare a `topic.consume` capability and a `handler topic` block:
 
@@ -330,7 +330,9 @@ module BackgroundWorker {
 }
 ```
 
-Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash.
+Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash. A task whose function returns an `Err` [crashes with it](/Skein/language/handlers/#when-a-handler-fails).
+
+Starting an agent with `RefundAgent.start(...)`, or resuming one, needs the same capability. See [Agents](/Skein/language/agents/#starting-an-agent).
 
 ### Timer Effects
 
@@ -594,13 +596,13 @@ Skein.Runtime.Http.get(url, [%{kind: "http.out", params: ["api.example.com"]}])
 
 ## Idempotency
 
-The `idempotent(key)` expression is a built-in guard for handler bodies that ensures exactly-once processing. It does not require a capability declaration — it is available in any handler.
+The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration — it is available in any handler.
 
 ```skein
 handler queue "events" (msg) -> {
   idempotent(msg.id)
-  -- rest of handler only runs once per unique msg.id
+  -- not reached if a run with this msg.id already succeeded
 }
 ```
 
-The idempotency guard is backed by `Skein.Runtime.Idempotent`, which tracks processed keys in an ETS table with a configurable TTL (default: 1 hour). See the [Handlers](/Skein/language/handlers/#idempotent-handlers) page for full details.
+A run that fails gives its key back, so a retry does the work. This holds on one node, until the key expires (default: 1 hour) or the VM restarts. It is not exactly-once processing: a run that fails halfway may have done part of its work. The guard is backed by `Skein.Runtime.Idempotent`, which keeps the keys in an ETS table. See the [Handlers](/Skein/language/handlers/#idempotent-handlers) page for full details.

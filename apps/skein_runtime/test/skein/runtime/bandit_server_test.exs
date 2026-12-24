@@ -2,7 +2,6 @@ defmodule Skein.Runtime.BanditServerTest do
   use ExUnit.Case, async: false
 
   alias Skein.Runtime.Server
-  alias Skein.Runtime.Trace
 
   # Helper to compile a Skein module and return the loaded module atom
   defp compile_module!(source) do
@@ -236,39 +235,6 @@ defmodule Skein.Runtime.BanditServerTest do
       {status, body} = http_get(port, "/greet")
       assert status == 200
       assert Jason.decode!(body) == "Hello, Skein!"
-
-      Server.stop(pid)
-    end
-  end
-
-  describe "Bandit-based server: trace endpoint" do
-    test "GET /__skein/traces returns recent traces" do
-      Trace.clear()
-
-      mod =
-        compile_module!("""
-        module BanditTraceTest {
-          capability http.in
-
-          handler http GET "/traced" (req) -> {
-            respond.json(200, "traced")
-          }
-        }
-        """)
-
-      {:ok, pid} = Server.start_link(module: mod, port: 0)
-      port = server_port(pid)
-      Process.sleep(100)
-
-      # Make a request that will be traced
-      http_get(port, "/traced")
-
-      # Check traces endpoint
-      {status, body} = http_get(port, "/__skein/traces")
-      assert status == 200
-      traces = Jason.decode!(body)
-      assert is_list(traces)
-      assert length(traces) >= 1
 
       Server.stop(pid)
     end

@@ -66,10 +66,14 @@ defmodule Skein.Analyzer do
   ### Test (E005x)
   - E0053: A Bool in a test that nothing checks (a comparison without `assert`)
 
+  ### Agent (E004x)
+  - E0045: Reads a state field that never has a value (no `on start` parameter of that name)
+  - E0046: Starts an agent that has no `on start` handler
+
   ### Warnings (W000x)
   - W0001: Unused binding
   - W0002: Unused capability
-  - W0003: Unreachable code after `stop()`
+  - W0003: Unreachable code after `stop()`, `transition()` or `suspend()`
   - W0004: Enum match covers only specific values of a variant
   """
 
@@ -84,6 +88,9 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Scenarios
   alias Skein.Analyzer.Warnings
   alias Skein.CodeGen.Variant
+
+  # What `state` is in the handler of an agent: see `AgentChecks.state_record/1`.
+  @agent_state {:user_type, "state"}
 
   # Internal type representation
   @type skein_type ::
@@ -474,8 +481,8 @@ defmodule Skein.Analyzer do
     # Pass 5: Unused capability warnings (use in nested agents and tests counts)
     errors = errors ++ Warnings.check_unused_capabilities(ast.declarations, env)
 
-    # Pass 6: Unreachable code after stop() warnings
-    errors = errors ++ check_unreachable_after_stop(ast.declarations)
+    # Pass 6: Unreachable code warnings
+    errors = errors ++ check_unreachable(ast.declarations)
 
     # Pass 7: agent-only lifecycle calls (transition/suspend/stop/emit) outside
     # agent handlers, so codegen never sees these nodes on the module path
@@ -529,7 +536,7 @@ defmodule Skein.Analyzer do
   # and for agents nested inside modules (with a module-enriched env).
   defp run_agent_passes(%AST.Agent{} = ast, env) do
     # Pass 1: Validate state field types
-    errors = validate_agent_state(ast.state, env)
+    errors = validate_agent_state(ast, env)
 
     # Pass 2: Validate phase transitions. A phase has two atoms: one as a value,
     # and one in transitions.
@@ -547,6 +554,7 @@ defmodule Skein.Analyzer do
     # Pass 4: Validate transition() calls match declared transitions
     errors = errors ++ AgentChecks.validate_transition_calls(ast, env)
     errors = errors ++ AgentChecks.check_agent_only_calls(ast.fns, env)
+    errors = errors ++ AgentChecks.check_emit_positions(ast.handlers, env)
 
     # Pass 5: Type-check agent function bodies
     errors = errors ++ check_functions(ast.fns, env)
@@ -567,8 +575,8 @@ defmodule Skein.Analyzer do
     # this walk is what rejects "${Foo}" inside them.
     errors = errors ++ check_interpolation_shapes(all_decls, env)
 
-    # Pass 6: Unreachable code after stop() warnings
-    errors = errors ++ check_unreachable_after_stop(all_decls)
+    # Pass 6: Unreachable code warnings
+    errors = errors ++ check_unreachable(all_decls)
 
     # Pass 7: Capability checking — verify effect calls have covering capabilities
     errors = errors ++ Capabilities.check_capabilities(all_decls, env)
@@ -689,7 +697,8 @@ defmodule Skein.Analyzer do
   defp resolve_named_args(%AST.Call{} = call, env) do
     {target, target_errors} = resolve_named_args(call.target, env)
     {args, arg_errors} = resolve_named_args(call.args, env)
-    {call, call_errors} = resolve_call_named_args(%{call | target: target, args: args}, env)
+    call = %{call | target: target, args: args, agent: agent_action(target, env)}
+    {call, call_errors} = resolve_call_named_args(call, env)
     {call, target_errors ++ arg_errors ++ call_errors}
   end
 
@@ -740,6 +749,36 @@ defmodule Skein.Analyzer do
         {value, errors} = resolve_named_args(value, env)
         {Map.put(node_acc, key, value), errors_acc ++ errors}
     end)
+  end
+
+  # `RefundAgent.start` and `RefundAgent.resume`, for an agent of this module.
+  defp agent_action(
+         %AST.FieldAccess{subject: %AST.Identifier{name: name}, field: action},
+         %{agents: agents}
+       )
+       when is_map_key(agents, name) and action in ["start", "resume"] do
+    {namespace, agent} = Map.fetch!(agents, name)
+    action = String.to_existing_atom(action)
+    params = agent_action_params(agent, action)
+
+    %{
+      action: action,
+      name: name,
+      namespace: namespace,
+      params: params && Enum.map(params, & &1.name)
+    }
+  end
+
+  defp agent_action(_target, _env), do: nil
+
+  # `nil` for an agent that cannot be started: no argument is right or wrong then.
+  defp agent_action_params(agent, :start) do
+    if Enum.any?(agent.handlers, &(&1.kind == :start)), do: AgentChecks.start_params(agent)
+  end
+
+  defp agent_action_params(_agent, :resume) do
+    for {name, type} <- [{"id", "String"}, {"phase", "Phase"}],
+        do: %AST.Field{name: name, type: %AST.TypeRef{name: type, params: []}}
   end
 
   defp resolve_call_named_args(%AST.Call{args: args} = call, env) do
@@ -1007,6 +1046,10 @@ defmodule Skein.Analyzer do
     end)
   end
 
+  defp callee_param_names(%AST.Call{agent: %{} = agent, args: args}, _env) do
+    {:ok, "'#{agent.name}.#{agent.action}'", agent.params || given_names(args), []}
+  end
+
   defp callee_param_names(%AST.Call{target: %AST.Identifier{name: name}}, env) do
     case Map.fetch(env.functions, name) do
       {:ok, fn_info} -> {:ok, "'#{name}'", Enum.map(fn_info.params, & &1.name), []}
@@ -1016,9 +1059,10 @@ defmodule Skein.Analyzer do
 
   defp callee_param_names(
          %AST.Call{
-           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method}
+           target: %AST.FieldAccess{subject: %AST.Identifier{name: namespace}, field: method},
+           args: args
          },
-         _env
+         env
        ) do
     case Map.fetch(@effect_param_names, {namespace, method}) do
       {:ok, names} ->
@@ -1026,11 +1070,16 @@ defmodule Skein.Analyzer do
         {:ok, "'#{namespace}.#{method}'", names, optional}
 
       :error ->
-        :unsupported
+        if unknown_agent_call?(namespace, method, env),
+          do: {:ok, "'#{namespace}.#{method}'", given_names(args), []},
+          else: :unsupported
     end
   end
 
   defp callee_param_names(_call, _env), do: :unsupported
+
+  # For a call that is wrong as a whole. Its error is enough, so any name will do.
+  defp given_names(args), do: for(%AST.NamedArg{name: name} <- args, uniq: true, do: name)
 
   # Positional-arity bounds for documented effect signatures. Codegen
   # appends trailing runtime arguments (callbacks, scope labels, the
@@ -1462,15 +1511,11 @@ defmodule Skein.Analyzer do
         end)
         |> Map.new()
 
-      # `state` is the runtime-provided instance state map; field access on it
-      # (`state.ticket_id`) stays permissive (:dynamic) — it is the gen_statem
-      # data, not a compile-time-typed record.
-      variables =
-        env.variables
-        |> Map.put("state", :dynamic)
-        |> Map.merge(param_vars)
+      # `state` is a record of what `on start` got. A parameter of that name is
+      # the parameter.
+      variables = env.variables |> Map.put("state", @agent_state) |> Map.merge(param_vars)
 
-      handler_env = %{env | variables: variables}
+      handler_env = %{env | variables: variables} |> Map.put(:reads_state?, true)
       {_type, errors} = infer_type(body, handler_env)
       errors
     end)
@@ -1804,6 +1849,8 @@ defmodule Skein.Analyzer do
 
     %{
       module_name: module_name,
+      agents:
+        for(%AST.Agent{name: n} = agent <- declarations, into: %{}, do: {n, {module_name, agent}}),
       types: types,
       enums: enums,
       functions: functions,
@@ -2592,6 +2639,13 @@ defmodule Skein.Analyzer do
            }
          ]}
 
+      # A field of the state, without `state.` or in a fn, which has no state.
+      name == "state" and is_map_key(env, :agent) ->
+        {:unknown, [no_state_in_fn_error(name, nil, meta, env)]}
+
+      is_map_key(env, :agent) and Enum.any?(env.agent.state, &(&1.name == name)) ->
+        {:unknown, [bare_state_field_error(name, meta, env)]}
+
       # `return` is not a Skein construct — give a targeted hint instead of
       # the generic did-you-mean suggestion
       name == "return" ->
@@ -3044,6 +3098,32 @@ defmodule Skein.Analyzer do
     {:unknown, expr_errors}
   end
 
+  # RefundAgent.start(...) and RefundAgent.resume(id, Phase.X)
+  def infer_type(%AST.Call{agent: %{name: name, action: action}} = call, env) do
+    %AST.Call{args: args, meta: meta} = call
+    {_namespace, agent} = Map.fetch!(env.agents, name)
+
+    # The phase of a resume is a phase of that agent, and not an expression.
+    {values, phase} = if action == :resume, do: Enum.split(args, 1), else: {args, []}
+
+    results =
+      Enum.map(values, &infer_type(&1, env)) ++ Enum.map(phase, fn _ -> {:unknown, []} end)
+
+    callee = "#{name}.#{action}"
+    params = agent_action_params(agent, action)
+
+    argument_errors =
+      if params,
+        do: argument_errors({"'#{callee}'", callee}, params, results, meta, env),
+        else: []
+
+    errors =
+      Enum.flat_map(results, &elem(&1, 1)) ++
+        AgentChecks.check_agent_call(call, agent, env) ++ argument_errors
+
+    {{:result, :string, :string}, errors}
+  end
+
   # Function call
   def infer_type(%AST.Call{target: target, args: args, meta: meta} = call, env) do
     args_results = Enum.map(args, &infer_type(&1, env))
@@ -3068,60 +3148,11 @@ defmodule Skein.Analyzer do
 
       %AST.Identifier{name: name} when is_map_key(env.functions, name) ->
         fn_info = Map.get(env.functions, name)
-        expected_arity = length(fn_info.params)
-        actual_arity = length(args)
 
-        arity_errors =
-          if expected_arity != actual_arity do
-            [
-              %Error{
-                code: "E0020",
-                severity: :error,
-                message:
-                  "Function '#{name}' expects #{expected_arity} argument(s), got #{actual_arity}",
-                location: location_from_meta(meta, env.file),
-                fix_hint: "Pass #{expected_arity} argument(s) to '#{name}'",
-                fix_code: call_skeleton(name, expected_arity),
-                fix_changes: :code
-              }
-            ]
-          else
-            []
-          end
+        call_errors =
+          argument_errors({"Function '#{name}'", name}, fn_info.params, args_results, meta, env)
 
-        # Type-check every argument against the declared parameter (#292/B3).
-        # Before this, only arity was checked and a wrong-typed argument
-        # compiled straight through to a runtime crash.
-        arg_types = Enum.map(args_results, &elem(&1, 0))
-
-        type_errors =
-          if expected_arity == actual_arity do
-            Enum.zip(fn_info.params, arg_types)
-            |> Enum.flat_map(fn {%AST.Field{name: param_name, type: param_type}, actual} ->
-              expected = resolve_type(param_type, env.types)
-
-              if types_compatible?(actual, expected) do
-                []
-              else
-                [
-                  %Error{
-                    code: "E0020",
-                    severity: :error,
-                    message:
-                      "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
-                    location: location_from_meta(meta, env.file),
-                    fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-                    fix_code: "#{name}(#{param_name}: value)",
-                    fix_changes: :code
-                  }
-                ]
-              end
-            end)
-          else
-            []
-          end
-
-        {fn_info.return_type, args_errors ++ arity_errors ++ type_errors}
+        {fn_info.return_type, args_errors ++ call_errors}
 
       # Stdlib call: Module.function(args)
       %AST.FieldAccess{subject: %AST.Identifier{name: mod_name}, field: fn_name}
@@ -3214,6 +3245,25 @@ defmodule Skein.Analyzer do
               check_variant_construction(mod_name, fn_name, args, args_results, meta, env)
 
             {type, args_errors ++ ctor_errors}
+
+          is_map_key(env.agents, mod_name) ->
+            error = %Error{
+              code: "E0010",
+              severity: :error,
+              message:
+                "Unknown call '#{mod_name}.#{fn_name}': an agent has only start and resume",
+              location: location_from_meta(meta, env.file),
+              fix_hint:
+                "Use #{mod_name}.start(...), or #{mod_name}.resume(id, Phase.Name) for an " <>
+                  "agent that is suspended",
+              fix_code: nil
+            }
+
+            {:unknown, args_errors ++ [error]}
+
+          # What is right for the arguments, such as `Phase.X`, depends on the agent.
+          unknown_agent_call?(mod_name, fn_name, env) ->
+            {{:result, :string, :string}, [unknown_agent_error(mod_name, fn_name, meta, env)]}
 
           cross_module_call_head?(mod_name, fn_name, env) ->
             {:unknown,
@@ -3446,6 +3496,15 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # `state.x` in a fn of an agent, which has no state
+  def infer_type(
+        %AST.FieldAccess{subject: %AST.Identifier{name: "state", meta: meta}, field: field},
+        %{agent: _agent, variables: variables} = env
+      )
+      when not is_map_key(variables, "state") do
+    {:unknown, [no_state_in_fn_error("state", field, meta, env)]}
+  end
+
   # Field access
   def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
     {subject_type, _errors} = subject_result = infer_type(subject, env)
@@ -3536,7 +3595,30 @@ defmodule Skein.Analyzer do
      Enum.flat_map(results, fn {_, {_, errors}} -> errors end)}
   end
 
-  # The fields of an event are ordinary expressions.
+  # `transition`, `stop` and `suspend` leave the handler, so they have no value,
+  # and fit wherever a value of any type is expected.
+  def infer_type(%AST.Suspend{reason: reason, meta: meta}, env) do
+    {type, errors} = infer_type(reason, env)
+
+    if types_compatible?(type, :string) do
+      {:unknown, errors}
+    else
+      error = %Error{
+        code: "E0020",
+        severity: :error,
+        message: "The reason of a suspend must be a String, got #{format_type(type)}",
+        location: location_from_meta(Map.get(reason, :meta) || meta, env.file),
+        fix_hint: "Say in a String what the agent waits for",
+        fix_code: "suspend(\"waiting for approval\")",
+        fix_changes: :code
+      }
+
+      {:unknown, errors ++ [error]}
+    end
+  end
+
+  # The fields of an event are ordinary expressions. An emit has no value itself,
+  # and `AgentChecks.check_emit_positions/2` rejects one where a value is needed.
   def infer_type(%AST.Emit{fields: fields} = node, env) do
     results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
     note_types(node, Enum.map(results, &elem(&1, 0)))
@@ -3756,9 +3838,55 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # Checks the number of the arguments of a call and the type of each. `label` is
+  # the callee as the start of a sentence, and `name` as it is written in a call.
+  defp argument_errors({label, name}, params, args_results, meta, env) do
+    expected_arity = length(params)
+    actual_arity = length(args_results)
+
+    if expected_arity != actual_arity do
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "#{label} expects #{expected_arity} argument(s), got #{actual_arity}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass #{expected_arity} argument(s) to '#{name}'",
+          fix_code: call_skeleton(name, expected_arity),
+          fix_changes: :code
+        }
+      ]
+    else
+      for {%AST.Field{name: param_name, type: param_type}, {actual, _}} <-
+            Enum.zip(params, args_results),
+          expected = resolve_type(param_type, env.types),
+          not types_compatible?(actual, expected) do
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+          fix_code: "#{name}(#{param_name}: value)",
+          fix_changes: :code
+        }
+      end
+    end
+  end
+
   # A record field is optional when its declared type is Option[...].
   defp optional_field?(%AST.Field{type: type}, env) do
     match?({:option, _}, resolve_type(type, env.types))
+  end
+
+  defp infer_field_access_type({@agent_state, errors}, field, meta, %{agent: agent} = env) do
+    %AST.TypeDecl{fields: filled} = AgentChecks.state_record(agent)
+
+    case Enum.find(filled, &(&1.name == field)) do
+      %AST.Field{type: type} -> {resolve_type(type, env.types), errors}
+      nil -> {:unknown, errors ++ [state_field_error(field, meta, env)]}
+    end
   end
 
   defp infer_field_access_type({subject_type, subject_errors}, field, meta, env) do
@@ -3823,6 +3951,89 @@ defmodule Skein.Analyzer do
         }
     end
   end
+
+  # A field of `state` that cannot be read: nothing fills it, or it does not exist.
+  defp state_field_error(field, meta, %{agent: agent} = env) do
+    declared = Enum.map(agent.state, & &1.name)
+
+    case Enum.find(agent.state, &(&1.name == field)) do
+      %AST.Field{} = declaration ->
+        params = AgentChecks.start_params(agent) ++ [declaration]
+        types = Enum.map_join(params, ", ", &"#{&1.name}: #{format_declared(&1, env)}")
+
+        %Error{
+          code: "E0045",
+          severity: :error,
+          message:
+            "State field '#{field}' never has a value: 'on start' has no parameter '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint:
+            "Add it to the parameters: on start(#{types}). " <>
+              "To keep something that the agent works out later, use memory",
+          fix_code: "on start(#{types})",
+          fix_changes: :code
+        }
+
+      nil when declared == [] ->
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "The state of agent '#{agent.name}' has no field '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "This agent declares no state. Add state { #{field}: ... } to it",
+          fix_code: nil
+        }
+
+      nil ->
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "The state of agent '#{agent.name}' has no field '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Available fields: #{Enum.join(declared, ", ")}",
+          fix_code: closest_name(field, declared),
+          fix_changes: :code
+        }
+    end
+  end
+
+  defp bare_state_field_error(name, meta, %{reads_state?: true} = env) do
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown identifier '#{name}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint: "'#{name}' is a field of the state: read it as state.#{name}",
+      fix_code: "state.#{name}",
+      fix_changes: :code,
+      span: span_from_meta(meta, name)
+    }
+  end
+
+  defp bare_state_field_error(name, meta, env), do: no_state_in_fn_error(name, name, meta, env)
+
+  # `field` is the field that the fn wants, or nil if it wants the whole state.
+  defp no_state_in_fn_error(name, field, meta, env) do
+    {parameter, value} =
+      case Enum.find(env.agent.state, &(&1.name == field)) do
+        nil -> {"for the field that it needs", "that field"}
+        declared -> {"'#{field}: #{format_declared(declared, env)}'", "state.#{field}"}
+      end
+
+    %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown identifier '#{name}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint:
+        "Only a handler can read the state. Give this function a parameter #{parameter}, " <>
+          "and pass #{value} to it",
+      fix_code: nil
+    }
+  end
+
+  defp format_declared(%AST.Field{type: type}, env),
+    do: type |> resolve_type(env.types) |> format_type()
 
   # Validates Enum.Variant(args) / Variant(args) construction: the variant
   # must exist and the arguments must match its declared fields.
@@ -4761,13 +4972,15 @@ defmodule Skein.Analyzer do
   # Agent environment
   # ------------------------------------------------------------------
 
-  defp build_agent_env(%AST.Agent{
-         name: agent_name,
-         capabilities: capabilities,
-         phases: phases,
-         fns: fns,
-         meta: meta
-       }) do
+  defp build_agent_env(
+         %AST.Agent{
+           name: agent_name,
+           capabilities: capabilities,
+           phases: phases,
+           fns: fns,
+           meta: meta
+         } = agent
+       ) do
     file = Map.get(meta, :file, "unknown")
 
     types =
@@ -4805,6 +5018,8 @@ defmodule Skein.Analyzer do
 
     %{
       module_name: agent_name,
+      agent: agent,
+      agents: %{agent_name => {nil, agent}},
       types: types,
       enums: enums,
       functions: functions,
@@ -4842,6 +5057,7 @@ defmodule Skein.Analyzer do
         # merge them in (agent's own fns win) or the unresolved-call check
         # (#293 / B4) would wrongly reject the inherited calls.
         functions: Map.merge(module_env.functions, agent_env.functions),
+        agents: module_env.agents,
         capabilities: merged_capabilities,
         tool_error_names: module_env.tool_error_names,
         tool_outputs: module_env.tool_outputs,
@@ -4877,10 +5093,36 @@ defmodule Skein.Analyzer do
   # Agent state validation
   # ------------------------------------------------------------------
 
-  defp validate_agent_state(state_fields, env) do
-    Enum.flat_map(state_fields, fn %AST.Field{type: type} ->
-      validate_type_ref(type, env)
+  defp validate_agent_state(%AST.Agent{state: state_fields} = agent, env) do
+    params = Map.new(AgentChecks.start_params(agent), &{&1.name, &1})
+
+    Enum.flat_map(state_fields, fn %AST.Field{name: name, type: type} = field ->
+      validate_type_ref(type, env) ++ state_type_errors(field, Map.get(params, name), env)
     end)
+  end
+
+  # `on start` puts its parameter in the state as it is.
+  defp state_type_errors(_field, nil, _env), do: []
+
+  defp state_type_errors(%AST.Field{name: name, type: type, meta: meta} = field, param, env) do
+    if resolve_type(type, env.types) == resolve_type(param.type, env.types) do
+      []
+    else
+      declared = format_declared(field, env)
+      given = format_declared(param, env)
+
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "State field '#{name}' is #{declared}, but 'on start' gets #{given} for it",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Give the field and the parameter the same type, or different names",
+          fix_code: "#{name}: #{given}",
+          fix_changes: :code
+        }
+      ]
+    end
   end
 
   # ------------------------------------------------------------------
@@ -5146,47 +5388,49 @@ defmodule Skein.Analyzer do
   end
 
   # ------------------------------------------------------------------
-  # W0003: Unreachable code after stop()
+  # W0003: Unreachable code after stop(), transition() or suspend()
   # ------------------------------------------------------------------
 
-  defp check_unreachable_after_stop(declarations) do
-    declarations
-    |> Enum.filter(&match?(%AST.Fn{}, &1))
-    |> Enum.flat_map(fn %AST.Fn{body: body, meta: fn_meta} ->
-      check_block_for_unreachable(body, Map.get(fn_meta, :file, "unknown"))
-    end)
+  defp check_unreachable(declarations) do
+    for %AST.Fn{meta: meta} = declaration <- declarations,
+        %AST.Block{expressions: expressions} <- AST.walk(declaration),
+        {exit, next} <- unreachable(expressions) do
+      %Error{
+        code: "W0003",
+        severity: :warning,
+        message: "Unreachable code after #{exit}",
+        location: location_from_meta(extract_meta(next), Map.get(meta, :file, "unknown")),
+        fix_hint: "Remove this code: #{exit} leaves the handler, so nothing after it runs",
+        fix_code: "",
+        fix_changes: :code
+      }
+    end
   end
 
-  defp check_block_for_unreachable(%AST.Block{expressions: exprs}, file) do
-    exprs
-    |> Enum.chunk_every(2, 1, :discard)
-    |> Enum.flat_map(fn [expr, next_expr] ->
-      if is_stop_call?(expr) do
-        next_meta = extract_meta(next_expr)
-
-        [
-          %Error{
-            code: "W0003",
-            severity: :warning,
-            message: "Unreachable code after stop()",
-            location: location_from_meta(next_meta, file),
-            fix_hint: "Remove the code after stop() — it will never be executed",
-            fix_code: "",
-            fix_changes: :code
-          }
-        ]
-      else
-        []
-      end
-    end)
+  # The first thing in a block that is never reached, and what is in the way.
+  defp unreachable([expression, next | rest]) do
+    case leaves(expression) do
+      nil -> unreachable([next | rest])
+      exit -> [{exit, next}]
+    end
   end
 
-  defp check_block_for_unreachable(_, _file), do: []
+  defp unreachable(_last), do: []
 
-  defp is_stop_call?(%AST.Stop{}), do: true
-  defp is_stop_call?(%AST.Call{target: %AST.Identifier{name: "stop"}, args: []}), do: true
-  defp is_stop_call?(%AST.Suspend{}), do: true
-  defp is_stop_call?(_), do: false
+  # What leaves the handler for certain when this node is evaluated, or nil.
+  defp leaves(%AST.Transition{}), do: "transition()"
+  defp leaves(%AST.Stop{}), do: "stop()"
+  defp leaves(%AST.Suspend{}), do: "suspend()"
+
+  defp leaves(%AST.Match{subject: subject, arms: arms}) do
+    leaves(subject) ||
+      if(arms != [] and Enum.all?(arms, &leaves(&1.body)), do: "a match that leaves in every arm")
+  end
+
+  # The left side may decide the answer, and then the right side does not run.
+  defp leaves(%AST.BinaryOp{op: op, left: left}) when op in [:&&, :||], do: leaves(left)
+
+  defp leaves(node), do: node |> AST.children() |> Enum.find_value(&leaves/1)
 
   defp extract_meta(%{meta: meta}), do: meta
   defp extract_meta(_), do: %{line: 0, col: 0}
@@ -5274,6 +5518,12 @@ defmodule Skein.Analyzer do
       (mod_name == env.module_name or is_nil(similar_name(mod_name, call_heads(fn_name, env))))
   end
 
+  # `Name.start(...)` or `Name.resume(...)`, and `Name` is nothing in this module.
+  defp unknown_agent_call?(name, action, env) do
+    action in ["start", "resume"] and name != env.module_name and
+      cross_module_call_head?(name, action, env) and not is_map_key(env.enums, name)
+  end
+
   defp cross_module_call_error(mod_name, fn_name, arity, meta, env) do
     if mod_name == env.module_name do
       %Error{
@@ -5288,8 +5538,6 @@ defmodule Skein.Analyzer do
         fix_changes: :code
       }
     else
-      tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
-
       %Error{
         code: "E0016",
         severity: :error,
@@ -5298,11 +5546,39 @@ defmodule Skein.Analyzer do
         location: location_from_meta(meta, env.file),
         fix_hint:
           "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call",
-        fix_code:
-          "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })",
+        fix_code: tool_call_instead(mod_name, fn_name),
         fix_changes: :rules
       }
     end
+  end
+
+  defp unknown_agent_error(name, action, meta, env) do
+    error = %Error{
+      code: "E0016",
+      severity: :error,
+      message:
+        "No agent '#{name}' is declared in this module, so there is no '#{name}.#{action}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint:
+        "An agent is started and resumed in the module that declares it; expose a tool " <>
+          "there and call it with tool.call",
+      fix_code: tool_call_instead(name, action),
+      fix_changes: :rules
+    }
+
+    case suggest_name(name, Map.keys(env.agents)) do
+      nil ->
+        error
+
+      agent ->
+        fix_code = "#{agent}.#{action}"
+        %{error | fix_hint: "Did you mean '#{agent}'?", fix_code: fix_code, fix_changes: :code}
+    end
+  end
+
+  defp tool_call_instead(mod_name, fn_name) do
+    tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
+    "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })"
   end
 
   # What a call can name before its dot, with the functions of each.
@@ -5455,10 +5731,11 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp suggest_identifier(name, env) do
-    candidates =
-      Map.keys(env.variables) ++ Map.keys(env.functions)
+  defp suggest_identifier(name, env),
+    do: suggest_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
 
+  # The candidate that `name` is probably a misspelling of, or nil.
+  defp suggest_name(name, candidates) do
     candidates
     |> Enum.map(fn candidate -> {candidate, levenshtein(name, candidate)} end)
     |> Enum.filter(fn {_, dist} -> dist <= max(2, div(String.length(name), 2)) end)

@@ -1056,7 +1056,7 @@ defmodule Skein.CLI do
   end
 
   # What was called, under the name each kind of event has for it.
-  @target_keys ~w(url path model table name namespace queue topic cron task event key)
+  @target_keys ~w(url path model table name namespace queue topic cron task event key agent)
 
   defp put_target(%{"child" => child, kind: :supervisor, event: what} = event) do
     Map.merge(event, %{method: what, target: child})
@@ -1257,6 +1257,10 @@ defmodule Skein.CLI do
       e ->
         %{description: desc, status: :failed, kind: kind, error: Exception.message(e)}
         |> put_failure_location(e)
+    after
+      # An agent that waits for a person waits for ever, and one that works would
+      # write its events into the next test.
+      Skein.Runtime.AgentSupervisor.stop_all()
     end
   end
 

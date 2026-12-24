@@ -41,7 +41,7 @@ defmodule Skein.Runtime.Schedule do
 
   use GenServer
 
-  alias Skein.Runtime.Trace
+  alias Skein.Runtime.BackgroundHandler
 
   @field_specs [
     {:minute, 0, 59},
@@ -291,29 +291,8 @@ defmodule Skein.Runtime.Schedule do
 
   defp fire_handlers(cron_expr, handlers) do
     Enum.each(handlers, fn handler ->
-      Trace.with_span(%{kind: :schedule, cron: cron_expr}, fn ->
-        dispatch_handler(handler)
-      end)
+      BackgroundHandler.run(%{kind: :schedule, cron: cron_expr}, cron_expr, handler, %{})
     end)
-  end
-
-  # Handlers fire inside the Schedule GenServer process, so an escaping
-  # idempotent-skip throw would become a bad callback return and crash the
-  # server (losing every registration). Skip silently like queue/topic.
-  defp dispatch_handler({:module, module, handler_fn}) do
-    try do
-      apply(module, handler_fn, [%{}])
-    catch
-      {:idempotent_skip} -> :ok
-    end
-  end
-
-  defp dispatch_handler({:fn, fun}) do
-    try do
-      fun.(%{})
-    catch
-      {:idempotent_skip} -> :ok
-    end
   end
 
   # ------------------------------------------------------------------
