@@ -2896,7 +2896,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      on_exit(fn -> Skein.Runtime.Queue.reset_all() end)
+      on_exit(fn -> Skein.TestPrograms.reset(Skein.Runtime.Queue) end)
       test_pid = self()
 
       Skein.Runtime.Queue.subscribe_fn("codegen-jobs", fn msg ->
@@ -2926,7 +2926,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      on_exit(fn -> Skein.Runtime.Queue.reset_all() end)
+      on_exit(fn -> Skein.TestPrograms.reset(Skein.Runtime.Queue) end)
 
       assert mod.pub_queue() == true
       assert mod.pub_topic() == true

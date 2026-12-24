@@ -77,7 +77,7 @@ defmodule Skein.Integration.EffectsAreLoggedTest do
     on_exit(fn ->
       Llm.set_backend(backend)
       Tool.clear_registry()
-      Timer.reset_all()
+      Skein.TestPrograms.reset(Timer)
       Store.clear_all()
       Skein.TestPrograms.unload()
     end)

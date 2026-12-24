@@ -69,6 +69,18 @@ defmodule Skein.TestPrograms do
 
     :ok
   end
+
+  @doc """
+  Empties a server of the runtime, such as `Skein.Runtime.Timer`, after a test.
+
+  The runtime is not started as an application here. So the first test that needs the
+  server starts it, and the server ends with that test. By now it may be gone.
+  """
+  def reset(server) do
+    server.reset_all()
+  catch
+    :exit, _gone -> :ok
+  end
 end
 
 ExUnit.start()
