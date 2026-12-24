@@ -20,7 +20,7 @@ commits:
 |---|---|
 | Two coding agents | 368 (331 and 37) |
 | David | 190, of which 134 are merge commits and 41 are squashed pull requests |
-| The release bot | 3 |
+| The benchmark bot | 3 |
 
 You can count them yourself with `git shortlog -sn`. David appears there under two names.
 

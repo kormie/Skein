@@ -332,6 +332,8 @@ All three helpers take two arguments:
 - **status**: An integer HTTP status code (e.g., `200`, `201`, `404`, `500`)
 - **body**: The value to send as the response body. `respond.json` takes any value, the other two take a string
 
+Call them in the handler. What they give has no type that you can write down, so an `fn` cannot return it.
+
 `respond.json` writes the value as JSON in the form that [Values as JSON](/Skein/language/types/#values-as-json) describes. For `respond.text` and `respond.html`, the body string is sent as-is.
 
 An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`. An `Err` is different: it means that the handler failed.

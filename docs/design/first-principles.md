@@ -14,7 +14,7 @@ Checked against the code in December 2026.
 |---|---|---|
 | One way to write each thing: `match` is the only conditional, no lambdas, no `return`, no exceptions | Kept | |
 | The whole specification fits in a model's context (P2) | Kept | It is about 85 KB of text |
-| Named types produce JSON Schema, constraints included | Kept | One gap: a record inside a tool's `input` or `output` is described, and checked, only as an object |
+| Named types produce JSON Schema, constraints included | Kept | |
 | Effects need a declared capability, and the clock and random IDs count as effects | Kept | The compiler and the runtime both check every call |
 | Agents are state machines, and the compiler checks every transition | Kept | It checks each `transition(...)` in a phase handler, wherever it is. `on start` may enter any phase. When somebody resumes an agent, the runtime checks the arrow |
 | Tools separate the contract from the implementation | Kept | `tool.schema` gives the contract as JSON Schema. Only Skein code calls tools: no model is told about them |

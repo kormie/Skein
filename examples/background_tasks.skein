@@ -28,14 +28,14 @@ module BackgroundTasks {
 
   -- HTTP endpoint to start a recurring check
   handler http POST "/monitor" (req) -> {
-    timer.interval(30000, "health-check")
-    respond.json(202, "monitoring-started")
+    let timer_id = timer.interval(30000, "health-check")!
+    respond.json(202, { timer: timer_id })
   }
 
-  -- HTTP endpoint to cancel a timer
-  handler http POST "/cancel" (req) -> {
-    timer.cancel("timer-ref")
-    respond.json(200, "cancelled")
+  -- HTTP endpoint to stop it again, with the id from the answer above
+  handler http POST "/monitor/:timer/stop" (req) -> {
+    timer.cancel(req.params.timer)!
+    respond.json(200, "stopped")
   }
 
   -- Health check endpoint

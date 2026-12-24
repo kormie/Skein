@@ -9,7 +9,7 @@ agent Greeter {
   }
 
   on start(name: String) -> {
-    let greeting = llm.chat("claude-opus-4-8", "You are a friendly greeter. Greet the user warmly in one sentence.", name)
+    let greeting = llm.chat("claude-opus-4-8", "You are a friendly greeter. Greet the user warmly in one sentence.", name)!
     emit Greeting { message: greeting }
     transition(Phase.Start)
   }

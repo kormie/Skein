@@ -17,6 +17,10 @@ skein compile examples/hello.skein     # check one file
 skein run examples/hello_http.skein    # serve one file (HTTP/queue/schedule handlers)
 ```
 
+`hello`, `stdlib_demo`, `hello_llm` and `incident_triage` have no handler, so `skein run` has
+nothing to serve. Elixir code calls their functions and starts their agents, as the tests do. The
+first agent that you can run and talk to is `refund_agent`.
+
 **From a source checkout:**
 
 ```bash

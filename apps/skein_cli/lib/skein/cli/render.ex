@@ -97,9 +97,19 @@ defmodule Skein.CLI.Render do
       to_text(field(span, :method)),
       to_text(field(span, :target) || field(span, :url)),
       status_arrow(field(span, :status)),
-      to_text(field(span, :outcome)),
+      outcome(to_text(field(span, :outcome)), field(span, :error)),
       duration(field(span, :duration_us))
     ]
+  end
+
+  # What the error of a model or a tool holds besides its name can be a whole answer.
+  defp outcome("error", %{"type" => name}), do: "error: #{name}"
+  defp outcome("error", why) when is_binary(why), do: "error: #{one_line(why)}"
+  defp outcome(outcome, _error), do: outcome
+
+  defp one_line(text) do
+    line = text |> String.split() |> Enum.join(" ")
+    if String.length(line) > 200, do: String.slice(line, 0, 200) <> "...", else: line
   end
 
   defp bracket(nil), do: "[?]"

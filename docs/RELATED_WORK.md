@@ -13,9 +13,9 @@ date. Corrections are welcome.
 - **[Rattle](https://github.com/anthropics/rattle)** (Anthropic, December 2026). A
   research preview of a Rust-like language whose functions carry contracts,
   written in a proof assistant and checked by machine, with a verified path from
-  its intermediate form down to x86-64. Both projects start from the belief that
-  when models write the code, something outside the model has to be able to refuse
-  it. Rattle goes much further. It proves memory safety and whatever the contracts
+  its intermediate form down to x86-64. Both projects expect models to write most
+  of the code. Rattle's answer is formal verification, and it goes much further
+  than Skein. It proves memory safety and whatever the contracts
   say: the output, the system calls on every run and their order, no panics. A
   contract can also limit the system calls of a function or a module. Skein proves
   nothing. It checks declared names, of hosts, tables, models and tools, and which
@@ -82,7 +82,7 @@ That several people reached for the same ideas at once says more than who was fi
 
 - **[NIL](https://research.ibm.com/publications/nil-an-integrated-language-and-system-for-distributed-programming)**
   (Strom and Yemini, IBM, 1983). Isolated processes, compile-time checking of
-  what state a value is in, and controlled ports, in one language.
+  what state a value is in (typestate), and controlled ports, in one language.
 - **[Singularity](https://www.read.seas.harvard.edu/~kohler/class/aosref/hunt07singularity.pdf)**
   (Microsoft Research). Isolated processes, a manifest that lists what a program
   wants to do, and channel contracts written as state machines. The closest

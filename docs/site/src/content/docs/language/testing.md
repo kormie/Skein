@@ -106,7 +106,7 @@ Tests: 4 passed, 1 failed (5 total)
 ```
 
 Passing tests print no per-test lines; failures go to stderr with their
-location and error, files that fail to compile are listed as
+error, and a failed `assert` with its line too. Files that fail to compile are listed as
 `N file(s) failed to compile and were not tested:` followed by their
 diagnostics, and the exit code is non-zero when anything failed.
 
@@ -198,7 +198,9 @@ Four capabilities take a stand-in:
 
 A stand-in answers for the host or model that it names. For several, write one for each: the compiler tells you which one you forgot (E0028). A stand-in that no call uses is a compile error too (E0052), so a slip in the name of a host cannot hide.
 
-Without a stand-in, `uuid`, `instant` and `model` have a fixed answer in a test, and an HTTP call fails the test. `skein test --allow-live http.out:weather.example` lets it through.
+`HttpRequest` has the fields `method`, `url`, `headers` and `body`. `LlmRequest` has `model`, `system` and `prompt`, and `LlmResponse` has `text`. The variants of the errors are in [section 6 of the specification](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md#6-effects-api).
+
+Without a stand-in, `uuid` and `instant` have a fixed answer in a test, and an HTTP call fails the test. So does a model call if `skein.toml` names a backend, as it does in a new project. If it names none, the answer is a fixed text. `skein test --allow-live http.out:weather.example` or `--allow-live model` lets a call through.
 
 ### Testing a tool
 

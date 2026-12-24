@@ -54,6 +54,8 @@ hello_world/
   CLAUDE.md             # one-line pointer to AGENTS.md
   README.md
   .gitignore
+  .gitattributes
+  .mcp.json             # lets a coding agent start `skein mcp`
 ```
 
 The scaffold already runs: `src/main.skein` declares a function, an HTTP
@@ -194,6 +196,9 @@ Traces (1):
 `skein trace --kind llm` shows only the model calls, and `skein trace --run /hello/World`
 everything that happened in one request. `skein trace --golden <file>` saves such a run for
 a [golden test](/Skein/language/testing/#golden-tests).
+
+A call that failed has the name of the error in its line, such as `error: InvalidSchema`. What was
+wrong with the answer of a model is in the `data` column of `.skein/events.db`, a SQLite file.
 
 The events hold prompts, model responses and other data as plain text. The
 scaffolded `.gitignore` keeps `.skein/` out of git, and `skein run --no-persist`

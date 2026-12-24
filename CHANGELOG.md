@@ -300,6 +300,13 @@
   server reports the version of Skein.
 - Removed `Skein.Runtime.Memory.rebuild_from_events/1`, an Elixir function that nothing
   used.
+- `skein trace` says why a call failed, as in `[llm] json claude-opus-4-8 error: InvalidSchema`. With
+  `--json`, the `error` of a model or a tool is the name of the error. It was left out before.
+- An error about a reserved word used as a name says that the word is reserved.
+- `examples/semantic_search.skein` and `examples/background_tasks.skein` do what their endpoints say.
+  Before, they answered with fixed texts, and the endpoint that cancels a timer cancelled nothing.
+- The pages about local models and tests say when a test reaches a model: only with
+  `--allow-live model`. The file that `skein new` writes said otherwise.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

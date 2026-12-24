@@ -27,7 +27,7 @@ exist. So as it is, the first tool returns its error, the agent waits in `Failed
 there is no report. `skein trace examples/market_research` shows each step. To see a
 report, put the address of a real API in the URLs of `tools.skein` and in its
 `capability http.out(...)`. The two must name the same host: if only one changes, the
-compiler rejects the calls with E0013.
+compiler rejects the calls.
 
 `market_research_example_test.exs` runs the service with stand-ins for the API and the
 model: to a finished report, with a topic that is too broad, and with an API that is

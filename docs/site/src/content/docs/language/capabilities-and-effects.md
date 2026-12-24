@@ -1,11 +1,11 @@
 ---
 title: Capabilities and Effects
-description: How Skein enforces capability-based security for side effects like HTTP calls and store operations.
+description: How a module declares the side effects it may have, and what checks them.
 ---
 
 ## Overview
 
-Skein uses a **capability system** to control side effects. Any function that performs I/O -- HTTP requests, stored records, model calls -- must be authorized by a capability declaration at the module level. The compiler checks this, and the runtime checks it again on every call. [What Gets Checked, and When](#what-gets-checked-and-when) has the details.
+A module declares the side effects it may have. Each declaration is called a **capability**. Any function that performs I/O -- HTTP requests, stored records, model calls -- must be authorized by a capability declaration at the module level. The compiler checks this, and the runtime checks it again on every call. [What Gets Checked, and When](#what-gets-checked-and-when) has the details.
 
 A capability is a permission, not a value. A module declares it once, for all the code inside the module. You never pass a capability to a function, return one, or store one.
 

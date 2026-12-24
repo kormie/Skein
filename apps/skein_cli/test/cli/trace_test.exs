@@ -223,6 +223,31 @@ defmodule Skein.CLI.TraceTest do
              }
     end
 
+    test "why a call failed, in one line and without the answer of a model", %{tmp_dir: tmp} do
+      answer = %{"type" => "ParseFailed", "raw" => "a whole answer"}
+
+      service_recorded(tmp, [
+        %{kind: :llm, method: :json, model: "m", outcome: :error, error: answer},
+        %{
+          kind: :http,
+          method: :get,
+          url: "https://a.example/",
+          outcome: :error,
+          error: "Timeout"
+        },
+        %{kind: :handler, method: :get, path: "/", outcome: :error, error: "one\n  two"},
+        %{kind: :queue, queue: "q", outcome: :error, error: String.duplicate("long ", 100)}
+      ])
+
+      assert {:ok, result} = CLI.trace([tmp])
+      trace = Render.trace(result)
+      assert trace =~ "[llm] json m error: ParseFailed\n"
+      assert trace =~ "[http] get https://a.example/ error: Timeout\n"
+      assert trace =~ "[handler] get / error: one two\n"
+      assert trace =~ ~r/\[queue\] q error: long .{150,250}\.\.\.\n/
+      refute trace =~ "whole answer"
+    end
+
     test "an event written before the time was recorded has no time", %{tmp_dir: tmp} do
       :ok = Persistence.enable(db_path(tmp))
       SqliteBackend.persist(Map.merge(http_span("/old"), %{id: "old", timestamp: 1}))
