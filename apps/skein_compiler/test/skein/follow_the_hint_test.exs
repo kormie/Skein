@@ -792,7 +792,7 @@ defmodule Skein.FollowTheHintTest do
        "fn f(a: String) -> Result[Int, String] { let n = Int.parse(a)? Ok(n + 1) }"},
       {"a value without Ok in an arm",
        "fn f(a: String) -> Result[Int, String] { match Int.parse(a) { Err(b) -> Err(b) Ok(n) -> n } }",
-       "put the value of the other in Ok(...)",
+       "put the value of the other arm in Ok(...)",
        "fn f(a: String) -> Result[Int, String] { match Int.parse(a) { Err(b) -> Err(b) Ok(n) -> Ok(n) } }"},
       {"a quoted text in ${...}", "fn f(a: String) -> String { \"Hello, ${a || \"you\"}\" }",
        "to a variable with 'let' first",
@@ -857,8 +857,61 @@ defmodule Skein.FollowTheHintTest do
        "tool A.B { description: \"x\" input { id: String } output { n: Int } errors { Gone } implement { Err(Gone) } }",
        "Gone.from(value)",
        "tool A.B { description: \"x\" input { id: String } output { n: Int } errors { Gone } implement { Err(Gone.from(id)) } }"},
+      {"a Result in one arm of a plain match",
+       "fn f(a: String) -> Int { match a { \"\" -> 0 _ -> Int.parse(a) } }",
+       "Take its value out with '!' or '?'",
+       "fn f(a: String) -> Int { match a { \"\" -> 0 _ -> Int.parse(a)! } }"},
+      {"return of a list or a Bool",
+       "fn f(a: Bool) -> Bool { match a { true -> return false _ -> return true } }",
+       "Remove the word", "fn f(a: Bool) -> Bool { match a { true -> false _ -> true } }"},
+      {"return []", "fn f(a: Int) -> List[Int] {\nmatch a {\n0 -> return []\n_ -> [a]\n}\n}",
+       "Remove the word", "fn f(a: Int) -> List[Int] {\nmatch a {\n0 -> []\n_ -> [a]\n}\n}"},
+      {"switch with case",
+       "fn f(a: Int) -> Int {\nswitch (a) {\ncase 1:\nreturn 2\ndefault:\nreturn 3\n}\n}",
+       "match value { pattern -> ... _ -> ... }",
+       "fn f(a: Int) -> Int {\nmatch a {\n1 -> 2\n_ -> 3\n}\n}"},
+      {":: in a pattern", "fn f(a: Color) -> Int { match a { Color::Red -> 1 _ -> 2 } }",
+       "a dot after its enum", "fn f(a: Color) -> Int { match a { Color.Red -> 1 _ -> 2 } }"},
+      {":ok as a pattern",
+       "fn f(a: Result[Int, String]) -> Int { match a { :ok -> 1 :error -> 2 } }", "no atoms",
+       "fn f(a: Result[Int, String]) -> Int { match a { Ok(_) -> 1 Err(_) -> 2 } }"},
+      {"<> for not equal", "fn f(a: Int) -> Bool { a <> 5 }", "write '!='",
+       "fn f(a: Int) -> Bool { a != 5 }"},
+      {"a++", "fn f(a: Int) -> Int { a++ }", "Write value + 1", "fn f(a: Int) -> Int { a + 1 }"},
+      {"a | b", "fn f(a: Bool, b: Bool) -> Bool { a | b }", "Write '||' for 'or'",
+       "fn f(a: Bool, b: Bool) -> Bool { a || b }"},
+      {"[first | rest] as a value", "fn f(a: List[Int]) -> List[Int] { [0 | a] }",
+       "List.concat(a, b)", "fn f(a: List[Int]) -> List[Int] { List.concat([0], a) }"},
+      {"{a, b}", "fn f(a: Int, b: Int) -> Json { {a, b} }", "a name: { a: a, b: b }",
+       "fn f(a: Int, b: Int) -> Json { { a: a, b: b } }"},
+      {"{a, b} in a call", "fn f(a: String) -> Result[Json, String] { Ok({a, \"x\"}) }",
+       "has brackets: [id, name]", "fn f(a: String) -> Result[Json, String] { Ok([a, \"x\"]) }"},
+      {"? a :b", "fn f(a: Bool, b: Int) -> Int { a ? 1 :b }",
+       "match condition { true -> a false -> b }",
+       "fn f(a: Bool, b: Int) -> Int { match a { true -> 1 false -> b } }"},
+      {"String | Int", "type Point { x: String | Int }", "is an enum, as in enum Name {",
+       "enum Text { Word(text: String) Number(value: Int) }\ntype Point { x: Text }"},
+      {"null | String", "type Point { x: null | String }", "has the type Option[String]",
+       "type Point { x: Option[String] }"},
+      {"List[String]?", "type Point { x: List[String]? }", "has the type Option[List[String]]",
+       "type Point { x: Option[List[String]] }"},
+      {"json() of a response that is still in its Result",
+       "fn f() -> Json { let r = get(\"/\") r.json() }",
+       "'!' or '?' after the call that gives 'r'",
+       "fn f() -> Json { let r = get(\"/\")! r.body }"},
+      {"Enum.reduce",
+       "fn add(a: Int, b: Int) -> Int { a + b }\nfn f(a: List[Int]) -> Int { Enum.reduce(a, 0, &add) }",
+       "In the standard library there is List.reduce",
+       "fn add(a: Int, b: Int) -> Int { a + b }\nfn f(a: List[Int]) -> Int { List.reduce(a, 0, &add) }"},
+      {"DateTime.parse", "fn f(a: String) -> Instant { DateTime.parse(a)! }", "Instant.parse",
+       "fn f(a: String) -> Instant { Instant.parse(a)! }"},
+      {"a '!' after an annotation in a pipe",
+       "fn f(a: Int) -> Int { \"a\" |> trace.annotate(a)! a }", "Remove the '!'",
+       "fn f(a: Int) -> Int { \"a\" |> trace.annotate(a) a }"},
 
       # These get the exact edit
+      {"no '}' in a text on the line of its fn", "fn f(a: String) -> String { \"Hello, ${a!\" }",
+       "Add a closing '}'", "fn f(a: String) -> String { \"Hello, ${a}!\" }"},
       {"a slip in the name of an enum", "fn f() -> Color { Colr.Red }", "Did you mean 'Color'?",
        "fn f() -> Color { Color.Red }"},
       {"input:",
@@ -927,18 +980,30 @@ defmodule Skein.FollowTheHintTest do
       assert errors(right) == []
     end
 
-    test "is none if the word is a name of the program" do
-      for {parameter, value} <- [{"new: Int", "new"}, {"a: Span", "a.end"}, {"a: Int", "loop"}] do
+    test "is no mistake if the word is a name of the program, or starts a guard" do
+      for part <- [
+            "match new { 0 -> loop _ -> 2 }",
+            "match a.end { 0 -> loop _ -> 2 }",
+            "match a.end { end -> match end { 0 -> 1 _ -> 2 } }",
+            "match new { n if n > 2 -> loop _ -> 2 }",
+            "{ let step = &print step(new) }"
+          ] do
         source = """
         module M {
           type Span { end: Int }
-          fn f(#{parameter}) -> Int { let loop = 1 match #{value} { 0 -> loop _ -> 2 } }
-          fn g() -> Int { 1 + }
+          fn print(for: Int) -> Int { for }
+          fn f(a: Span, new: Int) -> Int { let loop = 1 #{part} } fn g() -> Int { 1 + }
         }
         """
 
-        assert [%{code: "E0001", location: %{line: 4}}] = errors(source), source
+        assert [%{code: "E0001", message: "Expected an expression, got '}'"}] = errors(source)
         assert errors(String.replace(source, "1 +", "1")) == [], source
+      end
+
+      # Here only the token behind the name is missing
+      for {wrong, right} <- [{"{ end Int }", "{ end :Int }"}, {"{ new Int }", "{ new :Int }"}] do
+        assert repaired_by_edits("module M {\n  type Span #{wrong}\n}") ==
+                 "module M {\n  type Span #{right}\n}"
       end
     end
 
@@ -1005,6 +1070,10 @@ defmodule Skein.FollowTheHintTest do
         assert error.fix_hint == "Did you mean '#{near}'?"
       end
 
+      # The warning about an unused name puts a '_' in front, and that is not a likeness either
+      unused = "module M { fn f(a: Int) -> Int { let price1 = a let price2 = a price } }"
+      assert [%{message: "Unknown identifier 'price'"}] = errors(repaired_by_edits(unused))
+
       for call <- ["save(price)", "&save", "Int.sum(price)", "http.fetch(\"x\")", "state.x"] do
         assert %{fix_code: code} = hd(errors(String.replace(source, "NAME", call)))
         refute (code || "") =~ ~r/total|patch|min/, call
@@ -1018,6 +1087,41 @@ defmodule Skein.FollowTheHintTest do
 
     assert [%{message: "Unknown enum 'Rank'", fix_hint: "This module declares no enum"}] =
              errors("module M { fn f() -> Int { let _a = Rank.High 1 } }")
+  end
+
+  test "an enum is a guess only if it has the variant, and an edit only if no other one has it" do
+    for {enums, written, hint} <- [
+          {"enum Statue { Stone }", "Status.Stone", "Did you mean 'Statue'?"},
+          {"enum Statue { Stone }", "Status.Open", "The enums of this module: Statue"},
+          {"enum Plan1 { Free } enum Plan3 { Free }", "Plan2.Free", "Did you mean 'Plan1'?"},
+          {"enum Level1 { High }", "Level2.High", "Did you mean 'Level1'?"},
+          {"enum OrderState { On } enum OrderStats { On }", "OrderStat.On", nil}
+        ] do
+      source = "module M { #{enums} fn f() -> Int { let _a = #{written} 1 } }"
+      assert [%{code: "E0010", message: "Unknown enum" <> _} = error] = errors(source)
+      if hint, do: assert(error.fix_hint == hint)
+      assert error.edit_kind == if(written == "Status.Stone", do: :replace), written
+    end
+  end
+
+  test "a type before a dot is a type, and a word of another language stays one" do
+    for {written, message} <- [
+          {"Order.New", "'Order' is a type, and not a value or a function"},
+          {"HttpResponse.Ok", "'HttpResponse' is a type, and not a value or a function"},
+          {"null.Count", "'null' is not a Skein construct"},
+          {"cost.Count", "Unknown identifier 'cost'"}
+        ] do
+      source = "module M { type Order { id: Int } fn f() -> Int { let _a = #{written} 1 } }"
+      assert [%{message: ^message}] = errors(source)
+    end
+  end
+
+  test "a module of Elixir that is the name of a tool here stays a tool" do
+    source =
+      "module M { capability tool.use(System.Status) fn f() -> Json { System.status({ id: 1 })! } }"
+
+    assert [%{code: "E0016", fix_hint: hint}] = errors(source)
+    assert hint =~ "call it with tool.call"
   end
 
   test "'!' and '?' after an effect that has no value are refused" do
@@ -1043,7 +1147,7 @@ defmodule Skein.FollowTheHintTest do
 
   property "an expression in ${...} is never closed for the reader" do
     check all(
-            before <- member_of(["a || ", "a == ", "Map.get(m, ", "m[", "f(a, "]),
+            before <- member_of(["", "a || ", "a == ", "Map.get(m, ", "m[", "f(a, "]),
             text <- string(:alphanumeric, max_length: 5),
             rest <- member_of(["", ")", "]", " + a"])
           ) do

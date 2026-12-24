@@ -494,8 +494,8 @@ defmodule Skein.Lexer do
       {:ok, tokens, <<"}", rest::binary>>, end_line, end_col} ->
         {:ok, tokens, rest, end_line, end_col + 1}
 
-      {:ok, _tokens, rest, end_line, end_col} ->
-        if closing_brace_ahead?(rest) do
+      {:ok, name, rest, end_line, end_col} ->
+        if closing_brace_ahead?(rest, name) do
           {:error,
            %Skein.Error{
              code: "E0002",
@@ -518,11 +518,15 @@ defmodule Skein.Lexer do
              severity: :error,
              message: "Unterminated string interpolation, expected '}'",
              location: %{file: "unknown", line: end_line, col: end_col},
-             fix_hint: "Add a closing '}' after the interpolation expression",
-             fix_code: "}",
+             fix_hint:
+               if(name,
+                 do: "Add a closing '}' after the interpolation expression",
+                 else: "Write a name right after '${', and a '}' behind it"
+               ),
+             fix_code: if(name, do: "}"),
              span: Skein.Error.point(end_line, end_col),
-             edit_kind: :insert_after,
-             fix_changes: :code
+             edit_kind: if(name, do: :insert_after),
+             fix_changes: if(name, do: :code)
            }}
         end
 
@@ -532,9 +536,14 @@ defmodule Skein.Lexer do
   end
 
   # A '}' later on the same line means the interpolation is closed but
-  # contains more than the supported identifier/dot-access form.
-  # There may be a text in between, as in `${name || ""}`.
-  defp closing_brace_ahead?(rest), do: rest =~ ~r/\A[^"\r\n][^\r\n]*\}/
+  # contains more than the supported identifier/dot-access form. There may be
+  # whole texts in between, as in `${name || ""}`. A single quote ends the text
+  # that the interpolation stands in, as in `fn f() -> String { "Hi ${name" }`,
+  # and so does one right behind the name.
+  defp closing_brace_ahead?(<<?", _::binary>>, name) when name != nil, do: false
+
+  defp closing_brace_ahead?(rest, _name),
+    do: rest =~ ~r/\A(?:[^"\r\n}]|"[^"\r\n]*")*\}/
 
   defp lex_interpolation_expr(<<c, _::binary>> = source, line, col) when c in ?a..?z or c == ?_ do
     {name, rest, new_col} = lex_lower_ident(source, col)
