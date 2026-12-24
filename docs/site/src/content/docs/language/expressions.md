@@ -259,18 +259,14 @@ cost — codegen only ever sees positional arguments. These are compile errors
 Patterns never use named arguments — `Event.Charge(amount: 5)` in a `match`
 arm is a parse error.
 
-## Variable Naming Convention
+## Variable Naming
 
-Skein uses `snake_case` for variable names. Core Erlang requires capitalized variable names. The compiler transforms variable names:
+A Skein variable keeps its name in Core Erlang, with `V_` in front:
 
 | Skein | Core Erlang |
 |-------|-------------|
-| `x` | `X` |
-| `name` | `Name` |
-| `my_var` | `MyVar` |
-| `ticket_id` | `TicketId` |
-
-The transformation splits on underscores, capitalizes each segment, and joins them.
+| `x` | `V_x` |
+| `ticket_id` | `V_ticket_id` |
 
 ## Unique Variables
 

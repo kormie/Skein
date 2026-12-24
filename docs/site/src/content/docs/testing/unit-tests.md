@@ -99,7 +99,7 @@ end
 
 These are **full pipeline tests** -- they compile Skein source to BEAM bytecode, load the module, and call its functions:
 
-- **Phase 1 acceptance tests:** `greet/1`, `add/2`, `classify/1` from `hello.skein`
+- **The first program:** `greet/1`, `add/2`, `classify/1` from `hello.skein`
 - **Arithmetic operations:** Addition, subtraction, multiplication
 - **Let bindings:** Binding preservation, sequential bindings
 - **Boolean operations:** Comparison operators, equality
@@ -111,7 +111,7 @@ These are **full pipeline tests** -- they compile Skein source to BEAM bytecode,
 Example:
 
 ```elixir
-test "Phase 1 acceptance: greet/1 returns interpolated greeting" do
+test "greet/1 returns interpolated greeting" do
   source = ~S"""
   module Greeter {
     fn greet(name: String) -> String {

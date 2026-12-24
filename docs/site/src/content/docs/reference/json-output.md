@@ -214,7 +214,7 @@ the same `errors` array, so `data.errors` is uniformly a list of objects.
 
 ## TUI / interactivity
 
-`--json` is mutually independent from the interactive seam. `trace` also accepts
+`--json` has nothing to do with the interactive view. `trace` also accepts
 `--interactive` (opt into a TTY front-end where one exists) and `--no-tui` /
 `SKEIN_NO_TUI` (force plain). None of these change `--json` output: a JSON
 request always produces the byte-for-byte envelope above, never a TUI. MCP, LSP,

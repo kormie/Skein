@@ -83,7 +83,7 @@ Completions are context-sensitive based on the text before the cursor:
 
 | Context | Strategy |
 |---------|----------|
-| After `.` | Look up the namespace and return its methods. Their signatures come from the registry that the compiler uses |
+| After `.` | Look up the namespace and return its methods. Their signatures come from the list that the compiler uses |
 | After `store.` | Return the tables that the source declares |
 | After `:` or `->` | Return type completions |
 | After `@` | Return annotation names |

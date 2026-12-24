@@ -153,7 +153,7 @@ memory.delete(key)
 memory.list(prefix)
 ```
 
-Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler threads it into every memory call.
+Memory is scoped by namespace, but the namespace never appears at the call site: the `capability memory.kv("namespace")` declaration names it, and the compiler adds it to every memory call.
 
 ### LLM Effects
 
@@ -377,7 +377,7 @@ module AuditService {
 }
 ```
 
-Requires a `capability event.log(...)` declaration. Events are stored in the unified event store (`Skein.Runtime.EventStore`) as `kind: :user_event` entries, queryable alongside trace spans, annotations, and memory state changes via `EventStore.query(kind: :user_event)`.
+Requires a `capability event.log(...)` declaration. Events are kept in the event store (`Skein.Runtime.EventStore`) with `kind: :user_event`, next to the traces, annotations and changes of memory. `EventStore.query(kind: :user_event)` finds them.
 
 ### How They Parse
 
@@ -397,10 +397,9 @@ The analyzer recognizes this pattern and checks it against declared capabilities
 
 ### Return Values
 
-**HTTP** effect calls return `Result[HttpResponse, HttpError]`. Since C2 (#297) the
-error side is the frozen structured-error ABI, not a bare string:
+**HTTP** effect calls return `Result[HttpResponse, HttpError]`:
 - `{:ok, response}` on success — an `HttpResponse` record with `status`, `body`, and `headers`
-- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed, and for an https call on a computer without a list of certificate authorities; each lowers to its snake_case tuple (e.g. `{:status, 404, body}`, `{:denied, reason}`) so Skein `Err(HttpError.Status(code, body))` arms really match
+- `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed, and for an https call on a computer without a list of certificate authorities; at runtime each is a tuple with its name in snake_case (e.g. `{:status, 404, body}`), which is what the arm `Err(HttpError.Status(code, body))` matches
 
 The `body` of a response is what the server sent. A JSON object or list is parsed, and anything else is the text as it was sent. Read the fields of an object directly, at any depth:
 
@@ -426,17 +425,16 @@ A scenario that answers with `HttpResponse { ... }` in place of the server behav
 - `memory.list` returns a list of matching keys
 - a namespace denial is `{:error, {:denied, reason}}` — `Err(MemoryError.Denied(reason))`
 
-**LLM** effect calls return `Result` tuples typed `Result[_, LlmError]`. Since C2 (#297) the
-error side is the **frozen structured-error ABI**: nominal enum variants that lower to
-snake_case tuples, so a Skein `Err(LlmError.ProviderError(code, message))` arm really matches.
+**LLM** effect calls return `Result` tuples typed `Result[_, LlmError]`. Its variants are tuples
+with their names in snake_case, too, so `{:provider_error, code, message}` is what the arm
+`Err(LlmError.ProviderError(code, message))` matches.
 - `llm.chat` returns `{:ok, response_text}` or `{:error, <LlmError variant>}` — e.g. `{:rate_limit, retry_after_ms}`, `{:provider_error, code, message}`, `{:denied, reason}`
 - `llm.json` returns `{:ok, parsed_map}` or `{:error, <LlmError variant>}`
 - `llm.stream` returns `{:ok, assembled_text}` or `{:error, <LlmError variant>}` (chunks delivered via callback at runtime)
 - `llm.embed` returns `{:ok, [float()]}` or `{:error, <LlmError variant>}` (vector dimensionality depends on model)
 
-The full variant list for every effect error enum (`HttpError`, `LlmError`, `ToolError`,
-`StoreError`, `MemoryError`, `PublishError`) is in spec §6 and pinned by
-`Skein.EffectABI.error_enums/0`.
+[Section 6 of the specification](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md#6-effects-api) lists
+all the variants of `HttpError`, `LlmError`, `ToolError`, `StoreError`, `MemoryError` and `PublishError`.
 
 ## Compile-Time Checking
 
@@ -568,14 +566,14 @@ Every effect call is automatically traced. The runtime records:
 | `outcome` | `:ok` or `:error` |
 | `timestamp` | Monotonic timestamp |
 
-All events are stored in the unified event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. Memory state can be reconstructed from `:state_change` events via `Memory.rebuild_from_events/1`.
+All events are kept in the event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. Memory state can be reconstructed from `:state_change` events via `Memory.rebuild_from_events/1`.
 
 ## How Modules Compile (with Capabilities)
 
 A module with capabilities compiles to a BEAM module that includes:
 
-1. All user-defined functions (as before)
-2. `__info__/1` for Elixir compatibility (as before)
+1. All user-defined functions
+2. `__info__/1` for Elixir compatibility
 3. **`__capabilities__/0`** -- returns the declared capabilities as a list of maps
 
 ```elixir

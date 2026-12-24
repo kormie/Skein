@@ -8,19 +8,19 @@
 
 ## What became of it
 
-Checked against the code on 23 December 2026.
+Checked against the code in December 2026.
 
 | Idea in this document | Status | Today |
 |---|---|---|
 | One way to write each thing: `match` is the only conditional, no lambdas, no `return`, no exceptions | Kept | |
-| The whole specification fits in a model's context (P2) | Kept | It is about 60 KB of text |
+| The whole specification fits in a model's context (P2) | Kept | It is about 85 KB of text |
 | Named types produce JSON Schema, constraints included | Kept | One gap: a record inside a tool's `input` or `output` is described, and checked, only as an object |
-| Effects need a declared capability, and the clock and random IDs count as effects | Kept | The runtime checks every call. The compiler misses some: calls inside a tool's `implement` block, and calls whose result is used at once, such as `http.get(url)!.status` |
+| Effects need a declared capability, and the clock and random IDs count as effects | Kept | The compiler and the runtime both check every call |
 | Agents are state machines, and the compiler checks every transition | Kept | It checks each `transition(...)` in a phase handler, wherever it is. `on start` may enter any phase. When somebody resumes an agent, the runtime checks the arrow |
 | Tools separate the contract from the implementation | Kept | `tool.schema` gives the contract as JSON Schema. Only Skein code calls tools: no model is told about them |
 | `Result` with `!`, `?` or `match`, and no other error path but a crash | Kept | |
 | Compiler errors are JSON with a hint and a suggested fix | Kept | Some errors have a hint but no fix |
-| The compiler rejects a call to an undeclared host or model | Changed | The host and the model name are checked when the call runs, which gives an `Err` |
+| The compiler rejects a call to an undeclared host or model | Kept | If the name comes from a variable, only the runtime can check it, and the call gives an `Err` |
 | Capabilities limit methods, paths, operations and cost, per handler | Changed | They are declared per module or agent, and none of those limits exist |
 | Agents have typed `state` | Changed | `state` holds the parameters of `on start`, and does not change after that. What an agent works out goes into `memory` |
 | Records are structural | Changed | Records are nominal: a plain map, or another record with the same fields, is not a `User` |

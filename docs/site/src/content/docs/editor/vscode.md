@@ -38,7 +38,7 @@ code --install-extension skein-lang-<version>.vsix
 
 - VS Code 1.80+
 - For the language server, one of:
-  - the standalone `skein` binary (v0.1.3+) on your `PATH` — no Elixir needed
+  - the standalone `skein` binary on your `PATH` — no Elixir needed
     (see the [Quickstart](/Skein/getting-started/quickstart/)), or
   - an Elixir/OTP checkout of the Skein repo (the extension runs `mix skein.lsp`)
 
@@ -223,7 +223,7 @@ The VS Code extension starts this automatically when a `.skein` file is opened.
 
 ### Language server not starting
 
-1. Ensure the `skein` binary is on your `PATH` (`skein version` should print v0.1.3+), or — when using mix mode — that Elixir is installed and `mix` is on your `PATH`
+1. Ensure the `skein` binary is on your `PATH` (`skein version` should print a version), or — when using mix mode — that Elixir is installed and `mix` is on your `PATH`
 2. Check the Output panel (**View > Output**, select "Skein Language Server"), or run **Skein: Show Language Server Output** from the command palette
 3. Set `skein.trace.server` to `"verbose"` for detailed protocol logs
 4. If VS Code was launched from the dock rather than a terminal, it may not see your shell's `PATH` — set `skein.lsp.skeinPath` to the binary's absolute path

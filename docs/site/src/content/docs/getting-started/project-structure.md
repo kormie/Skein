@@ -19,7 +19,7 @@ skein/
 │   ├── design/                      # The original design and later design notes
 │   ├── history/                     # Old audits, designs and plans, kept for the record
 │   └── site/                        # This documentation site (Astro + Starlight)
-├── examples/                        # Canonical .skein programs (all compile-tested)
+├── examples/                        # Example .skein programs (all compile-tested)
 │   ├── hello.skein
 │   ├── hello_http.skein
 │   ├── hello_llm.skein
