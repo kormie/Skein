@@ -1098,8 +1098,8 @@ defmodule Skein.Analyzer do
   @doc false
   def taken_out(type) when type in [:json, :unknown], do: :dynamic
   def taken_out({:widened, _, _}), do: :dynamic
-  # `[]`, or `Set.from([])`.
-  def taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
+  # `[]`, `Set.from([])` or `List.first([])`
+  def taken_out({kind, :unknown} = empty) when kind in [:list, :set, :option], do: empty
   def taken_out({:fields, _} = fields), do: fields
   # A map literal: its names can be read as fields now, see `skein_type`.
   def taken_out({:map, _key, {:fields, _} = fields}), do: {:map, :dynamic, fields}
