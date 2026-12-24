@@ -60,7 +60,7 @@ test "comparison operators" {
 }
 ```
 
-Only `assert` and `!` check something. A comparison without `assert` is a compile error (E0053), because the test would pass whatever the comparison gives. A `Result` on a line of its own is one too, because the test would pass with an `Err`:
+A comparison without `assert` checks nothing. It is a compile error (E0053), because the test would pass whatever the comparison gives. A `Result` on a line of its own is one too, because the test would pass with an `Err`:
 
 ```skein
 store.orders.put(order)!          -- an Err fails the test
@@ -262,7 +262,7 @@ An agent or a task that a scenario starts gets the stand-ins of the scenario. `s
 - **It never ends.** An agent whose phases go round in a circle fails the test after 5 seconds, and the message names it. If `--allow-live` allows `model` or `http.out`, the test waits up to 5 minutes, because a real model takes its time.
 - **It calls something that the test may not call, or a false `assert` is in it.** That fails the test, as if the test had done it itself.
 - **It crashes.** That does not fail the test, because a program may be made for it. `skein test` prints the crash, and the test can check what your users would see after one.
-- **A timer** runs its work next to the test, when its time comes. The test does not wait for that, and nothing that goes wrong in it fails the test. Call the function of the timer from the test instead.
+- **A timer** runs its work next to the test, when its time comes. The test does not wait for that, and nothing that goes wrong in it fails the test, also not in an agent that the timer starts or resumes. Call the function of the timer from the test instead.
 
 When the test ends, all of them end with it.
 

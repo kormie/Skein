@@ -626,12 +626,12 @@ assertion     = "assert" expr
 
 A scenario has one `expect` block, and its items can be in any order.
 
-Only `assert` and `!` check something. A Bool that is written as a statement of its own, such as
-`n == 1` or `is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. So is a
-`Result`, such as `store.games.delete(id)`: write `!` after it, or `let _ =` in front of it if an `Err`
-is fine. The arms of a `match` that is a statement follow the same rule. A call to a function of the
-module that can only give `true` is accepted, because that is how a function with asserts of its own
-ends. An `assert` takes a Bool, and any other type is an error (`E0020`).
+A Bool that is written as a statement of its own, such as `n == 1` or `is_even(n)`, checks nothing. The
+test would pass whatever it is, so it is an error (`E0053`). So is a `Result`, such as
+`store.games.delete(id)`: write `!` after it, or `let _ =` in front of it if an `Err` is fine. The arms
+of a `match` that is a statement follow the same rule. A call to a function of the module that can only
+give `true` is accepted, because that is how a function with asserts of its own ends. An `assert` takes
+a Bool, and any other type is an error (`E0020`).
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
 scope (an `expect` body can reference them), and a `?` in `given` fails the test like one in
@@ -746,7 +746,8 @@ check what comes after. The ids and times in the table above are counted for the
 starts together, so no two of them get the same id.
 
 The work of a timer is different. It runs next to the test, when its time comes, so nothing waits for it
-and nothing that goes wrong in it fails the test. To test that work, call its function.
+and nothing that goes wrong in it fails the test, also not in an agent that it starts or resumes. To test
+that work, call its function.
 
 When a test ends, its agents, tasks and timers end with it.
 

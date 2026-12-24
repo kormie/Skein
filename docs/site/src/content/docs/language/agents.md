@@ -471,7 +471,7 @@ Skein.Agent.UtilAgent.add(3, 4)
 
 ## Complete Example: Refund Agent
 
-This is `examples/refund_agent.skein`. A model suggests, a person approves, and the phase graph enforces the order: no arrow leads from `Analyze` to `Refund`.
+This is `examples/refund_agent.skein` without its scenario. A model suggests, a person approves, and the phase graph enforces the order: no arrow leads from `Analyze` to `Refund`.
 
 ```skein
 -- refund_agent.skein
@@ -529,6 +529,7 @@ module Refunds {
       suspend("Approve the refund for ticket ${state.ticket_id}?")
     }
 
+    -- A real service pays the money back here, before it says so.
     on phase(Phase.Refund) -> {
       emit RefundIssued { ticket_id: state.ticket_id }
       stop()
@@ -547,7 +548,8 @@ module Refunds {
     respond.json(202, { id: id })
   }
 
-  -- To say no, resume the agent in Phase.Denied.
+  -- Skein has no login, so put one in front of this route. To say no, resume the
+  -- agent in Phase.Denied.
   handler http POST "/refunds/:id/approve" (req) -> {
     match RefundAgent.resume(req.params.id, Phase.Refund) {
       Ok(id) -> respond.json(202, { id: id })

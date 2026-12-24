@@ -136,6 +136,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0020` | Unknown field of a request or of its `params` | Replaces it with the closest real field |
+| `E0020` | `assert` of a `Result` with a Bool in it | Writes `!` after it |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
 | `E0048` | Parameter of `uuid` or `instant` | Removes it |
