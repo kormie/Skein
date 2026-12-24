@@ -203,7 +203,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

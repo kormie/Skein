@@ -1650,23 +1650,13 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "json"
            },
-           args: args
+           args: [status, body]
          } = call,
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_json),
-          status_expr,
-          generate_json(body_expr, arg_type(call, 1), :encode, scope)
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_json) | args_exprs])
-    end
+    status_expr = generate_expr(status, scope)
+    body_expr = generate_json(generate_expr(body, scope), arg_type(call, 1), :encode, scope)
+    :cerl.c_tuple([:cerl.c_atom(:respond_json), status_expr, body_expr])
   end
 
   # respond.text(status, body) — generates a text response tuple
@@ -1676,23 +1666,15 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "text"
            },
-           args: args
+           args: [status, body]
          },
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_text),
-          status_expr,
-          body_expr
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_text) | args_exprs])
-    end
+    :cerl.c_tuple([
+      :cerl.c_atom(:respond_text),
+      generate_expr(status, scope),
+      generate_expr(body, scope)
+    ])
   end
 
   # respond.html(status, body) — generates an HTML response tuple
@@ -1702,23 +1684,15 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "html"
            },
-           args: args
+           args: [status, body]
          },
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_html),
-          status_expr,
-          body_expr
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_html) | args_exprs])
-    end
+    :cerl.c_tuple([
+      :cerl.c_atom(:respond_html),
+      generate_expr(status, scope),
+      generate_expr(body, scope)
+    ])
   end
 
   # Store effect: store.<table>.<method>(...)

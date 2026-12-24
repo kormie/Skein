@@ -33,15 +33,15 @@ defmodule Skein.EffectABITest do
       end
     end
 
-    test "param names/types stay index-aligned in the derived views" do
-      names = EffectABI.effect_param_names()
-      types = EffectABI.effect_param_types()
+    test "every effect has its parameters in the derived view, with or without named arguments" do
+      params = EffectABI.effect_params()
 
-      assert Map.keys(names) |> Enum.sort() == Map.keys(types) |> Enum.sort()
+      for entry <- EffectABI.entries() do
+        assert params[{entry.ns, entry.method}] == entry.params
+      end
 
-      for {key, name_list} <- names do
-        assert length(name_list) == length(types[key]),
-               "#{inspect(key)}: param names and types disagree in length"
+      for {key, names} <- EffectABI.effect_param_names() do
+        assert Enum.map(params[key], & &1.name) == names, inspect(key)
       end
     end
 

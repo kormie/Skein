@@ -639,13 +639,9 @@ defmodule Skein.EffectABI do
     end
   end
 
-  @doc "{namespace, method} => parameter types, in the same order as the names."
-  @spec effect_param_types() :: map()
-  def effect_param_types do
-    for e <- @entries, e.named_args, into: %{} do
-      {{e.ns, e.method}, Enum.map(e.params, & &1.type)}
-    end
-  end
+  @doc "{namespace, method} => its parameters, for every effect."
+  @spec effect_params() :: %{{String.t(), String.t()} => [param()]}
+  def effect_params, do: Map.new(@entries, &{{&1.ns, &1.method}, &1.params})
 
   @doc "{namespace, method} => names of the parameters that can be left out."
   @spec effect_optional_params() :: map()

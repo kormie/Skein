@@ -72,6 +72,7 @@ defmodule Skein.Analyzer do
 
   # Response constructors: respond.<name>(status, body)
   @respond_functions ["html", "json", "text"]
+  @respond_params [%{name: "status", optional: false}, %{name: "body", optional: false}]
 
   # The return type of each effect (spec §6). It is `Result[T, E]` for nearly all of
   # them, so a missing `!`, `?` or `match` is an error here and not a crash later. A
@@ -595,10 +596,10 @@ defmodule Skein.Analyzer do
   # middle, the rest would move to the wrong place.
   @effect_optional_params Skein.EffectABI.effect_optional_params()
 
-  # Parameter types of the effects, in the order of @effect_param_names. A payload is
-  # `:dynamic`. The `work` of a process or a timer is a function without parameters, and
-  # `on_chunk` of llm.stream gets the text of the chunk.
-  @effect_param_types Skein.EffectABI.effect_param_types()
+  # The parameters of every effect, with their types. A payload is `:dynamic`. The `work`
+  # of a process or a timer is a function without parameters, and `on_chunk` of llm.stream
+  # gets the text of the chunk.
+  @effect_params Skein.EffectABI.effect_params()
 
   defp resolve_named_args(%AST.Call{} = call, env) do
     {target, target_errors} = resolve_named_args(call.target, env)
@@ -1321,71 +1322,57 @@ defmodule Skein.Analyzer do
     }
   end
 
+  # The number of arguments of an effect, or of `respond`
   defp effect_call_arity_errors(namespace, method, args, meta, env) do
-    case Map.fetch(@effect_param_names, {namespace, method}) do
-      {:ok, names} ->
-        optional = Map.get(@effect_optional_params, {namespace, method}, [])
-        min_arity = length(names) - length(optional)
-        max_arity = length(names)
-        actual = length(args)
+    {kind, params} =
+      if namespace == "respond",
+        do: {"Function", @respond_params},
+        else: {"Effect", Map.fetch!(@effect_params, {namespace, method})}
 
-        if actual < min_arity or actual > max_arity do
-          expected =
-            if min_arity == max_arity,
-              do: "#{max_arity}",
-              else: "#{min_arity} to #{max_arity}"
+    max_arity = length(params)
+    min_arity = Enum.count(params, &(not &1.optional))
+    actual = length(args)
 
-          [
-            %Error{
-              code: "E0020",
-              severity: :error,
-              message:
-                "Effect '#{namespace}.#{method}' expects #{expected} argument(s) (#{Enum.join(names, ", ")}), got #{actual}",
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Pass #{expected} argument(s) to '#{namespace}.#{method}'",
-              fix_code: call_skeleton("#{namespace}.#{method}", max_arity),
-              fix_changes: :code
-            }
-          ]
-        else
-          []
-        end
+    if actual in min_arity..max_arity do
+      []
+    else
+      expected =
+        if min_arity == max_arity, do: "#{max_arity}", else: "#{min_arity} to #{max_arity}"
 
-      :error ->
-        []
+      names = if params != [], do: " (#{Enum.map_join(params, ", ", & &1.name)})"
+
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "#{kind} '#{namespace}.#{method}' expects #{expected} argument(s)#{names}, got #{actual}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass #{expected} argument(s) to '#{namespace}.#{method}'",
+          fix_code: call_skeleton("#{namespace}.#{method}", max_arity),
+          fix_changes: :code
+        }
+      ]
     end
   end
 
-  # Checks the arguments of an effect. Those of tool.* and store.* are checked
-  # elsewhere. The arity check has reported the ones that are too many, and an optional
-  # one that is left out has nothing to compare.
+  # The types of the arguments of an effect. The arity check has reported the ones that are
+  # too many, and an optional one that is left out has nothing to compare.
   defp effect_call_type_errors(namespace, method, args_results, meta, env) do
-    with {:ok, expected_types} <- Map.fetch(@effect_param_types, {namespace, method}),
-         {:ok, names} <- Map.fetch(@effect_param_names, {namespace, method}) do
-      arg_types = Enum.map(args_results, &elem(&1, 0))
+    params = Map.fetch!(@effect_params, {namespace, method})
 
-      [names, expected_types, arg_types]
-      |> Enum.zip()
-      |> Enum.flat_map(fn {param_name, expected, actual} ->
-        if types_compatible?(actual, expected) do
-          []
-        else
-          [
-            %Error{
-              code: "E0020",
-              severity: :error,
-              message:
-                "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
-              location: location_from_meta(meta, env.file),
-              fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-              fix_code: "#{namespace}.#{method}(#{param_name}: value)",
-              fix_changes: :code
-            }
-          ]
-        end
-      end)
-    else
-      :error -> []
+    for {%{name: param_name, type: expected}, {actual, _errors}} <- Enum.zip(params, args_results),
+        not types_compatible?(actual, expected) do
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message:
+          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+        location: location_from_meta(meta, env.file),
+        fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+        fix_code: "#{namespace}.#{method}(#{param_name}: value)",
+        fix_changes: :code
+      }
     end
   end
 
@@ -2948,7 +2935,8 @@ defmodule Skein.Analyzer do
             {:dynamic, args_errors}
 
           mod_name == "respond" and fn_name in @respond_functions ->
-            {:unknown, args_errors}
+            {:unknown,
+             args_errors ++ effect_call_arity_errors(mod_name, fn_name, args, meta, env)}
 
           # Codegen translates only the calls that are named above
           true ->
