@@ -84,6 +84,7 @@ match status {
     let reason = get_reason()
     handle_paused(reason)
   }
+  _ -> "unknown"
 }
 ```
 
@@ -96,6 +97,14 @@ fn process(data: String) -> String {
   data |> transform() |> validate() |> format()
 }
 ```
+
+A `!` or `?` after a step applies to the result of the pipe up to there, so a chain with steps that return a `Result` reads from left to right:
+
+```skein
+body |> parse()! |> save()!     -- the same as save(parse(body)!)!
+```
+
+The right side of a pipe is a call. `x |> f` and `x |> 5` are syntax errors (E0001), and so is an operator after the call. To go on with the result, put the pipe in parentheses: `(x |> f()) + 1`.
 
 ## String Interpolation
 
@@ -178,6 +187,8 @@ There is no negative-literal token: negative numbers are written with prefix
 | 9 | `!`, `?` (postfix) | Postfix |
 | 10 | `.` (field access) | Left |
 | 11 | Function call `f(x)` | -- |
+
+The one exception is a postfix `!` or `?` after a piped call: it applies to the pipe and not only to the call. `x |> f()!` is `(x |> f())!`.
 
 ## Function Calls and Field Access
 

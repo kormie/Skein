@@ -1610,12 +1610,6 @@ defmodule Skein.CodeGen.CoreErlang do
     generate_expr(%{call | args: [left | args]}, scope)
   end
 
-  defp generate_expr(%AST.Pipe{left: left, right: right}, scope) do
-    left_expr = generate_expr(left, scope)
-    right_expr = generate_expr(right, scope)
-    :cerl.c_apply(right_expr, [left_expr])
-  end
-
   # Standard library call: Module.function(args) where Module is a stdlib module
   defp generate_expr(
          %AST.Call{
@@ -1655,23 +1649,13 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "json"
            },
-           args: args
+           args: [status, body]
          } = call,
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_json),
-          status_expr,
-          generate_json(body_expr, arg_type(call, 1), :encode, scope)
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_json) | args_exprs])
-    end
+    status_expr = generate_expr(status, scope)
+    body_expr = generate_json(generate_expr(body, scope), arg_type(call, 1), :encode, scope)
+    :cerl.c_tuple([:cerl.c_atom(:respond_json), status_expr, body_expr])
   end
 
   # respond.text(status, body) — generates a text response tuple
@@ -1681,23 +1665,15 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "text"
            },
-           args: args
+           args: [status, body]
          },
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_text),
-          status_expr,
-          body_expr
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_text) | args_exprs])
-    end
+    :cerl.c_tuple([
+      :cerl.c_atom(:respond_text),
+      generate_expr(status, scope),
+      generate_expr(body, scope)
+    ])
   end
 
   # respond.html(status, body) — generates an HTML response tuple
@@ -1707,23 +1683,15 @@ defmodule Skein.CodeGen.CoreErlang do
              subject: %AST.Identifier{name: "respond"},
              field: "html"
            },
-           args: args
+           args: [status, body]
          },
          scope
        ) do
-    args_exprs = Enum.map(args, &generate_expr(&1, scope))
-
-    case args_exprs do
-      [status_expr, body_expr] ->
-        :cerl.c_tuple([
-          :cerl.c_atom(:respond_html),
-          status_expr,
-          body_expr
-        ])
-
-      _ ->
-        :cerl.c_tuple([:cerl.c_atom(:respond_html) | args_exprs])
-    end
+    :cerl.c_tuple([
+      :cerl.c_atom(:respond_html),
+      generate_expr(status, scope),
+      generate_expr(body, scope)
+    ])
   end
 
   # Store effect: store.<table>.<method>(...)
@@ -2455,9 +2423,10 @@ defmodule Skein.CodeGen.CoreErlang do
     if exhaustive?, do: clauses, else: clauses ++ [no_match_clause()]
   end
 
-  # The last clause of a case whose other clauses can all fail. Without it the
-  # OTP compiler has no way out of the case, and rejects the module or crashes.
-  # It raises the usual error of a match that covers nothing (case_clause).
+  # The analyzer has checked that the arms take every value of the type, but the OTP
+  # compiler does not know the type. Without a last clause it has no way out of the case,
+  # and rejects the module or crashes. A value that is not of its type, such as a message
+  # from another module, gets here, and raises the usual error (case_clause).
   defp no_match_clause do
     value = :cerl.c_var(gen_var())
 

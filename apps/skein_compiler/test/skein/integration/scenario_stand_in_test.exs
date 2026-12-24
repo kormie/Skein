@@ -9,7 +9,7 @@ defmodule Skein.Integration.ScenarioStandInTest do
   use ExUnitProperties
 
   alias Skein.Compiler
-  alias Skein.Runtime.{CapabilityStack, LiveEffectError, Store, TestPolicy, Tool}
+  alias Skein.Runtime.{CapabilityStack, LiveEffectError, Llm, Store, TestPolicy, Tool}
 
   setup do
     clear = fn ->
@@ -20,6 +20,11 @@ defmodule Skein.Integration.ScenarioStandInTest do
 
     clear.()
     on_exit(clear)
+
+    # "Live" is whatever backend is set, and here that is the test model.
+    backend = Llm.get_backend()
+    Llm.set_backend(Llm.TestBackend)
+    on_exit(fn -> Llm.set_backend(backend) end)
   end
 
   # Compiles a module and runs its tests as `skein test` does. Raises what they raise.
@@ -478,7 +483,6 @@ defmodule Skein.Integration.ScenarioStandInTest do
       module = compile!(computed_model(asks))
       [test] = module.__tests__()
 
-      # "Live" is whatever backend is set, and here that is the test model.
       run_test!(module, test, allow_live: [{"model", "claude-haiku-4-5"}])
     end
 

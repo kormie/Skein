@@ -1,0 +1,18 @@
+-- expect: E0020
+-- `tool.call` takes the name of a tool and its input.
+module ToolCallArgumentCount {
+  capability tool.use(Shop.Price)
+
+  tool Shop.Price {
+    input { sku: String }
+    output { price: Int }
+    implement { Ok({ price: 1 }) }
+  }
+
+  fn run() -> Int {
+    match tool.call(Shop.Price) {
+      Ok(found) -> found.price
+      Err(_) -> 0
+    }
+  }
+}

@@ -58,6 +58,8 @@ defmodule Skein.Runtime.ScheduleAutoFireTest do
             "abc * * * *",
             "*/0 * * * *",
             "5-1 * * * *",
+            # Would run at minute 0 alone, and not every 15 minutes
+            "0/15 * * * *",
             "* * * *"
           ] do
         assert {:error, _} = Schedule.compile_cron(expr), "expected invalid: #{expr}"

@@ -1,0 +1,10 @@
+-- expect: E0024
+-- A match is complete at every depth. Here no arm takes `Ok(None)`.
+module NonExhaustiveNested {
+  fn run(found: Result[Option[Int], String]) -> Int {
+    match found {
+      Ok(Some(n)) -> n
+      Err(_) -> 0
+    }
+  }
+}

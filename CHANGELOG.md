@@ -341,6 +341,66 @@
   and in `on start`. Nothing checked them before.
 - `String[]`, and an annotation without its closing `)`, are syntax errors. They were read as
   `String`, and as no annotation.
+- **`!` and `?` after a piped call apply to the result of the pipe**, so `body |> parse()! |> save()!`
+  works. Before, it was refused with a wrong number of arguments.
+- **Changed: the right side of `|>` has to be a call.** `1 |> 5` and `x |> f` are syntax errors (E0001)
+  and no longer crash when the program runs. An operator after the call is an error too: write
+  `(x |> f()) + 1`.
+- **Changed: only the phases of an agent have arrows.** `Draft -> [Sent]` in any other enum is an
+  error (E0001). It was read and thrown away. A list of phases without its closing `]`, or with
+  anything but names in it, is an error as well.
+- **Changed: a capability with a parameter too many is an error (E0048):** a second label, as in
+  `memory.kv("a", "b")`, any parameter of `uuid` or `instant`, and a third one of `model` or
+  `store.table`.
+- **New error E0057: a handler that can never run.** This is a `handler schedule` with a wrong cron
+  expression (`99 * * * *`) or a day that never comes (`0 0 31 2 *`), or a `handler http` whose route
+  has white space, a control character, `?` or `#`.
+- **Changed: a step in a cron expression needs `*` or a range before it.** `0/15` ran once an hour,
+  and is now an error that says to write `0-59/15`.
+- A server does not start if it cannot register a schedule handler. Before, it started without the
+  handler and said nothing.
+- **New warning W0009: an arm of a `match` that never runs,** because an arm above it takes all its
+  values. If that arm is a plain name, the hint explains that a name in a pattern does not compare.
+- The VS Code snippets for `enum`, `fn` and pipes write code that parses.
+- **Changed: a `match` that compiles has an arm for every value of its type.** The compiler looks for
+  a value that no arm takes, at every depth, and names it: `Ok(Some(_))` and `Err(_)` leave out
+  `Ok(None)`, and `Err(NotFound)` leaves out the other errors of a store. This is E0021 for a `Bool`
+  and E0024 for every other type. The warning W0004 is gone, because what it warned about is now this
+  error. One limit stays: the compiler does not know the type of a message, of a response body or of
+  what `memory.get` returns. If such a value is passed on as a `Bool`, an `Option` or an enum and is
+  not one, no arm fits and the program crashes.
+- **Changed: a match on an `Int`, a `String`, a `Uuid`, a `Json` value or a value of unknown type needs
+  an arm with `_` or a name** (E0024). Before, it stopped the program at the first value without an
+  arm. An arm with a guard does not count, because the guard can be false.
+- **Changed: a pattern has the shape and the type of the value.** `Order.Paid` for a variant with
+  data, `Order.Open()` or `None()` for one without, and a literal or a variant of another type are
+  errors (E0020), and so is a name that is no variant (E0010). A misspelled variant used to fit every
+  value for the compiler, and none when the program ran. A text is still a pattern for an `Email` or
+  a `Url`. For a `Uuid`, an `Instant` or a `Duration`, convert the value first:
+  `match Uuid.to_string(id) { ... }`.
+- **Changed: the name of an enum, or a variant without its data, is not a value** (E0020).
+- **Changed: `tool.call`, `tool.list`, `tool.schema` and `respond.*` with the wrong number of arguments
+  are an error** (E0020), as for every other call. They compiled, and failed when they ran.
+- **Changed: the request of an HTTP handler has a type.** `req.params` has one `String` for each
+  `:name` in the route, `req.headers` is a `Map[String, String]` with its names in lower case, and
+  `req.body`, `req.path` and `req.method` are `String`. Any other field is an error (E0020) that lists
+  the fields there are, or has the near one as a fix. Before, `req.nope` or `req.params.idd` compiled
+  and failed when a request came in. `let r = req` keeps the type, and a reserved word can be the name
+  of a field: `req.params.type` on the route `/:type`.
+- **Changed: a route parameter is a `String`, and the compiler holds you to it.** Where a function, a
+  record or a store key needs a `Uuid` or an `Int`, read it first, and match on the result:
+  `match Uuid.parse(req.params.id) { Ok(id) -> ... Err(_) -> respond.json(400, "not an id") }`. A `?`
+  or `!` there answers a wrong address with status 500.
+- **Changed: `req.json[T]` and `msg.json[T]` need their `()`** (E0001, with a fix). Without it the
+  check of the body looked as if it was there, and nobody saw its result.
+- **Changed: `json` needs its type** (E0056). If any JSON will do, write `llm.json[Json](...)`.
+- **Fixed: `req.method` is text,** `"GET"`, `"POST"` and so on. `req.method == "POST"` was always false.
+- **Added: W0001 for an unused name in a handler or an agent,** as in a function, and for the result of
+  a `json` that nothing looks at.
+- **Fixed: an error about a field in a text,** such as `"${user.nam}"`, points at the field and not at
+  the start of the name.
+- **Added: the editor offers the parts of a request** after `req.` and the parameters of the route after
+  `req.params.`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

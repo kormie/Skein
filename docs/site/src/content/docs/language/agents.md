@@ -63,7 +63,7 @@ Every agent must declare:
 
 ## Phase Enum and Transitions
 
-The `Phase` enum declares which states the agent can be in and which transitions are valid. The `->` syntax specifies allowed target phases.
+The `Phase` enum declares which states the agent can be in and which transitions are valid. The `->` syntax specifies allowed target phases. Only `enum Phase` of an agent has arrows: in any other enum they are a syntax error (E0001).
 
 ```skein
 enum Phase {

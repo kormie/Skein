@@ -87,10 +87,10 @@ See [Parser](/Skein/compiler/parser/) for details.
 The analyzer goes over the AST in several passes, with more of them for the body of an agent. They do five things:
 
 1. **Name resolution** -- builds a symbol table of all declarations (functions, types, enums), resolves identifier references, and reports unknown identifiers (E0010) and unknown types (E0024)
-2. **Type checking** -- validates function return types, operator types, match arm consistency, and function call arity, reporting type mismatches (E0020) and a `match` that leaves out a case (E0021 for a `Bool`, E0024 for an enum, `Result` or `Option`)
+2. **Type checking** -- validates function return types, operator types, match arm consistency, and function call arity, reporting type mismatches (E0020) and a `match` that leaves out a value (E0021 for a `Bool`, E0024 for every other type)
 3. **Capability checking** -- finds every effect call in the program (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `queue.*`, `topic.*`, `event.*`, `process.*`, `timer.*`, `uuid.*`, `instant.*`), verifies each has a covering capability declaration, and reports missing capabilities (E0012), targets written in the source that no declaration covers (E0013, E0014), capability kinds that do not exist (E0044), and declarations that no call can match (E0048), with a `fix_code` marked as a change to the rules
 4. **Transition checking** -- validates agent `Phase` enum transitions, ensuring `transition(Phase)` calls reference valid target phases reachable from the current phase (E0030)
-5. **Lint warnings** -- detects unused bindings (W0001), unused capabilities (W0002), and code that can never run after `stop()`, `transition()` or `suspend()` (W0003)
+5. **Lint warnings** -- detects unused bindings (W0001), unused capabilities (W0002), code that can never run after `stop()`, `transition()` or `suspend()` (W0003), and `match` arms that never run (W0009)
 
 ### Stage 4: Code Generator
 

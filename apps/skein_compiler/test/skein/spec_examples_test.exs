@@ -36,11 +36,13 @@ defmodule Skein.SpecExamplesTest do
        }
 
        handler http GET "/users/:id" (req) -> {
-         let id = Uuid.parse(req.params.id)!
-         let user = store.users.get(id)
-         match user {
-           Ok(u)           -> respond.json(200, u)
-           Err(NotFound)   -> respond.json(404, { error: "not found" })
+         match Uuid.parse(req.params.id) {
+           Ok(id) -> match store.users.get(id) {
+             Ok(u)         -> respond.json(200, u)
+             Err(NotFound) -> respond.json(404, { error: "not found" })
+             Err(_)        -> respond.json(500, { error: "the store failed" })
+           }
+           Err(_) -> respond.json(400, { error: "not a user id" })
          }
        }
 
@@ -191,8 +193,8 @@ defmodule Skein.SpecExamplesTest do
            )!
            memory.put("advice", advice)
            match advice.action {
-             "approve" -> transition(Phase.Review)
-             "deny"    -> transition(Phase.Denied)
+             "deny" -> transition(Phase.Denied)
+             _      -> transition(Phase.Review)
            }
          }
 

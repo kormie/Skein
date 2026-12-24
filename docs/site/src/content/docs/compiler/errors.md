@@ -153,7 +153,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, and `json[T]` without the `()` of a call |
+| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | error | Invalid string: unterminated literal, expression inside `${...}` interpolation, empty interpolation (`${}`), or unterminated interpolation |
 | E0003 | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 
@@ -161,7 +161,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
+| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have |
 | E0011 | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs, because one above it answers its requests, and a type or an enum with the name of a type of the language. In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
@@ -178,7 +178,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
 | E0044 | error | Unknown capability kind |
-| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` |
+| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use`, and one parameter more than the capability can use |
 | E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
@@ -203,11 +203,11 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
-| E0021 | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0021 | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
-| E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
+| E0024 | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values |
 | E0025 | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist, or one in the wrong place: any on a field of `state`, `@primary` and `@unique` on a field of a tool |
 | E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
@@ -229,6 +229,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
 | E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
+
+### Handler Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0057 | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` |
 
 ### Supervisor Errors
 
@@ -259,4 +265,4 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | W0001 | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
-| W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
+| W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data |

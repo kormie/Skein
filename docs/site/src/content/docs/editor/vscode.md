@@ -130,12 +130,15 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
 | `E0001` | Comma between statements or between the arms of a `match` | Removes the comma |
 | `E0001` | `req.json[T]` or `msg.json[T]` without `()` | Adds the `()` |
+| `E0001` | Step of a pipe without its parentheses | Adds `()` |
+| `E0001` | Phase written as `Phase.Done` in the list of another phase | Writes its name alone |
 | `E0002` | String without its closing quote | Adds the quote at the end of the line where the string starts, if the program then parses and nothing on the line looks like code that comes after the string |
 | `E0012` | Missing capability | Inserts the `capability ...` declaration line into the module or agent. If the target is computed there is no action, because you have to fill it in |
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0020` | Unknown field of a request or of its `params` | Replaces it with the closest real field |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
+| `E0048` | Parameter of `uuid` or `instant` | Removes it |
 | `E0052` | Stand-in or envelope in a scenario that no call uses | Writes the host, model, or tool that is called, if only one can be meant |
 | `E0053` | Comparison in a test that nothing checks | Writes `assert` in front of it |
 | `W0002` | Unused capability | Deletes the unused declaration, with its lines when nothing else is on them |

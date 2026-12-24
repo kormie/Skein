@@ -113,7 +113,7 @@ defmodule Skein.ErrorSpanTest do
      """
      module M {
        enum Status {
-         Active -> []
+         Active
        }
 
        fn f() -> Status { Activ() }
@@ -343,7 +343,7 @@ defmodule Skein.ErrorSpanTest do
      """
      module M {
        enum Status {
-         Active -> []
+         Active
        }
 
        fn f() -> Status { Activ() }

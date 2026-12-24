@@ -61,6 +61,8 @@ This is the whole list. Any other kind is a compile error, E0044. If a real kind
 
 A parameter is a fixed text between quotes, without `${...}`, so that the source says what the program may do. Anything else is a compile error, E0048. Only `tool.use` has the name of a tool, without quotes, and `store.table` has the name of a type after the name of the table. A table has one record type in the whole module, also if several agents declare it. If another file declares the table too, its record type needs the same fields (E0043).
 
+One parameter too many is E0048 as well. `uuid` and `instant` take none. `memory.kv`, `event.log`, `process.spawn` and `timer` take one. `model` and `store.table` take two, so write one declaration for each model or table. The other kinds take any number: each host, topic, queue or tool is one more that is allowed, and a parameter marked "not checked" stays a note.
+
 ### Wildcard Capabilities
 
 A capability without parameters acts as a wildcard:

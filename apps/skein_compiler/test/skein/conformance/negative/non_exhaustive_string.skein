@@ -1,0 +1,11 @@
+-- expect: E0024
+-- There is no end to the texts that a String can be, so a match on one needs an arm
+-- with `_` or a name.
+module NonExhaustiveString {
+  fn run(answer: String) -> Bool {
+    match answer {
+      "approve" -> true
+      "deny" -> false
+    }
+  }
+}

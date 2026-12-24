@@ -69,10 +69,12 @@ module UserService {
   }
 
   handler http GET "/users/:id" (req) -> {
-    let id = Uuid.parse(req.params.id)!
-    match store.users.get(id) {
-      Ok(u)  -> respond.json(200, u)
-      Err(_) -> respond.json(404, { error: "not found" })
+    match Uuid.parse(req.params.id) {
+      Ok(id) -> match store.users.get(id) {
+        Ok(u)  -> respond.json(200, u)
+        Err(_) -> respond.json(404, { error: "not found" })
+      }
+      Err(_) -> respond.json(400, { error: "not a user id" })
     }
   }
 
@@ -85,9 +87,10 @@ module UserService {
 Core forms:
 
 - `let x = expr` — single-assignment binding; type is inferred.
-- `match expr { Pattern -> expr ... }` — arms must cover all enum variants and
-  all return the same type.
-- `expr |> fn_name(args)` — pipe.
+- `match expr { Pattern -> expr ... }` — arms must take every value and all return
+  the same type.
+- `expr |> fn_name(args)` — pipe. The right side is always a call, and a `!` or
+  `?` after it applies to the result: `body |> parse()! |> save()!`.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
   `Err` to the caller (enclosing function must return `Result`). A handler has no
   caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.
@@ -218,8 +221,8 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 - **No `if`/`else`.** Conditionals are `match` on a `Bool`:
   `match cond { true -> ... false -> ... }`.
 - **`store.<t>.get` not-found is a named variant**: match it as
-  `Err(StoreError.NotFound) -> ...` (or the bare `Err(NotFound)`);
-  `Err(_)` still works as a catch-all.
+  `Err(StoreError.NotFound) -> ...` (or the bare `Err(NotFound)`), and add an
+  `Err(_)` arm for the other errors.
 - Tool `implement` bodies see their input fields directly in scope
   (`amount`, not `input.amount`) and must return the output shape wrapped
   in `Ok({ ... })`; `input`/`output` are contextual keywords only inside
@@ -227,8 +230,11 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 - `stop()` must be called with parentheses.
 - `on start` takes typed parameters (`on start(order_id: String)`), not a
   bare context argument.
-- Match arms must all return the same type, and enum matches must cover every
-  variant (or use `_`).
+- Match arms must all return the same type, and a `match` must take every value,
+  at every depth. A match on an `Int`, a `String` or a value of unknown type
+  needs a `_` arm.
+- A variant with data has parentheses in a pattern (`Paid(_)`), and one without
+  data has none (`Open`).
 - One top-level module (or agent) per file; agents may be nested inside a
   module's body.
 - `handler queue`/`handler topic` take the queue/topic name as a string route;

@@ -693,26 +693,33 @@ defmodule Skein.AnalyzerTest do
              end)
     end
 
-    test "Result match with Ok and Err(NotFound) is exhaustive (spec §8.2 shape)" do
-      assert {:ok, _} =
-               analyze("""
-               module M {
-                 capability http.in
-                 capability store.table("users", User)
+    test "Err(NotFound) leaves out the other errors of a store (spec §8.2 shape)" do
+      source = fn more ->
+        """
+        module M {
+          capability http.in
+          capability store.table("users", User)
 
-                 type User {
-                   id: String @primary
-                   name: String
-                 }
+          type User {
+            id: String @primary
+            name: String
+          }
 
-                 handler http GET "/u/:id" (req) -> {
-                   match store.users.get(req.params.id) {
-                     Ok(u)         -> respond.json(200, u)
-                     Err(NotFound) -> respond.json(404, { error: "no" })
-                   }
-                 }
-               }
-               """)
+          handler http GET "/u/:id" (req) -> {
+            match store.users.get(req.params.id) {
+              Ok(u)         -> respond.json(200, u)
+              Err(NotFound) -> respond.json(404, { error: "no" })
+              #{more}
+            }
+          }
+        }
+        """
+      end
+
+      assert {:ok, _} = analyze(source.("Err(_) -> respond.json(500, { error: \"failed\" })"))
+
+      assert [%{code: "E0024", severity: :error} = error] = analyze_errors(source.(""))
+      assert error.message =~ "Err(Failed(_)), Err(Denied(_))"
     end
 
     test "Option match missing the None arm is a compile error" do
@@ -781,11 +788,11 @@ defmodule Skein.AnalyzerTest do
   end
 
   # ------------------------------------------------------------------
-  # W0004: enum value-level exhaustiveness
+  # The data of a variant
   # ------------------------------------------------------------------
 
-  describe "W0004: enum value-level exhaustiveness" do
-    test "literal variant field pattern without a wildcard arm warns" do
+  describe "a variant with a literal for its data" do
+    test "leaves out all other data" do
       errors =
         analyze_errors("""
         module M {
@@ -803,15 +810,13 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      warning = Enum.find(errors, &(&1.code == "W0004"))
-      assert warning
-      assert warning.severity == :warning
-      assert warning.message =~ "Charge"
-      assert warning.fix_hint != nil
-      assert warning.fix_code != nil
+      assert [%{code: "E0024", severity: :error} = error] = errors
+      assert error.message == "Non-exhaustive match on Event: missing pattern(s) Charge(_)"
+      assert error.fix_hint == "Add arms for Charge(_) or a wildcard '_' pattern"
+      assert error.fix_code == "Charge(_) -> value"
     end
 
-    test "a wildcard arm silences the warning" do
+    test "is complete with a wildcard arm" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -831,7 +836,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "a binding arm for the same variant silences the warning" do
+    test "is complete with an arm that gives the data a name" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -851,7 +856,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "binding-only variant patterns do not warn" do
+    test "is not needed: a name takes all data" do
       assert {:ok, _} =
                analyze("""
                module M {
@@ -870,7 +875,7 @@ defmodule Skein.AnalyzerTest do
                """)
     end
 
-    test "string literal field patterns also warn" do
+    test "leaves out all other texts" do
       errors =
         analyze_errors("""
         module M {
@@ -888,7 +893,8 @@ defmodule Skein.AnalyzerTest do
         }
         """)
 
-      assert Enum.any?(errors, &(&1.code == "W0004"))
+      assert [%{code: "E0024", severity: :error, message: message}] = errors
+      assert message =~ "missing pattern(s) Run(_)"
     end
   end
 

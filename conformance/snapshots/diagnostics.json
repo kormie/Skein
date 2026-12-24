@@ -140,7 +140,7 @@
       "category": "Capability",
       "severity": "error"
     },
-    "W0004": {
+    "W0009": {
       "category": "Warning",
       "severity": "warning"
     },
@@ -166,6 +166,10 @@
     },
     "E0023": {
       "category": "Type",
+      "severity": "error"
+    },
+    "E0057": {
+      "category": "Handler",
       "severity": "error"
     },
     "E0001": {

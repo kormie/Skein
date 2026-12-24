@@ -738,9 +738,9 @@ defmodule Skein.ParserTest do
       assert [%AST.Field{name: "reason"}] = suspended.fields
     end
 
-    test "parses enum with transitions" do
+    test "parses the phases of an agent with their transitions" do
       source = """
-      module M {
+      agent A {
         enum Phase {
           Analyze -> [Refund, Done]
           Refund -> [Done]
@@ -749,7 +749,7 @@ defmodule Skein.ParserTest do
       }
       """
 
-      assert {:ok, %AST.Module{declarations: [enum_decl]}} = parse(source)
+      assert {:ok, %AST.Agent{phases: enum_decl}} = parse(source)
       [analyze, refund, done] = enum_decl.variants
       assert analyze.transitions == ["Refund", "Done"]
       assert refund.transitions == ["Done"]

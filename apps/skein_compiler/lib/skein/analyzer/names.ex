@@ -5,12 +5,15 @@ defmodule Skein.Analyzer.Names do
   - E0011: one name for two things where there is room for one, such as two
     parameters, two fields of a type or two handlers for one phase. One of them would
     be lost without a word. (Duplicate declarations are found by `Skein.Analyzer`.)
+  - E0057: a handler that nothing can start, because its cron expression is wrong or no
+    request has its route as a path.
   - E0054: a function with a name that belongs to the compiler. Names that start with
     `__` are reserved as a whole, so a function that the compiler starts to generate
     later cannot break a program.
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Capabilities
   alias Skein.AST
   alias Skein.Error
 
@@ -73,6 +76,52 @@ defmodule Skein.Analyzer.Names do
 
   # As `Skein.Runtime.Handler` splits a path: slashes at the ends do not count
   defp route_segments(route), do: String.split(route, "/", trim: true)
+
+  @doc "Finds handlers with a cron expression or a route that the runtime can never match."
+  @spec check_triggers([struct()], map()) :: [Error.t()]
+  def check_triggers(declarations, env) do
+    for %AST.Handler{} = handler <- declarations,
+        {message, hint, fix_code} <- [never_matches(handler)] do
+      %Error{
+        code: "E0057",
+        severity: :error,
+        message: message,
+        location: Analyzer.location_from_meta(handler.meta, env.file),
+        fix_hint: hint,
+        fix_code: fix_code,
+        fix_changes: if(fix_code, do: :code)
+      }
+    end
+  end
+
+  defp never_matches(%AST.Handler{source: "schedule", route: cron}) do
+    with {:error, reason} <- Skein.Cron.compile(cron) do
+      {"#{reason}. This handler would never run",
+       "Write five fields: minute, hour, day of the month, month and weekday, " <>
+         "such as \"30 9 * * 1-5\" for 9:30 from Monday to Friday", nil}
+    end
+  end
+
+  defp never_matches(%AST.Handler{source: "http", route: route}) do
+    if encode_for_path(route) != route do
+      [before_query | _] = String.split(route, ["?", "#"])
+      path = before_query |> String.trim() |> encode_for_path()
+      path = Capabilities.quoted(if path == "", do: "/", else: path)
+
+      {"The path of a request has no white space, control characters, '?' or '#' in it, " <>
+         "so the route #{inspect(route)} is wrong",
+       "Write the path alone, as it is in a request: #{path}", path}
+    end
+  end
+
+  # A queue or a topic can have any name
+  defp never_matches(_handler), do: nil
+
+  # White space and control characters cannot be in the first line of a request, and '?'
+  # and '#' end the path in it. The server takes every other character.
+  defp encode_for_path(text) do
+    Regex.replace(~r/[\x00-\x20\x7F?#]/, text, &URI.encode(&1, fn _character -> false end))
+  end
 
   defp duplicate_error(message, hint, meta, env) do
     %Error{

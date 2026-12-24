@@ -1,0 +1,16 @@
+-- expect: E0020
+-- A pattern has the shape of its variant. `Paid` has data, so it is `Paid(_)`. `Open` has
+-- none, so it has no parentheses.
+module VariantPatternShape {
+  enum Order {
+    Open
+    Paid(cents: Int)
+  }
+
+  fn run(order: Order) -> Int {
+    match order {
+      Order.Open() -> 0
+      Order.Paid -> 1
+    }
+  }
+}
