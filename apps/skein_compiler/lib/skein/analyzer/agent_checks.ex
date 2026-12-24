@@ -3,7 +3,7 @@ defmodule Skein.Analyzer.AgentChecks do
   The checks that are about agents.
 
   - The phase graph: arrows to phases that exist (E0030), a way to each phase
-    (E0031), and a handler for each phase (E0032).
+    (E0031), a handler for each phase (E0032), and a phase for each handler (E0030).
   - Each `transition(...)` follows an arrow of the graph (E0030, or E0033 in an
     agent without phases).
   - What only a handler of an agent can do: `transition()` (E0033), `suspend()`
@@ -119,38 +119,54 @@ defmodule Skein.Analyzer.AgentChecks do
   # ------------------------------------------------------------------
 
   @doc """
-  Check that every Phase variant has an `on phase(...)` handler (E0032).
+  Check that every phase has an `on phase(...)` handler (E0032), and that every such
+  handler is for a phase that exists (E0030).
   """
   @spec check_phase_handlers(AST.Agent.t(), map()) :: [Error.t()]
-  def check_phase_handlers(%AST.Agent{phases: nil}, _env), do: []
+  def check_phase_handlers(%AST.Agent{phases: phases, handlers: handlers, meta: meta}, env) do
+    declared = if phases, do: Enum.map(phases.variants, & &1.name), else: []
+    handled = for %AST.AgentHandler{kind: :phase, phase: phase} <- handlers, do: phase
+    without_handler = Enum.reject(declared, &(&1 in handled))
 
-  def check_phase_handlers(
-        %AST.Agent{phases: %AST.EnumDecl{variants: variants}, handlers: handlers, meta: meta},
-        env
-      ) do
-    handled_phases =
-      handlers
-      |> Enum.filter(fn %AST.AgentHandler{kind: kind} -> kind == :phase end)
-      |> Enum.map(fn %AST.AgentHandler{phase: phase} -> phase end)
-      |> MapSet.new()
+    # With the phase each of them was probably meant for
+    lost_handlers =
+      for %AST.AgentHandler{kind: :phase, phase: phase} = handler <- handlers,
+          phase not in declared,
+          do: {handler, Analyzer.similar_name(phase, without_handler)}
 
-    Enum.flat_map(variants, fn %AST.Variant{name: name} ->
-      if MapSet.member?(handled_phases, name) do
-        []
-      else
-        [
-          %Error{
-            code: "E0032",
-            severity: :error,
-            message: "Phase '#{name}' has no handler — add 'on phase(Phase.#{name}) -> { ... }'",
-            location: Analyzer.location_from_meta(meta, env.file),
-            fix_hint: "Add a handler for this phase",
-            fix_code: "on phase(Phase.#{name}) -> { ... }",
-            fix_changes: :code
-          }
-        ]
-      end
-    end)
+    # A typo in the name of a handler is one mistake, so it gets one error
+    missing = without_handler -- Enum.map(lost_handlers, &elem(&1, 1))
+
+    Enum.map(lost_handlers, &lost_handler_error(&1, env)) ++
+      Enum.map(missing, &missing_handler_error(&1, meta, env))
+  end
+
+  defp lost_handler_error({%AST.AgentHandler{phase: phase, meta: meta}, suggestion}, env) do
+    %Error{
+      code: "E0030",
+      severity: :error,
+      message: "There is no phase '#{phase}', so this handler never runs",
+      location: Analyzer.location_from_meta(meta, env.file),
+      fix_hint:
+        if(suggestion,
+          do: "Did you mean '#{suggestion}'? That phase has no handler",
+          else: "Delete this handler, or add the phase to 'enum Phase'"
+        ),
+      fix_code: if(suggestion, do: "on phase(Phase.#{suggestion})"),
+      fix_changes: if(suggestion, do: :code)
+    }
+  end
+
+  defp missing_handler_error(phase, meta, env) do
+    %Error{
+      code: "E0032",
+      severity: :error,
+      message: "Phase '#{phase}' has no handler — add 'on phase(Phase.#{phase}) -> { ... }'",
+      location: Analyzer.location_from_meta(meta, env.file),
+      fix_hint: "Add a handler for this phase",
+      fix_code: "on phase(Phase.#{phase}) -> { ... }",
+      fix_changes: :code
+    }
   end
 
   # ------------------------------------------------------------------
@@ -210,8 +226,9 @@ defmodule Skein.Analyzer.AgentChecks do
               }
             ]
 
-          source_phase == :start ->
-            # Start handler can transition to any phase
+          # `on start` can go to any phase, and a handler for a phase that does not
+          # exist has an error already
+          source_phase == :start or not MapSet.member?(variant_names, source_phase) ->
             []
 
           true ->
@@ -230,7 +247,7 @@ defmodule Skein.Analyzer.AgentChecks do
                   message:
                     "Invalid transition: Phase.#{source_phase} cannot transition to Phase.#{target_phase}. Allowed targets: [#{allowed_list}]",
                   location: Analyzer.location_from_meta(tmeta, env.file),
-                  fix_hint: transition_hint(source_phase, allowed, variant_names),
+                  fix_hint: transition_hint(allowed, variant_names),
                   # The hint repairs the code. This widens the phase graph, for
                   # a person who decides that the graph is what is wrong.
                   fix_code: "#{source_phase} -> [#{Enum.join(known ++ [target_phase], ", ")}]",
@@ -243,15 +260,12 @@ defmodule Skein.Analyzer.AgentChecks do
     end)
   end
 
-  # Never sends anyone to a phase that does not exist: with a typo in the graph or
-  # in the handler, the call may be what is right.
-  defp transition_hint(source, allowed, phases) do
+  # Never sends anyone to a phase that does not exist: with a typo in the graph, the
+  # call may be what is right.
+  defp transition_hint(allowed, phases) do
     {known, unknown} = Enum.split_with(allowed, &(&1 in phases))
 
     cond do
-      source not in phases ->
-        "There is no phase #{source}: correct the name in 'on phase(Phase.#{source})'"
-
       known != [] ->
         "Go to an allowed phase instead: #{Enum.join(known, ", ")}"
 

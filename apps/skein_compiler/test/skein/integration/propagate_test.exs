@@ -420,7 +420,7 @@ defmodule Skein.Integration.PropagateTest do
             ) do
         <<before::binary-size(at), rest::binary>> = source
         {:ok, %{errors: errors}} = Compiler.check_string(before <> sign <> rest)
-        for error <- errors, do: refute(error.message =~ "Core Erlang", before <> sign)
+        for error <- errors, do: refute(error.code == "E0055", before <> sign)
       end
     end
   end

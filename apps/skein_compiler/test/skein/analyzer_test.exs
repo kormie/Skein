@@ -1022,6 +1022,62 @@ defmodule Skein.AnalyzerTest do
       assert hd(errors).code == "E0025"
     end
 
+    # It would do nothing, and `@minn(1)` looks like a limit
+    test "an annotation that does not exist produces error" do
+      source = """
+      module M {
+        type Bad {
+          count: Int @minn(1)
+          name: String @length(3)
+        }
+        tool T {
+          input { a: Int @maxx(1) }
+          output { b: Int }
+          implement { Ok({ b: a }) }
+        }
+      }
+      """
+
+      assert [typo, unknown, in_tool] = analyze_errors(source)
+
+      assert %{code: "E0025", message: "There is no annotation '@minn'"} = typo
+      assert typo.fix_hint == "Did you mean '@min'?"
+      assert %{fix_code: "min", edit_kind: :replace, fix_changes: :code} = typo
+      assert %{start: %{line: 3, col: 17}, end: %{line: 3, col: 21}} = typo.span
+
+      assert %{code: "E0025", message: "There is no annotation '@length'", fix_code: nil} =
+               unknown
+
+      assert unknown.fix_hint ==
+               "The annotations are @min, @max, @one_of, @default, @primary, @unique, " <>
+                 "@description"
+
+      assert %{code: "E0025", fix_code: "max", location: %{line: 7}} = in_tool
+    end
+
+    # Nothing makes a schema of the state, so `@min(1)` would not limit anything
+    test "any annotation on a field of the state of an agent produces error" do
+      agent = """
+      agent A {
+        state { count: Int @min(1), name: String @nope }
+        on start(count: Int, name: String) -> { trace.annotate(state.name, state.count) stop() }
+      }
+      """
+
+      for source <- [agent, "module M {" <> agent <> "}"] do
+        assert [known, unknown] = analyze_errors(source)
+
+        assert %{code: "E0025", location: %{line: 2}} = known
+        assert known.message == "'@min' has no effect on a field of 'state'"
+
+        assert known.fix_hint ==
+                 "Delete it. Annotations are for the fields of a type, and of the input and " <>
+                   "output of a tool"
+
+        assert %{code: "E0025", message: "'@nope' has no effect" <> _} = unknown
+      end
+    end
+
     test "valid constraint annotations pass" do
       assert {:ok, _} =
                analyze("""
@@ -2731,8 +2787,7 @@ defmodule Skein.AnalyzerTest do
         """)
 
       assert [%{code: "E0044"} = error] = errors
-      assert error.message =~ "renamed"
-      assert error.message =~ "queue.consume"
+      assert error.message == "Unknown capability 'queue.in'. Did you mean 'queue.consume'?"
       assert error.fix_code == "queue.consume"
       assert error.edit_kind == :replace
     end
@@ -2750,8 +2805,7 @@ defmodule Skein.AnalyzerTest do
         """)
 
       assert [%{code: "E0044"} = error] = errors
-      assert error.message =~ "renamed"
-      assert error.message =~ "schedule.trigger"
+      assert error.message == "Unknown capability 'schedule.in'. Did you mean 'schedule.trigger'?"
       assert error.fix_code == "schedule.trigger"
       assert error.edit_kind == :replace
     end

@@ -237,6 +237,26 @@ defmodule Skein.NamedArgsTest do
         """)
     end
 
+    test "an agent calls a function of its module by name, and its own function first" do
+      {:ok, ast} =
+        analyze("""
+        module M {
+          fn f(a: Int, b: Int) -> Int { a - b }
+          fn own(a: Int, b: Int) -> Int { a - b }
+          agent A {
+            on start() -> { stop() }
+            fn own(b: Int, a: Int) -> Int { a - b }
+            fn g() -> Int { f(b: 2, a: 1) }
+            fn h() -> Int { own(a: 1, b: 2) }
+          }
+        }
+        """)
+
+      agent = %AST.Module{declarations: ast |> agent_in() |> Map.fetch!(:fns)}
+      assert [%AST.IntLit{value: 1}, %AST.IntLit{value: 2}] = call_in_fn(agent, "g").args
+      assert [%AST.IntLit{value: 2}, %AST.IntLit{value: 1}] = call_in_fn(agent, "h").args
+    end
+
     test "all-positional calls are untouched" do
       {:ok, ast} =
         analyze("""
@@ -366,6 +386,23 @@ defmodule Skein.NamedArgsTest do
              end)
     end
 
+    test "a piped value is the first argument, so it cannot be named again" do
+      errors = fn call ->
+        analyze_errors("""
+        module M {
+          fn f(a: Int, b: Int) -> Int { a - b }
+          fn g(x: Int) -> Int { #{call} }
+        }
+        """)
+      end
+
+      assert [%{code: "E0026", message: message} | _] = errors.("x |> f(b: 1, a: 2)")
+      assert message == "Argument 'a' in call to 'f' is already provided positionally"
+
+      assert [%{code: "E0026", message: message} | _] = errors.("x |> f(c: 1)")
+      assert message == "Unknown argument 'c' in call to 'f'"
+    end
+
     test "missing parameter in a named call is E0026" do
       errors =
         analyze_errors("""
@@ -464,6 +501,24 @@ defmodule Skein.NamedArgsTest do
       assert mod.mixed() == "gadget:seven"
     end
 
+    test "a pipe goes on with named arguments" do
+      mod =
+        compile!("""
+        module PipedNames {
+          capability memory.kv("piped")
+          fn minus(a: Int, b: Int, c: Int) -> Int { a - b - c }
+          fn chain(x: Int) -> Int { x |> minus(c: 1, b: 10) |> minus(100, c: 1000) }
+          fn note(x: Int) -> Int {
+            let _ = "key" |> memory.put(value: x)
+            memory.get("key")!
+          }
+        }
+        """)
+
+      assert mod.chain(5000) == 5000 - 11 - 1100
+      assert mod.note(7) == 7
+    end
+
     test "llm.chat with named arguments compiles and runs" do
       mod =
         compile!("""
@@ -508,6 +563,10 @@ defmodule Skein.NamedArgsTest do
 
   @param_names ~w(z_a z_b z_c z_d)
 
+  # The nested agent of a module.
+  defp agent_in(%AST.Module{declarations: declarations}),
+    do: Enum.find(declarations, &match?(%AST.Agent{}, &1))
+
   property "named arguments in any order resolve to declared positional order" do
     check all(
             arity <- StreamData.integer(1..4),
@@ -518,18 +577,34 @@ defmodule Skein.NamedArgsTest do
       order = Enum.sort_by(0..(arity - 1), fn i -> {Enum.at(sort_keys, i), i} end)
       params = Enum.take(@param_names, arity)
       param_list = Enum.map_join(params, ", ", &"#{&1}: Int")
-      named_args = Enum.map_join(order, ", ", fn i -> "#{Enum.at(params, i)}: #{i}" end)
+      by_name = fn order -> Enum.map_join(order, ", ", &"#{Enum.at(params, &1)}: #{&1}") end
+
+      # The first argument may also come through a pipe
+      callers = """
+      fn caller() -> Int { target(#{by_name.(order)}) }
+      fn piped() -> Int { 0 |> target(#{by_name.(order -- [0])}) }
+      """
 
       {:ok, ast} =
         analyze("""
         module P {
           fn target(#{param_list}) -> Int { #{hd(params)} }
-          fn caller() -> Int { target(#{named_args}) }
+          #{callers}
+          agent A {
+            on start() -> { stop() }
+            #{callers}
+          }
         }
         """)
 
-      call = call_in_fn(ast, "caller")
-      assert Enum.map(call.args, & &1.value) == Enum.to_list(0..(arity - 1))
+      for declarations <- [ast.declarations, agent_in(ast).fns] do
+        call = call_in_fn(%AST.Module{declarations: declarations}, "caller")
+        assert Enum.map(call.args, & &1.value) == Enum.to_list(0..(arity - 1))
+
+        %AST.Fn{body: body} = Enum.find(declarations, &match?(%AST.Fn{name: "piped"}, &1))
+        assert [%AST.Pipe{left: %AST.IntLit{value: 0}, right: call}] = body.expressions
+        assert Enum.map([%{value: 0} | call.args], & &1.value) == Enum.to_list(0..(arity - 1))
+      end
     end
   end
 end

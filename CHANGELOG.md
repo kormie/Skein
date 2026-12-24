@@ -270,6 +270,36 @@
 - The specification says that `llm.stream` calls `on_chunk` when the answer is complete, and not while the model writes. The behaviour is the same as before, and the roadmap lists it as a known gap.
 - `docs/ARCHITECTURE.md` is a short tour of the code as it is.
 - The texts that `skein new` writes are plainer.
+- **Changed: the compiler no longer drops parts of a program without a word.** Each of
+  these compiled before, and is an error now:
+  - Text after the module or agent of a file, except for comments (E0001). A second
+    module needs a file of its own.
+  - A second `state`, `enum Phase` or part of a tool (E0001), and a second agent, tool,
+    handler of a phase, field, map key, annotation or route parameter of one name (E0011).
+  - An HTTP handler that never runs, because one above it answers its requests (E0011).
+    Write `/users/me` above `/users/:id`.
+  - One store table with two record types in a module and its agents (E0043).
+  - An annotation that does not exist, such as `@minn`, and any annotation on a field of
+    `state`, where it had no effect (E0025).
+  - A handler for a phase that the agent does not have (E0030).
+  - `${...}` in a route, the name of a queue or topic, a cron expression, the description
+    of a tool or the name of a trace file (E0001), and in the parameter of a capability
+    (E0048). `memory.kv("cache-${id}")` compiled, and then every call was refused.
+  - A type or an enum whose name still means a type of the language, such as `Duration`
+    or `HttpError` (E0011).
+- Named arguments work in a pipe (`"widget" |> describe(count: 3)`) and in calls from an
+  agent to the functions of its module.
+- **Fixed: `List.flatten` takes away one level of lists**, as documented, and the compiler
+  knows the type of the result. A list without lists in it is an error (E0020).
+- **Fixed: a large request body is not dropped.** Up to 8 MB (8,000,000 bytes) always
+  reach the handler in full. A larger body gets status 413, and no handler runs. Before,
+  the handler ran with an empty body.
+- If the compiler makes code that Erlang refuses, the error (E0055) says that this is a bug
+  in Skein and where to report it.
+- The editor offers `start` and `resume` after the name of an agent, and the language
+  server reports the version of Skein.
+- Removed `Skein.Runtime.Memory.rebuild_from_events/1`, an Elixir function that nothing
+  used.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

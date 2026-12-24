@@ -62,6 +62,12 @@ defmodule Skein.Lsp.Server do
   alias Skein.Lsp.HoverProvider
   alias Skein.Lsp.SemanticTokens, as: SkeinSemanticTokens
 
+  # The version of the project, which editors show. It is read from the mix.exs that a
+  # release changes, and this module is compiled again when that file changes.
+  @project_file Path.expand("../../../../../mix.exs", __DIR__)
+  @external_resource @project_file
+  @version ~r/version: "([^"]+)"/ |> Regex.run(File.read!(@project_file)) |> List.last()
+
   # -- Initialization --
 
   @doc """
@@ -111,7 +117,7 @@ defmodule Skein.Lsp.Server do
            full: true
          }
        },
-       server_info: %{name: "Skein Language Server", version: "0.1.0"}
+       server_info: %{name: "Skein Language Server", version: @version}
      }, assign(lsp, root_uri: root_uri)}
   end
 

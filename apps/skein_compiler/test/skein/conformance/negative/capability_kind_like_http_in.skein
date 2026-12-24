@@ -1,5 +1,5 @@
 -- expect: E0044
-module CapabilityRenamedKind {
+module CapabilityKindLikeHttpIn {
   capability queue.in
 
   handler queue "jobs" (msg) -> {

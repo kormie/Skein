@@ -181,6 +181,68 @@ defmodule Skein.CapabilityTargetTest do
     end
   end
 
+  # `memory.kv("cache-${id}")` was read as a namespace without a name, and then every call
+  # was refused when the program ran.
+  test "every other parameter is a fixed text too" do
+    for kind <- Skein.EffectABI.capability_kinds() -- ~w(store.table tool.use),
+        parameter <- [~s|"a-${id}"|, "users", "users.main", "5"],
+        kind not in ~w(http.out topic.publish queue.publish model) do
+      for source <- [
+            "module M { capability #{kind}(#{parameter}) }",
+            "module M { agent A { capability #{kind}(#{parameter}) on start() -> { stop() } } }"
+          ] do
+        assert [error] = Enum.filter(diagnostics(source), &(&1.severity == :error)), source
+        assert %{code: "E0048", fix_code: nil} = error
+
+        assert error.message ==
+                 "A parameter of capability '#{kind}' has to be a fixed text"
+
+        assert error.fix_hint ==
+                 "Write the text between quotes, without '${...}', or leave the parameter out"
+      end
+    end
+
+    # Every call to a namespace without a name would be refused, so that is an error. An
+    # empty label or note does no harm.
+    assert [%{code: "E0048", message: message}] =
+             diagnostics(
+               ~s|module M { capability memory.kv("") fn f() -> Int { memory.put("a", 1)! } }|
+             )
+
+    assert message ==
+             "A parameter of capability 'memory.kv' has to be a fixed text that is not empty"
+
+    assert diagnostics(
+             ~s|module M { capability event.log("") fn f() -> String { event.log("a", 1)! } }|
+           ) == []
+
+    # The provider of a model is a note, and the model is what is checked
+    source =
+      ~S|module M { capability model("${p}", "large") fn f() -> String { llm.chat("large", "a", "b")! } }|
+
+    assert [%{code: "E0048", message: "A parameter of capability 'model'" <> _}] =
+             diagnostics(source)
+  end
+
+  test "the parameter of tool.use is the name of a tool" do
+    for parameter <- [~s|"Shop.${name}"|, "price", "5", ~s|""|] do
+      source = """
+      module M {
+        capability tool.use(#{parameter})
+        fn f() -> Int { let _ = tool.call(Shop.Price, { a: 1 }) 1 }
+      }
+      """
+
+      assert [%{code: "E0048", fix_code: nil} = error] = diagnostics(source), source
+
+      assert error.message ==
+               "The parameter of capability 'tool.use' has to be the name of a tool"
+
+      assert error.fix_hint ==
+               "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+    end
+  end
+
   test "other names are not hosts, and may be anything" do
     for declaration <- [
           ~s|topic.publish("https://a.example")|,

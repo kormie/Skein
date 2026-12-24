@@ -81,6 +81,8 @@ The Skein analyzer validates transitions at compile time:
 - **Invalid transition (E0030):** Transitioning to a phase that is not in the current phase's declared target list is a compile error. With the enum above, `transition(Phase.Failed)` inside `on phase(Phase.Analyze)` is an E0030 error because `Failed` is not in `Analyze`'s target list (`Analyze -> [Refund, Done]`). The hint names the phases that are allowed. Adding the arrow to the enum would also make the error go away, but that changes the rules of the agent, so the compiler labels that fix `rules`.
 - **Unreachable phase (E0031):** A phase that no other phase can transition to (and isn't the start target) generates a warning.
 - **Missing phase handler (E0032):** Every phase variant must have a corresponding `on phase(Phase.X)` handler.
+- **Handler without a phase (E0030):** An `on phase(Phase.X)` for a phase that is not in the enum would never run.
+- **Second handler (E0011):** A phase has one handler, and an agent has one `on start`.
 
 ## Lifecycle
 
@@ -254,6 +256,7 @@ The compiler checks it:
 - A field and its parameter have the same type. Anything else is an error (E0020).
 - A field without a parameter can never have a value. Reading it is an error (E0045), and the hint says to add it to `on start(...)`.
 - A parameter without a field, like `channel` above, is only there in `on start`.
+- A field has no annotations such as `@min(1)`, because they would have no effect here (E0025). Check the value in `on start`.
 
 `state` does not change while the agent runs. What one phase works out for a later one goes into [memory](#memory). The `fn`s of an agent do not see `state`: pass them what they need.
 

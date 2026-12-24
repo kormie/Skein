@@ -9,7 +9,7 @@ defmodule Skein.Integration.JsonBoundariesTest do
   use ExUnit.Case, async: false
 
   alias Skein.Compiler
-  alias Skein.Runtime.{CapabilityStack, EventStore, Handler, JsonSchema, Memory, Tool}
+  alias Skein.Runtime.{CapabilityStack, EventStore, Handler, JsonSchema, Tool}
 
   @declarations """
       enum Status { Active InReview Closed(reason: String, at: Plain) }
@@ -461,7 +461,6 @@ defmodule Skein.Integration.JsonBoundariesTest do
 
       assert [%{value: put}] = EventStore.query(kind: :state_change, operation: :put)
       assert json(put) == @order
-      assert json(Memory.rebuild_from_events("orders")) == %{"last" => @order}
     end
 
     test "an agent emits JSON" do

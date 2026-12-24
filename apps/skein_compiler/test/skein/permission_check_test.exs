@@ -623,11 +623,16 @@ defmodule Skein.PermissionCheckTest do
       for kind <- EffectABI.capability_kinds(), do: assert(error.fix_hint =~ kind)
     end
 
-    test "a renamed kind says what it is called now" do
-      for {old, new} <- [{"queue.in", "queue.consume"}, {"schedule.in", "schedule.trigger"}] do
-        assert %{code: "E0044"} = error = List.first(unknown_kind(old))
-        assert error.message == "Capability '#{old}' was renamed to '#{new}'"
-        assert error.fix_code == new
+    test "a kind made after the pattern of http.in gets the right name" do
+      for {written, meant} <- [
+            {"queue.in", "queue.consume"},
+            {"schedule.in", "schedule.trigger"},
+            {"topic.in", "topic.consume"}
+          ] do
+        assert %{code: "E0044"} = error = List.first(unknown_kind(written))
+        assert error.message == "Unknown capability '#{written}'. Did you mean '#{meant}'?"
+        assert error.fix_hint =~ "Write '#{meant}', or another of: "
+        assert error.fix_code == meant
       end
     end
 

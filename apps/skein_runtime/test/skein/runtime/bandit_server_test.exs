@@ -239,6 +239,57 @@ defmodule Skein.Runtime.BanditServerTest do
     end
   end
 
+  describe "Bandit-based server: large request bodies" do
+    test "are read whole up to the limit, and answered with 413 above it" do
+      mod =
+        compile_module!("""
+        module BanditLargeBody {
+          capability http.in
+
+          handler http POST "/size" (req) -> {
+            respond.json(200, String.length(req.body))
+          }
+        }
+        """)
+
+      {:ok, pid} = Server.start_link(module: mod, port: 0)
+      port = server_port(pid)
+
+      assert {200, "3000000"} = http_post(port, "/size", String.duplicate("a", 3_000_000))
+      assert {200, "8000000"} = http_post(port, "/size", String.duplicate("a", 8_000_000))
+      assert {413, _} = http_post(port, "/size", String.duplicate("a", 8_000_001))
+      assert {200, "8000000"} = post_in_chunks(port, "/size", 8, String.duplicate("a", 1_000_000))
+      assert {413, _} = post_in_chunks(port, "/size", 9, String.duplicate("a", 1_000_000))
+
+      # The server goes on
+      assert {200, "2"} = http_post(port, "/size", "ab")
+
+      Server.stop(pid)
+    end
+
+    # Without a Content-Length, the server learns the size only as it reads
+    defp post_in_chunks(port, path, count, chunk) do
+      {:ok, socket} =
+        :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw])
+
+      size = Integer.to_string(byte_size(chunk), 16)
+
+      :ok =
+        :gen_tcp.send(socket, [
+          "POST #{path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n",
+          "transfer-encoding: chunked\r\n\r\n",
+          List.duplicate([size, "\r\n", chunk, "\r\n"], count),
+          "0\r\n\r\n"
+        ])
+
+      {:ok, "HTTP/1.1 " <> <<status::binary-size(3), answer::binary>>} =
+        :gen_tcp.recv(socket, 0, 5000)
+
+      :gen_tcp.close(socket)
+      {String.to_integer(status), answer |> String.split("\r\n\r\n") |> List.last()}
+    end
+  end
+
   describe "Bandit-based server: concurrent requests" do
     test "handles concurrent requests correctly" do
       mod =

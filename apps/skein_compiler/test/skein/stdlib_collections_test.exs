@@ -158,6 +158,32 @@ defmodule Skein.StdlibCollectionsTest do
       assert mod.flat([[1, 2], [3, 4]]) == [1, 2, 3, 4]
       assert mod.flat([]) == []
     end
+
+    property "takes away one level, in the value and in its type" do
+      mod =
+        compile!("""
+        module ListFlattenDeep {
+          fn once(items: List[List[List[Int]]]) -> List[List[Int]] { List.flatten(items) }
+          fn all(items: List[List[List[Int]]]) -> List[Int] { List.flatten(List.flatten(items)) }
+        }
+        """)
+
+      deep = list_of(list_of(list_of(integer(), max_length: 3), max_length: 3), max_length: 3)
+
+      check all(items <- deep) do
+        assert mod.once(items) == Enum.concat(items)
+        assert mod.all(items) == List.flatten(items)
+      end
+    end
+
+    test "is an error for a list without lists in it" do
+      assert {:error, [%{code: "E0020", message: message}]} =
+               Compiler.compile_string(
+                 "module ListFlat { fn f(a: List[Int]) -> List[Int] { List.flatten(a) } }"
+               )
+
+      assert message =~ "expected List[List[<dynamic>]], got List[Int]"
+    end
   end
 
   describe "List.concat" do

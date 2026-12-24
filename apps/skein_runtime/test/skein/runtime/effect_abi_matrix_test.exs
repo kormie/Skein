@@ -110,6 +110,20 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
     assert missing == [], "registry names missing runtime functions: #{inspect(missing)}"
   end
 
+  # The tests below show that a refusal is `{:denied, reason}`. The typespec is what a
+  # caller in Elixir reads, so it must say the same.
+  test "the typespecs of memory, store, queue and topic allow {:denied, reason}" do
+    for entry <- EffectABI.entries() ++ EffectABI.store_entries(),
+        {module, name} = entry.runtime,
+        module in [Memory, Store, Queue, Topic],
+        {:ok, specs} = Code.Typespec.fetch_specs(module),
+        {{^name, _arity}, [spec]} <- specs,
+        text = Macro.to_string(Code.Typespec.spec_to_quoted(name, spec)),
+        text =~ ":error" do
+      assert text =~ "{:denied", "#{inspect(module)}: #{text}"
+    end
+  end
+
   # ── HTTP (stub server: success + denial + transport failure) ───────────
 
   describe "http shapes" do

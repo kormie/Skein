@@ -52,7 +52,7 @@ defmodule Skein.AnalyzerInterpolationTest do
         """)
 
       assert Enum.any?(errs, &(&1.code == "E0020"))
-      refute Enum.any?(errs, &(&1.message =~ "Core Erlang compilation failed"))
+      refute Enum.any?(errs, &(&1.code == "E0055"))
     end
 
     test "a record value" do

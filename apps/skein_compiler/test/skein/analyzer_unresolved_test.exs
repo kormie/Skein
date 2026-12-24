@@ -20,7 +20,7 @@ defmodule Skein.AnalyzerUnresolvedTest do
   end
 
   defp refute_bridge_failure(errs) do
-    refute Enum.any?(errs, &(&1.message =~ "Core Erlang compilation failed")),
+    refute Enum.any?(errs, &(&1.code == "E0055")),
            "program reached BEAM compilation with invalid Core Erlang: #{inspect(errs)}"
   end
 

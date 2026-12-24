@@ -33,6 +33,7 @@ defmodule Skein.Lsp.Completions do
           namespace = namespace_before_dot(source, line, character)
 
           store_table_completions(namespace, source) ++
+            agent_completions(namespace, source) ++
             effect_method_completions(namespace) ++ type_method_completions(namespace, ast)
 
         # After "@" — provide annotation completions
@@ -282,6 +283,26 @@ defmodule Skein.Lsp.Completions do
   end
 
   defp store_table_completions(_namespace, _source), do: []
+
+  # Read from the text for the same reason, but not from a comment. The signatures are
+  # those of spec section 6.8
+  defp agent_completions(name, source) do
+    if source =~ ~r/^((?!--).)*\bagent\s+#{Regex.escape(name)}\s*\{/m do
+      for {label, detail, params} <- [
+            {"start", "Start an agent", "<the parameters of on start>"},
+            {"resume", "Resume a suspended agent", "id: String, phase: Phase.<Name>"}
+          ] do
+        %CompletionItem{
+          label: label,
+          detail: detail,
+          documentation: "#{name}.#{label}(#{params}) -> Result[String, String]",
+          kind: CompletionItemKind.method()
+        }
+      end
+    else
+      []
+    end
+  end
 
   defp effect_method_completions(namespace) do
     methods =

@@ -10,12 +10,13 @@ defmodule Skein.Analyzer.Capabilities do
     call (a host, model, topic or queue)
   - E0014: the same for a tool name
   - E0044: a declaration of a kind that does not exist, and E0048: one limited
-    to a target that no call can ever name (both are checked before all other
-    passes, see `resolve_declarations/1`)
+    to a target that no call can ever name, or with a parameter that is not a
+    fixed text (both are checked before all other passes, see
+    `resolve_declarations/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a
-  `store.table` without a usable record type).
+  `store.table` without a usable record type, or a table with two of them).
 
   The target rules are the runtime's (`Skein.Runtime.Capability` and the check
   in each effect module). A call the runtime would let through is never
@@ -36,9 +37,6 @@ defmodule Skein.Analyzer.Capabilities do
                    |> Map.reject(fn {_namespace, kind} -> is_nil(kind) end)
                    |> Map.put("store", "store.table")
 
-  # Names that a program may have for these two kinds, and the right ones.
-  @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
-
   # ------------------------------------------------------------------
   # Declarations that say nothing Skein can use
   # ------------------------------------------------------------------
@@ -46,7 +44,8 @@ defmodule Skein.Analyzer.Capabilities do
   @doc """
   Every capability declaration in the program is of a kind that exists (E0044)
   and limited to something a call can name (E0048), in the module, in its agents
-  and in scenario envelopes.
+  and in scenario envelopes. A store table has the same record type everywhere
+  (E0043).
 
   Returns the errors, and the program with each mistake replaced by what its error
   suggests. The other checks work on that program, so one mistake is one error.
@@ -64,13 +63,14 @@ defmodule Skein.Analyzer.Capabilities do
 
     program = as_intended(program, &intended_kind/1)
 
-    target_errors =
+    parameter_errors =
       for declaration <- declarations_in(program),
-          target <- limited_to(declaration),
-          error = target_error(declaration.kind, target),
+          parameter <- declaration.params,
+          error = parameter_error(declaration, parameter),
           do: error
 
-    {as_intended(program, &intended_targets/1), kind_errors ++ target_errors}
+    {as_intended(program, &intended_targets/1),
+     kind_errors ++ parameter_errors ++ second_record_type_errors(program)}
   end
 
   defp declarations_in(program),
@@ -110,7 +110,7 @@ defmodule Skein.Analyzer.Capabilities do
   defp suggest_kind(kind) do
     [head | _] = String.split(kind, ".")
 
-    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
+    @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
   end
 
   defp similar_kind(kind) do
@@ -123,16 +123,11 @@ defmodule Skein.Analyzer.Capabilities do
     span = if suggestion, do: declaration.kind_span
 
     {message, fix_hint} =
-      cond do
-        is_map_key(@renamed_kinds, kind) ->
-          {"Capability '#{kind}' was renamed to '#{suggestion}'", "Write '#{suggestion}' instead"}
-
-        suggestion ->
-          {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
-           "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
-
-        true ->
-          {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
+      if suggestion do
+        {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
+         "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
+      else
+        {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
       end
 
     %Error{
@@ -157,6 +152,47 @@ defmodule Skein.Analyzer.Capabilities do
 
   defp limited_to(%AST.Capability{kind: kind, params: params}),
     do: if(Effects.target_word(kind), do: params, else: [])
+
+  defp parameter_error(%AST.Capability{kind: kind} = declaration, parameter) do
+    if parameter in limited_to(declaration),
+      do: target_error(kind, parameter),
+      else: name_error(kind, parameter)
+  end
+
+  # The parameters that are not a target: a tool, a label such as the namespace of
+  # `memory.kv`, or a note such as the path of `http.in`. Without a fixed text, nothing
+  # would be left of them in the compiled program. nil for a good one, and for those of
+  # `store.table`, which get E0043.
+  defp name_error("store.table", _parameter), do: nil
+
+  defp name_error("tool.use", parameter) do
+    if Analyzer.extract_tool_name_from_param(parameter) == nil do
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message: "The parameter of capability 'tool.use' has to be the name of a tool",
+        location: Analyzer.location_from_meta(parameter.meta, "unknown"),
+        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+      }
+    end
+  end
+
+  defp name_error(kind, parameter) do
+    text = fixed_text(parameter)
+
+    # The runtime refuses every call to a namespace without a name
+    if known_kind?(kind) and (is_nil(text) or {kind, text} == {"memory.kv", ""}) do
+      %Error{
+        code: "E0048",
+        severity: :error,
+        message:
+          "A parameter of capability '#{kind}' has to be a fixed text" <>
+            if(text, do: " that is not empty", else: ""),
+        location: Analyzer.location_from_meta(parameter.meta, "unknown"),
+        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out"
+      }
+    end
+  end
 
   # nil for a target that some call can name.
   defp target_error(kind, target) do
@@ -246,7 +282,7 @@ defmodule Skein.Analyzer.Capabilities do
           do: if(kind == "http.out", do: host_in(fixed_text(target)), else: fixed_text(target))
 
     cond do
-      nil in intended ->
+      nil in intended or (kind == "tool.use" and Enum.any?(params, &name_error(kind, &1))) ->
         %{capability | params: []}
 
       kind != "http.out" ->
@@ -257,6 +293,33 @@ defmodule Skein.Analyzer.Capabilities do
           capability
           | params: Enum.zip_with(params, intended, &%{&1 | segments: [{:literal, &2}]})
         }
+    end
+  end
+
+  # A table holds records of one type. All agents of a program share its tables, so the
+  # declarations of a module and of all its agents are compared.
+  defp second_record_type_errors(program) do
+    tables =
+      for %AST.Capability{
+            kind: "store.table",
+            params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
+            meta: meta
+          } <- declarations_in(program),
+          do: {table, type, meta}
+
+    for {table, type, meta} <- tables,
+        {^table, first_type, first_meta} = List.keyfind(tables, table, 0),
+        type != first_type do
+      %Error{
+        code: "E0043",
+        severity: :error,
+        message:
+          "Store table \"#{table}\" is declared with two record types, '#{first_type}' on " <>
+            "line #{first_meta.line} and '#{type}' here",
+        location: Analyzer.location_from_meta(meta, "unknown"),
+        fix_hint:
+          "Write the same type in both declarations, or give one of the tables another name"
+      }
     end
   end
 

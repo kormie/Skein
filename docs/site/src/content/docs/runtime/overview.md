@@ -252,17 +252,8 @@ Every operation:
 1. Validates `memory.kv` capability for the target namespace
 2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, key}` (a single static table — namespace strings are never converted to atoms)
 3. Records a trace span with timing and outcome via the unified EventStore
-4. A put or a delete also leaves a `:state_change` event
+4. A put or a delete also leaves a `:state_change` event, with the value in JSON form
 5. Returns `{:ok, _}` or `{:error, _}`
-
-`rebuild_from_events/1` works out from those events what a namespace held. It sees only the events that are still in the log:
-
-```elixir
-Skein.Runtime.Memory.rebuild_from_events("sessions")
-#=> %{"user_id" => "u-123", "session" => "s-456"}
-```
-
-The values are in JSON form, because that is how the event log holds them.
 
 ### `Skein.Runtime.Llm`
 
@@ -334,6 +325,7 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - A router made from the `__handlers__/0` of the module (`Skein.Runtime.Router`)
 - Several modules behind one port, with `modules: [...]` in place of `module:`
 - A 500 response and a log entry for a handler that crashes or ends in an `Err`
+- A 413 response for a request body of more than 8 MB
 
 ### `Skein.Runtime.Request`
 

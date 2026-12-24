@@ -42,6 +42,50 @@ defmodule Skein.CLITest do
     %{hello_path: hello_path}
   end
 
+  # The commands compile in different ways, and none of them may leave a part of a file
+  # out without saying so.
+  @tag :tmp_dir
+  test "no command accepts a file with a second module in it", %{tmp_dir: project} do
+    file = Path.join(project, "src/main.skein")
+    File.mkdir_p!(Path.dirname(file))
+
+    File.write!(file, """
+    module Main {
+      capability http.in
+      handler http GET "/" (req) -> { respond.text(200, "hi") }
+      test "t" { assert true }
+    }
+
+    module Second { fn a() -> Int { nope } }
+    """)
+
+    {:reply, reply} =
+      Skein.CLI.Mcp.handle_message(%{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "tools/call",
+        "params" => %{"name" => "skein_compile_check", "arguments" => %{"path" => project}}
+      })
+
+    [%{"text" => mcp_answer}] = reply["result"]["content"]
+    assert %{"ok" => false, "errors" => [mcp_error]} = Jason.decode!(mcp_answer)
+
+    assert {:error, [compiled]} = CLI.compile([file])
+    assert {:ok, %{compiled: 0, failed: [%{errors: [built]}]}} = CLI.build([project])
+
+    output = ["--output", Path.join(project, "beams")]
+    assert {:ok, %{compiled: 0, failed: [%{errors: [written]}]}} = CLI.build([project | output])
+    assert {:ok, %{total: 0, compile_failed: [%{errors: [tested]}]}} = CLI.test_all([project])
+    assert {:error, {:compile_failed, [%{errors: [ran]}]}} = CLI.run_config([project])
+
+    for error <- [mcp_error | Enum.map([compiled, built, written, tested, ran], &json/1)] do
+      assert %{"code" => "E0001", "location" => %{"file" => ^file, "line" => 7}} = error
+      assert error["message"] =~ "module 'Second' needs a file of its own"
+    end
+  end
+
+  defp json(error), do: error |> Jason.encode!() |> Jason.decode!()
+
   describe "compile/1" do
     test "compiles a valid .skein file", %{hello_path: path} do
       assert {:ok, mod, []} = CLI.compile([path])

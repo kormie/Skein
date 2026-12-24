@@ -42,7 +42,7 @@ defmodule Skein.Runtime.Topic do
   Runs `topic.publish(name, data)` of a Skein program. Returns `{:ok, topic_name}` and does
   not wait for the handlers.
   """
-  @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, {:denied, String.t()}}
   def publish(topic_name, message, capabilities) do
     Trace.with_span(%{kind: :topic, method: :publish, topic: topic_name}, fn ->
       case check_capability("topic.publish", topic_name, capabilities) do

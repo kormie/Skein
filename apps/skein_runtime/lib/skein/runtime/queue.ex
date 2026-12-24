@@ -53,7 +53,7 @@ defmodule Skein.Runtime.Queue do
   Runs `queue.publish(name, data)` of a Skein program. Returns `{:ok, queue_name}` as soon
   as the message is in the queue.
   """
-  @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, {:denied, String.t()}}
   def publish(queue_name, message, capabilities) do
     Trace.with_span(%{kind: :queue, method: :publish, queue: queue_name}, fn ->
       case Skein.Runtime.Capability.check_scoped("queue.publish", queue_name, capabilities) do

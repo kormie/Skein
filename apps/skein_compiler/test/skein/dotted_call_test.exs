@@ -382,7 +382,7 @@ defmodule Skein.DottedCallTest do
 
       # An exception fails the property
       errors = errors(source)
-      for error <- errors, do: refute(error.message =~ "Core Erlang", body)
+      for error <- errors, do: refute(error.code == "E0055", body)
 
       unless head in @known_heads or head in @other_names do
         assert Enum.any?(errors, &(&1.code in ["E0010", "E0016"] and &1.message =~ head)), body
