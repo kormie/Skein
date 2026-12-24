@@ -117,12 +117,12 @@ fn add(a: Int, b: Int) -> Int {
 Generates:
 
 ```erlang
-'add'/2 = fun (A, B) ->
-  call 'erlang':'+'(A, B)
+'add'/2 = fun (V_a, V_b) ->
+  call 'erlang':'+'(V_a, V_b)
 ```
 
 The generator:
-1. Creates parameter variables (snake_case -> CamelCase)
+1. Creates parameter variables (`V_` before the name)
 2. Builds a scope map from parameter names to Core Erlang variables
 3. Recursively generates the body expression
 4. Wraps in `:cerl.c_fun/2`
@@ -315,24 +315,13 @@ An HTTP handler that ends in a value instead of `respond.*` passes that value to
 
 ## Variable Naming
 
-Skein snake_case variables are converted to Core Erlang CamelCase:
+A Skein variable keeps its name, with `V_` in front:
 
 ```elixir
-defp var_name(name) when is_binary(name) do
-  name
-  |> String.split("_")
-  |> Enum.map(&String.capitalize/1)
-  |> Enum.join()
-  |> String.to_atom()
-end
+defp var_name(name) when is_binary(name), do: String.to_atom("V_" <> name)
 ```
 
-| Skein | Core Erlang |
-|-------|------------|
-| `x` | `X` |
-| `name` | `Name` |
-| `my_var` | `MyVar` |
-| `ticket_id` | `TicketId` |
+So two names are always two variables, `a` and `_a` too, and a variable of the program never has the name of one that the generator makes for itself.
 
 ## Temporary Variables
 
@@ -365,7 +354,7 @@ When the code generator encounters a call to a known stdlib module like `String.
 String.upcase(name)
 
 -- Compiles to (Core Erlang):
-call 'Elixir.Skein.Runtime.Stdlib.String':'upcase'(Name)
+call 'Elixir.Skein.Runtime.Stdlib.String':'upcase'(V_name)
 ```
 
 The mapping from Skein module names to Elixir runtime modules:

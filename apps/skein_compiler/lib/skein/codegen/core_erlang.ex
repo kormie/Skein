@@ -3093,16 +3093,12 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   # ------------------------------------------------------------------
-  # Variable naming: snake_case -> CamelCase
+  # Variable naming
   # ------------------------------------------------------------------
 
-  defp var_name(name) when is_binary(name) do
-    name
-    |> String.split("_")
-    |> Enum.map(&String.capitalize/1)
-    |> Enum.join()
-    |> String.to_atom()
-  end
+  # Two names must never become one variable, neither two of the program (`a` and
+  # `_a`) nor one of the program and one of this generator (`:Events`).
+  defp var_name(name) when is_binary(name), do: String.to_atom("V_" <> name)
 
   # Generate a unique variable name to avoid conflicts.
   #

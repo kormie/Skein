@@ -103,8 +103,8 @@ doubled * 3
 Becomes:
 
 ```erlang
-let <Doubled> = call 'erlang':'+'(X, X)
-in call 'erlang':'*'(Doubled, 3)
+let <V_doubled> = call 'erlang':'+'(V_x, V_x)
+in call 'erlang':'*'(V_doubled, 3)
 ```
 
 ## Match Expressions
