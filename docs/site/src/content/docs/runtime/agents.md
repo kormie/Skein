@@ -161,7 +161,7 @@ There are three ways to start one:
 | A `supervisor` declaration | An OTP supervisor of its own | What the declaration says |
 | `Skein.Agent.RefundBot.start_link(%{...})` in Elixir | The calling process, by a link | What the caller does |
 
-`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. The start is in the event log as an event of kind `:agent`. If `on start` fails, the caller gets an `Err` with the reason.
+`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. If `on start` fails, the caller gets an `Err` with the reason.
 
 `start_link/1` takes a map keyed by the `on start(...)` parameter names.
 
@@ -238,6 +238,30 @@ Skein.Runtime.Agent.resume(pid, :closed)
 ```
 
 A resume goes along an arrow of the phase that suspended, like any transition. An agent that `on start` suspended can go to any phase. If the agent is not suspended, `resume/2` returns `{:error, :not_suspended}`.
+
+### The Life of an Agent in the Event Log
+
+An agent writes each step to the event log, as an event of kind `:agent` with its name (`agent`) and its id (`instance_id`):
+
+| `method` | When | With |
+|---|---|---|
+| `:start` | `on start` has ended, or the agent did not start | `outcome`, `error` |
+| `:transition` | It goes to another phase | `phase`, `to` |
+| `:suspend` | It waits for a person | `phase`, `reason` |
+| `:resume` | Somebody sent it on, or tried to | `phase`, `to`, `outcome`, `error` |
+| `:idle` | A handler ended without `transition`, `stop` or `suspend` | `phase` |
+| `:stop` | It is done | `phase`, `outcome` |
+| `:crash` | It failed | `phase`, `outcome`, `error` |
+
+`skein trace` shows each of them as a sentence that ends with the id:
+
+```
+[agent] RefundAgent suspended in Review: Approve the refund for ticket t-1? (id 0a1b...)
+```
+
+`skein run` also prints that line when it happens, because somebody has to act on it.
+
+An agent that is killed, or that still runs when the service stops, has no time to write a last event. After a restart, an agent whose newest event is a `:suspend` is gone, and has to be started again.
 
 ## Memory Integration
 

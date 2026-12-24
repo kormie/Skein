@@ -193,4 +193,5 @@ Every `tool.call` is automatically traced with:
 - `kind: :tool`
 - `method: :call`
 - `name: "ToolName"`
+- `input`, and `response` or `error`
 - `duration_us` and `outcome`
