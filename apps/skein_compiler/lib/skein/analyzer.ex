@@ -157,7 +157,7 @@ defmodule Skein.Analyzer do
         return_type: {:list, :dynamic}
       },
       "reverse" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "flatten" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
+      "flatten" => %{params: [{:list, {:list, :dynamic}}], return_type: {:list, :dynamic}},
       "concat" => %{
         params: [{:list, :dynamic}, {:list, :dynamic}],
         return_type: {:list, :dynamic}
@@ -1183,7 +1183,7 @@ defmodule Skein.Analyzer do
   defp held_type("List", "zip", _args, [{:list, a}, {:list, b}]),
     do: {:list, {:list, either(a, b)}}
 
-  defp held_type("List", "flatten", _args, [{:list, element}]), do: {:list, flat(element)}
+  defp held_type("List", "flatten", _args, [{:list, {:list, _} = inner}]), do: inner
 
   defp held_type("List", "group_by", _args, [{:list, _} = list, {:fn, _params, key}]),
     do: {:map, key, list}
@@ -1281,10 +1281,6 @@ defmodule Skein.Analyzer do
     do: {tag, either(a1, a2), either(b1, b2)}
 
   defp either(_, _), do: :dynamic
-
-  # List.flatten goes all the way down.
-  defp flat({:list, element}), do: flat(element)
-  defp flat(element), do: element
 
   defp map_literal({:map, _key, {:fields, _} = fields}), do: map_literal(fields)
   defp map_literal({:fields, %{} = fields}), do: fields

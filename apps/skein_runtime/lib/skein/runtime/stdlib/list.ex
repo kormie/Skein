@@ -92,9 +92,11 @@ defmodule Skein.Runtime.Stdlib.List do
   @spec reverse(list()) :: list()
   def reverse(list) when is_list(list), do: Enum.reverse(list)
 
-  @doc "Flattens one level of nesting in `list`."
-  @spec flatten(list()) :: list()
-  def flatten(list) when is_list(list), do: List.flatten(list)
+  @doc "Puts the lists in `list` one after the other in one list."
+  @spec flatten([list()]) :: list()
+  def flatten(list) when is_list(list) do
+    Enum.flat_map(list, fn inner when is_list(inner) -> inner end)
+  end
 
   @doc "Concatenates two lists."
   @spec concat(list(), list()) :: list()
