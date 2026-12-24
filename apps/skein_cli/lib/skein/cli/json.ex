@@ -18,10 +18,10 @@ defmodule Skein.CLI.Json do
   and encoding are separate so the envelope structure can be asserted directly
   in tests without depending on byte-level JSON ordering.
 
-  Span maps are projected down to a fixed field set (`:time`, `:kind`, `:method`,
-  `:target`, `:url`, `:status`, `:outcome`, `:duration_us`) so arbitrary,
-  non-JSON-encodable payloads recorded on a live span (tuples, pids, ...) never
-  leak into — or break — the contract.
+  Span maps are projected down to a fixed field set (`@trace_span_fields`), so that
+  what a live span holds besides (tuples, pids, ...) cannot break the contract. The
+  prompts, answers and bodies of calls are not in it. `:reason` and `:error` are text
+  of the program or the runtime, and can quote some of that data.
   """
 
   alias Skein.Error

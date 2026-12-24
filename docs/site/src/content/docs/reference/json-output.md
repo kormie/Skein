@@ -172,9 +172,12 @@ with `count: 0`). When the project has no `.skein/events.db`, the result is a
 }
 ```
 
-Each span is projected down to a **fixed field set**, the one in the table below, so
-prompts, answers and other recorded data never leak into (or break) the contract. This
-output is for reading. A golden test needs the data, and `skein trace --golden <file>`
+Each span is projected down to a **fixed field set**, the one in the table below. The
+fields that hold the prompts, the answers and the bodies of calls are not in it. But
+`reason` and `error` are text that the program or the runtime wrote, and `url` and `target`
+are what was called, so these can hold data too: the error of an agent that crashed on an
+answer it could not read has that answer in it. This
+output is for reading. A golden test needs all the data, and `skein trace --golden <file>`
 writes a file for it. Fields a given span does not
 carry are omitted, so every span kind renders without a fixed key set; only
 `kind` is effectively always present.
@@ -193,10 +196,10 @@ carry are omitted, so every span kind renders without a fixed key set; only
 | `instance_id` | string | The id of the agent or task that the event is about. |
 | `phase` / `to` | string | **Agents.** The phase that the agent was in, and the one it went to. |
 | `reason` | string | **Agents.** What the agent waits for. |
-| `error` | string | Why it failed. The errors of models and tools are data, and are omitted. |
+| `error` | string | Why it failed, as text. Omitted for a model or a tool that answered with an error, because that is data. |
 
 With `--golden <file>`, `spans` has the whole run, newest first, and `data.golden` is the
-file that was written.
+path of the file that was written.
 
 ## Diagnostic objects
 

@@ -550,18 +550,18 @@ Every effect call is automatically traced. The runtime records:
 
 | Field | Description |
 |-------|-------------|
-| `kind` | Event type: the effect (`:http`, `:llm`, `:tool`, `:store`, `:memory`, `:queue`, `:topic`, `:process`, `:timer`, `:uuid`, `:instant`), `:annotation`, `:user_event` or `:state_change` |
+| `kind` | Event type: the effect (`:http`, `:llm`, `:tool`, `:store`, `:memory`, `:queue`, `:topic`, `:process`, `:timer`, `:uuid`, `:instant`), or `:idempotent`, `:annotation`, `:user_event`, `:state_change`. The [event store](/Skein/runtime/overview/#skeinruntimeeventstore) has the whole list |
 | `method` | Operation (`:get`, `:post`, `:put`, `:chat`, `:json`, `:embed`, `:call`, etc.) |
 | `url` | Target URL (HTTP), after percent-encoding. A redirected call has one entry for each hop |
 | `redirected_from` | The URL whose answer led to this hop (HTTP redirects only) |
 | `redirected_to` | The URL that this answer led to (HTTP redirects only) |
 | `request_body`, `status`, `response_body`, `response_headers` | What was sent and what came back (HTTP) |
-| `error` | Why it failed. `"Timeout"` or `"ConnectionFailed"` when no complete answer came (HTTP), the `LlmError` or `ToolError` as JSON (LLM, Tool) |
+| `error` | Why it failed. `"Timeout"` or `"ConnectionFailed"` when no complete answer came (HTTP), the `LlmError` or `ToolError` as JSON, or text if the call crashed (LLM, Tool) |
 | `not_sent` | `true` when the call was refused before anything was sent (HTTP, LLM, Tool) |
 | `namespace` | Memory namespace (Memory) |
 | `model`, `system` | LLM model name and system prompt (LLM) |
 | `name` | Tool name (Tool) |
-| `input`, `response` | What was sent and what came back (LLM, Tool) |
+| `input`, `response` | What was sent and what came back (LLM, Tool). For `llm.stream`, the list of pieces |
 | `key` | Annotation key (Trace annotations) |
 | `value` | Annotation value (Trace annotations) |
 | `duration_us` | Wall-clock duration in microseconds |

@@ -28,7 +28,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     [
       {"PATH", "#{erl_dir}:#{System.get_env("PATH")}"},
       {"SKEIN_TEST_CTEX", Path.join(dir, "propcheck.ctex")},
-      {"SKEIN_ENV", nil}
+      {"SKEIN_ENV", nil},
+      {"ANTHROPIC_API_KEY", nil}
     ]
   end
 
@@ -221,13 +222,15 @@ defmodule Skein.CLI.FirstTenMinutesTest do
   end
 
   # The section "Golden Tests" of the docs, typed in as it is printed there. Only the
-  # weather service is another one: a server of this test, which is also the model.
+  # weather service and the model are other ones: a server of this test is both.
   test "a golden test, as the docs say: record, test, change", %{tmp_dir: tmp} do
     [_, section] = docs("language/testing.md") |> String.split("### Record, test, change")
     [section, _] = String.split(section, "### What a golden test checks")
 
     [program, golden] = snippets(section, "skein")
-    ["skein run weather.skein\n" <> _, save, run_test] = snippets(section, "bash")
+    [toml] = snippets(section, "toml")
+    [start, save, run_test] = snippets(section, "bash")
+    assert ["export ANTHROPIC_API_KEY=" <> _, "skein run weather.skein" | _] = lines(start)
     [saved, passed, failed] = snippets(section, "")
     [_, path] = Regex.run(~r{^curl http://localhost:4000(/\S+)$}m, section)
     [answer] = snippets(section, "json")
@@ -237,11 +240,12 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     here = &String.replace(&1, "https://api.open-meteo.com", "http://127.0.0.1:#{fake}")
     program = program |> here.() |> String.replace("api.open-meteo.com", "127.0.0.1")
     file = Path.join(tmp, "weather.skein")
+    project_toml = Path.join(tmp, "skein.toml")
     http_port = free_port()
 
     File.write!(file, program)
 
-    File.write!(Path.join(tmp, "skein.toml"), """
+    File.write!(project_toml, """
     [llm]
     backend = "openai_compatible"
     base_url = "http://127.0.0.1:#{fake}/v1"
@@ -257,6 +261,9 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert without_times(output) == without_times(here.(saved))
 
     assert received() == ["/v1/forecast", "/v1/chat/completions"]
+
+    # From here on with the file of the docs, and without a key.
+    File.write!(project_toml, toml)
 
     # The body of the module ends in the golden test.
     program = String.replace(program, ~r/}\n\z/, golden <> "}\n")
@@ -354,6 +361,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
   defp snippets(text, language) do
     for [_, ^language, snippet] <- Regex.scan(~r/^```(\w*)\n(.*?)^```$/ms, text), do: snippet
   end
+
+  defp lines(snippet), do: String.split(snippet, "\n", trim: true)
 
   defp arguments_of("skein " <> arguments), do: String.split(arguments)
 

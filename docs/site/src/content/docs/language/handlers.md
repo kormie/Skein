@@ -393,6 +393,8 @@ A run fails [in the ways described above](#when-a-handler-fails). An HTTP handle
 | Queue, topic | Drops the message | Fails, with the key in the log |
 | Schedule | Skips the invocation | Fails, with the key in the log |
 
+A run that is skipped leaves an `[idempotent] skip` event with the key, so `skein trace` shows why nothing else happened in it.
+
 ## Capability Requirements
 
 The analyzer checks that each handler type has its required capability declared. Missing capabilities produce error `E0012`:

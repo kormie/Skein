@@ -444,6 +444,7 @@ Event kinds:
 - `:http`, `:llm`, `:tool`, `:store`, `:memory`, `:queue`, `:topic`, `:process`, `:timer`, `:uuid`, `:instant` — effect spans with timing. `effects_are_logged_test.exs` calls every effect of the registry and fails if one leaves no event
 - `:handler`, `:schedule`, and `:queue`, `:topic`, `:timer`, `:process` for a handler or a task that ran: what came in, and how the work ended. The event is written when the work ends
 - `:agent`: the life of an agent, with its name and instance id: `start`, `transition`, `suspend` with the reason, `resume`, `idle`, `stop`, and `crash` with the error
+- `:idempotent`: a handler was skipped, because a run with its key had succeeded
 - `:annotation` — `trace.annotate(key, value)` markers
 - `:user_event` — `event.log(name, data)` user-defined events
 - `:state_change` — memory mutation audit trail (put/delete with key/value data)
@@ -615,6 +616,8 @@ Skein.Runtime.Llm.stream(model, system, input, on_chunk_fn, capabilities)
 
 The backend behaviour defines an optional `stream/3` callback returning `{:ok, [chunks]}`. For testing, `StreamingTestBackend` returns a fixed sequence of chunks.
 
+The event is written before the callback gets the first piece, because the callback can make calls of its own, and a golden test needs the events in the order of the calls. Its `response` is the list of the pieces, so that the test delivers the same ones.
+
 ### 2.12 Replay (`Skein.Runtime.Replay`)
 
 Runs a golden test against the recording of a run, and makes such recordings.
@@ -636,6 +639,9 @@ defmodule Skein.Runtime.Replay do
   # Skein.Runtime.ReplayError if the recording has another call here, or none
   @spec next_response(atom(), map()) :: {:ok, term()} | :no_replay
 
+  # The same for what is known only when a step ends, such as how it failed
+  @spec compare(map() | nil, map()) :: :ok
+
   # In a golden test, waits until an agent or task has nothing left to do
   @spec settle((-> term())) :: :ok
 end
@@ -649,14 +655,14 @@ A compiled golden test calls `load_trace/1` and then its body in `with_replay/2`
 
 - **LLM:** `Skein.Runtime.Llm` uses `Skein.Runtime.Llm.ReplayBackend` in place of the configured backend. The answer is recorded as the model gave it, so `llm.json[T]` decodes it by the type that the program has now
 - **HTTP:** `Skein.Runtime.Http` gives the recorded `status`, `response_body` and `response_headers`. A redirected call was recorded as one span for each hop, and replays through the same checks, one recorded event for each hop. A span whose redirect was followed carries `redirected_to`; a recorded redirect without it replays as `Status`, which is what the program got. A call that got no complete answer has no `status`; its `error` (`"Timeout"` or `"ConnectionFailed"`) replays as itself. Recordings from before `error` was kept replay as `Timeout` if the call took 30 seconds, otherwise as `ConnectionFailed`
-- **Tool calls:** `Skein.Runtime.Tool.call/3` gives the recorded `response` or `error` without executing the implementation. The events of the implementation have `in_tool`, and are not part of a recording. `tool.list` and `tool.schema` read the local registry
+- **Tool calls:** `Skein.Runtime.Tool.call/3` gives the recorded `response` or `error` without executing the implementation. An `error` that is text and not JSON means that the call crashed, and it crashes again. The same goes for a model call. The events of the implementation have `in_tool`, and are not part of a recording. `tool.list` and `tool.schema` read the local registry
 - **`uuid` and `instant`:** the recorded value
 - **Agents:** each step of the life of the agent is compared with the recorded one
-- **`process.spawn` with work:** the task runs
+- **`process.spawn` with work:** the task runs, and how it ends is compared with the recorded end
 
 `start_instance/4`, `resume_instance/5` and `spawn/4` wait until the agent or task has come to rest (`settle/1`), so that the body of the test sees what it did and nothing runs on after it. Timers and messages are not replayed: each firing and each message is a run of its own.
 
-**Differences.** A call is compared by its name and then by what it sends (`model`, `system`, `input`, `method`, `url`, `request_body`, `name`, `reason`). A field that the recording leaves out is not compared. JSON is compared as JSON, and a recorded `url` is percent-encoded first, so a hand-written recording may hold it as the program wrote it. The first difference raises `Skein.Runtime.ReplayError`, which no program can catch, and `with_replay/2` raises it again if it happened in an agent or a task. An `http`, `llm`, `tool`, `agent` or `process` event that is left over at the end is a difference too. A test never falls back to a real call. Capability checks run exactly as in live mode, before the recording is consulted. A call marked `not_sent` was refused by them; it has no answer, so it is not part of a recording, and the check refuses the call again.
+**Differences.** A call is compared by its name and then by what it sends (`model`, `system`, `input`, `method`, `url`, `request_body`, `name`). A step of an agent or the end of a task is compared by its phases, `reason`, `outcome` and `error`. A field that the recording leaves out is not compared. JSON is compared as JSON, and a recorded `url` is percent-encoded first, so a hand-written recording may hold it as the program wrote it. The first difference raises `Skein.Runtime.ReplayError`, which no program can catch, and `with_replay/2` raises it again if it happened in an agent or a task. An `http`, `llm`, `tool`, `agent` or `process` event that is left over at the end is a difference too, and so is a mistake in the recording that shows only when its event is needed. A test never falls back to a real call. Capability checks run exactly as in live mode, before the recording is consulted. A call marked `not_sent` was refused by them; it has no answer, so it is not part of a recording, and the check refuses the call again.
 
 ---
 

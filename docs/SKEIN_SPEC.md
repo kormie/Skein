@@ -516,20 +516,21 @@ that it starts, get what the recording has:
 |---|---|
 | `http.*`, `llm.*`, `tool.call` | the recorded answer or error, if the program asks for what was recorded: the same method and URL, model, tool, system prompt, input and request body. The implementation of a tool does not run |
 | `uuid.new`, `instant.now` | the recorded value |
-| `Agent.start`, `Agent.resume` | an agent with the recorded id. It must go through the recorded phases, and suspend for the recorded reason |
-| `process.spawn` with work | the work runs |
+| `Agent.start`, `Agent.resume` | an agent with the recorded id. It must go through the recorded phases, suspend for the recorded reason, and end or crash as recorded |
+| `process.spawn` with work | the work runs. It must end or crash as recorded |
 | everything else | as in a `scenario` |
 
 `start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to
 do, so the body sees what it did. Timers and the handlers of messages are runs of their own: a
-golden test gives them no answers.
+golden test gives them no answers. A call that crashed in the run crashes in the test too.
 
 A difference fails the test. So does a call that the recording does not have, and a recorded call
 that the program does not make. Like a blocked live effect, a difference is raised
 (`Skein.Runtime.ReplayError`) and is never an `Err`, so a fallback in the program cannot hide it.
 
 The file is a JSON array of events, oldest first. A field that is left out is not compared, so a
-person can write or shorten one. It holds prompts, answers and data as plain text.
+person can write or shorten one. A mistake in it fails the test. It holds prompts, answers and
+data as plain text.
 
 ### 3.11 Expressions
 
@@ -1246,10 +1247,11 @@ all handlers of a node share, so two handlers of one queue or topic need differe
 
 All runtime events — effect spans, the runs of handlers, the lives of agents (§6.8), trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
 
-Every effect of this chapter leaves an event, with what was called, how it ended and how
-long it took. The events of `http.*`, `llm.*` and `tool.call` also have what was sent and
-what came back, because a golden test (§3.10) needs both. Two things are left out on
-purpose. The headers of a request can hold a password. The records of `store.*` and the
+An effect that runs leaves an event, with what was called and how it ended. What a program
+writes itself (`emit`, `event.log`, `trace.annotate`) is there as it was written, and
+`idempotent` leaves an event when it skips a handler. The events of `http.*`, `llm.*` and
+`tool.call` also have what was sent and what came back, because a golden test (§3.10) needs
+both. Two things are left out on purpose. The headers of a request can hold a password. The records of `store.*` and the
 messages of `queue.publish` and `topic.publish` are of no use to a golden test, and the log
 should not be one more copy of the data.
 

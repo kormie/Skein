@@ -238,10 +238,21 @@ module Weather {
 }
 ```
 
-Start the service and send it a request:
+Without a model, `skein run` answers every model call with fixed test text. To ask a real one,
+put a `skein.toml` next to the program:
+
+```toml
+[llm]
+backend = "anthropic"
+```
+
+Start the service with your key and send it a request:
 
 ```bash
+export ANTHROPIC_API_KEY=sk-ant-...
 skein run weather.skein
+
+# in a second terminal
 curl http://localhost:4000/advice/43.7/-79.4
 ```
 
@@ -264,7 +275,7 @@ The file holds prompts, answers and data as plain text. Read it before you commi
 ```
 
 Add the test to the module. It calls the function that the request called, with the same
-values:
+values, and needs no key:
 
 ```skein
   golden "what to wear in Toronto" from trace "traces/toronto.json" {
@@ -302,8 +313,11 @@ send the request again, look at the new answer, and save it to the same file.
 | `llm.*` | Compares the model, system prompt and input, and gives the recorded answer |
 | `tool.call` | Compares the name and input, and gives the recorded result. The tool does not run |
 | `uuid.new`, `instant.now` | Gives the recorded value |
-| An agent | Starts it with the recorded id. It must go through the same phases, and suspend for the same reason |
-| `process.spawn` with work | Runs the work, with the answers that it got |
+| An agent | Starts it with the recorded id. It must go through the same phases, suspend for the same reason, and end the same way |
+| `process.spawn` with work | Runs the work, with the answers that it got. It must end the same way |
+
+An agent or a task that crashed must crash again, with the same error. A tool call that
+crashed in the run crashes in the test too.
 
 A call that is not in the recording fails the test, and so does a recorded call that the
 program does not make. No `Err` arm of your program can hide that. An answer that was an
@@ -318,19 +332,20 @@ now, so a test of `llm.json[T]` fails when `T` no longer fits.
 A recording is one run: one HTTP request, one message of a queue or topic, one tick of a
 schedule or one firing of a timer, with the agents and tasks that it started.
 `skein trace --golden <file>` takes the newest run that did something a test can replay. To
-take another one, say which:
+take another one, name what started it (a request, a queue, a topic, a schedule or a timer),
+or an agent or a task that it started:
 
 ```bash
-# The newest request to this path
-skein trace --golden traces/toronto.json --run /advice/43.7/-79.4
+# The newest such request
+skein trace --golden traces/toronto.json --run "GET /advice/43.7/-79.4"
 
 # The run in which this agent was started
 skein trace --golden traces/refund.json --run 8e4c51b0a7d94f3e8a1b6c2d9f0e7a35
 ```
 
-`skein trace --run <what>` without `--golden` shows the events of that run. A run that is
-still at work cannot be saved. Give the command in the directory of the project, where the
-test looks for the file.
+`skein trace --run <what>` without `--golden` shows the events of the newest run with that
+name. A run that is still at work cannot be saved. As in the test, a relative path is one in
+the directory of the project.
 
 A golden test calls all that the run did. If the handler makes a call of its own, either
 move it into the function that you test, or delete its event from the file.
@@ -353,7 +368,11 @@ You can edit the file, or write one:
 ```
 
 What a test compares, such as the `system` and `input` here, can be left out. Then it is not
-compared.
+compared. Two things to know:
+
+- The `response` of `llm.stream` is the list of its pieces.
+- `by` says which agent or task made a call, and `instance_id` says which one an event is
+  about. Keep both. An event without `by` is a call of the test itself.
 
 ### Agents in a golden test
 
@@ -373,6 +392,9 @@ recorded after a person approved the refund:
 
 The test fails if the agent asks the model something else, takes another way through its
 phases, or does not stop for the person.
+
+An agent that a tool started is not in the test, because the tool does not run. If your code
+resumes that agent, the test has nothing to resume. Test the agent on its own.
 
 A run contains all that an agent did, also after it was resumed by a later request. The work
 of a timer and the handler of a message are runs of their own. A golden test does not wait
