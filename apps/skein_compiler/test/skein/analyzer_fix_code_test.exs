@@ -184,6 +184,18 @@ defmodule Skein.AnalyzerFixCodeTest do
        supervisor Pool {
          strategy: one_for_one
        }
+
+       agent Worker { on start() -> { stop() } }
+     }
+     """},
+    {"E0047 child that is no agent",
+     """
+     module M {
+       supervisor Pool {
+         child Wroker
+       }
+
+       agent Worker { on start() -> { stop() } }
      }
      """},
     {"E0035 idempotent outside handler",
@@ -262,22 +274,12 @@ defmodule Skein.AnalyzerFixCodeTest do
   # The parser whitelists strategy names, so an invalid strategy can only
   # reach the analyzer through a constructed AST.
   test "E0040 invalid supervisor strategy: error carries fix_hint and fix_code" do
-    meta = %{line: 1, col: 1, file: "test"}
+    source =
+      "module M { supervisor Pool { child Worker } agent Worker { on start() -> { stop() } } }"
 
-    supervisor = %Skein.AST.Supervisor{
-      name: "Pool",
-      children: [%Skein.AST.Child{target: "Worker", args: [], options: [], meta: meta}],
-      strategy: :round_robin,
-      max_restarts: nil,
-      meta: meta
-    }
-
-    module = %Skein.AST.Module{
-      name: "M",
-      capabilities: [],
-      declarations: [supervisor],
-      meta: meta
-    }
+    {:ok, tokens} = Skein.Lexer.tokenize(source)
+    {:ok, %{declarations: [supervisor | rest]} = module} = Skein.Parser.parse(tokens)
+    module = %{module | declarations: [%{supervisor | strategy: :round_robin} | rest]}
 
     assert {:error, errors} = Analyzer.analyze(module)
     assert [%{code: "E0040"} = error] = errors

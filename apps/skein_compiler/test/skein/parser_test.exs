@@ -2507,69 +2507,65 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
         }
       }
       """
 
       assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
       assert %AST.Supervisor{name: "Main"} = sup
-      assert length(sup.children) == 1
-      [child] = sup.children
-      assert %AST.Child{target: "HttpServer", args: [], options: %{}} = child
+      assert [%AST.Child{target: "Worker", options: [], restart: nil}] = sup.children
     end
 
     test "parses supervisor with child options" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer { restart: permanent }
+          child Worker { region: "eu", restart: permanent, limit: -5 }
+          child Watcher { urgent: true rate: 0.5 }
         }
       }
       """
 
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "HttpServer"
-      assert child.options == %{"restart" => "permanent"}
+      assert {:ok, %AST.Module{declarations: [%AST.Supervisor{children: children}]}} =
+               parse(source)
+
+      assert [
+               %AST.Child{
+                 target: "Worker",
+                 restart: :permanent,
+                 options: [
+                   %AST.NamedArg{
+                     name: "region",
+                     value: %AST.StringLit{},
+                     meta: %{line: 3, col: 20}
+                   },
+                   %AST.NamedArg{name: "limit", value: %AST.UnaryOp{op: :negate}}
+                 ]
+               },
+               %AST.Child{
+                 target: "Watcher",
+                 restart: nil,
+                 options: [
+                   %AST.NamedArg{name: "urgent", value: %AST.BoolLit{value: true}},
+                   %AST.NamedArg{name: "rate", value: %AST.FloatLit{value: 0.5}}
+                 ]
+               }
+             ] = children
     end
 
-    test "parses supervisor with child arguments" do
-      source = """
-      module M {
-        supervisor Main {
-          child AgentPool(RefundAgent)
-        }
-      }
-      """
+    test "names what it expects in the braces of a child" do
+      assert {:error, [error]} =
+               parse("module M { supervisor Main { child Worker { 5 } } }")
 
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-    end
-
-    test "parses supervisor with child arguments and options" do
-      source = """
-      module M {
-        supervisor Main {
-          child AgentPool(RefundAgent) { max: 5000, restart: transient }
-        }
-      }
-      """
-
-      assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-      assert child.options == %{"max" => 5000, "restart" => "transient"}
+      assert error.message =~ "an option of the child (name: value)"
     end
 
     test "parses supervisor strategy" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: one_for_one
         }
       }
@@ -2583,7 +2579,7 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           max_restarts: 10 per 60s
         }
       }
@@ -2597,33 +2593,26 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer { restart: permanent }
-          child AgentPool(RefundAgent) { max: 5000, restart: transient }
+          child Watcher { restart: permanent }
           strategy: one_for_one
           max_restarts: 10 per 60s
+          child Worker
         }
       }
       """
 
       assert {:ok, %AST.Module{declarations: [sup]}} = parse(source)
       assert sup.name == "Main"
-      assert length(sup.children) == 2
+      assert Enum.map(sup.children, & &1.target) == ["Watcher", "Worker"]
       assert sup.strategy == :one_for_one
       assert sup.max_restarts == {10, 60}
-
-      [c1, c2] = sup.children
-      assert c1.target == "HttpServer"
-      assert c1.options == %{"restart" => "permanent"}
-      assert c2.target == "AgentPool"
-      assert c2.args == ["RefundAgent"]
-      assert c2.options == %{"max" => 5000, "restart" => "transient"}
     end
 
     test "parses supervisor with one_for_all strategy" do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: one_for_all
         }
       }
@@ -2637,7 +2626,7 @@ defmodule Skein.ParserTest do
       source = """
       module M {
         supervisor Main {
-          child HttpServer
+          child Worker
           strategy: rest_for_one
         }
       }

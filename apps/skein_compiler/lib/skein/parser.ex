@@ -1612,33 +1612,17 @@ defmodule Skein.Parser do
     )
   end
 
-  # Parse a child declaration: child Target or child Target(Args...) { opts }
+  @restart_policies ~w(permanent transient temporary)
+
+  # Parse a child declaration: child Agent, or child Agent { name: value }
   defp parse_child_decl([{:ident, {line, col}, "child"} | rest], file) do
-    with {:ok, target, rest} <- expect_upper_ident(rest, file) do
-      # Check for arguments: child Target(Arg1, Arg2)
-      {args, rest} =
-        case rest do
-          [{:lparen, _} | rest2] ->
-            parse_child_args(rest2, file, [])
-
-          _ ->
-            {[], rest}
-        end
-
-      # Check for options: { key: value, ... }
-      {options, rest} =
-        case rest do
-          [{:lbrace, _} | rest2] ->
-            parse_child_options(rest2, file, %{})
-
-          _ ->
-            {%{}, rest}
-        end
-
+    with {:ok, target, rest} <- expect_upper_ident(rest, file),
+         :ok <- expect_no_parentheses(target, rest, file),
+         {:ok, options, restart, rest} <- parse_child_block(rest, file) do
       child = %AST.Child{
         target: target,
-        args: args,
         options: options,
+        restart: restart,
         meta: %{line: line, col: col, file: file}
       }
 
@@ -1646,46 +1630,91 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_child_args([{:rparen, _} | rest], _file, acc) do
-    {Enum.reverse(acc), rest}
+  # `child AgentPool(Clerk)`: a pool of agents that are started on demand.
+  defp expect_no_parentheses(
+         target,
+         [{:lparen, at}, {:upper_ident, _, agent}, {:rparen, _} | _],
+         file
+       ) do
+    child_error(at, file, %Error{
+      code: "E0047",
+      message: "'#{target}(#{agent})' cannot be a child: a supervisor starts one agent per child",
+      fix_hint:
+        "To start an agent for each request, call #{agent}.start(...) in the handler. A " <>
+          "child is an agent that starts with the service: child #{agent}"
+    })
   end
 
-  defp parse_child_args([{:comma, _} | rest], file, acc) do
-    parse_child_args(rest, file, acc)
+  defp expect_no_parentheses(target, [{:lparen, at} | rest], file) do
+    example = if match?([{:rparen, _} | _], rest), do: "", else: " { name: value }"
+
+    child_error(at, file, %Error{
+      code: "E0001",
+      message: "The options of a child are written in braces, not in parentheses",
+      fix_hint: "Write: child #{target}#{example}"
+    })
   end
 
-  defp parse_child_args([{:upper_ident, _, name} | rest], file, acc) do
-    parse_child_args(rest, file, [name | acc])
+  defp expect_no_parentheses(_target, _tokens, _file), do: :ok
+
+  defp child_error({line, col}, file, error) do
+    {:error,
+     [
+       %{
+         error
+         | severity: :error,
+           location: %{file: file, line: line, col: col},
+           span: Error.point(line, col)
+       }
+     ]}
   end
 
-  defp parse_child_args(rest, _file, acc) do
-    {Enum.reverse(acc), rest}
-  end
+  defp parse_child_block([{:lbrace, _} | rest], file),
+    do: parse_child_options(rest, file, [], nil)
 
-  # Parse child options: key: value pairs terminated by }
-  defp parse_child_options([{:rbrace, _} | rest], _file, acc) do
-    {acc, rest}
-  end
+  defp parse_child_block(rest, _file), do: {:ok, [], nil, rest}
 
-  defp parse_child_options([{:comma, _} | rest], file, acc) do
-    parse_child_options(rest, file, acc)
-  end
+  defp parse_child_options([{:rbrace, _} | rest], _file, options, restart),
+    do: {:ok, Enum.reverse(options), restart, rest}
 
-  defp parse_child_options([{:ident, _, key}, {:colon, _}, {:int, _, value} | rest], file, acc) do
-    parse_child_options(rest, file, Map.put(acc, key, value))
+  defp parse_child_options([{:comma, _} | rest], file, options, restart),
+    do: parse_child_options(rest, file, options, restart)
+
+  defp parse_child_options([{:ident, at, "restart"}, {:colon, _} | _], file, _options, restart)
+       when restart != nil do
+    child_error(at, file, %Error{
+      code: "E0001",
+      message: "'restart' is given twice for this child",
+      fix_hint: "Keep one of the two"
+    })
   end
 
   defp parse_child_options(
-         [{:ident, _, key}, {:colon, _}, {:ident, _, value} | rest],
+         [{:ident, _, "restart"}, {:colon, _}, {:ident, _, policy} | rest],
          file,
-         acc
-       ) do
-    parse_child_options(rest, file, Map.put(acc, key, value))
+         options,
+         nil
+       )
+       when policy in @restart_policies do
+    parse_child_options(rest, file, options, String.to_atom(policy))
   end
 
-  defp parse_child_options(rest, _file, acc) do
-    {acc, rest}
+  defp parse_child_options([{:ident, _, "restart"}, {:colon, _} | rest], file, _options, nil) do
+    expected = "a restart policy (#{Enum.join(@restart_policies, ", ")})"
+    unexpected_token_error(rest, file, expected, "transient")
   end
+
+  defp parse_child_options([{:ident, {line, col}, name} | rest], file, options, restart) do
+    with {:ok, _colon, rest} <- expect(:colon, rest, file),
+         {:ok, value, rest} <- parse_expression(rest, file) do
+      meta = %{line: line, col: col, file: file}
+      option = %AST.NamedArg{name: name, value: value, meta: meta}
+      parse_child_options(rest, file, [option | options], restart)
+    end
+  end
+
+  defp parse_child_options(tokens, file, _options, _restart),
+    do: unexpected_token_error(tokens, file, "an option of the child (name: value)")
 
   # ------------------------------------------------------------------
   # Block: { expr1 expr2 ... exprN }
@@ -3021,6 +3050,8 @@ defmodule Skein.Parser do
 
   defp example_fix_code("a supervisor body element (child, strategy:, max_restarts:)"),
     do: "strategy: one_for_one"
+
+  defp example_fix_code("an option of the child (name: value)"), do: "restart: transient"
 
   defp example_fix_code("a nested 'capability' or an 'implement' block"),
     do: "implement(...) -> Type { ... }"

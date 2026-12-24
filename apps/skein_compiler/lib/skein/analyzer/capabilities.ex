@@ -158,9 +158,11 @@ defmodule Skein.Analyzer.Capabilities do
 
   # All of a declaration is checked, except for the parts another pass owns.
   # A nested agent has capabilities of its own and gets its own run of this
-  # pass. A scenario's `implement` providers may not call any effect (E0029),
-  # so asking for a capability there would be the wrong advice.
+  # pass. A scenario's `implement` providers (E0029) and the options of a
+  # supervisor's children (E0020) may not call any effect, so asking for a
+  # capability there would be the wrong advice.
   defp checked_here(%AST.Agent{}), do: []
+  defp checked_here(%AST.Supervisor{}), do: []
   defp checked_here(%AST.Scenario{} = scenario), do: [%{scenario | capabilities: []}]
   defp checked_here(declaration), do: [declaration]
 

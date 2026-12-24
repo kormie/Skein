@@ -417,12 +417,16 @@ defmodule Skein.CodeGen.CoreErlangPropertyTest do
         Enum.map(1..n, fn i -> "    child Worker#{i}" end)
         |> Enum.join("\n")
 
+      agents = Enum.map_join(1..n, "\n", &"  agent Worker#{&1} { on start() -> { stop() } }")
+
       source = """
       module #{mod_name} {
         supervisor Main {
       #{children}
           strategy: #{strategy}
         }
+
+      #{agents}
       }
       """
 

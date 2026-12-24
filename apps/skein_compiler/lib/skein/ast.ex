@@ -189,16 +189,19 @@ defmodule Skein.AST do
   end
 
   defmodule Child do
-    @moduledoc "A child specification within a supervisor."
+    @moduledoc """
+    An agent that a supervisor starts. The options are the arguments of its
+    `on start`. `restart` is `nil` if the program does not say.
+    """
 
     @type t :: %__MODULE__{
-            target: Skein.AST.expr(),
-            args: [term()],
-            options: [term()],
+            target: String.t(),
+            options: [Skein.AST.NamedArg.t()] | nil,
+            restart: :permanent | :transient | :temporary | nil,
             meta: Skein.AST.meta()
           }
 
-    defstruct [:target, :args, :options, :meta]
+    defstruct [:target, :options, :restart, :meta]
   end
 
   defmodule Test do
@@ -739,8 +742,7 @@ defmodule Skein.AST do
     do: nodes([input, output, implement])
 
   def children(%Supervisor{children: children}), do: nodes(children)
-  # A child names its target, arguments and options; none of them are nodes.
-  def children(%Child{}), do: []
+  def children(%Child{options: options}), do: nodes(options)
   def children(%Test{body: body}), do: nodes(body)
 
   def children(%Scenario{capabilities: capabilities, given_vars: given, expect_body: expect}),

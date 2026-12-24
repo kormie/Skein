@@ -3350,10 +3350,12 @@ defmodule Skein.AnalyzerTest do
                analyze("""
                module M {
                  supervisor Main {
-                   child HttpServer { restart: permanent }
+                   child Worker { restart: permanent }
                    strategy: one_for_one
                    max_restarts: 10 per 60s
                  }
+
+                 agent Worker { on start() -> { stop() } }
                }
                """)
     end
@@ -3382,6 +3384,9 @@ defmodule Skein.AnalyzerTest do
                    child Logger
                    strategy: one_for_all
                  }
+
+                 agent Worker { on start() -> { stop() } }
+                 agent Logger { on start() -> { stop() } }
                }
                """)
     end
@@ -3393,6 +3398,8 @@ defmodule Skein.AnalyzerTest do
                  supervisor Simple {
                    child Worker
                  }
+
+                 agent Worker { on start() -> { stop() } }
                }
                """)
     end

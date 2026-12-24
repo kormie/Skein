@@ -59,14 +59,15 @@ against `conformance/freeze/keywords.json`):
 
 ```
 input  output  errors  description  state  strategy  child
-given  expect  assert  start  phase  from  trace  per  max_restarts  if
+restart  given  expect  assert  start  phase  from  trace  per  max_restarts  if
 ```
 
 Positions: `input`/`output`/`errors`/`description` head tool sections (§3.8);
 `state` heads the agent state block and `start`/`phase` head `on` handlers
-(§3.7); `strategy`/`child`/`max_restarts`/`per` appear in supervisor
+(§3.7); `strategy`/`child`/`restart`/`max_restarts`/`per` appear in supervisor
 bodies (§3.9), whose strategy *values* (`one_for_one`, `one_for_all`,
-`rest_for_one`) are likewise positional identifiers; `given`/`expect` head
+`rest_for_one`) and restart policies (`permanent`, `transient`, `temporary`)
+are likewise positional identifiers; `given`/`expect` head
 scenario blocks and `assert` introduces assertions (§3.10); `from`/`trace`
 join a `golden` declaration to its trace (§3.10); `if` introduces a guard in
 match arms (§3.11). (`replay`, listed here in earlier drafts, is not a
@@ -374,39 +375,107 @@ implement_block = "implement" block
 ### 3.9 Supervisors
 
 ```
-supervisor  = "supervisor" UpperIdent "{" sup_body "}"
-sup_body    = (child_decl | strategy_decl | max_restarts_decl)*
-child_decl  = "child" expr ["{" named_arg* "}"]
+supervisor   = "supervisor" UpperIdent "{" sup_body "}"
+sup_body     = (child_decl | strategy_decl | max_restarts_decl)*
+child_decl   = "child" UpperIdent ["{" child_option ("," child_option)* "}"]
+child_option = "restart:" ("transient" | "permanent" | "temporary")
+             | lower_ident ":" expr
 strategy_decl = "strategy:" ("one_for_one" | "one_for_all" | "rest_for_one")
 max_restarts_decl = "max_restarts:" integer "per" integer "s"
 ```
 
-**This declaration surface is the frozen contract** (surface review #319,
-2026-07-02 — supervision is core to the agent thesis and stays in the
-language):
+A supervisor starts agents together with the service, and starts them again when
+they crash. It is an OTP supervisor. Nothing else needs one: the HTTP server and the
+handlers start by themselves, and an agent for each request is started with
+`<Agent>.start(...)` (§6.8).
 
-- A `child` target is an expression naming what to start — an agent
-  reference (`child Worker { ... }`) with optional named start arguments
-  in its brace block.
-- `strategy:` takes exactly the three OTP strategies shown; anything else
-  is E0040. It may be omitted; the runtime default is `one_for_one`
-  (#325).
-- `max_restarts: N per M s` is OTP restart intensity/period; both must be
-  positive integers (E0041). A supervisor with no children warns (E0042).
+```skein
+module HelpPages {
+  capability store.table("pages", Page)
 
-**Semantics: real OTP supervision (#325, landed 2026-07-02).**
-Declarations compile to a `__supervisors__/0` metadata function, and
-`skein run` boots one OTP supervisor per declaration for as long as the
-service runs. Each `child` target resolves to the module's compiled
-nested agent; children are started `permanent` unless the child's brace
-block declares `restart: transient` or `restart: temporary`, and the
-remaining brace-block entries are the agent's `on start(...)` arguments.
-The runtime default strategy is `one_for_one`; a declared `max_restarts:
-N per M s` is enforced as OTP restart intensity (exceeding it shuts the
-supervisor down). Every child start — including every restart — appends
-a `:supervisor`/`:child_started` event to the event log, so restarts are
-visible in the trace, and `memory.kv` data survives child restarts (the
-store outlives agent processes).
+  type Page {
+    topic: String @primary
+    text: String
+  }
+
+  supervisor Writers {
+    child Writer { topic: "refunds" }
+    child Writer { topic: "shipping" }
+    child Writer { topic: "history", restart: temporary }
+    strategy: one_for_one
+    max_restarts: 5 per 60s
+  }
+
+  agent Writer {
+    capability model("anthropic", "claude-opus-4-8")
+
+    state { topic: String }
+    enum Phase { Writing -> [] }
+
+    on start(topic: String) -> {
+      transition(Phase.Writing)
+    }
+
+    on phase(Phase.Writing) -> {
+      let text = llm.chat("claude-opus-4-8", "Write a help page.", state.topic)!
+      store.pages.put(Page { topic: state.topic, text: text })!
+      stop()
+    }
+  }
+}
+```
+
+**Children.** A child is an agent of the same module. Any other name is an error
+(`E0047`). The options are the parameters of its `on start`, checked like a call to
+`<Agent>.start(...)`: one that is unknown, missing or given twice is an `E0026`, a
+value of the wrong type an `E0020`. A value is written out: a literal, a list, map,
+record or enum variant, or a standard library call such as `Duration.minutes(5)`. A
+variable, a function of the module or an effect is an `E0020`, because the agents
+start before anything else runs. The only other option is `restart`. The declaration
+itself is the permission to start the agent, so it needs no
+`capability process.spawn`.
+
+**Start.** Under `skein run` the children start in the order of the source, each after
+`on start` of the one before has ended, and the HTTP server starts after them. If an
+`on start` fails, the service does not start, and the error says which agent failed
+and why. `skein test` starts no supervisors.
+
+**Restart.** An agent crashes when a `!` meets an `Err`, when a handler ends with an
+`Err`, or on any other failure at runtime (§6.8).
+
+| `restart` | After a crash | After `stop()` |
+|-----------|---------------|----------------|
+| `transient` (default) | started again | not started again |
+| `permanent` | started again | started again |
+| `temporary` | not started again | not started again |
+
+`strategy` says what happens to the others: nothing (`one_for_one`, the default), all
+are started again (`one_for_all`), or those declared after it are
+(`rest_for_one`). This includes agents that had already finished their work.
+
+**A restarted agent begins from the beginning.** It is a new instance: `on start` runs
+again with the same arguments, and the instance id is a new one. The phase of the old
+instance is not saved. What the old one had in `memory` is still in the table, but
+under the old id (§6.3), so the new one cannot see it. What it has to know goes into
+`store`, which the agents of a module share.
+
+So a crash after a side effect repeats the side effect. An agent that asks a payment
+service for a refund and then crashes asks for it again, unless the request has an
+idempotency key that the service checks. Such a key has to be the same at the next
+attempt: made from the arguments of `on start`, not from `uuid.new()`.
+
+**Giving up.** Restarts come at once, without a pause, and `max_restarts: N per M s` is
+the limit (3 in 5 seconds when it is left out). After more than that the supervisor
+gives up, and the service ends with it, as in OTP, where a supervisor that gives up is
+a failure for the level above. `skein run` prints one line that names the
+supervisor, the agent and the reason, and exits with status 1, so that whatever
+started it can start it afresh. For an agent that the service can do without, use
+`restart: temporary`. A failure to expect, such as an outage of another service, is
+better handled with a `match` in the agent than with a crash.
+
+A count or a period that is not a positive number is an `E0041`, and a supervisor
+without children a warning (`E0042`). The event log has a `:supervisor` event for each
+`:child_started`, `:child_ended` (with the reason) and `:gave_up`.
 
 ### 3.10 Tests
 
@@ -1137,8 +1206,8 @@ ends without any of the three has forgotten what comes next:
 (§6.3) have the same id. `on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
 answer before the agent has asked a model anything. The agent is not linked to the
-code that started it, and it is never started again. An agent that must always be
-there belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
+code that started it, and it is never started again. An agent that starts with the
+service belongs in a `supervisor` (§3.9). Starting an agent without an `on start`
 handler is an error (`E0046`).
 
 **Resuming.** `resume` sends the suspended agent with this id on, in the given
@@ -1328,7 +1397,8 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
-| E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8) |
+| E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
+| E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |

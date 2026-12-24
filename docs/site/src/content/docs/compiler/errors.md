@@ -226,6 +226,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0041 | error | Invalid `max_restarts` value |
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
+| E0047 | error | A child of a supervisor is not an agent of this module |
 
 ### Warnings
 

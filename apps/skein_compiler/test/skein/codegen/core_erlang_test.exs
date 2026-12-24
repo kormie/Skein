@@ -3264,30 +3264,19 @@ defmodule Skein.CodeGen.CoreErlangTest do
   # ------------------------------------------------------------------
 
   describe "supervisor codegen" do
-    test "module with supervisor compiles successfully" do
-      mod =
-        compile!("""
-        module SupBasic {
-          supervisor Main {
-            child HttpServer
-            strategy: one_for_one
-          }
-        }
-        """)
-
-      assert is_atom(mod)
-    end
-
     test "module with supervisor exposes __supervisors__/0 metadata" do
       mod =
         compile!("""
         module SupMeta {
           supervisor AppSup {
-            child HttpServer { restart: permanent }
+            child Watcher { restart: permanent }
             child Worker
             strategy: one_for_one
             max_restarts: 10 per 60s
           }
+
+          agent Watcher { on start() -> { stop() } }
+          agent Worker { on start() -> { stop() } }
         }
         """)
 
@@ -3306,7 +3295,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         compile!("""
         module SupMulti {
           supervisor Primary {
-            child HttpServer
+            child Watcher
             strategy: one_for_one
           }
 
@@ -3314,6 +3303,9 @@ defmodule Skein.CodeGen.CoreErlangTest do
             child Worker
             strategy: one_for_all
           }
+
+          agent Watcher { on start() -> { stop() } }
+          agent Worker { on start() -> { stop() } }
         }
         """)
 
@@ -3322,25 +3314,6 @@ defmodule Skein.CodeGen.CoreErlangTest do
       names = Enum.map(sups, & &1.name)
       assert "Primary" in names
       assert "Secondary" in names
-    end
-
-    test "supervisor child metadata includes target and options" do
-      mod =
-        compile!("""
-        module SupChildren {
-          supervisor Main {
-            child AgentPool(RefundAgent) { max: 5000, restart: transient }
-            strategy: one_for_one
-          }
-        }
-        """)
-
-      [sup] = mod.__supervisors__()
-      [child] = sup.children
-      assert child.target == "AgentPool"
-      assert child.args == ["RefundAgent"]
-      assert child.options.max == 5000
-      assert child.options.restart == "transient"
     end
   end
 

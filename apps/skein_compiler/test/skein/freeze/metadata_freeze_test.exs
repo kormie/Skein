@@ -44,7 +44,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     }
 
     supervisor Pool {
-      child W1(Worker) { max: 5, restart: permanent }
+      child Worker { label: "w1", restart: permanent }
       strategy: one_for_one
       max_restarts: 10 per 60s
     }
@@ -172,7 +172,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     assert supervisor.max_restarts == {10, 60}
 
     for child <- supervisor.children do
-      assert child |> Map.keys() |> Enum.sort() == [:args, :options, :target]
+      assert child |> Map.keys() |> Enum.sort() == [:agent, :args, :restart, :target]
     end
   end
 
