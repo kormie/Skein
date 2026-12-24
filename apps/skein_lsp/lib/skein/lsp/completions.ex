@@ -111,7 +111,7 @@ defmodule Skein.Lsp.Completions do
 
   defp builtin_types do
     types = [
-      {"Int", "64-bit signed integer"},
+      {"Int", "Integer of any size"},
       {"Float", "64-bit IEEE 754 float"},
       {"String", "UTF-8 string"},
       {"Bool", "Boolean (true | false)"},

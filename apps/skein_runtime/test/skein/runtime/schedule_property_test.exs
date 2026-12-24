@@ -57,14 +57,15 @@ defmodule Skein.Runtime.SchedulePropertyTest do
           hour <- hour_gen(),
           day <- day_gen(),
           month <- month_gen(),
-          weekday <- weekday_gen(),
-          weekday != "*" or day_comes?(day, month)
+          weekday <- weekday_gen()
         ) do
+      day = if weekday != "*" or day_comes?(day, month), do: day, else: "29"
       "#{minute} #{hour} #{day} #{month} #{weekday}"
     end
   end
 
-  # The 31st of February is not a valid expression
+  # The 31st of February is not a valid expression. As a filter this would fail one run in
+  # some hundreds, because it draws only the weekday again.
   defp day_comes?(day, month) do
     "*" in [day, month] or
       String.to_integer(day) <= Date.days_in_month(Date.new!(2024, String.to_integer(month), 1))

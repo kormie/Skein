@@ -287,7 +287,7 @@ defmodule Skein.RequestTypeTest do
       {"twice(VALUE)", "Pass an Int value for 'x'"},
       {"{ let g = &twice g(VALUE) }", "Pass an Int value"},
       {"Int.max(1, VALUE)", "Pass a value of type Int"},
-      {~s|Order { product_id: "p", quantity: VALUE }|, "Provide a Int for 'quantity'"},
+      {~s|Order { product_id: "p", quantity: VALUE }|, "Provide an Int for 'quantity'"},
       {"Size.Exact(VALUE)", "Pass an Int for 'grams'"},
       {"store.visits.get(VALUE)", "Pass a Uuid value for 'id'"},
       {"trace.annotate(VALUE, 1)", "Pass a String value for 'key'"}
@@ -314,7 +314,7 @@ defmodule Skein.RequestTypeTest do
       assert [%{code: "E0020", fix_hint: hint}] = errors(source)
 
       assert hint ==
-               "Provide a Int for 'n'. Int.parse(text) reads one from a String, and gives a Result"
+               "Provide an Int for 'n'. Int.parse(text) reads one from a String, and gives a Result"
     end
 
     test "for a value that is no String where its text is needed" do

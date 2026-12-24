@@ -162,7 +162,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have |
+| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before a dot (`repond.json(...)`, `Staus.Open`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have |
 | E0011 | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs, because one above it answers its requests, and a type or an enum with the name of a type of the language. In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |

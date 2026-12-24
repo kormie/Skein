@@ -291,8 +291,8 @@ defmodule Skein.Runtime.Agent do
   end
 
   defp describe_refusal(:error, module, id) do
-    "No #{agent_name(module)} with id '#{id}' is running. It has finished, the service " <>
-      "was restarted, or the id is wrong"
+    "No #{agent_name(module)} with id '#{id}' is running. It has finished or crashed, the " <>
+      "service was restarted, or the id is wrong"
   end
 
   defp describe_refusal({:error, {:invalid_transition, _, _, _} = wrong}, module, id),

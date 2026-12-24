@@ -63,7 +63,7 @@ handler that serves it, a `test` block next to it, and a tool, which is how
 other modules and agents call this one. `test/main_test.skein` calls that tool
 the way another service or agent would.
 
-The project is also `git init`-ed for you (skip with `--no-git`), and
+Outside a git repository, `skein new` also runs `git init` (skip with `--no-git`), and
 `AGENTS.md` / `CLAUDE.md` can be skipped with `--no-agents` or regenerated
 later in any project with `skein agents`.
 
