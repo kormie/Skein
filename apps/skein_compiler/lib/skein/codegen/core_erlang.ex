@@ -802,7 +802,6 @@ defmodule Skein.CodeGen.CoreErlang do
             |> Map.put(:__capabilities__, capabilities)
             |> Map.put(:__fn_arities__, fn_arities)
             |> Map.put(:__type_decls__, type_decls)
-            |> Map.put(:__handler_req_param__, param)
 
           {var, scope}
       end
@@ -1789,39 +1788,20 @@ defmodule Skein.CodeGen.CoreErlang do
     )
   end
 
-  # Request body parsing: req.json[T] — parses and validates JSON body against type schema
+  # req.json[T]() and msg.json[T](): the body of what the handler got, read as a T
   defp generate_expr(
          %AST.Call{
-           target: %AST.FieldAccess{
-             subject: %AST.Identifier{name: subject_name},
-             field: "json"
-           },
+           target: %AST.FieldAccess{subject: %AST.Identifier{} = subject, field: "json"},
            args: [],
            type_param: %AST.TypeRef{} = type_param
          },
          scope
-       )
-       when is_binary(subject_name) do
-    handler_param = Map.get(scope, :__handler_req_param__)
-
-    if handler_param == subject_name do
-      req_var = :cerl.c_var(Map.get(scope, subject_name))
-
-      schema_expr = :cerl.abstract(json_schema_for(type_param, scope))
-
-      :cerl.c_call(
-        :cerl.c_atom(:"Elixir.Skein.Runtime.Request"),
-        :cerl.c_atom(:json),
-        [req_var, schema_expr]
-      )
-    else
-      subject_expr = generate_expr(%AST.Identifier{name: subject_name, meta: %{}}, scope)
-
-      :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:map_get), [
-        :cerl.c_atom(:json),
-        subject_expr
-      ])
-    end
+       ) do
+    :cerl.c_call(
+      :cerl.c_atom(:"Elixir.Skein.Runtime.Request"),
+      :cerl.c_atom(:json),
+      [generate_expr(subject, scope), :cerl.abstract(json_schema_for(type_param, scope))]
+    )
   end
 
   # LLM effect: llm.json[T](model, system, input) — with type-parameterized schema

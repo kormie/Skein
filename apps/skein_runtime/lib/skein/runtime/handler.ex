@@ -7,10 +7,13 @@ defmodule Skein.Runtime.Handler do
 
   The handler gets the request as a map:
   - `:params`: the parameters of the route
-  - `:headers`: a map of the request headers
+  - `:headers`: a map of the request headers, with their names in lower case
   - `:body`: the body as it was sent
-  - `:method`: `:get`, `:post` and so on
-  - `:path`: the path as it was sent
+  - `:method`: `"GET"`, `"POST"` and so on
+  - `:path`: the path as it was sent, without the query
+
+  The compiler knows this map (`Skein.Analyzer.Requests`) and refuses a program that reads
+  anything else from it.
   """
 
   alias Skein.Runtime.HandlerError
@@ -42,7 +45,7 @@ defmodule Skein.Runtime.Handler do
           params: params,
           headers: headers,
           body: body,
-          method: method,
+          method: method_name(method),
           path: path
         }
 
@@ -87,10 +90,10 @@ defmodule Skein.Runtime.Handler do
 
       # Any other `Err` is a failure, and the router answers 500.
       {:error, _} = failed ->
-        HandlerError.check!(failed, "#{method_name(req.method)} #{req.path}")
+        HandlerError.check!(failed, "#{req.method} #{req.path}")
     end
   rescue
-    # A `req.json[T]!` raises it.
+    # A `req.json[T]()!` raises it.
     error in Skein.Runtime.ValidationError ->
       validation_response(error)
 

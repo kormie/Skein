@@ -75,7 +75,9 @@ defmodule Skein.CallArityTest do
         {_name, args} -> args
       end
 
-    "#{name}(#{Enum.join(args, ", ")})"
+    # Without its type, llm.json has an error of its own.
+    type = if name == "llm.json", do: "[Json]", else: ""
+    "#{name}#{type}(#{Enum.join(args, ", ")})"
   end
 
   # Refused, and by nothing but the number

@@ -137,7 +137,7 @@ defmodule Skein.Integration.MapLiteralTest do
         type Letter { text: String }
         fn message() -> Map[String, Json] { { to: "Ada", body: { text: "hello" } } }
         handler queue "letters" (msg) -> {
-          let letter = msg.json[Letter]!
+          let letter = msg.json[Letter]()!
           memory.put("last", "${msg.to}: ${letter.text}")
         }
       }

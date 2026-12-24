@@ -21,6 +21,8 @@ defmodule Skein.Parser do
   alias Skein.AST
   alias Skein.Error
 
+  @reserved Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
+
   @type tokens :: [tuple()]
   @type parse_result :: {:ok, AST.Module.t()} | {:error, [Error.t()]}
 
@@ -2614,6 +2616,23 @@ defmodule Skein.Parser do
     parse_postfix_chain(field, rest, file)
   end
 
+  # After a dot, a reserved word is a name like any other, as in the text `${req.params.type}`:
+  # the route has a `:type`. On a new line it starts the next expression.
+  defp parse_postfix_chain(expr, [{:dot, _}, {word, {line, col}} | rest] = tokens, file)
+       when word in @reserved do
+    if line_initial?({line, col}) do
+      {:ok, expr, tokens}
+    else
+      field = %AST.FieldAccess{
+        subject: expr,
+        field: Atom.to_string(word),
+        meta: %{line: line, col: col, file: file}
+      }
+
+      parse_postfix_chain(field, rest, file)
+    end
+  end
+
   # A call with a type: expr[T](args...), as in llm.json[T](...). On a new line, `[`
   # starts a list, which is the next expression (spec §3.12).
   defp parse_postfix_chain(expr, [{:lbracket, {bl, bc}}, {:upper_ident, _, _} | _] = tokens, file) do
@@ -2627,6 +2646,11 @@ defmodule Skein.Parser do
   defp parse_postfix_chain(expr, rest, _file) do
     {:ok, expr, rest}
   end
+
+  # `req.json`, `msg.json` or `llm.json`
+  defguardp is_json(expr)
+            when is_struct(expr, AST.FieldAccess) and expr.field == "json" and
+                   is_struct(expr.subject, AST.Identifier)
 
   defp parse_type_param_postfix(expr, tokens, file) do
     [{:lbracket, _} | rest] = tokens
@@ -2649,8 +2673,11 @@ defmodule Skein.Parser do
             error
         end
 
+      {:ok, type_ref, [{:rbracket, at} | _]} when is_json(expr) ->
+        uncalled_json_error(expr, type_ref, at, file)
+
+      # The analyzer says that this takes no type (E0056)
       {:ok, type_ref, [{:rbracket, {line, col}} | rest2]} ->
-        # Type parameter without call args — e.g., req.json[T]
         call = %AST.Call{
           target: expr,
           args: [],
@@ -2668,6 +2695,41 @@ defmodule Skein.Parser do
           else: {:ok, expr, tokens}
     end
   end
+
+  # `req.json[T]` looks as if it checks the body, so without its parentheses it is an error.
+  # One that was read as a call would have a result that nobody looks at.
+  defp uncalled_json_error(%AST.FieldAccess{subject: %{name: name}}, type, {line, col}, file) do
+    call = "#{name}.json[#{type_text(type)}]"
+
+    error = %Error{
+      code: "E0001",
+      message: "'#{call}' without '()' is not a call",
+      fix_hint: "Write #{call}()",
+      fix_code: "()",
+      span: Error.span(line, col, 1),
+      edit_kind: :insert_after,
+      fix_changes: :code
+    }
+
+    # What goes into the parentheses of a model call is not known
+    error =
+      if name == "llm",
+        do: %{
+          error
+          | fix_hint: "Write #{call}(model, system, input)",
+            fix_code: nil,
+            edit_kind: nil,
+            fix_changes: nil
+        },
+        else: error
+
+    single_error({line, col}, file, error)
+  end
+
+  defp type_text(%AST.TypeRef{name: name, params: []}), do: name
+
+  defp type_text(%AST.TypeRef{name: name, params: params}),
+    do: "#{name}[#{Enum.map_join(params, ", ", &type_text/1)}]"
 
   # Only a name or a chain of fields can be called. After anything else, a `(` opens a
   # group in the next expression.
@@ -3024,9 +3086,14 @@ defmodule Skein.Parser do
     %AST.Identifier{name: name, meta: %{line: line, col: col, file: file}}
   end
 
-  defp interpolation_expr_to_ast({:field_access, subject, field}, file) do
+  defp interpolation_expr_to_ast({:field_access, subject, {line, col}, field}, file) do
     subject_ast = interpolation_expr_to_ast(subject, file)
-    %AST.FieldAccess{subject: subject_ast, field: field, meta: subject_ast.meta}
+
+    %AST.FieldAccess{
+      subject: subject_ast,
+      field: field,
+      meta: %{line: line, col: col, file: file}
+    }
   end
 
   # ------------------------------------------------------------------
@@ -3060,8 +3127,6 @@ defmodule Skein.Parser do
   defp expect_lower_ident([{:ident, _, name} | rest], _file) do
     {:ok, name, rest}
   end
-
-  @reserved Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
 
   defp expect_lower_ident([{word, {line, col}} | _] = tokens, file) when word in @reserved do
     {:error,

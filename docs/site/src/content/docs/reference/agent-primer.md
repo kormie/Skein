@@ -69,10 +69,12 @@ module UserService {
   }
 
   handler http GET "/users/:id" (req) -> {
-    let id = Uuid.parse(req.params.id)!
-    match store.users.get(id) {
-      Ok(u)  -> respond.json(200, u)
-      Err(_) -> respond.json(404, { error: "not found" })
+    match Uuid.parse(req.params.id) {
+      Ok(id) -> match store.users.get(id) {
+        Ok(u)  -> respond.json(200, u)
+        Err(_) -> respond.json(404, { error: "not found" })
+      }
+      Err(_) -> respond.json(400, { error: "not a user id" })
     }
   }
 
@@ -211,7 +213,7 @@ RefundAgent.resume(id, Phase.Refund)             -- only along an arrow of the g
 ## Known Gotchas
 
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,
-  `req.json[T]`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
+  `req.json[T]()`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
   `queue.publish`, `topic.publish`, and `tool.call` all return
   `Result[T, E]` at runtime. Use `expr!` (crash on `Err`) or `expr?`
   (propagate) before touching the value — otherwise you get an opaque

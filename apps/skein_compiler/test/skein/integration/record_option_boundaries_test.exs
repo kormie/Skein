@@ -68,7 +68,7 @@ defmodule Skein.Integration.RecordOptionBoundariesTest do
           }
 
           handler http POST "/check_with" (req) -> {
-            let user = req.json[User]!
+            let user = req.json[User]()!
             match user == User { name: "ada", nickname: "Bob" } {
               true -> respond.json(200, "equal")
               false -> respond.json(500, "different")
@@ -76,7 +76,7 @@ defmodule Skein.Integration.RecordOptionBoundariesTest do
           }
 
           handler http POST "/check_without" (req) -> {
-            let user = req.json[User]!
+            let user = req.json[User]()!
             match user == User { name: "ada" } {
               true -> respond.json(200, "equal")
               false -> respond.json(500, "different")

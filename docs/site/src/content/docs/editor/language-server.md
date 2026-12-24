@@ -88,6 +88,7 @@ Completions are context-sensitive based on the text before the cursor:
 | After `.` | Look up the namespace and return its methods. Their signatures come from the list that the compiler uses |
 | After `store.` | Return the tables that the source declares |
 | After the name of an agent and a `.` | Return `start` and `resume` |
+| After the parameter of an HTTP handler and a `.` | Return the fields of the request, or the parameters of the route after `req.params.` |
 | After `:` or `->` | Return type completions |
 | After `@` | Return annotation names |
 | General | Keywords + types + user symbols + effect namespaces + snippets |

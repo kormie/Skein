@@ -48,6 +48,9 @@ supervisor  test  scenario  golden  on  emit  transition  stop  suspend
 true  false  implement  idempotent
 ```
 
+After a dot a reserved word is the name of a field like any other: `req.params.type` on the
+route `/:type` (§3.6).
+
 > `resume` is not reserved. An agent is resumed with a call on its name,
 > `RefundAgent.resume(id, Phase.Refund)` (§6.8), so `resume` is an ordinary
 > identifier.
@@ -341,7 +344,8 @@ cannot have the name of a type of the language (`E0011`). Those are the built-in
 
 `Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
 type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
-`req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
+`req.json[T]()`, `msg.json[T]()` and `llm.json[T](...)` have one, and they always do. Where any
+JSON will do, it is `Json`.
 
 ### 3.5 Enums
 
@@ -384,6 +388,26 @@ it is a route with a character that the path of a request cannot have: white spa
 control character, `?` or `#`. So `"/search?q=1"` is wrong, and `"/search"` answers a
 request whatever its query is.
 
+**The request.** The parameter of an `http` handler has these fields. Any other is an
+error (`E0020`):
+
+| Field | Type | What it is |
+|---|---|---|
+| `params` | one `String` field for each `:name` in the route | the text in its place in the path, percent-decoded |
+| `headers` | `Map[String, String]` | the headers, with their names in lower case |
+| `body` | `String` | the body as it was sent |
+| `method` | `String` | `"GET"`, `"POST"` and so on |
+| `path` | `String` | the path as it was sent, without the query |
+
+`req.json[T]()` reads the body as a `T`. It gives a `Result`: an `Err` if the body is not
+JSON or does not fit `T`. There are no query parameters: what comes after `?` in an address
+does not reach the handler. The type of a request has no name in the language, so a function
+takes the parts of it that it needs.
+
+**A message.** The parameter of a `queue` or `topic` handler is the value that some program
+published. The compiler cannot know its type, and lets every part of it be used as any type.
+`msg.json[T]()` checks the field `body` of a message as `req.json[T]()` does.
+
 **Which handler runs.** Every handler of a queue, a topic or a time runs. Of the `http`
 handlers only one does: the first in the source with the method and the path of the
 request. A handler that is left with nothing to answer is an error (`E0011`).
@@ -401,7 +425,7 @@ one that crashed:
 
 | Kind | What happens |
 |---|---|
-| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
 | `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
 | `schedule` | The handler runs again at its next time. |
 | a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
@@ -749,7 +773,8 @@ lifecycle_expr  = "stop" "(" ")" | "suspend" "(" expr ")"
               | "idempotent" "(" expr ")"      -- handlers only (§6.9)
 respond_expr  = "respond" "." lower_ident "(" expr* ")"
 record_lit    = UpperIdent "{" (lower_ident ":" expr)* "}"
-call_expr     = (ident | field_access) "(" args ")"
+call_expr     = (ident | field_access) ["[" type_expr "]"] "(" args ")"
+                -- only json has a type_expr, and it always does (§3.4)
                 -- the "(" must be on the same line as the callee's final
                 -- token; a "(" starting a new line begins a new expression
                 -- (grouping), never a call of the previous one
@@ -758,7 +783,7 @@ unary_op      = ("-" | "!") expr | expr ("!" | "?")
                 -- postfix "!"/"?" must start on the same line as the
                 -- expression's final token (§3.12); a line-initial "!"
                 -- is the prefix form
-field_access  = expr "." lower_ident
+field_access  = expr "." (lower_ident | keyword) -- a keyword only on the line of the "."
 fn_ref        = "&" lower_ident
 block         = "{" expr* "}"
 
@@ -950,7 +975,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum used as a value, calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum used as a value, calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
 ### 4.4 Values as JSON
 
@@ -1627,7 +1652,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
@@ -1638,7 +1663,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -1671,9 +1696,9 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
-| E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one (§3.4) |
+| E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, a call that takes none and has one, or a call of `json` without one (§3.4) |
 | E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
-| W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
+| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data (§3.11) |
@@ -1714,12 +1739,13 @@ module UserService {
   }
 
   handler http GET "/users/:id" (req) -> {
-    let id = Uuid.parse(req.params.id)!
-    let user = store.users.get(id)
-    match user {
-      Ok(u)           -> respond.json(200, u)
-      Err(NotFound)   -> respond.json(404, { error: "not found" })
-      Err(_)          -> respond.json(500, { error: "the store failed" })
+    match Uuid.parse(req.params.id) {
+      Ok(id) -> match store.users.get(id) {
+        Ok(u)         -> respond.json(200, u)
+        Err(NotFound) -> respond.json(404, { error: "not found" })
+        Err(_)        -> respond.json(500, { error: "the store failed" })
+      }
+      Err(_) -> respond.json(400, { error: "not a user id" })
     }
   }
 

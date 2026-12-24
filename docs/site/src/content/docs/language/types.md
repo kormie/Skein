@@ -40,7 +40,7 @@ List[Int]
 Map[String, User]
 ```
 
-A type takes the number of parameters that the table shows, and every other type takes none. `List`, `Map[Int]` and `Int[String]` are errors (E0056). So is a type parameter on a call: only `req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
+A type takes the number of parameters that the table shows, and every other type takes none. `List`, `Map[Int]` and `Int[String]` are errors (E0056). So is a type parameter on a call: only `req.json[T]()`, `msg.json[T]()` and `llm.json[T](...)` have one, and they always do. Where any JSON will do, it is `Json`.
 
 These parse into `%AST.TypeRef{}` nodes with populated `params` lists.
 
@@ -295,7 +295,7 @@ module Shipping {
   }
 
   handler http POST "/orders" (req) -> {
-    let order = req.json[Order]!
+    let order = req.json[Order]()?
     match order.last {
       Placed -> respond.json(202, order)
       Shipped(code, stage) -> respond.json(200, order)

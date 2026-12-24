@@ -2465,8 +2465,8 @@ defmodule Skein.AnalyzerTest do
       errors =
         analyze_errors("""
         module M {
-          fn decide(data: String) -> String {
-            llm.json("claude-sonnet-4-5", "Return JSON.", data)!
+          fn decide(data: String) -> Json {
+            llm.json[Json]("claude-sonnet-4-5", "Return JSON.", data)!
           }
         }
         """)
@@ -2511,8 +2511,8 @@ defmodule Skein.AnalyzerTest do
                module M {
                  capability model("anthropic", "claude-sonnet-4-5")
 
-                 fn decide(data: String) -> String {
-                   llm.json("claude-sonnet-4-5", "Return JSON.", data)!
+                 fn decide(data: String) -> Json {
+                   llm.json[Json]("claude-sonnet-4-5", "Return JSON.", data)!
                  }
                }
                """)

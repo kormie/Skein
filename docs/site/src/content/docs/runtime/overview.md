@@ -329,7 +329,7 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 
 ### `Skein.Runtime.Request`
 
-Provides request body parsing and validation for `req.json[T]` expressions in handlers.
+Provides request body parsing and validation for `req.json[T]()` and `msg.json[T]()` in handlers.
 
 **API:**
 

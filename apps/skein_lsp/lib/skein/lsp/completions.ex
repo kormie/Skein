@@ -6,6 +6,7 @@ defmodule Skein.Lsp.Completions do
   - Keywords and declaration starters
   - Built-in types
   - Effect namespaces and their methods
+  - The fields of a request, and the parameters of its route
   - User-defined symbols from the current file's AST
   """
 
@@ -16,6 +17,7 @@ defmodule Skein.Lsp.Completions do
     Position
   }
 
+  alias Skein.Analyzer.Requests
   alias Skein.EffectABI
 
   @doc """
@@ -34,6 +36,7 @@ defmodule Skein.Lsp.Completions do
 
           store_table_completions(namespace, source) ++
             agent_completions(namespace, source) ++
+            request_completions(source, line, character) ++
             effect_method_completions(namespace) ++ type_method_completions(namespace, ast)
 
         # After "@" — provide annotation completions
@@ -302,6 +305,64 @@ defmodule Skein.Lsp.Completions do
     else
       []
     end
+  end
+
+  # This too is read from the text. The declaration that the cursor is in is the last one
+  # that starts on a line above it. If that is a handler, its parameter is the request until
+  # something else has the name.
+  defp request_completions(source, line, character) do
+    declaration =
+      source
+      |> String.split("\n")
+      |> Enum.take(line + 1)
+      |> List.update_at(-1, &String.slice(&1, 0, character))
+      |> Enum.join("\n")
+      |> String.split(
+        ~r/\n\s*(?=(handler|fn|type|enum|tool|agent|supervisor|capability|test|scenario|golden)\s)/
+      )
+      |> List.last()
+
+    with [head, route, request] <-
+           Regex.run(~r/\Ahandler\s+http\s[^"\n]*"([^"]*)"\s*\(\s*(\w+)\s*\)/, declaration),
+         body = String.replace_prefix(declaration, head, ""),
+         [access, ^request | params] <- Regex.run(~r/\b(\w+)\.(params\.)?\s*\z/, body),
+         false <- named_again?(request, String.replace_suffix(body, access, "")) do
+      if params == [], do: request_fields(request), else: route_parameters(route)
+    else
+      _ -> []
+    end
+  end
+
+  # By a `let` that is finished, or in the pattern of a match arm
+  defp named_again?(name, text),
+    do: text =~ ~r/\blet\s+#{name}\s*=\s*\S|\b#{name}\b[\w\s,()]*(\bif\b[^\n]*)?->/
+
+  defp request_fields(request) do
+    fields =
+      for name <- Requests.fields(),
+          do: %CompletionItem{
+            label: name,
+            detail: "Part of the request",
+            kind: CompletionItemKind.field()
+          }
+
+    json = %CompletionItem{
+      label: "json",
+      detail: "Read the body as a type",
+      documentation: "#{request}.json[T]() -> Result[T, _]",
+      kind: CompletionItemKind.method()
+    }
+
+    fields ++ [json]
+  end
+
+  defp route_parameters(route) do
+    for name <- Requests.readable_parameters(route),
+        do: %CompletionItem{
+          label: name,
+          detail: "Parameter of the route",
+          kind: CompletionItemKind.field()
+        }
   end
 
   defp effect_method_completions(namespace) do

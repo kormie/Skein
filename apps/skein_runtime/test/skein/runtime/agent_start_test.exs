@@ -179,7 +179,7 @@ defmodule Skein.Runtime.AgentStartTest do
          %{mod: mod} do
       [%{route: "/refunds/:ticket", handler: handler}] = mod.__handlers__()
 
-      request = %{params: %{"ticket" => "t-1"}, headers: %{}, body: ""}
+      request = %{params: %{ticket: "t-1"}, headers: %{}, body: ""}
       response = apply(mod, handler, [request])
       assert elem(response, 1) == 202
       assert_receive {:model_asked, pid, "t-1"}

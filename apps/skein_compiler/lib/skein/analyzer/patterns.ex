@@ -37,9 +37,10 @@ defmodule Skein.Analyzer.Patterns do
           {shape(), [{String.t(), Analyzer.skein_type()}], [Error.t()]}
   def read(%AST.Wildcard{}, _type, _env), do: {:_, [], []}
 
-  # A type that nobody declared has an error of its own. ("state" is the state of an agent.)
-  def read(pattern, {:user_type, name}, env)
-      when not is_map_key(env.types, name) and name != "state",
+  # A type that nobody declared has an error of its own. A name in lower case is a record of
+  # the compiler, such as the state of an agent or the request of a handler.
+  def read(pattern, {:user_type, <<first, _::binary>> = name}, env)
+      when first in ?A..?Z and not is_map_key(env.types, name),
       do: {:_, open_bindings([pattern], env), []}
 
   def read(%AST.Identifier{name: <<first, _::binary>> = name}, type, _env)

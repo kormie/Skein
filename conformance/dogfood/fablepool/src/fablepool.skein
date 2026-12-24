@@ -974,7 +974,7 @@ module Fablepool {
 
   -- POST /ingest {"source": "...", "content": "..."} -> persists one evidence op.
   handler http POST "/ingest" (req) -> {
-    let parsed = req.json[IngestReq]
+    let parsed = req.json[IngestReq]()
     match parsed {
       Err(_) -> respond.json(400, { error: "expected {source, content}" })
       Ok(data) -> {

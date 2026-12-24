@@ -162,7 +162,8 @@ defmodule Skein.LexerTest do
       assert [
                {:literal, "id: "},
                {:interpolation,
-                {:field_access, {:field_access, {:ident, {1, 8}, "req"}, "params"}, "id"}}
+                {:field_access, {:field_access, {:ident, {1, 8}, "req"}, {1, 12}, "params"},
+                 {1, 19}, "id"}}
              ] = segments
     end
 

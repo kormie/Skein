@@ -19,6 +19,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Names
   alias Skein.Analyzer.Patterns
   alias Skein.Analyzer.Purity
+  alias Skein.Analyzer.Requests
   alias Skein.Analyzer.SupervisorChecks
   alias Skein.Analyzer.Scenarios
   alias Skein.Analyzer.Warnings
@@ -26,6 +27,9 @@ defmodule Skein.Analyzer do
 
   # What `state` is in the handler of an agent: see `AgentChecks.state_record/1`.
   @agent_state {:user_type, "state"}
+
+  # The records that the parameter of an HTTP handler is made of
+  @request_types Requests.types()
 
   @type skein_type ::
           :int
@@ -507,6 +511,9 @@ defmodule Skein.Analyzer do
     # of a nested agent has those of the module as well, and the module reports them.
     own_caps_env = %{env | capabilities: Map.get(env, :own_capabilities, env.capabilities)}
     errors = errors ++ Warnings.check_unused_capabilities(all_decls, own_caps_env)
+
+    # Pass 9: Unused binding warnings
+    errors = errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
 
     # Only a handler can call idempotent(), and not a fn
     errors ++ check_idempotent_in_agent_fns(ast.fns, env)
@@ -1112,7 +1119,9 @@ defmodule Skein.Analyzer do
                 "Type mismatch in store.#{table}.#{method}: parameter '#{param_name}' expects " <>
                   "#{format_type(expected_type)}, got #{format_type(actual_type)}",
               location: location_from_meta(meta, env.file),
-              fix_hint: "Pass a #{format_type(expected_type)} value for '#{param_name}'",
+              fix_hint:
+                "Pass a #{format_type(expected_type)} value for '#{param_name}'"
+                |> mismatch_hint(actual_type, expected_type, env),
               fix_code: nil
             }
           ]
@@ -1121,8 +1130,8 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp effect_call_return_type("llm", "json", _args, %AST.TypeRef{} = type_param, env) do
-    {:result, resolve_type(type_param, env.types), {:enum, "LlmError"}}
+  defp effect_call_return_type("llm", "json", _args, type_param, env) do
+    {:result, json_type(type_param, env), {:enum, "LlmError"}}
   end
 
   defp effect_call_return_type("tool", "call", [tool | _], _type_param, env) do
@@ -1142,6 +1151,52 @@ defmodule Skein.Analyzer do
     @effect_return_types
     |> Map.get({namespace, method}, :dynamic)
     |> normalize_enum_refs(env)
+  end
+
+  # The `T` of `json[T]`. Without one the value may be anything, so that E0056 is the only
+  # error.
+  defp json_type(nil, _env), do: :dynamic
+  defp json_type(%AST.TypeRef{} = type, env), do: resolve_type(type, env.types)
+
+  defp effect_type_errors("llm", "json", type_param, meta, env),
+    do: missing_type_errors("llm.json", "model, system, input", type_param, meta, env)
+
+  defp effect_type_errors(_namespace, _method, _type_param, _meta, _env), do: []
+
+  # `json` reads JSON as a type. If a call could leave the type out, nothing would check
+  # what it gives.
+  defp missing_type_errors(callee, args, nil, meta, env) do
+    [
+      %Error{
+        code: "E0056",
+        severity: :error,
+        message: "'#{callee}' takes 1 type parameter(s), got 0",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          "Write #{callee}[T](#{args}), with the type that the JSON has to fit in the place " <>
+            "of T. If any JSON will do, write #{callee}[Json](#{args})",
+        fix_code: "#{callee}[T](#{args})",
+        fix_changes: :code
+      }
+    ]
+  end
+
+  defp missing_type_errors(_callee, _args, _type_param, _meta, _env), do: []
+
+  defp json_argument_errors(_name, [], _meta, _env), do: []
+
+  defp json_argument_errors(name, args, meta, env) do
+    [
+      %Error{
+        code: "E0020",
+        severity: :error,
+        message: "'#{name}.json' expects 0 argument(s), got #{length(args)}",
+        location: location_from_meta(meta, env.file),
+        fix_hint: "It reads the body of '#{name}', and needs nothing else",
+        fix_code: "#{name}.json[T]()",
+        fix_changes: :code
+      }
+    ]
   end
 
   # The effect tables write an error enum as {:user_type, "LlmError"}, and a resolved
@@ -1383,7 +1438,9 @@ defmodule Skein.Analyzer do
         message:
           "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+        fix_hint:
+          "Pass a #{format_type(expected)} value for '#{param_name}'"
+          |> mismatch_hint(actual, expected, env),
         fix_code: "#{namespace}.#{method}(#{param_name}: value)",
         fix_changes: :code
       }
@@ -2065,12 +2122,9 @@ defmodule Skein.Analyzer do
     Enum.flat_map(handlers, &check_handler(&1, env))
   end
 
-  defp check_handler(%AST.Handler{param: param, body: body} = handler, env) do
-    # Add the request parameter to scope as :dynamic (runtime-provided map).
-    # It is the one value that has a function, `json`. A schedule handler may
-    # have no parameter.
-    variables = if param, do: Map.put(env.variables, param, :dynamic), else: env.variables
-    handler_env = env |> Map.put(:variables, variables) |> Map.put(:request, param)
+  defp check_handler(%AST.Handler{body: body} = handler, env) do
+    variables = Map.merge(env.variables, Requests.variables(handler))
+    handler_env = env |> Map.put(:variables, variables) |> Map.put(:handler, handler)
 
     {type, errors} = infer_type(body, handler_env)
     note_types(handler, [type])
@@ -2195,7 +2249,9 @@ defmodule Skein.Analyzer do
                   message:
                     "Tool '#{tool}' output field '#{fname}' expects #{format_type(expected)}, got #{format_type(vtype)}",
                   location: location_from_meta(meta, env.file),
-                  fix_hint: "Provide a #{format_type(expected)} for '#{fname}'",
+                  fix_hint:
+                    "Provide a #{format_type(expected)} for '#{fname}'"
+                    |> mismatch_hint(vtype, expected, env),
                   fix_code: nil
                 }
               ]
@@ -2885,7 +2941,9 @@ defmodule Skein.Analyzer do
                         message:
                           "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{format_type(expected)}, got #{format_type(actual)}",
                         location: location_from_meta(meta, env.file),
-                        fix_hint: "Pass a value of type #{format_type(expected)}",
+                        fix_hint:
+                          "Pass a value of type #{format_type(expected)}"
+                          |> mismatch_hint(actual, expected, env),
                         fix_code: nil
                       }
                     ]
@@ -2941,15 +2999,18 @@ defmodule Skein.Analyzer do
             {effect_call_return_type(mod_name, fn_name, args, type_param, env),
              args_errors ++
                effect_call_arity_errors(mod_name, fn_name, args, meta, env) ++
+               effect_type_errors(mod_name, fn_name, type_param, meta, env) ++
                effect_call_type_errors(mod_name, fn_name, args_results, meta, env)}
 
           effect_namespace?(mod_name) ->
             {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
 
-          # req.json[T]() and msg.json[T](), on the parameter of the handler.
-          fn_name == "json" and match?(%AST.TypeRef{}, type_param) and args == [] and
-            mod_name == Map.get(env, :request) and env.variables[mod_name] == :dynamic ->
-            {{:result, resolve_type(type_param, env.types), :unknown}, args_errors}
+          # req.json[T]() and msg.json[T](), on what the handler got.
+          fn_name == "json" and Requests.json?(mod_name, env) ->
+            {{:result, json_type(type_param, env), :unknown},
+             args_errors ++
+               missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
+               json_argument_errors(mod_name, args, meta, env)}
 
           # Tool error construction (ErrName.from(cause)): the runtime shape is
           # {:err_atom, cause} and there is no type for tool error variants, so
@@ -3319,7 +3380,9 @@ defmodule Skein.Analyzer do
                       message:
                         "Field '#{fname}' of '#{name}' expects #{format_type(expected)}, got #{format_type(vtype)}",
                       location: location_from_meta(meta, env.file),
-                      fix_hint: "Provide a #{format_type(expected)} for '#{fname}'",
+                      fix_hint:
+                        "Provide a #{format_type(expected)} for '#{fname}'"
+                        |> mismatch_hint(vtype, expected, env),
                       fix_code: nil
                     }
                   ]
@@ -3421,7 +3484,9 @@ defmodule Skein.Analyzer do
                 message:
                   "Argument #{index} to '#{name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                 location: location_from_meta(meta, env.file),
-                fix_hint: "Pass a #{format_type(expected)} value",
+                fix_hint:
+                  "Pass a #{format_type(expected)} value"
+                  |> mismatch_hint(actual, expected, env),
                 fix_code: nil
               }
             ]
@@ -3493,11 +3558,36 @@ defmodule Skein.Analyzer do
           message:
             "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
           location: location_from_meta(meta, env.file),
-          fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+          fix_hint:
+            "Pass a #{format_type(expected)} value for '#{param_name}'"
+            |> mismatch_hint(actual, expected, env),
           fix_code: "#{name}(#{param_name}: value)",
           fix_changes: :code
         }
       end
+    end
+  end
+
+  # The library function that reads a type from a text, such as `Int.parse`
+  @parsers for {module, %{"parse" => %{return_type: {:result, type, _}}}} <- @stdlib_registry,
+               into: %{},
+               do: {type, "#{module}.parse"}
+
+  # The hint for a value of another type than the one that is needed. `usual` is enough for
+  # most. But a parameter of a route is a String, and a program often needs the Uuid or the
+  # Int in it.
+  defp mismatch_hint(usual, actual, expected, env) do
+    whole = Requests.whole_value_hint(actual, env)
+
+    cond do
+      whole ->
+        whole
+
+      actual == :string and is_map_key(@parsers, expected) ->
+        "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
+
+      true ->
+        usual
     end
   end
 
@@ -3511,6 +3601,13 @@ defmodule Skein.Analyzer do
     case Enum.find(filled, &(&1.name == field)) do
       %AST.Field{type: type} -> {resolve_type(type, env.types), errors}
       nil -> {:unknown, errors ++ [state_field_error(field, meta, env)]}
+    end
+  end
+
+  defp infer_field_access_type({type, errors}, field, meta, env) when type in @request_types do
+    case Requests.field(type, field, meta, env) do
+      {:ok, type} -> {type, errors}
+      {:error, error} -> {:unknown, errors ++ [error]}
     end
   end
 
@@ -3568,13 +3665,24 @@ defmodule Skein.Analyzer do
                 severity: :error,
                 message: "Cannot access field '#{field}' on type #{format_type(other)}",
                 location: location_from_meta(meta, env.file),
-                fix_hint: "Field access is only supported on user-defined types",
+                fix_hint: no_field_hint(other, field, env),
                 fix_code: nil
               }
             ]
         }
     end
   end
+
+  defp no_field_hint({:map, _, _}, field, _env),
+    do: "A map has keys and no fields: Map.get(map, \"#{field}\") gives an Option"
+
+  defp no_field_hint(:string, _field, %{handler: %AST.Handler{source: "http", param: param}}) do
+    "A String has no fields. To use the fields of a JSON body, read it as a type first, " <>
+      "with #{param}.json[T]()"
+  end
+
+  defp no_field_hint(_type, _field, _env),
+    do: "Field access is only supported on user-defined types"
 
   # A field of `state` that cannot be read: nothing fills it, or it does not exist.
   defp state_field_error(field, meta, %{agent: agent} = env) do
@@ -3704,7 +3812,9 @@ defmodule Skein.Analyzer do
                       message:
                         "Type mismatch in '#{enum_name}.#{variant_name}': field '#{field_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                       location: location_from_meta(meta, env.file),
-                      fix_hint: "Pass a #{format_type(expected)} for '#{field_name}'",
+                      fix_hint:
+                        "Pass a #{format_type(expected)} for '#{field_name}'"
+                        |> mismatch_hint(actual, expected, env),
                       fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
                       fix_changes: :code
                     }
@@ -4930,6 +5040,12 @@ defmodule Skein.Analyzer do
         @stdlib_registry[module][name] ->
           call = "#{module}.#{name}(#{head}#{if args != [], do: ", ..."})"
           {"E0020", "'#{head}.#{name}' cannot be called", "Write #{call}", call}
+
+        # The parameter of the handler gets here only if something else has its name now
+        name == "json" and match?(%{handler: %AST.Handler{param: ^head}}, env) ->
+          {"E0020", "'#{head}.json' cannot be called",
+           "'#{head}' is another value here, and not what the handler got. " <>
+             "Give that value another name", nil}
 
         name == "json" ->
           {"E0020", "'#{head}.json' cannot be called",

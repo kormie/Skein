@@ -86,11 +86,11 @@ defmodule Skein.Runtime.FailedHandlerTest do
           handler http GET "/variant" (req) -> { outcome() }
 
           handler http POST "/orders" (req) -> {
-            let order = req.json[Order]?
+            let order = req.json[Order]()?
             respond.json(201, order)
           }
 
-          handler http POST "/last" (req) -> { req.json[Order] }
+          handler http POST "/last" (req) -> { req.json[Order]() }
         }
         """)
 
@@ -315,7 +315,7 @@ defmodule Skein.Runtime.FailedHandlerTest do
         module FailedMessage {
           capability queue.consume("jobs")
           type Job { id: String }
-          handler queue "jobs" (msg) -> { let job = msg.json[Job]?  Ok(job.id) }
+          handler queue "jobs" (msg) -> { let job = msg.json[Job]()?  Ok(job.id) }
         }
         """)
 

@@ -381,6 +381,26 @@
 - **Changed: the name of an enum, or a variant without its data, is not a value** (E0020).
 - **Changed: `tool.call`, `tool.list`, `tool.schema` and `respond.*` with the wrong number of arguments
   are an error** (E0020), as for every other call. They compiled, and failed when they ran.
+- **Changed: the request of an HTTP handler has a type.** `req.params` has one `String` for each
+  `:name` in the route, `req.headers` is a `Map[String, String]` with its names in lower case, and
+  `req.body`, `req.path` and `req.method` are `String`. Any other field is an error (E0020) that lists
+  the fields there are, or has the near one as a fix. Before, `req.nope` or `req.params.idd` compiled
+  and failed when a request came in. `let r = req` keeps the type, and a reserved word can be the name
+  of a field: `req.params.type` on the route `/:type`.
+- **Changed: a route parameter is a `String`, and the compiler holds you to it.** Where a function, a
+  record or a store key needs a `Uuid` or an `Int`, read it first, and match on the result:
+  `match Uuid.parse(req.params.id) { Ok(id) -> ... Err(_) -> respond.json(400, "not an id") }`. A `?`
+  or `!` there answers a wrong address with status 500.
+- **Changed: `req.json[T]` and `msg.json[T]` need their `()`** (E0001, with a fix). Without it the
+  check of the body looked as if it was there, and nobody saw its result.
+- **Changed: `json` needs its type** (E0056). If any JSON will do, write `llm.json[Json](...)`.
+- **Fixed: `req.method` is text,** `"GET"`, `"POST"` and so on. `req.method == "POST"` was always false.
+- **Added: W0001 for an unused name in a handler or an agent,** as in a function, and for the result of
+  a `json` that nothing looks at.
+- **Fixed: an error about a field in a text,** such as `"${user.nam}"`, points at the field and not at
+  the start of the name.
+- **Added: the editor offers the parts of a request** after `req.` and the parameters of the route after
+  `req.params.`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

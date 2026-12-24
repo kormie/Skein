@@ -49,7 +49,7 @@ defmodule Skein.ASTTest do
 
     handler http GET "/items/:id" (req) -> {
       idempotent(req.params.id)
-      respond.json(200, req.json[Item]!)
+      respond.json(200, req.json[Item]()!)
     }
 
     tool Shop.Price {
