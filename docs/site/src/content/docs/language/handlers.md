@@ -504,4 +504,5 @@ The analyzer checks that each handler type has its required capability declared.
 ```
 Error: src/orders.skein:2: Capability 'queue.consume' required but not declared. Queue handlers require this capability.
   hint: Add a capability declaration to the module: capability queue.consume
+  note: `capability queue.consume` changes what the program is allowed to do, not the code. Get it approved first.
 ```
