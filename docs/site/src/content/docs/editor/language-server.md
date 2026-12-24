@@ -43,6 +43,8 @@ Source text
         └── {:ok, ast}       → No diagnostics
 ```
 
+The server checks one file at a time. It does not find two files that disagree, such as two with a module of one name: `skein build`, `skein test` and `skein run` do.
+
 Each `Skein.Error` is converted to an LSP `Diagnostic` with:
 - Position mapped from 1-indexed (Skein) to 0-indexed (LSP)
 - Severity mapped from `:error`/`:warning` to LSP severity levels
