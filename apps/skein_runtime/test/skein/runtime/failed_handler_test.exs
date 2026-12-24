@@ -34,7 +34,9 @@ defmodule Skein.Runtime.FailedHandlerTest do
     router.call(Plug.Test.conn(method, path, body), router.init([]))
   end
 
-  defp spans(kind), do: for(%{kind: ^kind} = span <- EventStore.recent(100), do: span)
+  # What the handlers did, without the publishing of the message.
+  defp spans(kind),
+    do: for(%{kind: ^kind} = span <- EventStore.recent(100), span[:method] != :publish, do: span)
 
   # The work of these handlers is a message to the test.
   defp report_to_test(tag) do

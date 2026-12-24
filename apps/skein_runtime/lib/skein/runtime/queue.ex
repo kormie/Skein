@@ -26,6 +26,7 @@ defmodule Skein.Runtime.Queue do
   use GenServer
 
   alias Skein.Runtime.BackgroundHandler
+  alias Skein.Runtime.Trace
 
   @doc """
   Starts the queue dispatcher process.
@@ -77,15 +78,17 @@ defmodule Skein.Runtime.Queue do
   """
   @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
   def publish(queue_name, message, capabilities) do
-    case Skein.Runtime.Capability.check_scoped("queue.publish", queue_name, capabilities) do
-      :ok ->
-        publish(queue_name, message)
-        {:ok, queue_name}
+    Trace.with_span(%{kind: :queue, method: :publish, queue: queue_name}, fn ->
+      case Skein.Runtime.Capability.check_scoped("queue.publish", queue_name, capabilities) do
+        :ok ->
+          publish(queue_name, message)
+          {:ok, queue_name}
 
-      {:error, reason} ->
-        # PublishError.Denied(reason) — the frozen ABI form (C2/#297).
-        {:error, {:denied, reason}}
-    end
+        {:error, reason} ->
+          # PublishError.Denied(reason) — the frozen ABI form (C2/#297).
+          {:error, {:denied, reason}}
+      end
+    end)
   end
 
   @doc """
