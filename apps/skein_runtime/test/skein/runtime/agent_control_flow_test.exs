@@ -9,6 +9,8 @@ defmodule Skein.Runtime.AgentControlFlowTest do
 
   import ExUnit.CaptureLog
 
+  @moduletag :capture_log
+
   alias Skein.Runtime.Agent
   alias Skein.Runtime.EventStore
 

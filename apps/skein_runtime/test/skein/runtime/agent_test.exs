@@ -1,6 +1,8 @@
 defmodule Skein.Runtime.AgentTest do
   use ExUnit.Case, async: false
 
+  @moduletag :capture_log
+
   alias Skein.Runtime.Agent, as: RuntimeAgent
 
   # Helper: compile a Skein agent source string and return the loaded module

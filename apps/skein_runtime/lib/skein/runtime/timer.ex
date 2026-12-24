@@ -10,6 +10,7 @@ defmodule Skein.Runtime.Timer do
   use GenServer
 
   alias Skein.Runtime.Capability
+  alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
   alias Skein.Runtime.Trace
 
@@ -262,10 +263,13 @@ defmodule Skein.Runtime.Timer do
   end
 
   # Work bodies run in a temporary supervised task (the process.spawn
-  # primitive), so a crashing body never takes down the timer manager.
+  # primitive), so a crashing body never takes down the timer manager. The event says
+  # how the work went, so the task writes it, when it ends.
   defp safe_execute({:named_work, task_name, work}) do
-    Trace.with_span(%{kind: :timer, event: :fire, task: task_name}, fn ->
-      Skein.Runtime.Process.start_supervised_task(~s(timer "#{task_name}"), work)
+    span = %{kind: :timer, event: :fire, task: task_name}
+
+    Skein.Runtime.Process.start_supervised_task(fn ->
+      Run.new(fn -> Skein.Runtime.Process.run_task(~s(timer "#{task_name}"), span, work) end)
     end)
   end
 

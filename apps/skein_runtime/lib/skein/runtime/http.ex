@@ -69,6 +69,7 @@ defmodule Skein.Runtime.Http do
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
+  alias Skein.Runtime.ReplayError
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
@@ -197,13 +198,16 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  defp span(%{method: method, url: url, redirect: nil}) do
+  # What was sent and what came back is recorded, so that a golden test can compare the
+  # one and give the other. The headers that we send are not: they can hold a password.
+  defp span(%{method: method, url: url, body: body, redirect: redirect}) do
     %{kind: :http, method: method, url: url}
+    |> put_present(:request_body, body)
+    |> put_present(:redirected_from, redirect && redirect.from)
   end
 
-  defp span(%{method: method, url: url, redirect: redirect}) do
-    %{kind: :http, method: method, url: url, redirected_from: redirect.from}
-  end
+  defp put_present(span, _field, nil), do: span
+  defp put_present(span, field, value), do: Map.put(span, field, value)
 
   # Names the answer that sent us here. After a 303 the program must be able to
   # tell that its write was received, although the call as a whole is refused.
@@ -314,8 +318,8 @@ defmodule Skein.Runtime.Http do
     end
   end
 
-  defp dispatch_replay_or_live(%{method: method, url: url} = request) do
-    case Replay.next_response(:http, %{method: method, url: url}) do
+  defp dispatch_replay_or_live(%{method: method, url: url, body: body} = request) do
+    case Replay.next_response(:http, %{method: method, url: url, request_body: body}) do
       :no_replay ->
         # Under `skein test`, an outbound request with no implement/replay is
         # blocked unless the host was explicitly allowed — raising so a program's
@@ -328,14 +332,6 @@ defmodule Skein.Runtime.Http do
 
       {:ok, recorded} ->
         {recorded_result(request, recorded), %{replayed: true}}
-
-      :exhausted ->
-        {{:error,
-          {:denied, "Replay trace exhausted: no recorded http event remains for #{method} #{url}"}},
-         %{replayed: true}}
-
-      {:mismatch, message} ->
-        {{:error, {:denied, message}}, %{replayed: true}}
     end
   end
 
@@ -355,16 +351,23 @@ defmodule Skein.Runtime.Http do
   # status/body/headers. A redirect leads to the next recorded event, but only if
   # the recording shows that it was followed: older recordings hold redirects that
   # went to the program as Status. A call that got no answer has no status.
-  defp recorded_result(_request, %{"status" => nil} = recorded),
-    do: {:error, recorded_error(recorded)}
-
-  defp recorded_result(request, %{"status" => status, "response_body" => body} = recorded) do
+  defp recorded_result(request, %{"status" => status} = recorded) when status != nil do
+    body = recorded["response_body"] || ""
     headers = recorded["response_headers"] || %{}
 
     if recorded["redirected_to"],
-      do: answer(request, status, body || "", headers),
-      else: classify_response(status, body || "", headers)
+      do: answer(request, status, body, headers),
+      else: classify_response(status, body, headers)
   end
+
+  # Written by a person: without this, the body would look like no answer at all.
+  defp recorded_result(request, %{"response_body" => body}) when body != nil do
+    raise ReplayError,
+          "The recording of http.#{request.method} #{request.url} has a 'response_body' " <>
+            "and no 'status'."
+  end
+
+  defp recorded_result(_request, recorded), do: {:error, recorded_error(recorded)}
 
   defp recorded_error(%{"error" => "Timeout"}), do: :timeout
   defp recorded_error(%{"error" => "ConnectionFailed"}), do: :connection_failed

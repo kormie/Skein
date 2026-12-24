@@ -10,6 +10,9 @@ defmodule Skein.Runtime.Process do
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.HandlerError
+  alias Skein.Runtime.Replay
+  alias Skein.Runtime.ReplayError
+  alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
   alias Skein.Runtime.Trace
 
@@ -135,13 +138,29 @@ defmodule Skein.Runtime.Process do
     case Capability.check_scoped("process.spawn", pool, capabilities) do
       :ok ->
         ensure_started()
+        id = recorded_id(task_name) || Run.new_id()
+        span = %{kind: :process, method: :spawn, task: task_name, pool: pool, instance_id: id}
+
         # Capture the scenario capability context here, in the spawning process,
         # so the spawned body resolves effects identically to inline work (#282).
-        bound = SpawnContext.bind(fun)
+        work =
+          SpawnContext.bind_part(
+            fn ->
+              try do
+                run_task(~s(task "#{task_name}"), %{span | method: :run}, fun)
+              rescue
+                # The golden test says what differs, and OTP reports no crash next to it.
+                error in ReplayError -> exit({:shutdown, error})
+              end
+            end,
+            id
+          )
 
-        Trace.with_span(%{kind: :process, method: :spawn, task: task_name, pool: pool}, fn ->
-          start_supervised_task(~s(task "#{task_name}"), bound)
-        end)
+        with {:ok, pid} = started <-
+               Trace.with_span(span, fn -> start_supervised_task(work) end) do
+          settle(pid)
+          started
+        end
 
       {:error, _reason} = error ->
         error
@@ -150,21 +169,42 @@ defmodule Skein.Runtime.Process do
 
   @doc false
   # Runs `fun` in a temporary supervised Task — the crash-isolation primitive
-  # behind `process.spawn` work bodies, also used by Timer task bodies. If `fun`
-  # returns an `Err`, the task crashes with it, so that OTP reports it. `name`
-  # says in that report which task it was.
-  @spec start_supervised_task(String.t(), (-> any())) :: {:ok, pid()} | {:error, String.t()}
-  def start_supervised_task(name, fun) when is_binary(name) and is_function(fun, 0) do
+  # behind `process.spawn` work bodies, also used by Timer task bodies.
+  @spec start_supervised_task((-> any())) :: {:ok, pid()} | {:error, String.t()}
+  def start_supervised_task(fun) when is_function(fun, 0) do
     ensure_started()
 
     case DynamicSupervisor.start_child(__MODULE__, %{
            id: make_ref(),
-           start: {Task, :start_link, [fn -> HandlerError.check!(fun.(), name) end]},
+           start: {Task, :start_link, [fun]},
            restart: :temporary
          }) do
       {:ok, pid} -> {:ok, pid}
       {:error, reason} -> {:error, inspect(reason)}
     end
+  end
+
+  @doc false
+  # Does the work of such a task. Nobody waits for it, so the event that says how it
+  # went is written when it ends. If `work` returns an `Err`, the task crashes with it,
+  # so that OTP reports it. `name` says in that report which task it was.
+  @spec run_task(String.t(), map(), (-> any())) :: any()
+  def run_task(name, span, work),
+    do: Trace.with_span(span, fn -> HandlerError.check!(work.(), name) end)
+
+  # In a golden test a task has the id that it had in the recording.
+  defp recorded_id(task_name) do
+    with {:ok, spawned} <- Replay.next_event(:process, %{method: :spawn, task: task_name}),
+         do: spawned["instance_id"],
+         else: (:no_replay -> nil)
+  end
+
+  # In a golden test, waits until the task has ended.
+  defp settle(pid) do
+    Replay.settle(fn ->
+      monitor = Process.monitor(pid)
+      receive do: ({:DOWN, ^monitor, :process, ^pid, _reason} -> :ok)
+    end)
   end
 
   @doc """

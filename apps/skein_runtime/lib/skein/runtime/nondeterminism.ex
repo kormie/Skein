@@ -34,33 +34,29 @@ defmodule Skein.Runtime.Nondeterminism do
   @spec instant() :: binary()
   def instant, do: generate(:instant)
 
+  # The value is recorded on the span, so that the trace replays.
   defp generate(kind) do
-    case CapabilityStack.resolve(Atom.to_string(kind)) do
-      {:implement, provider} -> provider.()
-      :no_provider -> via_replay_or_live(kind)
-    end
-  end
-
-  # Replay serves the recorded value; otherwise a live value is generated and
-  # recorded on the span so the trace replays.
-  defp via_replay_or_live(kind) do
     Trace.with_recorded_span(%{kind: kind}, fn ->
-      case Replay.next_response(kind) do
-        {:ok, recorded} ->
-          {recorded_value(recorded), %{replayed: true}}
+      case CapabilityStack.resolve(Atom.to_string(kind)) do
+        {:implement, provider} ->
+          value = provider.()
+          {value, %{value: value, implemented: true}}
 
-        :exhausted ->
-          {{:replay_exhausted, kind}, %{replayed: true}}
-
-        {:mismatch, message} ->
-          {{:replay_mismatch, message}, %{replayed: true}}
-
-        :no_replay ->
-          value = test_default_or_live(kind)
-          {value, %{value: value}}
+        :no_provider ->
+          replayed_or_new(kind)
       end
     end)
-    |> unwrap_replay_result()
+  end
+
+  defp replayed_or_new(kind) do
+    case Replay.next_response(kind) do
+      {:ok, value} ->
+        {value, %{replayed: true}}
+
+      :no_replay ->
+        value = test_default_or_live(kind)
+        {value, %{value: value}}
+    end
   end
 
   # Under `skein test`, an unimplemented/unrecorded generator gets a deterministic
@@ -75,17 +71,6 @@ defmodule Skein.Runtime.Nondeterminism do
 
   defp deterministic(:uuid), do: TestPolicy.next_uuid()
   defp deterministic(:instant), do: TestPolicy.next_instant()
-
-  defp unwrap_replay_result({:replay_exhausted, kind}),
-    do: raise(RuntimeError, "Replay trace exhausted: no recorded #{kind} value remains")
-
-  defp unwrap_replay_result({:replay_mismatch, message}), do: raise(RuntimeError, message)
-  defp unwrap_replay_result(value), do: value
-
-  # Recorded events carry the value under :value / "value".
-  defp recorded_value(%{value: value}), do: value
-  defp recorded_value(%{"value" => value}), do: value
-  defp recorded_value(other), do: other
 
   defp live(:uuid), do: Stdlib.Uuid.new()
   defp live(:instant), do: Stdlib.Instant.now()

@@ -7,7 +7,7 @@ defmodule Skein.Runtime.NondeterminismTest do
   """
   use ExUnit.Case, async: false
 
-  alias Skein.Runtime.{CapabilityStack, Instant, Replay, Trace, Uuid}
+  alias Skein.Runtime.{CapabilityStack, EventStore, Instant, Replay, Trace, Uuid}
 
   @uuid_caps [%{kind: "uuid", params: []}]
   @instant_caps [%{kind: "instant", params: []}]
@@ -73,6 +73,18 @@ defmodule Skein.Runtime.NondeterminismTest do
         )
 
       assert now == "2020-01-01T00:00:00Z"
+    end
+
+    test "a value of a provider is in the event log, like any other" do
+      CapabilityStack.with_envelope(
+        envelope(%{"uuid" => fn -> "u-1" end, "instant" => fn -> "2020-01-01T00:00:00Z" end}),
+        fn -> {Uuid.new(@uuid_caps), Instant.now(@instant_caps)} end
+      )
+
+      assert [
+               %{kind: :uuid, value: "u-1", implemented: true, outcome: :ok},
+               %{kind: :instant, value: "2020-01-01T00:00:00Z", implemented: true, outcome: :ok}
+             ] = EventStore.snapshot()
     end
 
     test "the provider is scoped to the envelope; the live clock returns afterward" do

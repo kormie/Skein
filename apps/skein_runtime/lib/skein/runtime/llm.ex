@@ -43,13 +43,13 @@ defmodule Skein.Runtime.Llm do
     backend = resolve_backend(model)
     span = Map.merge(%{kind: :llm, method: :chat, model: model}, backend_span_meta(backend))
 
-    with_enriched_span(span, system, input, fn ->
+    with_enriched_span(span, asked(system, input), fn ->
       case check_model_capability(model, capabilities) do
         :ok ->
           call_chat(backend, model, system, input)
 
         {:error, reason} ->
-          {:error, Error.capability_error(reason)}
+          {:not_sent, Error.capability_error(reason)}
       end
     end)
     |> Error.to_abi_result()
@@ -70,37 +70,14 @@ defmodule Skein.Runtime.Llm do
     backend = resolve_backend(model)
     span = Map.merge(%{kind: :llm, method: :json, model: model}, backend_span_meta(backend))
 
-    with_enriched_span(span, system, input, fn ->
+    with_enriched_span(span, asked(system, input), fn ->
       case check_model_capability(model, capabilities) do
         :ok ->
-          case call_json(backend, model, system, input, schema) do
-            {:ok, %Response{text: raw_text} = resp} ->
-              case parse_json_response(raw_text) do
-                {:ok, parsed} ->
-                  case decode_by_schema(parsed, schema) do
-                    {:ok, decoded} -> {:ok, decoded, resp}
-                    error -> error
-                  end
-
-                error ->
-                  error
-              end
-
-            {:ok, raw_text} when is_binary(raw_text) ->
-              with {:ok, parsed} <- parse_json_response(raw_text),
-                   {:ok, decoded} <- decode_by_schema(parsed, schema),
-                   do: {:ok, decoded, {:json, parsed}}
-
-            {:ok, parsed} ->
-              with {:ok, decoded} <- decode_by_schema(parsed, schema),
-                   do: {:ok, decoded, {:json, parsed}}
-
-            {:error, _} = error ->
-              error
-          end
+          with {:ok, answer} <- call_json(backend, model, system, input, schema),
+               do: decode_answer(answer, schema)
 
         {:error, reason} ->
-          {:error, Error.capability_error(reason)}
+          {:not_sent, Error.capability_error(reason)}
       end
     end)
     |> Error.to_abi_result()
@@ -125,7 +102,7 @@ defmodule Skein.Runtime.Llm do
     backend = resolve_backend(model)
     span = Map.merge(%{kind: :llm, method: :stream, model: model}, backend_span_meta(backend))
 
-    with_enriched_span(span, system, input, fn ->
+    with_enriched_span(span, asked(system, input), fn ->
       case check_model_capability(model, capabilities) do
         :ok ->
           case call_stream(backend, model, system, input, on_chunk) do
@@ -138,7 +115,7 @@ defmodule Skein.Runtime.Llm do
           end
 
         {:error, reason} ->
-          {:error, Error.capability_error(reason)}
+          {:not_sent, Error.capability_error(reason)}
       end
     end)
     |> Error.to_abi_result()
@@ -157,16 +134,10 @@ defmodule Skein.Runtime.Llm do
     backend = resolve_embed_backend(model)
     span = Map.merge(%{kind: :llm, method: :embed, model: model}, backend_span_meta(backend))
 
-    Trace.with_recorded_span(span, fn ->
+    with_enriched_span(span, %{input: input}, fn ->
       case check_model_capability(model, capabilities) do
-        :ok ->
-          case call_embed(backend, model, input) do
-            {:ok, vector} = ok -> {ok, %{response: vector}}
-            {:error, _} = error -> {error, %{}}
-          end
-
-        {:error, reason} ->
-          {{:error, Error.capability_error(reason)}, %{}}
+        :ok -> call_embed(backend, model, input)
+        {:error, reason} -> {:not_sent, Error.capability_error(reason)}
       end
     end)
     |> Error.to_abi_result()
@@ -356,6 +327,21 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
+  # An answer that does not fit the type is recorded too: a golden test reads it again,
+  # by the type that the program has then.
+  defp decode_answer(answer, schema) do
+    with {:ok, parsed} <- parse_answer(answer),
+         {:ok, decoded} <- decode_by_schema(parsed, schema) do
+      {:ok, decoded, if(is_struct(answer, Response), do: answer, else: {:json, parsed})}
+    else
+      {:error, error} -> {:error, error, answer}
+    end
+  end
+
+  defp parse_answer(%Response{text: text}), do: parse_json_response(text)
+  defp parse_answer(text) when is_binary(text), do: parse_json_response(text)
+  defp parse_answer(parsed), do: {:ok, parsed}
+
   defp parse_json_response(raw_text) do
     case Jason.decode(raw_text) do
       {:ok, parsed} ->
@@ -437,17 +423,18 @@ defmodule Skein.Runtime.Llm do
 
   # -- Enriched span recording ---------------------------------------------
 
-  defp with_enriched_span(metadata, system, input, fun) do
-    truncate = @default_truncate_length
-    input_str = input_text(input)
-    input_type = if is_binary(input), do: :text, else: :structured
+  # What the model is sent, whole: a golden test compares it.
+  defp asked(system, input) do
+    %{
+      system: system,
+      input: input_text(input),
+      input_type: if(is_binary(input), do: :text, else: :structured)
+    }
+  end
 
-    span_meta =
-      Map.merge(metadata, %{
-        system: Response.truncate(system, truncate),
-        input: Response.truncate(input_str, truncate),
-        input_type: input_type
-      })
+  defp with_enriched_span(metadata, asked, fun) do
+    truncate = @default_truncate_length
+    span_meta = Map.merge(metadata, asked)
 
     start = System.monotonic_time(:microsecond)
 
@@ -542,9 +529,23 @@ defmodule Skein.Runtime.Llm do
     {:ok, result, %{response: value}}
   end
 
-  defp extract_result_meta({:error, _} = result, _truncate) do
-    {:error, result, %{}}
+  defp extract_result_meta({:error, error}, _truncate) do
+    {:error, {:error, error}, %{error: error_json(error)}}
   end
+
+  # An answer that could not be read.
+  defp extract_result_meta({:error, error, answer}, truncate) do
+    {:ok, _answer, meta} = extract_result_meta({:ok, answer}, truncate)
+    {:error, {:error, error}, Map.put(meta, :error, error_json(error))}
+  end
+
+  # The check that refused the call refuses it again in a golden test.
+  defp extract_result_meta({:not_sent, error}, _truncate) do
+    {:error, {:error, error}, %{error: error_json(error), not_sent: true}}
+  end
+
+  defp error_json(error),
+    do: error |> Error.to_abi() |> JsonSchema.encode_for_log(JsonSchema.effect_error("LlmError"))
 end
 
 defmodule Skein.Runtime.Llm.Error do

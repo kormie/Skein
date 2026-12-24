@@ -20,6 +20,7 @@ defmodule Skein.Runtime.Tool do
   alias Skein.Runtime.CapabilityStack
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.Replay
+  alias Skein.Runtime.Run
   alias Skein.Runtime.Tool.Error
   alias Skein.Runtime.Trace
 
@@ -107,49 +108,45 @@ defmodule Skein.Runtime.Tool do
   @spec call(String.t(), any(), [map()]) :: {:ok, any()} | {:error, Error.abi()}
   def call(name, input, capabilities)
       when is_binary(name) and is_list(capabilities) do
-    Trace.with_recorded_span(%{kind: :tool, method: :call, name: name}, fn ->
+    call = %{method: :call, name: name, input: JsonSchema.encode_for_log(input)}
+
+    Trace.with_recorded_span(Map.put(call, :kind, :tool), fn ->
       case check_tool_capability(capabilities, name) do
         :ok ->
           # Push the scenario capability envelope for this tool (if any) so the
           # tool's effects resolve against its `implement` providers (#282). In
           # production no envelope is registered, so this is a transparent no-op.
-          CapabilityStack.with_tool_envelope(name, fn -> dispatch_call(name, input) end)
+          CapabilityStack.with_tool_envelope(name, fn -> dispatch_call(call, input) end)
 
+        # `not_sent` tells replay that there is no recorded answer to serve.
         {:error, reason} ->
-          {{:error, Error.capability_error(reason)}, %{}}
+          {{:error, Error.capability_error(reason)}, %{not_sent: true}}
       end
     end)
     |> Error.to_abi_result()
   end
 
-  # An active replay context serves recorded tool results instead of
-  # executing the registered implementation. The recorded event must name
-  # the same tool — divergence is a clear error. Live results are recorded
+  # A golden test gives the recorded result, and the implementation does not run. That
+  # is why the events of an implementation are marked. Live results are recorded
   # on the span, in JSON form, so the trace is replayable. A recorded result
   # is read back through the output schema, like a live one.
-  defp dispatch_call(name, input) do
-    case Replay.next_response(:tool, %{method: :call, name: name}) do
+  defp dispatch_call(%{name: name} = call, input) do
+    case Replay.next_response(:tool, call) do
       :no_replay ->
-        case execute_tool(name, input) do
+        case Run.in_tool(name, fn -> execute_tool(name, input) end) do
           {:ok, result} = ok ->
             {ok, %{response: JsonSchema.encode_for_log(result, output_schema(name))}}
 
-          {:error, _} = error ->
-            {error, %{}}
+          {:error, error} = failed ->
+            schema = JsonSchema.effect_error("ToolError")
+            {failed, %{error: error |> Error.to_abi() |> JsonSchema.encode_for_log(schema)}}
         end
 
-      {:ok, recorded} ->
+      {:ok, {:ok, recorded}} ->
         {conform_output(name, recorded, output_schema(name)), %{replayed: true}}
 
-      :exhausted ->
-        {{:error,
-          Error.execution_error(
-            name,
-            "Replay trace exhausted: no recorded tool call remains for '#{name}'"
-          )}, %{replayed: true}}
-
-      {:mismatch, message} ->
-        {{:error, Error.execution_error(name, message)}, %{replayed: true}}
+      {:ok, {:error, _recorded} = failed} ->
+        {failed, %{replayed: true}}
     end
   end
 

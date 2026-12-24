@@ -123,24 +123,81 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   service has stopped. It never creates the file or changes an event in it.
 
   Options:
-  - `:limit` (required) is the most events to return
-  - `:kind` keeps only events of this kind, given as a string. The limit counts
-    the events that are left.
+  - `:limit` (required) is the most events to return, or `:infinity`
+  - `:kind` keeps only events of this kind, given as a string
+  - `:run` keeps only events of the run with this id
+
+  The limit counts the events that are left.
   """
   @spec read_recent(String.t(), keyword()) :: {:ok, [map()]} | {:error, String.t()}
   def read_recent(db_path, opts) when is_binary(db_path) do
     sql = """
     SELECT data FROM #{@table_name}
-    WHERE ?1 IS NULL OR kind = ?1
-    ORDER BY rowid DESC LIMIT ?2
+    WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR data ->> 'run' = ?2)
+    ORDER BY rowid DESC LIMIT ?3
     """
 
     limit = opts |> Keyword.fetch!(:limit) |> min(@max_sqlite_integer)
 
-    with {:ok, rows} <- read_only_query(db_path, sql, [Keyword.get(opts, :kind), limit]) do
+    with {:ok, rows} <- read_only_query(db_path, sql, [opts[:kind], opts[:run], limit]) do
       {:ok, Enum.map(rows, fn [data] -> decode_event(data) end)}
     end
   end
+
+  @doc """
+  The id of the newest run that `what` names, or `nil`. Reads the file as
+  `read_recent/2` does.
+
+  `what` is the id of the run or of an agent in it, or what started it, as the trace
+  shows it: the path of the request, the name of the queue, topic or task, the cron
+  expression, or the name of the agent.
+  """
+  @spec find_run(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
+  def find_run(db_path, what) when is_binary(db_path) and is_binary(what) do
+    # A resume that was refused is an event of the request that tried it, and has the id
+    # of an agent that is part of another run.
+    sql = """
+    SELECT data ->> 'run' FROM #{@table_name}
+    WHERE data ->> 'run' IS NOT NULL
+      AND NOT (kind = 'agent' AND data ->> 'method' = 'resume' AND data ->> 'outcome' IS 'error')
+      AND (?1 IN (data ->> 'run', data ->> 'instance_id')
+           OR kind = 'handler' AND data ->> 'path' = ?1
+           OR kind = 'schedule' AND data ->> 'cron' = ?1
+           OR kind = 'timer' AND data ->> 'task' = ?1
+           OR kind = 'agent' AND data ->> 'agent' = ?1
+           OR kind IN ('queue', 'topic') AND data ->> 'method' IS NULL
+              AND data ->> kind = ?1)
+    ORDER BY rowid DESC LIMIT 1
+    """
+
+    with {:ok, rows} <- read_only_query(db_path, sql, [what]), do: {:ok, first_value(rows)}
+  end
+
+  @doc """
+  The id of the newest run that did something a golden test can replay, or `nil`. Reads the
+  file as `read_recent/2` does.
+  """
+  @spec newest_run(String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
+  def newest_run(db_path) when is_binary(db_path) do
+    # The rule of `Skein.Runtime.Replay.recording/1`. A test keeps them the same.
+    sql = """
+    SELECT data ->> 'run' FROM #{@table_name}
+    WHERE data ->> 'run' IS NOT NULL
+      AND (kind IN ('http', 'llm', 'uuid', 'instant')
+           OR kind = 'tool' AND data ->> 'method' = 'call'
+           OR kind = 'process' AND data ->> 'method' = 'spawn'
+              AND data ->> 'instance_id' IS NOT NULL
+           OR kind = 'agent' AND NOT (data ->> 'method' = 'resume'
+                                      AND data ->> 'outcome' IS 'error'))
+      AND data ->> 'in_tool' IS NULL AND data ->> 'not_sent' IS NULL
+    ORDER BY rowid DESC LIMIT 1
+    """
+
+    with {:ok, rows} <- read_only_query(db_path, sql, []), do: {:ok, first_value(rows)}
+  end
+
+  defp first_value([[value]]), do: value
+  defp first_value([]), do: nil
 
   @doc """
   Lists the kinds of event that the database file at `db_path` holds, in

@@ -27,6 +27,7 @@ defmodule Skein.Runtime.Handler do
   alias Skein.Runtime.HandlerError
   alias Skein.Runtime.Idempotent
   alias Skein.Runtime.JsonSchema
+  alias Skein.Runtime.Run
   alias Skein.Runtime.Trace
 
   @doc """
@@ -46,20 +47,19 @@ defmodule Skein.Runtime.Handler do
 
     case find_handler(handlers, method, path) do
       {:ok, handler_info, params} ->
-        Trace.with_span(
-          %{kind: :handler, method: method, path: path, route: handler_info.route},
-          fn ->
-            req = %{
-              params: params,
-              headers: headers,
-              body: body,
-              method: method,
-              path: path
-            }
+        span = %{kind: :handler, method: method, path: path, route: handler_info.route}
 
-            run(module, handler_info.handler, req)
-          end
-        )
+        req = %{
+          params: params,
+          headers: headers,
+          body: body,
+          method: method,
+          path: path
+        }
+
+        Run.new(fn ->
+          Trace.with_span(span, fn -> run(module, handler_info.handler, req) end)
+        end)
 
       :not_found ->
         {:error, "No handler found for #{method} #{path}"}

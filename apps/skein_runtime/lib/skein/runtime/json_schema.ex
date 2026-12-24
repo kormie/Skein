@@ -117,6 +117,10 @@ defmodule Skein.Runtime.JsonSchema do
   @spec encode_for_log(term(), schema()) :: term()
   def encode_for_log(value, schema \\ %{}), do: write_all(value, schema, false)
 
+  @doc "The schema of an error type of Skein's own effects, such as `LlmError`."
+  @spec effect_error(String.t()) :: schema()
+  def effect_error(name), do: Map.fetch!(@effect_errors, name)
+
   @doc """
   The schema without the `x-skein-` markers, for a reader outside Skein.
   """
