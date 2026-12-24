@@ -34,7 +34,7 @@ handler http METHOD "route" (param) -> {
 - **route**: A string path, optionally with `:param` segments for path parameters
 - **param**: The name bound to the request map
 
-The route is a fixed text. It cannot hold a value with `${...}`: a part of the path that changes is a `:param`.
+The route is a fixed text. It cannot hold a value with `${...}`: a part of the path that changes is a `:param`. It is a path and nothing else, so white space, control characters, `?` and `#` in it are a compile error (E0057). `/search` answers a request whatever its query is.
 
 Only one handler answers a request: the first one in the source with its method and its path. A handler that is left with nothing to answer is a compile error (E0011):
 
@@ -164,7 +164,9 @@ handler schedule "cron-expression" () -> {
 }
 ```
 
-- **cron-expression**: A standard 5-field cron expression (`minute hour day month weekday`)
+- **cron-expression**: A standard 5-field cron expression (`minute hour day month weekday`). Each field is a list, with commas, of `*`, `n`, `a-b`, `*/n` or `a-b/n`
+
+An expression that is wrong, such as `99 * * * *`, is a compile error (E0057). So is a day that never comes, such as `0 0 31 2 *`.
 
 ### Cron Expression Examples
 

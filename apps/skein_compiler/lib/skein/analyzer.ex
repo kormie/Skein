@@ -361,6 +361,7 @@ defmodule Skein.Analyzer do
     own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ Names.check_duplicates(own_declarations, env)
     errors = errors ++ Names.check_routes(own_declarations, env)
+    errors = errors ++ Names.check_triggers(own_declarations, env)
     errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
 
     # Pass 1: Validate type and enum declarations

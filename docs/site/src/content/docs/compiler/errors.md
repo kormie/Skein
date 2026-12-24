@@ -229,6 +229,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
 | E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
 
+### Handler Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0057 | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` |
+
 ### Supervisor Errors
 
 | Code | Severity | Description |

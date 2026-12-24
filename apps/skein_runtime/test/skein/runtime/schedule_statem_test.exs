@@ -53,10 +53,20 @@ defmodule Skein.Runtime.ScheduleStatemTest do
   # ------------------------------------------------------------------
 
   defp cron_gen do
-    let {minute, hour, day, month, weekday} <-
-          {minute_gen(), hour_gen(), day_gen(), month_gen(), weekday_gen()} do
+    let {minute, hour, {day, month, weekday}} <-
+          {minute_gen(), hour_gen(),
+           such_that(
+             {day, month, weekday} <- {day_gen(), month_gen(), weekday_gen()},
+             when: weekday != "*" or day_comes?(day, month)
+           )} do
       "#{minute} #{hour} #{day} #{month} #{weekday}"
     end
+  end
+
+  # The 31st of February is not a valid expression
+  defp day_comes?(day, month) do
+    "*" in [day, month] or
+      String.to_integer(day) <= Date.days_in_month(Date.new!(2024, String.to_integer(month), 1))
   end
 
   defp minute_gen do

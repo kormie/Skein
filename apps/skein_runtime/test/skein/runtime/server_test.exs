@@ -77,6 +77,23 @@ defmodule Skein.Runtime.ServerTest do
     end
   end
 
+  # The compiler refuses the expression (E0057), so this module is not from there.
+  defmodule BadSchedule do
+    def __handlers__,
+      do: [%{source: :schedule, method: nil, route: "99 * * * *", handler: :__handler_0__}]
+  end
+
+  test "a server does not start without a schedule handler that it cannot register" do
+    Process.flag(:trap_exit, true)
+
+    assert {:error, {:shutdown, {:schedule_failed, message}}} =
+             Server.start_link(module: BadSchedule, port: 0)
+
+    assert message ==
+             "The handler of schedule \"99 * * * *\" can never run. " <>
+               "Invalid cron field 'minute': value 99 out of range 0-59"
+  end
+
   describe "queue and topic handler registration" do
     test "starting a server subscribes its queue handlers" do
       mod =

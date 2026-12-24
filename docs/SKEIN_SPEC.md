@@ -354,6 +354,17 @@ The route is a fixed text, without `${...}` (`E0001`). For `http` it is a path, 
 `:id` is a parameter that the handler reads as `req.params.id`; for `queue` and `topic`
 it is a name, and for `schedule` a cron expression.
 
+A cron expression has five fields with spaces between them: minute, hour, day of the month,
+month and weekday (0 and 7 are Sunday). Each is a list, with commas, of `*`, `n`, `a-b`,
+`*/n` or `a-b/n`. The time is UTC. If both the day of the month and the weekday are given,
+one of them is enough.
+
+A handler that can never run is an error (`E0057`). For `schedule` that is an expression
+that is wrong (`"99 * * * *"`) or names a day that never comes (`"0 0 31 2 *"`). For `http`
+it is a route with a character that the path of a request cannot have: white space, a
+control character, `?` or `#`. So `"/search?q=1"` is wrong, and `"/search"` answers a
+request whatever its query is.
+
 **Which handler runs.** Every handler of a queue, a topic or a time runs. Of the `http`
 handlers only one does: the first in the source with the method and the path of the
 request. A handler that is left with nothing to answer is an error (`E0011`).
@@ -1608,6 +1619,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
+| E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
 | W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |

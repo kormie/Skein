@@ -197,7 +197,7 @@ Features:
 - Automatic firing on a configurable tick (`schedule_tick_ms`, default 1s; `schedule_auto_tick: false` disables — the test env does)
 - Full 5-field cron matching: `*`, `n`, `a-b`, `*/n`, `a-b/n`, comma lists; weekday 0/7 = Sunday; restricted day-of-month and weekday combine with OR (standard cron rule)
 - Per-minute dedup — no duplicate firings within the same cron minute
-- Invalid cron expressions are rejected at registration (`{:error, reason}`)
+- Invalid cron expressions are rejected at registration (`{:error, reason}`), and the server then does not start. The compiler uses the same rules, `Skein.Cron`, so a program that compiles has none
 - Manual triggering (`trigger/1`) and deterministic clock injection (`tick_at/1`) for testing
 - Trace span recording for each fired handler
 
