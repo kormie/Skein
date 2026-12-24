@@ -328,7 +328,7 @@ module BackgroundWorker {
 }
 ```
 
-Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash.
+Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash. A task whose function returns an `Err` [crashes with it](/Skein/language/handlers/#when-a-handler-fails).
 
 ### Timer Effects
 

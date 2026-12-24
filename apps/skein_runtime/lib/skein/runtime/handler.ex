@@ -24,14 +24,19 @@ defmodule Skein.Runtime.Handler do
   - `:path` — Request path string
   """
 
+  alias Skein.Runtime.HandlerError
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.Trace
 
   @doc """
   Dispatches an HTTP request to the appropriate handler in the given module.
 
-  Returns `{:ok, status, body, content_type}` or `{:error, reason}`.
-  The `content_type` is one of `:json`, `:text`, or `:html`.
+  Returns `{:ok, status, body, content_type}`, or `{:error, reason}` if the
+  module has no handler for the request. The `content_type` is one of `:json`,
+  `:text`, or `:html`.
+
+  Raises if the handler fails: a crash goes through, and a handler that ends in
+  an `Err` raises `Skein.Runtime.HandlerError`.
   """
   @spec dispatch(module(), atom(), String.t(), map(), String.t()) ::
           {:ok, non_neg_integer(), String.t(), :json | :text | :html} | {:error, String.t()}
@@ -72,9 +77,9 @@ defmodule Skein.Runtime.Handler do
                 {:error, %Skein.Runtime.ValidationError{} = error} ->
                   validation_response(error)
 
-                # An error that was passed up with `?`.
-                other ->
-                  {:ok, 200, other |> JsonSchema.encode() |> Jason.encode!(), :json}
+                # Any other `Err` is a failure, and the router answers 500.
+                {:error, _} = failed ->
+                  HandlerError.check!(failed, "#{method_name(method)} #{path}")
               end
             rescue
               # A `req.json[T]!` that fails validation raises the error; map it
@@ -96,16 +101,16 @@ defmodule Skein.Runtime.Handler do
   @doc """
   The response of a handler whose body ends in `value`.
 
-  Compiled code calls this. What `respond.*` returns is a response already, and a
-  failed `req.json[T]` becomes a 400 in `dispatch/5`. Any other value is the JSON
-  body of a 200. `schema` is what the compiler knew about its type.
+  Compiled code calls this. What `respond.*` returns is a response already, and an
+  `Err` is a failure that `dispatch/5` deals with. Any other value is the JSON body
+  of a 200. `schema` is what the compiler knew about its type.
   """
   @spec response(term(), map()) :: term()
   def response({kind, _status, _body} = response, _schema)
       when kind in [:respond_json, :respond_text, :respond_html],
       do: response
 
-  def response({:error, %Skein.Runtime.ValidationError{}} = error, _schema), do: error
+  def response({:error, _} = failed, _schema), do: failed
   def response(value, schema), do: {:respond_json, 200, JsonSchema.encode(value, schema)}
 
   @doc """
@@ -170,6 +175,8 @@ defmodule Skein.Runtime.Handler do
     |> String.split("/")
     |> Enum.reject(&(&1 == ""))
   end
+
+  defp method_name(method), do: method |> Atom.to_string() |> String.upcase()
 
   defp validation_response(%Skein.Runtime.ValidationError{} = error) do
     body = Jason.encode!(%{error: "validation_failed", violations: error.violations})

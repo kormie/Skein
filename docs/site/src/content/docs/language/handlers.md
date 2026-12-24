@@ -301,7 +301,46 @@ All three helpers take two arguments:
 
 `respond.json` writes the value as JSON in the form that [Values as JSON](/Skein/language/types/#values-as-json) describes. For `respond.text` and `respond.html`, the body string is sent as-is.
 
-An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`.
+An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`. An `Err` is different: it means that the handler failed.
+
+## When a Handler Fails
+
+A handler failed if it crashed, or if it ended in an `Err`. It makes no difference if the `Err` was passed up with `?` or is the last value of the body:
+
+```skein
+handler http GET "/orders/:id" (req) -> {
+  let order = store.orders.get(req.params.id)?   -- no such order: the handler fails
+  respond.json(200, order)
+}
+```
+
+This is what a failure does:
+
+| Kind | What happens |
+|------|--------------|
+| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong |
+| Queue, topic | The other handlers of the queue or topic still get the message, and later messages are handled as usual |
+| Schedule | The handler runs again at its next time |
+| A function given to `timer.*` or `process.spawn` | The task ends. `timer.interval` still starts the next one |
+
+The log names the handler and the error, so the reason is not lost:
+
+```
+Skein handler failed: GET /orders/9 ended in Err(:not_found)
+```
+
+A crash is logged with its stack trace. For the first three kinds the trace records an error.
+
+**Nothing is tried again.** A message that a handler failed on is not delivered to it a second time. To answer with something better than a 500, `match` on the result:
+
+```skein
+handler http GET "/orders/:id" (req) -> {
+  match store.orders.get(req.params.id) {
+    Ok(order) -> respond.json(200, order)
+    Err(_)    -> respond.json(404, "no such order")
+  }
+}
+```
 
 ## Idempotent Handlers
 

@@ -337,6 +337,24 @@ http_method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 handler_route = string
 ```
 
+An HTTP handler answers with `respond.*`. If its body ends in any other value, the
+answer is that value as JSON, with status 200.
+
+**A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
+passed up with `?` or is the last value of the body. A failed handler is treated as
+one that crashed:
+
+| Kind | What happens |
+|---|---|
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
+| `schedule` | The handler runs again at its next time. |
+| a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
+
+The log names the handler and the error, and for the first three kinds the trace
+records an error. The runtime does not try anything again: a message that a handler
+failed on is not delivered to it a second time.
+
 ### 3.7 Agents
 
 ```
@@ -656,7 +674,7 @@ spec change.
 3. `match` arms must all return the same type.
 4. `match` on a closed type — an enum, `Bool`, `Result` (`Ok`/`Err`), or `Option` (`Some`/`None`) — must cover every case or include a `_` wildcard; a non-exhaustive match is a compile error (`E0021`/`E0024`), not a runtime crash.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
-6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test.
+6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` threads the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
@@ -1162,7 +1180,8 @@ denial, exactly as for `timer.after`/`timer.interval`.
 The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler threads it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
-take down the caller.
+take down the caller. A task whose function returns an `Err` crashes with it
+(§3.6).
 
 The optional `work` argument is a `&fn` reference to a zero-parameter
 function in the same module; the function runs inside the supervised

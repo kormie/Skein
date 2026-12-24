@@ -311,7 +311,8 @@ exports the schemas of its own enums as `__enums__/0`. The runtime looks a varia
 up in the enums of all the modules that are loaded.
 
 An HTTP handler that ends in a value instead of `respond.*` passes that value to
-`Skein.Runtime.Handler.response/2`, again with its schema.
+`Skein.Runtime.Handler.response/2`, again with its schema. An `Err` stays an `Err`
+there, and makes the handler fail.
 
 ## Variable Naming
 

@@ -24,6 +24,7 @@ defmodule Skein.Runtime.Router do
 
   alias Skein.Runtime.EventStore.SqliteBackend
   alias Skein.Runtime.Handler
+  alias Skein.Runtime.HandlerError
   alias Skein.Runtime.Trace
 
   @doc """
@@ -182,10 +183,7 @@ defmodule Skein.Runtime.Router do
       end
     rescue
       exception ->
-        Logger.error(
-          "Skein handler crashed for #{conn.method} #{path}: " <>
-            Exception.format(:error, exception, __STACKTRACE__)
-        )
+        HandlerError.log("#{conn.method} #{path}", :error, exception, __STACKTRACE__)
 
         conn
         |> Plug.Conn.put_resp_content_type("application/json")

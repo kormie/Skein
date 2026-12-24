@@ -135,7 +135,10 @@ Dispatches incoming HTTP requests to compiled Skein handler functions. Handles r
 Skein.Runtime.Handler.dispatch(module, method, path, headers, body)
 #=> {:ok, status, body, content_type} | {:error, reason}
 # content_type is :json, :text, or :html
+# {:error, reason}: the module has no handler for this request
 ```
+
+It raises if the handler fails, and `Skein.Runtime.Router` answers 500. See [When a Handler Fails](/Skein/language/handlers/#when-a-handler-fails).
 
 **Features:**
 - Route matching with path parameters (`:id` syntax)
@@ -165,6 +168,7 @@ Features:
 - In-order message delivery within a single queue
 - Multiple subscribers per queue
 - Trace span recording for each dispatched message
+- A handler that crashes or ends in an `Err` is logged and does not stop the others. Its message is not delivered again
 - For testing, `subscribe_fn/2` accepts a plain function
 
 ### `Skein.Runtime.Schedule`
@@ -331,7 +335,7 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - Routes requests to handler functions via `Skein.Runtime.Handler`
 - Serves trace data at `GET /__skein/traces`
 - JSON response encoding with proper content-type headers
-- Exception handling with 500 responses for handler errors
+- A 500 response and a log entry for a handler that crashes or ends in an `Err`
 
 ### `Skein.Runtime.Request`
 

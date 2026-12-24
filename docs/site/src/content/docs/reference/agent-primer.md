@@ -89,7 +89,8 @@ Core forms:
   all return the same type.
 - `expr |> fn_name(args)` — pipe.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the
-  `Err` to the caller (enclosing function must return `Result`).
+  `Err` to the caller (enclosing function must return `Result`). A handler has no
+  caller: one that ends in an `Err` failed, and an HTTP handler then answers 500.
 - Function params and return types are always annotated:
   `fn add(a: Int, b: Int) -> Int { a + b }`.
 - Calls may pass arguments by name after any positional ones:

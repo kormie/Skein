@@ -265,7 +265,7 @@ defmodule Skein.Runtime.Timer do
   # primitive), so a crashing body never takes down the timer manager.
   defp safe_execute({:named_work, task_name, work}) do
     Trace.with_span(%{kind: :timer, event: :fire, task: task_name}, fn ->
-      Skein.Runtime.Process.start_supervised_task(work)
+      Skein.Runtime.Process.start_supervised_task(~s(timer "#{task_name}"), work)
     end)
   end
 
