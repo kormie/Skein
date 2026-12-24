@@ -291,9 +291,9 @@ capability: nobody could read from the source what it allows. So is an empty nam
 `memory.kv("")`. The two exceptions are `tool.use`, which has the names of tools
 (anything else is an `E0048` as well), and `store.table` (`E0043`).
 
-A parameter that nothing would use is an `E0048` too. `uuid` and `instant` take none, a
-kind with a scope label takes at most one, and `model` and `store.table` take at most
-two. Every other kind takes any number of targets or notes.
+One parameter too many is an `E0048` too. `uuid` and `instant` take none, a kind with a
+scope label takes at most one, and `model` and `store.table` take at most two. Every
+other kind takes any number of targets or notes.
 
 ### 3.3 Functions
 
@@ -720,7 +720,7 @@ match_expr    = "match" expr "{" match_arm+ "}"
 match_arm     = pattern [ "if" expr ] "->" expr
 pipe_expr     = expr "|>" call_expr ("!" | "?")*
                 -- a "!" or "?" after the call belongs to the whole pipe:
-                -- a |> f()! is (a |> f())!
+                -- a |> f()! is (a |> f())!, and a |> f()!.b is (a |> f())!.b
 emit_expr     = "emit" UpperIdent "{" (lower_ident ":" expr)* "}"
                 -- agent handlers only (E0039 elsewhere, §6.7)
 transition_expr = "transition" "(" expr ")"
@@ -810,10 +810,12 @@ exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
 
-The first arm that fits a value takes it. An arm that never runs gets a warning
-(`W0009`): one below `_` or a plain name, and a second one for the same literal or
-the same variant. An arm that only several others cover together, such as `_` below
-`true` and `false`, gets none.
+The first arm that fits a value takes it. An arm that never runs, because one arm
+above it takes all its values, gets a warning (`W0009`): it is below `_` or a plain
+name, it is the second one for the same literal, or it is for a variant and the arm
+above takes all its data. Below `Ok(_)` an arm `Ok(1)` never runs, but below `Ok(1)`
+an arm `Ok(2)` does. An arm above that has a guard does not count. An arm that only
+several others cover together, such as `_` below `true` and `false`, gets no warning.
 
 `&&` and `||` stop as soon as the answer is known, in a guard and everywhere
 else. The left side is evaluated first. The right side is evaluated only when
@@ -901,7 +903,7 @@ expressions: the call with its `Result`, then `not flag`.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
-8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator or a field, put the pipe in parentheses: `(x |> f()) + 1`.
+8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
@@ -1629,7 +1631,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
-| W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, or the second for one literal or one variant (§3.11) |
+| W0009 | Warning | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data (§3.11) |
 
 ---
 

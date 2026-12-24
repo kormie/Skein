@@ -1,8 +1,8 @@
 defmodule Skein.ArmNeverRunsTest do
   @moduledoc """
-  The first arm that fits a value takes it, so an arm below `_` never runs, and neither
-  does the second arm for one literal or one variant (W0009). The warning must be right:
-  the property runs the program to see which arms are reached.
+  The first arm that fits a value takes it, so an arm below one that takes all its values
+  never runs (W0009). The warning must be right: the property runs the program to see
+  which arms are reached.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -54,7 +54,7 @@ defmodule Skein.ArmNeverRunsTest do
       assert warning.fix_hint == "Delete this arm, or move it above the one on line 5"
     end
 
-    test "is one below '_' or a plain name, or the second for one literal or variant" do
+    test "is one below '_' or a plain name, or below its own literal or variant" do
       for {type, arms, lines} <- [
             {"Int", ["_ -> 1", "_ -> 2"], [3]},
             {"Int", ["n -> n", "0 -> 1", "1 -> 2"], [3, 4]},
@@ -80,7 +80,8 @@ defmodule Skein.ArmNeverRunsTest do
             {"Shape", ["B(n) if n > 1 -> 1", "B(_) -> 2", "_ -> 3"]},
             {"Shape", ["B(1) -> 1", "B(2) -> 2", "B(_) -> 3", "_ -> 4"]},
             {"Shape", ["C(true, _) -> 1", "C(_, X) -> 2", "_ -> 3"]},
-            {"Bool", ["true -> 1", "false -> 2"]}
+            {"Bool", ["true -> 1", "false -> 2"]},
+            {"Result[Int, String]", ["Ok(1) -> 1", "Ok(2) -> 2", "Ok(_) -> 3", "Err(_) -> 4"]}
           ] do
         assert never_run(type, arms) == [], inspect(arms)
       end

@@ -11,8 +11,8 @@ defmodule Skein.Analyzer.Capabilities do
   - E0014: the same for a tool name
   - E0044: a declaration of a kind that does not exist, and E0048: one limited
     to a target that no call can ever name, or with a parameter that is not a
-    fixed text or that nothing would use (all are checked before all other
-    passes, see `resolve_declarations/1`)
+    fixed text or is one too many (all are checked before all other passes, see
+    `resolve_declarations/1`)
 
   It also rejects declarations that are wrong in themselves: E0015 (two tools
   with one short name), E0017 (two labels for one scoped kind) and E0043 (a

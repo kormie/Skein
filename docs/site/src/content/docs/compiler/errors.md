@@ -265,4 +265,4 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
-| W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, or the second for one literal or one variant |
+| W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data |
