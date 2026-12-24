@@ -167,10 +167,11 @@
 - **The roadmap is short.** `docs/ROADMAP.md` lists what works, the known gaps, the open
   questions, and what was cut and why. The old one is `docs/history/roadmap-2026-07.md`.
 - `CONTRIBUTING.md` and `CLAUDE.md` are shorter and describe the code as it is today.
-- Documentation pages no longer show a version number that goes out of date. A test checks
-  this, and that every link between files, pages and headings leads somewhere. The "Distribution"
-  page is gone from the site. The quickstart says how to install, the development guide how to
-  build.
+- Documentation pages no longer show the number that `skein version` prints, which was wrong after
+  most releases. A test checks this, and that every link between files, pages and headings leads
+  somewhere. The "Distribution" page is gone from the site, and so is the copy of the roadmap in the
+  API reference. The quickstart says how to install. The development guide says how to build, and now
+  names the tools that a standalone binary needs.
 - For maintainers: a release needs a new version in the two `mix.exs` files and a date on the
   changelog section, and nothing else. `scripts/check-release.sh` checks both, and the release
   workflow runs it before it makes a tag.
