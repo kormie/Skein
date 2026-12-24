@@ -49,6 +49,13 @@ defmodule Skein.PhaseNeverReachedTest do
     assert never_reached(graph, "let _x = 1 + transition(Phase.Vip)") == ["Standard"]
   end
 
+  test "is the same if on start goes to a phase from two places" do
+    graph = [Work: [:Done], Old: [:Older], Older: [:Old], Done: []]
+    assert never_reached(graph, to([:Work])) == ["Old", "Older"]
+    assert never_reached(graph, to([:Work, :Work])) == ["Old", "Older"]
+    assert never_reached(graph, to([:Done, :Work, :Done])) == ["Old", "Older"]
+  end
+
   test "is told of phases that lead only to each other, or to themselves" do
     graph = [One: [], Two: [:Three], Three: [:Two], Four: [:Four]]
     assert never_reached(graph, "transition(Phase.One)") == ["Two", "Three", "Four"]
@@ -91,11 +98,11 @@ defmodule Skein.PhaseNeverReachedTest do
     check all(
             graph <-
               fixed_map(for p <- phases, do: {p, uniq_list_of(member_of(phases), max_length: 2)}),
-            first <- uniq_list_of(member_of(phases), min_length: 1, max_length: 2)
+            first <- list_of(member_of(phases), min_length: 1, max_length: 3)
           ) do
       # As many steps as there are phases reach everything that can be reached.
       reached =
-        Enum.reduce(phases, first, fn _, seen ->
+        Enum.reduce(phases, Enum.uniq(first), fn _, seen ->
           Enum.uniq(seen ++ Enum.flat_map(seen, &graph[&1]))
         end)
 

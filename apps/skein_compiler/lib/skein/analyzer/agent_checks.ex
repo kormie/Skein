@@ -123,7 +123,7 @@ defmodule Skein.Analyzer.AgentChecks do
       on_start ->
         first = Enum.map(transitions(on_start), & &1.phase)
         suspends? = Enum.any?(AST.walk(on_start), &is_struct(&1, AST.Suspend))
-        if suspends? or first -- phases != [], do: phases, else: first
+        if suspends? or Enum.any?(first, &(&1 not in phases)), do: phases, else: first
     end
   end
 

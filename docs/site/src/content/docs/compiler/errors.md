@@ -220,7 +220,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0030 | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
-| E0031 | warning | Phase that is never reached: no arrows lead to it from the phases that `on start` goes to |
+| E0031 | warning | Phase that is never reached: `on start` does not go to it, and no arrows lead to it from where `on start` goes |
 | E0032 | error | Phase handler missing |
 | E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | error | `suspend()` outside agent handlers |
