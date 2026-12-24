@@ -1290,9 +1290,9 @@ defmodule Skein.CodeGen.CoreErlang do
   defp tool_impl_fn_name(index), do: String.to_atom("__tool_impl_#{index}__")
 
   # Generate a tool's implement block as a 1-arity function taking the
-  # input map. Each declared input field is bound from the map (atom keys,
-  # matching MapLit codegen) before the body runs, so the implement body
-  # references inputs as plain identifiers.
+  # input map. Each declared input field is bound from the map (atom keys, like
+  # a record: the runtime converts the input first) before the body runs, so the
+  # implement body references inputs as plain identifiers.
   defp generate_tool_impl_fn(
          %AST.ToolDecl{input: input, implement: body},
          capabilities,
@@ -2594,14 +2594,15 @@ defmodule Skein.CodeGen.CoreErlang do
     |> :cerl.make_list()
   end
 
-  # Map literal
+  # A map literal is a `Map[String, T]`, so its keys are strings, like those of
+  # every other map in a program. Atom keys are for records, whose fields are
+  # known when the program is compiled.
   defp generate_expr(%AST.MapLit{entries: entries}, scope) do
-    pairs =
-      Enum.map(entries, fn {key, value} ->
-        {:cerl.c_atom(String.to_atom(key)), generate_expr(value, scope)}
-      end)
-
-    :cerl.c_map(pairs |> Enum.map(fn {k, v} -> :cerl.c_map_pair(k, v) end))
+    entries
+    |> Enum.map(fn {key, value} ->
+      :cerl.c_map_pair(:cerl.abstract(key), generate_expr(value, scope))
+    end)
+    |> :cerl.c_map()
   end
 
   # Record literal: same atom-keyed map representation as user-type values, so

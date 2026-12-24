@@ -220,7 +220,7 @@ defmodule Skein.Integration.PropagateTest do
         }
         """)
 
-      assert {:ok, %{n: 7}} = mod.__tool_impl_0__(%{s: "7"})
+      assert {:ok, %{"n" => 7}} = mod.__tool_impl_0__(%{s: "7"})
       assert {:error, _} = mod.__tool_impl_0__(%{s: "seven"})
     end
   end
