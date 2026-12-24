@@ -96,7 +96,7 @@ mix skein.test my_project
 
 The test runner:
 1. Finds the `.skein` files in `src/` and `test/`
-2. Compiles and loads all of them, `src/` first, so a test can call the tools of every module. A file that does not compile is reported, and the others go on
+2. Compiles and loads all of them, `src/` first, so a test can call the tools of every module. A file that does not compile, or that [disagrees with an earlier one](/Skein/language/modules-and-functions/), is reported and left out, and the others go on
 3. Runs the tests that `__tests__/0` of each module lists, one after the other
 4. Reports the totals
 

@@ -32,7 +32,7 @@ source ─▶ Lexer ─▶ Parser ─▶ Analyzer ─▶ CodeGen ─▶ :compile
 
 Files are compiled one at a time, and no file sees another. One file is one module, or one agent. Modules reach each other at run time only, by the names of their tools, so there is no build order.
 
-The commands that compile a project first compare its files (`check_project/2`, in `Analyzer.Project`). They run in one VM, with one table of tools, one store and one server, so one file can take the place of another: two modules or two tools with one name, one route in two files, or one store table with two record types. The later file gets the error and is not loaded. The language server looks at one file only.
+The commands that compile a project first compare its files (`check_project/2`, in `Analyzer.Project`). They run in one VM, with one table of tools, one store and one server, so one file can take the place of another: two modules or two tools with one name, one route in two files, or one store table with different records. The later file gets the error and is not loaded. The language server looks at one file only.
 
 ### Lexer and parser
 

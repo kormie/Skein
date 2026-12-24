@@ -131,13 +131,20 @@ A program may have several files. Each file holds one module or one agent (§3.7
 nothing after it but comments and white space: anything else is an error (`E0001`).
 
 **The files of a project** run as one program, so `skein build`, `skein test` and
-`skein run` also compare them with each other. These are errors in the later of two
-files: a module or an agent with the name of the one in the earlier file, a tool with the
-name of a tool there, an HTTP handler that the earlier file leaves nothing to answer
-(all three are `E0011`, see also §3.6), and a store table that holds other records there
-(`E0043`, §6.2). The files of `src/` come first, in the order of their paths, and then
-those of `test/`. The editor and `skein compile` look at one file at a time, so they do
-not find two files that disagree.
+`skein run` also compare them with each other. The files of `src/` come first, in the
+order of their paths, and then those of `test/`. These are errors in the later of two
+files:
+
+- a module with the name of the module in the earlier file. The same goes for two agents
+  that each have a file of their own (`E0011`).
+- a tool with the name of a tool in the earlier file (`E0011`)
+- an HTTP handler that never runs, because one in an earlier file of `src/` answers all
+  its requests (`E0011`, §3.6). The handlers in `test/` are not compared, because nothing
+  serves them.
+- a store table that holds other records in the earlier file (`E0043`, §6.2)
+
+The editor and `skein compile` look at one file at a time, so they do not find two files
+that disagree.
 
 #### Module Boundaries: Tools Are the Only Cross-Module Seam
 
@@ -1571,7 +1578,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), a module, an agent or a tool with the same name as one in another file of the project (§3.1), and a type or an enum with a name that still means a type of the language (§3.4) |
+| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with a name that still means a type of the language (§3.4). In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own (§3.1) |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1601,7 +1608,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
-| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type in the whole program (§6.2) |
+| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type, with the same fields in every file of a project (§6.2) |
 | E0044 | Capability | error | Unknown capability kind (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
