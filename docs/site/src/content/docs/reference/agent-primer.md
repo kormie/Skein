@@ -145,7 +145,8 @@ host, model, topic, queue, or tool that the call names (E0013, E0014).
 | `uuid` / `instant` | `uuid.new()` / `instant.now()` — all nondeterminism is capability-gated (deterministic under `skein test`) |
 
 `emit EventName { field: value }` (in the handlers of an agent only; use `event.log`
-elsewhere) and `trace.annotate(key, value)` need no capability. `idempotent(key)` (handlers only) skips the handler if a run with
+elsewhere) and `trace.annotate(key, value)` need no capability.
+`idempotent(key)` (handlers only) skips the handler if a run with
 that key already succeeded. A run that failed can be tried again. Keys are shared
 by all handlers and live in memory, so this is not exactly-once processing.
 
@@ -231,11 +232,12 @@ or has ended. So a test can start an agent and resume it on the next line.
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,
   `req.json[T]()`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
   `memory.get/put/delete`, `queue.publish`, `topic.publish`, and `tool.call`
-  all return `Result[T, E]`. (`memory.list` gives a plain `List[String]`.) Use `expr!` (crash on `Err`), `expr?` (propagate) or a
-  `match` before you use the value. Without it the compiler refuses the
-  program (E0020). The trap is a call whose value nobody uses: a line with
-  only `store.<t>.put(...)` compiles, and its `Err` is lost. Write the `!`
-  there too.
+  all return `Result[T, E]`. (`memory.list` gives a plain `List[String]`.)
+  Use `expr!` (crash on `Err`), `expr?` (propagate) or a `match` before you
+  use the value. Without it the compiler refuses the program (E0020). The
+  trap is a call whose value nobody uses: a line with only
+  `store.<t>.put(...)` compiles, and its `Err` is lost. Write the `!` there
+  too.
 - **No `if`/`else`.** Conditionals are `match` on a `Bool`:
   `match cond { true -> ... false -> ... }`.
 - **`store.<t>.get` not-found is a named variant**: match it as
