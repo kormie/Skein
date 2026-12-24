@@ -431,6 +431,8 @@ defmodule Skein.Analyzer do
           run_agent_passes(agent, build_nested_agent_env(agent, env))
         end)
 
+    errors = settle_doubtful(errors)
+
     # Pass 10: What each scenario declares against what its code does. This is last,
     # because a mistake in a call is reported above, and its scenario is then right.
     rest_is_right? = not Enum.any?(errors, &(&1.severity == :error))
@@ -453,7 +455,7 @@ defmodule Skein.Analyzer do
     # Pass 0b: Mark the Option fields of each record literal
     ast = annotate_record_literals(ast, env)
 
-    errors = declaration_errors ++ errors ++ run_agent_passes(ast, env)
+    errors = settle_doubtful(declaration_errors ++ errors ++ run_agent_passes(ast, env))
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
@@ -562,8 +564,18 @@ defmodule Skein.Analyzer do
 
   defp enrich_errors(errors, _env), do: errors
 
+  # An error with the severity `:if_alone` may be there only because of another one. It
+  # counts if there is no other, and then it is an error like any other.
+  defp settle_doubtful(errors) do
+    {doubtful, certain} = Enum.split_with(errors, &(&1.severity == :if_alone))
+
+    if Enum.any?(certain, &(&1.severity == :error)),
+      do: certain,
+      else: certain ++ Enum.map(doubtful, &%{&1 | severity: :error})
+  end
+
   defp filter_result(errors, ast, env) do
-    errors = enrich_errors(errors ++ take_held_back(errors), env)
+    errors = enrich_errors(errors, env)
     hard_errors = Enum.filter(errors, &(&1.severity == :error))
     warnings = Enum.filter(errors, &(&1.severity == :warning))
 
@@ -773,25 +785,8 @@ defmodule Skein.Analyzer do
 
   @type_notes :skein_type_notes
 
-  # Errors that count only if there is no other
-  @held_back :skein_held_back_errors
-
-  defp start_type_notes do
-    Process.delete(@held_back)
-    Process.put(@type_notes, %{})
-  end
-
+  defp start_type_notes, do: Process.put(@type_notes, %{})
   defp take_type_notes, do: Process.delete(@type_notes) || %{}
-
-  defp hold_back(errors) do
-    Process.put(@held_back, Process.get(@held_back, []) ++ errors)
-    []
-  end
-
-  defp take_held_back(errors) do
-    held_back = Process.delete(@held_back) || []
-    if Enum.any?(errors, &(&1.severity == :error)), do: [], else: Enum.uniq(held_back)
-  end
 
   # A node is its own key: it carries its source position. If a body is checked
   # twice and the types differ, neither is certain.
@@ -2766,9 +2761,11 @@ defmodule Skein.Analyzer do
     missing_errors = Patterns.check_complete(unguarded, subject_type, guarded?, meta, env)
 
     # Behind a value without a type there may be another error, and this one goes away with
-    # it. So it waits until the end.
+    # it, see settle_doubtful/1.
     missing_errors =
-      if subject_type == :unknown, do: hold_back(missing_errors), else: missing_errors
+      if subject_type == :unknown,
+        do: Enum.map(missing_errors, &%{&1 | severity: :if_alone}),
+        else: missing_errors
 
     {result_type, subject_errors ++ arm_errors ++ consistency_errors ++ missing_errors}
   end

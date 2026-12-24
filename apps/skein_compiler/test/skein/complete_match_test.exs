@@ -287,6 +287,28 @@ defmodule Skein.CompleteMatchTest do
       end
     end
 
+    # A test is checked for a Bool that nothing uses (E0053), and for that one arm of a
+    # match is looked at without the others.
+    test "are not looked for in a part of a match" do
+      found = fn arms ->
+        diagnostics("""
+        module M {
+          fn log(s: String) -> String { s }
+          test "t" {
+            match Err("no") {
+              Err(m) -> assert m == "no"
+              Ok(v) -> match v { #{arms} }
+            }
+          }
+        }
+        """)
+      end
+
+      one = ~s|1 -> { log("one") assert false }|
+      assert found.(one <> " _ -> assert false") == []
+      assert [%{code: "E0024", location: %{line: 6}}] = found.(one)
+    end
+
     test "stop at a few examples if there are many" do
       fields = Enum.map_join(1..12, ", ", &"f#{&1}: Bool")
       flags = List.duplicate("true", 12) |> Enum.join(", ")
