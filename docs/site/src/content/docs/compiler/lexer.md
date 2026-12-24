@@ -152,7 +152,10 @@ Interpolation uses `${}` syntax. Inside the braces, the lexer produces a nested 
 
 ```elixir
 # "${req.params.id}"
-{:interpolation, {:field_access, {:field_access, {:ident, {_line, _col}, "req"}, "params"}, "id"}}
+{:interpolation,
+ {:field_access,
+  {:field_access, {:ident, {1, 4}, "req"}, {1, 8}, "params"},
+  {1, 15}, "id"}}
 ```
 
 ## Comments
