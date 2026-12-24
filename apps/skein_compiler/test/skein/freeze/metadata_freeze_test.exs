@@ -84,6 +84,7 @@ defmodule Skein.Freeze.MetadataFreezeTest do
 
     assert metadata_exports == [
              __capabilities__: 0,
+             __enums__: 0,
              __handlers__: 0,
              __supervisors__: 0,
              __tests__: 0,
@@ -100,7 +101,13 @@ defmodule Skein.Freeze.MetadataFreezeTest do
       |> Enum.reject(fn {name, arity} -> {name, arity} == {:__info__, 1} end)
       |> Enum.sort()
 
-    assert dunders == [__phase_handler__: 3, __phases__: 0, __start_handler__: 2]
+    assert dunders == [
+             __enums__: 0,
+             __phase_handler__: 3,
+             __phases__: 0,
+             __start_handler__: 2
+           ]
+
     assert function_exported?(agent_module, :start_link, 1)
   end
 

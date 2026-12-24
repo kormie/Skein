@@ -119,10 +119,13 @@ defmodule Skein.AST do
             route: String.t() | nil,
             param: Skein.AST.Field.t() | nil,
             body: Skein.AST.expr(),
+            body_type: term(),
             meta: Skein.AST.meta()
           }
 
-    defstruct [:source, :method, :route, :param, :body, :meta]
+    # `body_type` is the inferred type of the value that the body ends in, filled
+    # in by the analyzer. An HTTP handler may answer with that value, as JSON.
+    defstruct [:source, :method, :route, :param, :body, :body_type, :meta]
   end
 
   defmodule Agent do
@@ -343,10 +346,13 @@ defmodule Skein.AST do
             target: Skein.AST.expr(),
             args: [Skein.AST.expr()],
             type_param: Skein.AST.TypeRef.t() | nil,
+            arg_types: [term()] | nil,
             meta: Skein.AST.meta()
           }
 
-    defstruct [:target, :args, :type_param, :meta]
+    # `arg_types` is the inferred type of each argument, in order. The analyzer
+    # fills it in. Codegen needs it where an argument is written as JSON.
+    defstruct [:target, :args, :type_param, :arg_types, :meta]
   end
 
   defmodule NamedArg do
@@ -386,10 +392,14 @@ defmodule Skein.AST do
     @type t :: %__MODULE__{
             subject: Skein.AST.expr(),
             field: String.t(),
+            subject_type: term(),
             meta: Skein.AST.meta()
           }
 
-    defstruct [:subject, :field, :meta]
+    # `subject_type` is the inferred type of the subject, filled in by the
+    # analyzer. A declared record is known to have the field. For anything else
+    # codegen looks the field up by name when the program runs.
+    defstruct [:subject, :field, :subject_type, :meta]
   end
 
   defmodule BinaryOp do
@@ -496,6 +506,7 @@ defmodule Skein.AST do
             fields: [{String.t(), Skein.AST.expr()}],
             some_fields: [String.t()] | nil,
             none_fields: [String.t()] | nil,
+            field_types: [term()] | nil,
             meta: Skein.AST.meta()
           }
 
@@ -503,7 +514,9 @@ defmodule Skein.AST do
     # present Option-declared fields (codegen wraps their value in Some) and
     # absent ones (codegen injects None so constructed records are total).
     # The parser leaves them nil; the analyzer's annotation pass fills them.
-    defstruct [:type_name, :fields, :some_fields, :none_fields, :meta]
+    # `field_types` is the inferred type of each value in `fields`, in order. The
+    # body of an `HttpResponse` is written as JSON.
+    defstruct [:type_name, :fields, :some_fields, :none_fields, :field_types, :meta]
   end
 
   defmodule Block do
@@ -599,10 +612,13 @@ defmodule Skein.AST do
     @type t :: %__MODULE__{
             event_name: String.t(),
             fields: [term()],
+            field_types: [term()] | nil,
             meta: Skein.AST.meta()
           }
 
-    defstruct [:event_name, :fields, :meta]
+    # `field_types` is the inferred type of each field value, in order, filled
+    # in by the analyzer. Event payloads are written as JSON.
+    defstruct [:event_name, :fields, :field_types, :meta]
   end
 
   defmodule Assert do

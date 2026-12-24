@@ -52,7 +52,18 @@
         "Green",
         "Red"
       ],
-      "type": "string"
+      "type": "string",
+      "x-skein-variants": {
+        "Blue": [
+          "blue"
+        ],
+        "Green": [
+          "green"
+        ],
+        "Red": [
+          "red"
+        ]
+      }
     },
     "Constrained": {
       "properties": {
@@ -91,7 +102,18 @@
             "Green",
             "Red"
           ],
-          "type": "string"
+          "type": "string",
+          "x-skein-variants": {
+            "Blue": [
+              "blue"
+            ],
+            "Green": [
+              "green"
+            ],
+            "Red": [
+              "red"
+            ]
+          }
         },
         "friends": {
           "items": {
@@ -198,6 +220,308 @@
       ],
       "type": "object"
     },
+    "Parcel": {
+      "$defs": {
+        "Parcel": {
+          "properties": {
+            "contents": {
+              "items": {
+                "$ref": "#/$defs/Parcel"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "quote": {
+              "oneOf": [
+                {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "const": "Err"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "Ok"
+                    },
+                    "value": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "x-skein-variants": {
+                "Err": [
+                  "error",
+                  "error"
+                ],
+                "Ok": [
+                  "ok",
+                  "value"
+                ]
+              }
+            },
+            "slots": {
+              "items": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "radius": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "const": "Circle"
+                          }
+                        },
+                        "required": [
+                          "radius",
+                          "type"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "side": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "const": "Square"
+                          }
+                        },
+                        "required": [
+                          "side",
+                          "type"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "x-skein-variants": {
+                      "Circle": [
+                        "circle",
+                        "radius"
+                      ],
+                      "Square": [
+                        "square",
+                        "side"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-skein-optional": true
+              },
+              "type": "array"
+            },
+            "stock": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "propertyNames": {
+                "enum": [
+                  "Blue",
+                  "Green",
+                  "Red"
+                ],
+                "type": "string",
+                "x-skein-variants": {
+                  "Blue": [
+                    "blue"
+                  ],
+                  "Green": [
+                    "green"
+                  ],
+                  "Red": [
+                    "red"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "wait": {
+              "format": "duration",
+              "type": "string"
+            }
+          },
+          "required": [
+            "contents",
+            "id",
+            "quote",
+            "slots",
+            "stock",
+            "wait"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "contents": {
+          "items": {
+            "$ref": "#/$defs/Parcel"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "quote": {
+          "oneOf": [
+            {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "Err"
+                }
+              },
+              "required": [
+                "error",
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "Ok"
+                },
+                "value": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "type": "object"
+            }
+          ],
+          "x-skein-variants": {
+            "Err": [
+              "error",
+              "error"
+            ],
+            "Ok": [
+              "ok",
+              "value"
+            ]
+          }
+        },
+        "slots": {
+          "items": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "radius": {
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "Circle"
+                      }
+                    },
+                    "required": [
+                      "radius",
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "side": {
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "Square"
+                      }
+                    },
+                    "required": [
+                      "side",
+                      "type"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "x-skein-variants": {
+                  "Circle": [
+                    "circle",
+                    "radius"
+                  ],
+                  "Square": [
+                    "square",
+                    "side"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-skein-optional": true
+          },
+          "type": "array"
+        },
+        "stock": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "Blue",
+              "Green",
+              "Red"
+            ],
+            "type": "string",
+            "x-skein-variants": {
+              "Blue": [
+                "blue"
+              ],
+              "Green": [
+                "green"
+              ],
+              "Red": [
+                "red"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "wait": {
+          "format": "duration",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contents",
+        "id",
+        "quote",
+        "slots",
+        "stock",
+        "wait"
+      ],
+      "type": "object"
+    },
     "Shape": {
       "oneOf": [
         {
@@ -230,7 +554,17 @@
           ],
           "type": "object"
         }
-      ]
+      ],
+      "x-skein-variants": {
+        "Circle": [
+          "circle",
+          "radius"
+        ],
+        "Square": [
+          "square",
+          "side"
+        ]
+      }
     },
     "WithOption": {
       "properties": {

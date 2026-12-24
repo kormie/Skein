@@ -42,13 +42,13 @@ defmodule Skein.Runtime.Llm.AnthropicBackendTest do
       assert body["model"] == "claude-haiku-4-5"
     end
 
-    test "inspects non-string input" do
+    test "sends input that is not text as JSON" do
       body =
         AnthropicBackend.build_request_body("claude-opus-4-8", "sys", %{key: "val"},
           stream: false
         )
 
-      assert body["messages"] == [%{"role" => "user", "content" => ~s(%{key: "val"})}]
+      assert body["messages"] == [%{"role" => "user", "content" => ~s({"key":"val"})}]
     end
   end
 

@@ -227,7 +227,7 @@ The code generator translates Skein constructs to Core Erlang + Skein runtime ca
 | `fn` | Core Erlang function |
 | `let` | Core Erlang `let` binding |
 | `match` | Core Erlang `case` |
-| `match` arm guard (`if`) | Core Erlang clause guard |
+| `match` arm guard (`if`) | Core Erlang clause guard, or a `case` in the arm if it reads a field of a value whose type is not known |
 | `pipe` | Nested function calls |
 | `!` (unwrap) | `case` with error branch calling `:erlang.error/1` |
 | `?` (propagate) | `case` with error branch returning `{:error, e}` |
@@ -280,10 +280,14 @@ Skein.CodeGen.SchemaGen.to_json_schema(%AST.TypeDecl{
   "required" => ["amount"],
   "properties" => %{
     "amount" => %{"type" => "integer", "minimum" => 0},
-    "reason" => %{"type" => "string"}
+    "reason" => %{"type" => "string", "x-skein-optional" => true}
   }
 }
 ```
+
+The schema is the contract for JSON in both directions. `Skein.Runtime.JsonSchema` walks it to turn JSON into program values and back, so no other module converts between the two. Keywords that start with `x-skein-` carry what standard JSON Schema cannot say: `x-skein-optional` marks an `Option`, `x-skein-variants` maps the name of each variant to its atom and its data fields, and `x-skein-tool-output` stands for the output of a tool in another module, whose schema the runtime finds in the tool registry.
+
+Codegen emits the call that writes a value as JSON, because a compiled program holds the atom of a variant and not its name. The analyzer notes the types that codegen needs for this on the AST (`Call.arg_types`, `Emit.field_types`, `RecordLit.field_types`, `FieldAccess.subject_type`, `Handler.body_type`). Every module exports the schemas of its own enums as `__enums__/0`. Where a type is not known, the runtime looks a variant up by its atom in the enums of all the modules that are loaded.
 
 ---
 
@@ -323,6 +327,7 @@ Compiled Skein agents are driven by `Skein.Runtime.Agent`, a `gen_statem` that c
 # Generated surface of a compiled agent module
 start_link(args)                      # start the gen_statem with initial params
 __phases__()                          # phase metadata: variants + valid transitions
+__enums__()                           # JSON Schema of the Phase enum
 __start_handler__(args, capabilities) # the on start(...) body
 __phase_handler__(phase, state, capabilities) # the on phase(Phase.X) bodies, dispatched by phase atom
 ```
@@ -455,7 +460,7 @@ The `json` function:
 1. Generates a JSON Schema from the Skein type parameter
 2. Includes the schema in the LLM prompt (provider-specific format)
 3. Parses the response as JSON
-4. Validates against the schema
+4. Validates against the schema and turns the JSON into a program value
 5. Returns `{:ok, decoded}` or `{:error, %LlmError{...}}` with rich error detail
 
 ```elixir
@@ -496,8 +501,8 @@ Tool execution is wrapped in:
 2. Trace span (recorded, so live traces are replayable)
 3. Scenario capability envelope (scenario-provided `implement` providers, if any — a transparent no-op in production)
 4. Replay interception (an active replay context serves recorded results instead of executing the implementation)
-5. Input validation (against the declared schema)
-6. Output coercion (declared `Option` fields come back total) and result return
+5. Input validation (against the declared schema), and conversion to program values for the `implement` block
+6. Output validation and conversion in the same way, and result return
 
 (Tool `policy { ... }` blocks were removed from the language in #319 — there is no rate-limit/approval policy layer.)
 
@@ -531,7 +536,7 @@ defmodule Skein.Runtime.Memory do
 end
 ```
 
-Backed by a single ETS table (`:skein_memory`, keyed `{namespace, key}`, owned by `EtsTables`) — fast and ephemeral. Inside a running agent, keys are additionally prefixed with the agent name and instance ID (read from the process dictionary) for isolation between concurrent instances. Each `memory.put`/`memory.delete` also appends a `:state_change` event to the EventStore, so memory state can be reconstructed from the event stream (`Memory.rebuild_from_events/1`); there is no durable database-backed memory in 1.0.
+Backed by a single ETS table (`:skein_memory`, keyed `{namespace, key}`, owned by `EtsTables`) — fast and ephemeral. Inside a running agent, keys are additionally prefixed with the agent name and instance ID (read from the process dictionary) for isolation between concurrent instances. Each `memory.put`/`memory.delete` also appends a `:state_change` event to the EventStore, with the value in JSON form, so memory state can be reconstructed from the event stream (`Memory.rebuild_from_events/1`); there is no durable database-backed memory in 1.0.
 
 ### 2.8 Queue Dispatch (`Skein.Runtime.Queue`)
 
@@ -583,7 +588,7 @@ Production-grade HTTP serving using Bandit + Plug.
 - Routes HTTP requests to `__handler_N__/1` functions with parameter extraction
 - Catches handler exceptions and returns 500 for graceful error handling
 - Serves trace data at `GET /__skein/traces`
-- `Skein.Runtime.Request.json/2` parses and validates request bodies against compile-time JSON Schema
+- `Skein.Runtime.Request.json/2` parses and validates request bodies against compile-time JSON Schema, and turns them into program values
 
 ### 2.11 LLM Streaming (`Skein.Runtime.Llm.stream/5`)
 

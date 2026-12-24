@@ -141,6 +141,8 @@ enum Status {
 }
 ```
 
+The variants of one enum need different names. They must also stay different in `snake_case`, because that is what they become in the compiled program: `InReview` and `In_review` in one enum is error E0011. So are two data fields with the same name in one variant, as in `Move(x: Int, x: Int)`. In JSON a variant keeps the name it has in the source. See [Values as JSON](#values-as-json).
+
 ## Constraint Annotations
 
 Type fields support constraint annotations that flow through to generated JSON schemas:
@@ -209,11 +211,112 @@ Produces:
 | `Email` | `{"type": "string", "format": "email"}` |
 | `Url` | `{"type": "string", "format": "uri"}` |
 | `Instant` | `{"type": "string", "format": "date-time"}` |
-| `Duration` | `{"type": "string"}` |
+| `Duration` | `{"type": "string", "format": "duration"}` |
 | `Option[T]` | Schema for T (not required) |
 | `List[T]` | `{"type": "array", "items": <T>}` |
 | `Set[T]` | `{"type": "array", "uniqueItems": true, "items": <T>}` |
 | `Map[K, V]` | `{"type": "object", "additionalProperties": <V>}` |
+| Enum without data | `{"type": "string", "enum": [<names>]}` |
+| Enum with data | `{"oneOf": [...]}`, one object per variant, with the name in `"type"` |
+| `Result[T, E]` | Like an enum with data: `Ok` with `value`, `Err` with `error` |
+
+A list element or a map value that is an `Option` may also be `null`. A type that contains itself, directly or through other types, is defined once under `$defs` and referred to with `$ref`. The schema also carries a few keywords that start with `x-skein-`, which the runtime needs and other tools can ignore.
+
+## Values as JSON
+
+A value has one JSON form, and it is the one its schema describes. Skein reads and writes that form everywhere: `req.json[T]`, `msg.json[T]`, `llm.json[T]`, `respond.json`, `http.*` request bodies, what is sent to a model, tool input and output, and the event log.
+
+```skein
+module Shipping {
+  capability http.in
+
+  enum Stage {
+    Packed
+    InTransit
+  }
+
+  enum Event {
+    Placed
+    Shipped(code: String, stage: Stage)
+  }
+
+  type Order {
+    id: String
+    stage: Stage
+    last: Event
+    note: Option[String]
+  }
+
+  handler http POST "/orders" (req) -> {
+    let order = req.json[Order]!
+    match order.last {
+      Placed -> respond.json(202, order)
+      Shipped(code, stage) -> respond.json(200, order)
+    }
+  }
+}
+```
+
+This handler accepts the body below, matches the `Shipped` arm, and answers with the same JSON:
+
+```json
+{
+  "id": "o1",
+  "stage": "InTransit",
+  "last": {"type": "Shipped", "code": "1Z", "stage": "InTransit"}
+}
+```
+
+- **An enum in which no variant has data** is a string: the name of the variant.
+- **An enum in which any variant has data** is an object for every variant. `"type"` holds the name, and the data fields are next to it. `Placed` is `{"type": "Placed"}`.
+- **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list or a map it is `null`, because an element cannot be absent.
+- **A `Result`** is `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}`.
+- **A `Duration`** is ISO 8601 text in whole seconds, such as `"PT30S"`.
+
+A name that is not a variant does not get in. With `"stage": "in_transit"` the answer is status 400 with this violation:
+
+```
+stage: must be one of "InTransit", "Packed", got "in_transit"
+```
+
+### When the type is not known
+
+Sometimes the compiler does not know the type of a value:
+
+- It came from `memory.get` or from a message.
+- It is declared as `Json`.
+- It comes out of a list or a map that holds values of different types.
+- It was taken out of a `List`, `Map` or `Option` in the output of a tool in another module. The rest of such an output is known.
+
+Skein then writes the value by looking at the value itself, and finds the name of a variant in the enums of the modules that are loaded.
+
+That fails if two enums have a variant of the same name and write it differently, for example `Pending` in an enum with data and in one without. Skein does not guess. `respond.json` and `llm.*` crash with a message that names the enums, `http.*` returns `Err(HttpError.InvalidRequest(reason))`, and the event log records a description in place of the value. A variant called `None` or `Some` is refused in the same way, because it looks like an `Option`. The error enums of Skein's own effects do not count: if your enum has a `Timeout`, that is the one that is written.
+
+A `Duration` of unknown type is written as a number of seconds, because nothing tells it apart from an `Int`.
+
+Give such a value a type before it leaves. Put it in a record field, or return it from a function, that declares the type:
+
+```skein
+module Status {
+  capability http.in
+  capability memory.kv("orders")
+
+  enum Stage {
+    Packed
+    InTransit
+  }
+
+  type Report {
+    stage: Stage
+  }
+
+  handler http GET "/stage" (req) -> {
+    respond.json(200, Report { stage: memory.get("stage")! })
+  }
+}
+```
+
+The keys of a `Map` whose type is not known are written the way the program holds them (`in_transit`).
 
 ## How Types Are Represented in the AST
 
@@ -258,7 +361,7 @@ fn area(s: Shape) -> Int {
 }
 ```
 
-At runtime, `Shape.Circle(5)` is represented as the tuple `{:circle, 5}` and `Shape.Rect(3, 4)` as `{:rect, 3, 4}`. Simple variants without fields (like `Active`) compile to atoms (`:active`).
+At runtime, `Shape.Circle(5)` is represented as the tuple `{:circle, 5}` and `Shape.Rect(3, 4)` as `{:rect, 3, 4}`. Simple variants without fields (like `Active`) compile to atoms (`:active`). These forms never reach JSON: see [Values as JSON](#values-as-json).
 
 The analyzer checks that all enum variants are covered in a match expression (a missing variant is error E0024). A wildcard `_` arm satisfies this check.
 

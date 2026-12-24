@@ -297,9 +297,11 @@ module HelloHttp {
 
 All three helpers take two arguments:
 - **status**: An integer HTTP status code (e.g., `200`, `201`, `404`, `500`)
-- **body**: A string value to send as the response body
+- **body**: The value to send as the response body. `respond.json` takes any value, the other two take a string
 
-For `respond.json`, the body is JSON-encoded before sending. For `respond.text` and `respond.html`, the body string is sent as-is.
+`respond.json` writes the value as JSON in the form that [Values as JSON](/Skein/language/types/#values-as-json) describes. For `respond.text` and `respond.html`, the body string is sent as-is.
+
+An HTTP handler that ends in any other value answers with status 200 and that value as JSON, as if it had called `respond.json(200, value)`.
 
 ## Idempotent Handlers
 

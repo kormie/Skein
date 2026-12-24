@@ -179,11 +179,11 @@ defmodule Skein.Runtime.HttpTest do
       assert reason =~ "not declared"
     end
 
-    test "post/3 reports unencodable map bodies as errors" do
+    test "post/3 reports a body with no JSON form as an error, and sends nothing" do
       capabilities = [%{kind: "http.out", params: []}]
 
       assert {:error, {:invalid_request, reason}} =
-               Http.post("https://api.example.com/x", %{bad: {:ok, "tuple"}}, capabilities)
+               Http.post("https://api.example.com/x", %{bad: self()}, capabilities)
 
       assert reason =~ "JSON"
     end

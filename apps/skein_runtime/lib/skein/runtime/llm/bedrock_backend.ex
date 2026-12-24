@@ -178,7 +178,7 @@ defmodule Skein.Runtime.Llm.BedrockBackend do
   @doc false
   @spec build_request_body(String.t(), any()) :: map()
   def build_request_body(system, input) do
-    user_content = if is_binary(input), do: input, else: inspect(input)
+    user_content = Skein.Runtime.Llm.input_text(input)
 
     %{
       "system" => [%{"text" => system}],

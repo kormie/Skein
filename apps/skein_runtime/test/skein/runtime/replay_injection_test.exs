@@ -9,6 +9,7 @@ defmodule Skein.Runtime.ReplayInjectionTest do
   """
   use ExUnit.Case, async: false
 
+  alias Skein.Runtime.EventStore
   alias Skein.Runtime.Http
   alias Skein.Runtime.Llm
   alias Skein.Runtime.Replay
@@ -104,6 +105,33 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         assert {:ok, %{"action" => "approve"}} =
                  Llm.json("test-model", "sys", "hi", %{}, @model_caps)
       end)
+    end
+
+    test "a json answer that is just a name can be recorded and replayed" do
+      schema = %{
+        "type" => "string",
+        "enum" => ["InReview"],
+        "x-skein-variants" => %{"InReview" => ["in_review"]}
+      }
+
+      ask = fn -> Llm.json("test-model", "sys", "hi", schema, @model_caps) end
+
+      Llm.set_backend(Skein.Runtime.Llm.TestBackend)
+      assert ask.() == {:ok, :in_review}
+
+      [%{response: recorded}] = EventStore.query(kind: :llm)
+
+      trace = [
+        %{
+          "kind" => "llm",
+          "method" => "json",
+          "model" => "test-model",
+          "response" => recorded
+        }
+      ]
+
+      Llm.set_backend(Skein.Runtime.Llm.FailingBackend)
+      assert Replay.with_replay(trace, ask) == {:ok, :in_review}
     end
 
     test "json accepts a recorded already-parsed map response" do

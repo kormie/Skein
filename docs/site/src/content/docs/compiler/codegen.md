@@ -278,6 +278,41 @@ and a data variant referenced without arguments (E0020, with a
 `Enum.Variant(fields)` skeleton) are all structured compile errors — never
 `core_lint` crashes.
 
+## Field Access
+
+A field of a declared record is read with `erlang:map_get/2`, since the record is
+certain to have it. When the type of the subject is not known, as with the body of
+a response, the field may be stored under a string and may be missing:
+
+```skein
+order.id      -- order: Order   ->  call 'erlang':'map_get'('id', Order)
+r.body.id     -- type not known ->  call 'Elixir.Skein.Runtime.Dynamic':'field'(Body, 'id')
+```
+
+`Dynamic.field/2` finds the field by name under either kind of key. If it is not
+there, it raises an error that names the field and the fields that were there.
+
+## Writing JSON
+
+Only the compiler knows the written name of an enum variant, because the compiled
+program holds an atom. So wherever a value leaves the program as JSON, the compiler
+adds a call that converts it:
+
+```skein
+respond.json(200, order)
+
+-- Compiles to:
+{'respond_json', 200, call 'Elixir.Skein.Runtime.JsonSchema':'encode'(Order, Schema)}
+```
+
+`Schema` is derived from the type that the analyzer inferred for the value, and is
+empty where the type is not known. For those parts every module, and every agent,
+exports the schemas of its own enums as `__enums__/0`. The runtime looks a variant
+up in the enums of all the modules that are loaded.
+
+An HTTP handler that ends in a value instead of `respond.*` passes that value to
+`Skein.Runtime.Handler.response/2`, again with its schema.
+
 ## Variable Naming
 
 Skein snake_case variables are converted to Core Erlang CamelCase:
@@ -407,6 +442,8 @@ http.post("https://api.example.com/data", body)
 call 'Elixir.Skein.Runtime.Http':'post'(Url, Body, Capabilities)
 ```
 
+`Body` is put in JSON form first. See [Writing JSON](#writing-json).
+
 ### Store effect compilation
 
 Store effects have a three-level namespace: `store.<table>.<operation>`. The code generator extracts the table name and passes it as the first argument:
@@ -422,14 +459,14 @@ For typed tables (C5), `put` carries two extra arguments immediately before the 
 
 ### Memory effect compilation
 
-Memory effects extract the namespace from the `memory.kv(namespace)` capability declaration and pass it as the first argument:
+Memory effects extract the namespace from the `memory.kv(namespace)` capability declaration and pass it as the first argument. `put` also passes the JSON form of the value, which is what the event log records:
 
 ```skein
 -- Module has: capability memory.kv("sessions")
 memory.put("user", user_id)
 
 -- Compiles to:
-call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", UserId, Capabilities)
+call 'Elixir.Skein.Runtime.Memory':'put'("sessions", "user", UserId, Json, Capabilities)
 ```
 
 ### LLM effect compilation
@@ -486,7 +523,7 @@ call 'Elixir.Skein.Runtime.Tool':'call'("Stripe.CreateRefund", Args, Capabilitie
 Handler response helpers compile to tagged tuples (not runtime module calls):
 
 ```skein
-respond.json(200, data)    -- {:respond_json, 200, data}
+respond.json(200, data)    -- {:respond_json, 200, data in JSON form}
 respond.text(200, body)    -- {:respond_text, 200, body}
 respond.html(200, page)    -- {:respond_html, 200, page}
 ```

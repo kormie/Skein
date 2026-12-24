@@ -42,7 +42,17 @@ defmodule Skein.Runtime.Memory do
   Returns `{:ok, value}` on success or `{:error, reason}` on failure.
   """
   @spec put(String.t(), String.t(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
-  def put(namespace, key, value, capabilities)
+  def put(namespace, key, value, capabilities),
+    do: put(namespace, key, value, value, capabilities)
+
+  @doc """
+  Like `put/4`, with the JSON form of the value for the event log.
+
+  Compiled code calls this one. The program reads back `value` itself. The log
+  holds `json`, because events are written to disk and shown as JSON.
+  """
+  @spec put(String.t(), String.t(), any(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
+  def put(namespace, key, value, json, capabilities)
       when is_binary(namespace) and is_binary(key) and is_list(capabilities) do
     Trace.with_span(%{kind: :memory, method: :put, namespace: namespace}, fn ->
       case check_memory_capability(namespace, capabilities) do
@@ -56,7 +66,7 @@ defmodule Skein.Runtime.Memory do
             namespace: namespace,
             operation: :put,
             key: scoped,
-            value: value
+            value: json
           })
 
           {:ok, value}
@@ -193,7 +203,8 @@ defmodule Skein.Runtime.Memory do
   Replays all `:state_change` events for the given namespace in chronological
   order, applying puts and deletes to reconstruct the current state.
 
-  Returns a map of `%{key => value}` representing the reconstructed state.
+  Returns a map of `%{key => value}` representing the reconstructed state. The
+  values are in JSON form, as they are in the log.
 
   This enables event-sourced memory: the ETS cache is an optimization,
   but the event log is the source of truth.

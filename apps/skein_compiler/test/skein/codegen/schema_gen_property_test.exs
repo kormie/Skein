@@ -101,8 +101,19 @@ defmodule Skein.CodeGen.SchemaGenPropertyTest do
           ) do
       schema = SchemaGen.type_to_schema(type_ref(container, [inner]))
 
+      element = SchemaGen.type_to_schema(inner)
+
       assert schema["type"] == "array"
-      assert schema["items"] == SchemaGen.type_to_schema(inner)
+
+      # A list element cannot be left out, so None in a list is null.
+      if inner.name == "Option" do
+        assert schema["items"] == %{
+                 "anyOf" => [Map.delete(element, "x-skein-optional"), %{"type" => "null"}],
+                 "x-skein-optional" => true
+               }
+      else
+        assert schema["items"] == element
+      end
     end
   end
 

@@ -311,6 +311,13 @@ variant     = UpperIdent [transition_decl] ["(" field* ")"]
 transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
 ```
 
+A variant is a snake_case atom in the compiled program, so two variants of one
+enum may not share a name, nor have names that become the same atom, such as
+`InReview` and `In_review` (`E0011`). The same goes for the phases of an agent,
+which may not differ only in upper and lower case either. As JSON a variant keeps
+the name it has in the source, and its data becomes an object, so the data fields
+of one variant need different names too (`E0011`). See §4.4.
+
 ### 3.6 Handlers
 
 ```
@@ -556,6 +563,12 @@ exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
 
+In a guard, `&&` and `||` stop as soon as the answer is known. A guard may read a
+field of a value whose type is not known, such as a response body, and then a
+field that is not there crashes the `match`, as it does anywhere else. So check
+for it first: `k if k == "sale" && r.body.amount > 5 -> ...`. Outside a guard both
+sides of `&&` and `||` are always evaluated.
+
 ### 3.12 Expression Termination
 
 Skein has no statement terminator; a block is a sequence of expressions
@@ -604,11 +617,11 @@ spec change.
 | `Bool` | true/false | `{"type": "boolean"}` |
 | `Uuid` | UUID v4 | `{"type": "string", "format": "uuid"}` |
 | `Instant` | UTC timestamp | `{"type": "string", "format": "date-time"}` |
-| `Duration` | Time span | `{"type": "string"}` |
+| `Duration` | Time span | `{"type": "string", "format": "duration"}` |
 | `Email` | Email address | `{"type": "string", "format": "email"}` |
 | `Url` | URL | `{"type": "string", "format": "uri"}` |
 | `Option[T]` | T or absent | field not in `required` |
-| `Result[T, E]` | Ok(T) or Err(E) | — (not serialized directly) |
+| `Result[T, E]` | Ok(T) or Err(E) | as an enum with data (§4.4) |
 | `List[T]` | Ordered list | `{"type": "array", "items": {...}}` |
 | `Map[K, V]` | Key-value map | `{"type": "object"}` |
 | `Json` | Arbitrary JSON value (boundary seam; decode with `req.json[T]`/`llm.json[T]` before typed use) | `{}` (permits anything) |
@@ -638,10 +651,74 @@ spec change.
 8. Pipe `|>` threads the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`).
-11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. On the JSON wire (handler responses, `http.*` request bodies) the conversion inverts: `Some(v)` serializes as the bare `v` and `None` fields are omitted.
+11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
 14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, and an unknown store-table method are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), and calling a non-function value are `E0020`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The invariant this preserves: **a program the analyzer accepts always generates valid Core Erlang that BEAM-compiles and loads** — no accepted program reaches an unbound Core variable.
+
+### 4.4 Values as JSON
+
+A value has one JSON form: the one that the JSON Schema derived from its type
+describes. The same form is read and written everywhere: `req.json[T]`,
+`msg.json[T]`, `llm.json[T]`, `respond.json`, `http.*` request bodies, `llm.*`
+input, tool input and output, and the data in the event log.
+
+| In a program | As JSON |
+|---|---|
+| Record | object with the same field names |
+| Enum, if no variant has data | string: the name of the variant |
+| Enum, if any variant has data | object: `"type"` is the name of the variant, and its data fields are next to it |
+| `Result[T, E]` | the same: `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}` |
+| `Some(v)` | `v` |
+| `None` | the field is absent; `null` in a `List` or as a value of a `Map` |
+| `Map[K, V]` | object; a key that is an enum variant is written as its name |
+| `Set[T]` | array |
+| `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
+
+```
+enum Stage { Packed InTransit }
+enum Event { Placed Shipped(code: String, stage: Stage) }
+type Order { id: String, first: Event, last: Event, note: Option[String] }
+
+Order { id: "o1", first: Event.Placed, last: Event.Shipped("1Z", Stage.InTransit) }
+```
+
+```json
+{
+  "id": "o1",
+  "first": {"type": "Placed"},
+  "last": {"type": "Shipped", "code": "1Z", "stage": "InTransit"}
+}
+```
+
+A name that is not a variant of the enum is a validation error, and the error
+lists the names that are.
+
+**When the type is not known.** The compiler does not know the type of a value
+that
+
+- came from `memory.get` or from a message,
+- is declared as `Json`,
+- comes out of a `List` or `Map` that holds values of different types, or
+- was taken out of a `List`, `Map` or `Option` in the output of a tool in another
+  module. The rest of such an output is known.
+
+Such a value is written by looking at the value itself:
+
+- A variant is looked up in the enums of every module that is loaded. An enum of
+  the program goes before an error enum of §6, such as `HttpError`.
+- If several enums have that variant and write it differently, there is no right
+  answer, so none is given. `respond.json` and `llm.*` crash with a message that
+  names them all, and `http.*` returns `Err(HttpError.InvalidRequest(reason))`.
+  A variant called `None` or `Some` is in the same position, because it cannot be
+  told from an `Option`. Writing to the event log never fails: it records a
+  description in place of the part that could not be written.
+- A `Duration` is a number of seconds inside a program, and nothing tells it from
+  an `Int`. It is written as that number.
+- The keys of a `Map` are written as they are in the program (`in_transit`).
+
+So give such a value a type before it leaves: put it in a record field, or return
+it from a function, that declares the type.
 
 ---
 
@@ -818,7 +895,11 @@ http.patch(url: String, json: Map) -> Result[HttpResponse, HttpError]
 http.delete(url: String) -> Result[HttpResponse, HttpError]
 
 type HttpRequest  { method: String, url: String, headers: Map[String, String], body: Json }
-type HttpResponse { status: Int, body: Map, headers: Map[String, String] }
+type HttpResponse {
+  status: Int
+  body: _                                 -- what the server sent, see below
+  headers: Map[String, String]
+}
 enum HttpError {
   Timeout
   ConnectionFailed
@@ -834,7 +915,19 @@ percent-encoding. `Json` is an arbitrary JSON value (object/array/string/number/
 bool/null); it derives to the permissive JSON Schema `{}`. `Json` is directional: any value may
 be used where `Json` is expected, but a `Json` value cannot flow into a concretely-typed
 position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is not a type-system
-wildcard.
+wildcard. Once a `Json` value is taken out of a `List`, `Map` or `Option` it is no longer checked,
+since a program has no way to decode it there.
+
+A string in a request is sent as it is, and any other value as §4.4 says. In a response, `body` is
+whatever the server sent: a JSON object or list is parsed, and anything else is the text as it was
+sent. The compiler does not know its type, so a program can read its fields directly, at any depth,
+as in `r.body.id`. Reading a field that is not there crashes with a message that names the field
+and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an `Option`
+instead. The names in `headers` are in lower case.
+
+The response of a scenario provider takes the same path as one from a server. Its body is written
+as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299
+becomes `Err(HttpError.Status(code, body))`.
 
 **One call, one request.** A call sends its request once; Skein never repeats it for you, whatever
 the server answers and whenever the connection drops. `Timeout` (a call has 30 seconds) and
@@ -1033,7 +1126,7 @@ carries only the event name and data. Like the other scoped effects, a
 scope-label denial is an `Err` visible to the program (the `Ok` payload is
 the event name).
 
-Memory mutations (`memory.put`, `memory.delete`) automatically emit `:state_change` events, making memory state reconstructable from the event stream.
+Memory mutations (`memory.put`, `memory.delete`) automatically emit `:state_change` events, making memory state reconstructable from the event stream. The log holds every value in its JSON form (§4.4).
 
 ### 6.11 Background Work
 

@@ -18,6 +18,7 @@ defmodule Skein.Runtime.Tool do
   """
 
   alias Skein.Runtime.CapabilityStack
+  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.Replay
   alias Skein.Runtime.Tool.Error
   alias Skein.Runtime.Trace
@@ -73,17 +74,14 @@ defmodule Skein.Runtime.Tool do
   defp register_declared_tool(mod, %{name: name} = tool_meta) do
     impl_fn = Map.get(tool_meta, :impl)
 
-    field_names =
-      tool_meta
-      |> Map.get(:input, [])
-      |> Enum.map(& &1.name)
-
     impl =
       if impl_fn do
+        # The input has been checked by now. An implement block reads its fields
+        # in program form, and the caller may have sent JSON.
         fn input ->
-          normalized = normalize_input_keys(input, field_names)
+          {:ok, input} = JsonSchema.conform(input, Map.get(tool_meta, :input_schema, %{}))
 
-          case apply(mod, impl_fn, [normalized]) do
+          case apply(mod, impl_fn, [input]) do
             {:ok, _} = ok -> ok
             {:error, _} = error -> error
             bare -> {:ok, bare}
@@ -97,23 +95,6 @@ defmodule Skein.Runtime.Tool do
 
     register(name, Map.delete(tool_meta, :impl), impl)
   end
-
-  # Compiled implement bodies read input fields with atom keys; callers
-  # (HTTP, tests) may pass string keys. Remap only the declared field
-  # names — their atoms already exist from the compiled module.
-  defp normalize_input_keys(input, field_names) when is_map(input) do
-    Map.new(input, fn {key, value} ->
-      with true <- is_binary(key),
-           true <- key in field_names,
-           atom when not is_nil(atom) <- safe_to_atom(key) do
-        {atom, value}
-      else
-        _ -> {key, value}
-      end
-    end)
-  end
-
-  defp normalize_input_keys(input, _field_names), do: input
 
   @doc """
   Calls a registered tool by name with the given input.
@@ -144,17 +125,21 @@ defmodule Skein.Runtime.Tool do
   # An active replay context serves recorded tool results instead of
   # executing the registered implementation. The recorded event must name
   # the same tool — divergence is a clear error. Live results are recorded
-  # on the span so the trace is replayable.
+  # on the span, in JSON form, so the trace is replayable. A recorded result
+  # is read back through the output schema, like a live one.
   defp dispatch_call(name, input) do
     case Replay.next_response(:tool, %{method: :call, name: name}) do
       :no_replay ->
         case execute_tool(name, input) do
-          {:ok, result} = ok -> {ok, %{response: result}}
-          {:error, _} = error -> {error, %{}}
+          {:ok, result} = ok ->
+            {ok, %{response: JsonSchema.encode_for_log(result, output_schema(name))}}
+
+          {:error, _} = error ->
+            {error, %{}}
         end
 
       {:ok, recorded} ->
-        {{:ok, recorded}, %{replayed: true}}
+        {conform_output(name, recorded, output_schema(name)), %{replayed: true}}
 
       :exhausted ->
         {{:error,
@@ -286,7 +271,7 @@ defmodule Skein.Runtime.Tool do
           :ok ->
             case impl.(input) do
               {:ok, result} ->
-                validate_output(name, result, schema)
+                conform_output(name, result, declared_output(schema))
 
               {:error, reason} when is_binary(reason) ->
                 {:error, Error.execution_error(name, reason)}
@@ -304,36 +289,40 @@ defmodule Skein.Runtime.Tool do
     end
   end
 
-  # Tool output crosses a declared boundary: Option-declared output fields
-  # come back total — {:some, v} when present, :none injected when absent —
-  # identically to JSON decode and store reads (#294). Tools registered
-  # without an output schema (hand-registered test doubles) pass through.
   # C3/#298: tool OUTPUT is now VALIDATED against the declared output
   # schema (it was only coerced before) — a tool implementation returning
   # a shape that violates its own declaration is a validation error naming
   # the violations, not silent nonsense at the caller. Tools registered
   # without an output schema (hand-registered test doubles) pass through.
-  defp validate_output(name, result, schema) when is_map(result) do
-    case output_schema(schema) do
-      nil ->
+  defp conform_output(name, result, schema) when is_map(result) do
+    case JsonSchema.conform(result, schema) do
+      {:ok, result} ->
         {:ok, result}
 
-      out_schema ->
-        case Skein.Runtime.JsonSchema.decode(result, out_schema) do
-          {:ok, decoded} ->
-            {:ok, decoded}
-
-          {:error, violations} ->
-            {:error, Error.validation_error(name, Enum.map(violations, &"output: #{&1}"))}
-        end
+      {:error, violations} ->
+        {:error, Error.validation_error(name, Enum.map(violations, &"output: #{&1}"))}
     end
   end
 
-  defp validate_output(_name, result, _schema), do: {:ok, result}
+  defp conform_output(_name, result, _schema), do: {:ok, result}
 
-  defp output_schema(%{output_schema: %{"type" => "object"} = out}), do: out
-  defp output_schema(%{"output_schema" => %{"type" => "object"} = out}), do: out
-  defp output_schema(_), do: nil
+  @doc """
+  The schema of what a registered tool returns. Empty, which allows anything, if
+  the tool declares none or is not registered.
+  """
+  @spec output_schema(String.t()) :: map()
+  def output_schema(name) do
+    init()
+
+    case :ets.lookup(@registry_table, name) do
+      [{^name, schema, _impl}] -> declared_output(schema)
+      [] -> %{}
+    end
+  end
+
+  defp declared_output(%{output_schema: %{"type" => "object"} = out}), do: out
+  defp declared_output(%{"output_schema" => %{"type" => "object"} = out}), do: out
+  defp declared_output(_), do: %{}
 
   @doc """
   Validates tool input against the tool's declared input schema.
@@ -387,7 +376,7 @@ defmodule Skein.Runtime.Tool do
   # included — instead of the former shallow field walk. Missing-field
   # messages keep the historical wording.
   defp check_fields(input, {:json_schema, schema}) do
-    case Skein.Runtime.JsonSchema.validate(input, schema) do
+    case JsonSchema.validate(input, schema) do
       :ok ->
         []
 

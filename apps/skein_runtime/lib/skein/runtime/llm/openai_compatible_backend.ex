@@ -130,7 +130,7 @@ defmodule Skein.Runtime.Llm.OpenAiCompatibleBackend do
   @doc false
   @spec build_request_body(String.t(), String.t(), any(), config()) :: map()
   def build_request_body(model, system, input, config) do
-    user_content = if is_binary(input), do: input, else: inspect(input)
+    user_content = Skein.Runtime.Llm.input_text(input)
 
     %{
       "model" => map_model(model, config),

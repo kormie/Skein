@@ -100,7 +100,8 @@ defmodule Skein.Runtime.ToolEnvelopeTest do
           fn -> Http.get("https://api.example.com/x", @http_caps) end
         )
 
-      assert {:ok, %{status: 200, body: %{ok: true}}} = result
+      # The body has string keys, like the body of a real JSON response.
+      assert {:ok, %{status: 200, body: %{"ok" => true}}} = result
     end
 
     test "the provider receives the request method and url" do
@@ -114,7 +115,7 @@ defmodule Skein.Runtime.ToolEnvelopeTest do
           fn -> Http.get("https://api.example.com/y", @http_caps) end
         )
 
-      assert {:ok, %{status: 201, body: %{seen: "GET https://api.example.com/y"}}} = result
+      assert {:ok, %{status: 201, body: %{"seen" => "GET https://api.example.com/y"}}} = result
     end
 
     test "a provider can return an HttpError (Err) the caller matches on" do

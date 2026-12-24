@@ -444,4 +444,130 @@ defmodule Skein.AnalyzerCallTypingTest do
              end)
     end
   end
+
+  # Field access and JSON both depend on the type of a value. It should not be
+  # lost on the way out of a collection, an Option or a tool.
+  describe "a value keeps its type" do
+    @orders """
+    type Order { id: String @primary, total: Int }
+    """
+
+    defp mismatch(body) do
+      errors =
+        analyze_errors("""
+        module M {
+          #{@orders}
+          capability tool.use(M.Find)
+          tool M.Find {
+            description: "Find"
+            input { id: String }
+            output { order: Order, orders: List[Order], note: Option[String] }
+            implement { Err("none") }
+          }
+          fn big(order: Order) -> Bool { order.total > 100 }
+          fn same(order: Order) -> Order { order }
+          fn id(order: Order) -> String { order.id }
+          fn first_total(orders: List[Order], by_id: Map[String, Order], one: Option[Order]) -> String {
+            let fallback = Order { id: "", total: 0 }
+            #{body}
+          }
+        }
+        """)
+
+      for %{code: "E0020", message: message} <- errors, do: message
+    end
+
+    test "out of a list or a map" do
+      for option <- [
+            "List.first(orders)",
+            "List.last(orders)",
+            "List.find(orders, &big)",
+            "List.first(List.filter(orders, &big))",
+            "List.first(List.reverse(List.take(orders, 2)))",
+            "Map.get(by_id, \"a\")",
+            "List.first(Map.values(by_id))"
+          ] do
+        assert mismatch("match #{option} { Some(o) -> o.totl  None -> \"\" }") ==
+                 ["Type 'Order' has no field 'totl'"],
+               option
+
+        assert mismatch("match #{option} { Some(o) -> o.id  None -> \"\" }") == [], option
+      end
+    end
+
+    test "out of an Option" do
+      assert mismatch("match one { Some(o) -> o.totl  None -> \"\" }") ==
+               ["Type 'Order' has no field 'totl'"]
+
+      assert mismatch("Option.unwrap(one, Order { id: \"\", total: 0 }).totl") ==
+               ["Type 'Order' has no field 'totl'"]
+    end
+
+    test "through every function that hands back what it was given" do
+      for expression <- [
+            "List.first(List.concat(orders, []))",
+            "List.first(List.flatten([orders]))",
+            "List.first(Option.unwrap(List.first(List.zip(orders, orders)), []))",
+            "Map.get(Map.put(by_id, \"b\", fallback), \"b\")",
+            "Map.get(Map.merge(by_id, by_id), \"a\")",
+            "Map.get(Map.delete(by_id, \"a\"), \"a\")",
+            "Map.get(Map.map_values(by_id, &same), \"a\")",
+            "List.first(Option.unwrap(Map.get(List.group_by(orders, &id), \"a\"), []))",
+            "List.first(Set.to_list(Set.add(Set.from(orders), fallback)))",
+            "Option.map(one, &same)",
+            "List.first([Result.unwrap(Result.map(Result.ok(fallback), &same), fallback)])"
+          ] do
+        assert mismatch("match #{expression} { Some(o) -> o.totl  None -> \"\" }") ==
+                 ["Type 'Order' has no field 'totl'"],
+               expression
+
+        assert mismatch("match #{expression} { Some(o) -> o.id  None -> \"\" }") == [], expression
+      end
+    end
+
+    test "but a Json value is not checked once it is out" do
+      # It could be anything, and a program has no way to decode it there.
+      for {type, take} <- [
+            {"Map[String, Json]", "Map.get(it.data, \"name\")"},
+            {"List[Json]", "List.first(it.data)"},
+            {"List[Json]", "List.first(List.filter(it.data, &any))"},
+            {"Option[Json]", "it.data"}
+          ],
+          use <- ["greet(v)", "String.upcase(v)", "v.name"] do
+        assert {:ok, _} =
+                 analyze("""
+                 module M {
+                   type Form { data: #{type} }
+                   fn any(value: Json) -> Bool { true }
+                   fn greet(name: String) -> String { "Hello ${name}" }
+                   fn read(it: Form) -> String { match #{take} { Some(v) -> #{use}  None -> "" } }
+                 }
+                 """),
+               "#{take} #{use}"
+      end
+
+      assert {:ok, _} =
+               analyze("""
+               module M {
+                 capability tool.use(M.Get)
+                 tool M.Get {
+                   description: "Get"
+                   input { id: String }
+                   output { value: Json }
+                   implement { Ok({ value: id }) }
+                 }
+                 fn read() -> String { String.upcase(tool.call(M.Get, { id: "a" })!.value) }
+               }
+               """)
+    end
+
+    test "out of a tool of the same module" do
+      call = "tool.call(M.Find, { id: \"a\" })!"
+
+      assert mismatch("#{call}.order.totl") == ["Type 'Order' has no field 'totl'"]
+      assert mismatch("#{call}.order.id") == []
+      # Not declared in the output, so nothing is known about it.
+      assert mismatch("#{call}.other") == []
+    end
+  end
 end
