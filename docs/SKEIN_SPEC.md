@@ -942,7 +942,7 @@ of a map is read with `Map.get(m, "k")`, and an element of a list with the funct
 | `Option[T]` | T or absent | field not in `required` |
 | `Result[T, E]` | Ok(T) or Err(E) | as an enum with data (§4.4) |
 | `List[T]` | Ordered list | `{"type": "array", "items": {...}}` |
-| `Map[K, V]` | Key-value map | `{"type": "object"}` |
+| `Map[K, V]` | Key-value map | `{"type": "object"}`, with the texts that are a `K` in `propertyNames` (§4.4) |
 | `Json` | Any JSON value; decode it with `req.json[T]`/`llm.json[T]` before typed use | `{}` (permits anything) |
 | `Set[T]` | Unique set | `{"type": "array", "uniqueItems": true}` |
 
@@ -1003,7 +1003,7 @@ input, tool input and output, and the data in the event log.
 | `Result[T, E]` | the same: `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}` |
 | `Some(v)` | `v` |
 | `None` | the field is absent; `null` in a `List` or as a value of a `Map` |
-| `Map[K, V]` | object; a key that is an enum variant is written as its name |
+| `Map[K, V]` | object. A key is the JSON form of its value, as a text: `12` is `"12"` |
 | `Set[T]` | array |
 | `Duration` | ISO 8601 text in whole seconds: `"PT30S"` |
 
@@ -1025,6 +1025,12 @@ Order { id: "o1", first: Event.Placed, last: Event.Shipped("1Z", Stage.InTransit
 
 A name that is not a variant of the enum is a validation error, and the error
 lists the names that are.
+
+**The keys of a `Map`** are read as their type too, so after `req.json[Map[Int, String]]()!` a
+program finds the key `"12"` as `12`. A text that is no `K`, such as `"abc"` or `"012"` for an
+`Int`, is a validation error, and so are two texts that are one key (`"PT1M"` and `"PT60S"`). No
+text stands for a record, a list, an `Option` or a variant with data, and a `Float` has several. A
+`T` with such a key in it is an error in `json[T]` (`E0020`). Read a list of records instead.
 
 **When the type is not known.** The compiler does not know the type of a value
 that
@@ -1709,7 +1715,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of something that is not a `Bool` (§3.10), a status that HTTP does not have (§3.6), and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of something that is not a `Bool` (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

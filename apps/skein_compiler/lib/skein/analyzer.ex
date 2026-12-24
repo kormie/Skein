@@ -17,6 +17,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Arguments
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.JsonKeys
   alias Skein.Analyzer.Library
   alias Skein.Analyzer.Names
   alias Skein.Analyzer.Patterns
@@ -1019,13 +1020,13 @@ defmodule Skein.Analyzer do
   defp json_type(%AST.TypeRef{} = type, env), do: resolve_type(type, env.types)
 
   defp effect_type_errors("llm", "json", type_param, meta, env),
-    do: missing_type_errors("llm.json", "model, system, input", type_param, meta, env)
+    do: json_type_errors("llm.json", "model, system, input", type_param, meta, env)
 
   defp effect_type_errors(_namespace, _method, _type_param, _meta, _env), do: []
 
   # `json` reads JSON as a type. If a call could leave the type out, nothing would check
-  # what it gives.
-  defp missing_type_errors(callee, args, nil, meta, env) do
+  # what it gives. And JSON has no maps with every kind of key.
+  defp json_type_errors(callee, args, nil, meta, env) do
     [
       %Error{
         code: "E0056",
@@ -1041,7 +1042,8 @@ defmodule Skein.Analyzer do
     ]
   end
 
-  defp missing_type_errors(_callee, _args, _type_param, _meta, _env), do: []
+  defp json_type_errors(callee, _args, type_param, meta, env),
+    do: JsonKeys.errors(callee, json_type(type_param, env), meta, env)
 
   defp json_argument_errors(_name, [], _meta, _env), do: []
 
@@ -2756,7 +2758,7 @@ defmodule Skein.Analyzer do
           fn_name == "json" and Requests.json?(mod_name, env) ->
             {{:result, json_type(type_param, env), :unknown},
              args_errors ++
-               missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
+               json_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
                json_argument_errors(mod_name, args, meta, env)}
 
           # Tool error construction (ErrName.from(cause)): the runtime shape is
@@ -3394,7 +3396,8 @@ defmodule Skein.Analyzer do
 
   defp mismatched_part(_actual, _expected), do: nil
 
-  defp a_type(type) do
+  @doc false
+  def a_type(type) do
     name = format_type(type)
     if name =~ ~r/^[AEIO]/, do: "an #{name}", else: "a #{name}"
   end

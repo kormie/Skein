@@ -171,6 +171,31 @@ defmodule Skein.Runtime.JsonSchemaTest do
       assert violation =~ "b"
     end
 
+    test "a key is read as its type, in JSON form and in program form" do
+      integer = %{"type" => "string", "x-skein-key" => "integer"}
+      boolean = %{"type" => "string", "x-skein-key" => "boolean"}
+      duration = %{"type" => "string", "format" => "duration"}
+
+      for {names, json, value} <- [
+            {integer, %{"1" => "a", "-20" => "b"}, %{1 => "a", -20 => "b"}},
+            {boolean, %{"true" => "a", "false" => "b"}, %{true => "a", false => "b"}},
+            {duration, %{"PT1M" => "a", "PT5S" => "b"}, %{60 => "a", 5 => "b"}}
+          ] do
+        schema = %{
+          "type" => "object",
+          "additionalProperties" => %{"type" => "string"},
+          "propertyNames" => names
+        }
+
+        assert JsonSchema.decode(json, schema) == {:ok, value}
+        assert JsonSchema.conform(value, schema) == {:ok, value}
+        assert JsonSchema.conform(json, schema) == {:ok, value}
+
+        assert {:error, ["key \"x\": expected " <> _]} =
+                 JsonSchema.decode(%{"x" => "a"}, schema)
+      end
+    end
+
     test "oneOf accepts a matching branch and rejects a value matching none" do
       schema = %{
         "oneOf" => [

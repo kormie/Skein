@@ -18,6 +18,7 @@ defmodule Skein.Runtime.JsonSchema do
   | variant of an enum with data, `{:shipped, "1Z"}` | `{"type": "Shipped", "code": "1Z"}` |
   | `Ok(v)` / `Err(e)` | `{"type": "Ok", "value": v}` / `{"type": "Err", "error": e}` |
   | `Set` | array |
+  | `Map` | object. A key is the text that its value has: `1` is `"1"` |
   | `Duration` | ISO 8601 text, `"PT30S"` |
 
   Inside a program a `Duration` is a number of seconds. Where its type is not
@@ -252,17 +253,67 @@ defmodule Skein.Runtime.JsonSchema do
     constraint_violations(value, schema, path)
   end
 
-  # Map[K, V]: every value, and every key when K is an enum.
+  # Map[K, V]: every value, and every key unless K is a String.
   defp entry_violations(value, %{"additionalProperties" => %{} = sub} = schema, path, ctx) do
     names = Map.get(schema, "propertyNames", %{})
 
-    Enum.flat_map(value, fn {key, sub_value} ->
-      entry_path = join(path, key)
-      violations(key, names, entry_path, ctx) ++ violations(sub_value, sub, entry_path, ctx)
-    end)
+    in_values =
+      Enum.flat_map(value, fn {key, sub_value} ->
+        violations(sub_value, sub, join(path, key), ctx)
+      end)
+
+    Enum.map(key_violations(Map.keys(value), names, ctx), &at(path, &1)) ++ in_values
   end
 
   defp entry_violations(_value, _schema, _path, _ctx), do: []
+
+  defp key_violations(_keys, names, _ctx) when map_size(names) == 0, do: []
+
+  defp key_violations(keys, names, ctx) do
+    wrong =
+      for key <- keys,
+          message <- key_violation(key, names, ctx),
+          do: "key #{inspect(key)}: #{message}"
+
+    # `"PT1M"` and `"PT60S"` are one Duration, and a map can have only one value for it
+    if wrong == [] do
+      for {_key, [one, other | _]} <- Enum.group_by(keys, &read_key(&1, names, ctx)),
+          do: "two keys are the same: #{inspect(one)} and #{inspect(other)}"
+    else
+      wrong
+    end
+  end
+
+  defp key_violation(key, %{"x-skein-key" => type}, _ctx),
+    do: if(key_of_type(key, type) == :error, do: ["expected #{type}"], else: [])
+
+  defp key_violation(key, names, ctx), do: violations(key, names, nil, ctx)
+
+  # Inside a program a key can be a value already
+  defp key_of_type(key, "integer") when is_integer(key), do: {:ok, key}
+  defp key_of_type(key, "boolean") when is_boolean(key), do: {:ok, key}
+  defp key_of_type("true", "boolean"), do: {:ok, true}
+  defp key_of_type("false", "boolean"), do: {:ok, false}
+
+  # One text for each number, as the `pattern` in the schema says: no "01" and no "+1"
+  defp key_of_type(key, "integer") when is_binary(key) do
+    case Integer.parse(key) do
+      {number, ""} -> if Integer.to_string(number) == key, do: {:ok, number}, else: :error
+      _ -> :error
+    end
+  end
+
+  defp key_of_type(_key, _type), do: :error
+
+  # The key that a program finds (the text has been checked)
+  defp read_key(key, names, _ctx) when map_size(names) == 0, do: key_name(key)
+
+  defp read_key(key, %{"x-skein-key" => type}, _ctx) do
+    {:ok, key} = key_of_type(key, type)
+    key
+  end
+
+  defp read_key(key, names, ctx), do: convert(key, names, ctx)
 
   defp scalar_type_violation(value, "string", _path) when is_binary(value), do: []
   defp scalar_type_violation(_value, "string", path), do: [at(path, "expected string")]
@@ -359,16 +410,14 @@ defmodule Skein.Runtime.JsonSchema do
     end
   end
 
-  # Map[K, V]: keys are data, so they are strings, unless K is an enum.
+  # Map[K, V]: keys are data, so they do not become atoms like the names of fields.
   defp convert(value, %{"type" => "object", "additionalProperties" => sub} = schema, ctx)
        when is_map(value) do
-    convert_key =
-      case schema do
-        %{"propertyNames" => names} -> &convert(&1, names, ctx)
-        _ -> &key_name/1
-      end
+    names = Map.get(schema, "propertyNames", %{})
 
-    Map.new(value, fn {key, sub_value} -> {convert_key.(key), convert(sub_value, sub, ctx)} end)
+    Map.new(value, fn {key, sub_value} ->
+      {read_key(key, names, ctx), convert(sub_value, sub, ctx)}
+    end)
   end
 
   defp convert(value, %{"type" => "array", "uniqueItems" => true} = schema, ctx),

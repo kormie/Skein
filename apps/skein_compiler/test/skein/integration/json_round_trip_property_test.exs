@@ -26,9 +26,12 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
   # The awkward ones: names that lower to an atom with a meaning of its own.
   @variant_names ~w(Active InReview HTTPError None Some Ok Err Error True False Nil Paid2 A Value)
   @field_names ~w(id status reason next note_text value error items)
-  @enum_names ~w(Status Reason Event)
+  # `Label` never has data. An enum that has some cannot be the key of a map in JSON.
+  @enum_names ~w(Status Reason Event Label)
   @type_names ~w(Order Line Tree)
   @scalars ~w(Int Float String Bool Uuid Instant Duration Email Url)
+  # Several texts can be one Float, so JSON is not read as a map with such keys
+  @keys @scalars -- ["Float"]
 
   setup do
     Skein.TestPrograms.unload()
@@ -55,8 +58,10 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
       one_of([
         map(child, &type_ref("List", [&1])),
         map(child, &type_ref("Set", [&1])),
-        map(child, &type_ref("Map", [type_ref("String"), &1])),
-        map(member_of(@enum_names), &type_ref("Map", [type_ref(&1), type_ref("Int")])),
+        map({member_of(@keys), child}, fn {key, elem} ->
+          type_ref("Map", [type_ref(key), elem])
+        end),
+        map(child, &type_ref("Map", [type_ref("Label"), &1])),
         map(child, &option/1),
         map({child, child}, fn {ok, error} -> type_ref("Result", [ok, error]) end)
       ])
@@ -89,7 +94,7 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
     gen all(
           variant_names <-
             uniq_list_of(member_of(@variant_names), min_length: 1, max_length: 5, max_tries: 200),
-          with_data? <- boolean(),
+          with_data? <- if(name == "Label", do: constant(false), else: boolean()),
           field_lists <-
             variant_names
             |> Enum.map(fn _ -> if with_data?, do: fields_gen(0, 3), else: constant([]) end)
@@ -158,15 +163,18 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
     end
   end
 
-  # An enum key: only an enum without data can be written as one.
+  defp map_gen(%AST.TypeRef{name: name} = key, elem, env, depth) when name in @scalars do
+    with %{} = gen <- value_gen(elem, env, depth - 1) do
+      {value_gen(key, env, depth), gen} |> list_of(max_length: 3) |> map(&Map.new/1)
+    end
+  end
+
   defp map_gen(%AST.TypeRef{name: enum}, elem, env, depth) do
     {:enum, %AST.EnumDecl{variants: variants}} = Map.fetch!(env, enum)
 
-    value = value_gen(elem, env, depth - 1)
-
-    if value && Enum.all?(variants, &(&1.fields == [])) do
+    with %{} = gen <- value_gen(elem, env, depth - 1) do
       keys = Enum.map(variants, &Variant.atom(&1.name))
-      {member_of(keys), value} |> list_of(max_length: 3) |> map(&Map.new/1)
+      {member_of(keys), gen} |> list_of(max_length: 3) |> map(&Map.new/1)
     end
   end
 
@@ -240,6 +248,7 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
       {"properties", properties} -> properties_valid?(json, properties, root)
       {"additionalProperties", sub} -> Enum.all?(Map.values(json), &valid?(&1, sub, root))
       {"propertyNames", sub} -> Enum.all?(Map.keys(json), &valid?(&1, sub, root))
+      {"pattern", pattern} -> json =~ Regex.compile!(pattern)
       {"format", "duration"} -> json =~ ~r/\AP(-?\d+D)?(T(-?\d+H)?(-?\d+M)?(-?\d+S)?)?\z/
       {"format", _other} -> is_binary(json)
       {"$defs", _} -> true

@@ -27,11 +27,16 @@ defmodule Skein.CodeGen.SchemaGen do
   | Url | `{"type": "string", "format": "uri"}` |
   | List[T] | `{"type": "array", "items": T}` |
   | Set[T] | `{"type": "array", "uniqueItems": true, "items": T}` |
-  | Map[K, V] | `{"type": "object", "additionalProperties": V}` |
+  | Map[K, V] | `{"type": "object", "additionalProperties": V, "propertyNames": K}` |
   | Option[T] | T's schema (field omitted from `required`) |
   | enum, no data | `{"type": "string", "enum": [names]}` |
   | enum with data | `{"oneOf": [{"type": "object", ...}]}`, `type` names the variant |
   | Result[T, E] | an enum `Ok(value: T)`, `Err(error: E)` |
+
+  A key in a JSON object is always text. `propertyNames` says which texts are a `K`, and is
+  left out for a `String`, where any text is one. An `Int` has a `pattern` there, so that
+  each number has one text. It is also left out if no text stands for a `K`, such as a
+  record. The compiler does not let a program read JSON as such a map.
 
   A type that can contain itself, directly or through other types, has one
   definition under `$defs`. Everywhere else it is a `$ref` to that definition,
@@ -46,6 +51,8 @@ defmodule Skein.CodeGen.SchemaGen do
   - `x-skein-variants` is on every enum. It maps the written name to the atom
     used inside a program, followed by the data field names in order:
     `{"Active": ["active"], "Shipped": ["shipped", "code"]}`.
+  - `x-skein-key` in `propertyNames` says what the text of a key is read as: an `"integer"`
+    or a `"boolean"`.
   - `x-skein-tool-output: [tool, field, ...]` stands for a schema that is not
     known here: that of a field (or, with no field, the whole) of the output of
     a tool in another module. Only `inferred_to_schema/2` writes it, and the
@@ -312,16 +319,25 @@ defmodule Skein.CodeGen.SchemaGen do
   defp list_schema(items), do: %{"type" => "array", "items" => nullable(items)}
   defp set_schema(items), do: Map.put(list_schema(items), "uniqueItems", true)
 
-  # The keys of a JSON object are strings. When K is an enum the names are the
-  # only legal keys, which standard JSON Schema says with `propertyNames`.
   defp map_schema(key, value) do
     schema = %{"type" => "object", "additionalProperties" => nullable(value)}
-
-    case key do
-      %{"type" => "string", "x-skein-variants" => _} -> Map.put(schema, "propertyNames", key)
-      _ -> schema
-    end
+    names = key_schema(key)
+    if names, do: Map.put(schema, "propertyNames", names), else: schema
   end
+
+  # Which texts are a key, for the schema of the key as a value. nil if there is nothing to
+  # say.
+  defp key_schema(%{"x-skein-optional" => true}), do: nil
+  defp key_schema(%{"type" => "string", "format" => _} = key), do: key
+  defp key_schema(%{"type" => "string", "x-skein-variants" => _} = key), do: key
+
+  defp key_schema(%{"type" => "integer"}),
+    do: %{"type" => "string", "pattern" => "^(0|-?[1-9][0-9]*)$", "x-skein-key" => "integer"}
+
+  defp key_schema(%{"type" => "boolean"}),
+    do: %{"type" => "string", "enum" => ["false", "true"], "x-skein-key" => "boolean"}
+
+  defp key_schema(_key), do: nil
 
   # Keep the inner type for JSON-Schema validation but tag the field so
   # the decode boundary coerces it to Some(v)/None.
