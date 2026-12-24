@@ -188,7 +188,7 @@ defmodule Skein.CompilerErrorsTest do
       """
 
       assert {:error, errors} = Compiler.compile_string(source)
-      return_error = Enum.find(errors, &(&1.message == "Unknown identifier 'return'"))
+      return_error = Enum.find(errors, &(&1.message == "'return' is not a Skein construct"))
       assert return_error
       assert return_error.fix_hint =~ "no 'return' statement"
       assert return_error.fix_hint =~ "last expression"

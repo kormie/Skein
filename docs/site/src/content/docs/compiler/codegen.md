@@ -276,8 +276,8 @@ pattern `:active`). Variant names are snake_cased (`ChargeSucceeded` ->
 they would be a Bool, null or an `Err`.
 
 The analyzer checks this before the code generator runs. A variant that does not exist
-is an E0010, with the closest name as the `fix_code`. A wrong number or type of
-arguments, or a variant with fields that is written without them, is an E0020.
+is an E0010, with a similar name as the `fix_code` if there is one. A wrong number or
+type of arguments, or a variant with fields that is written without them, is an E0020.
 
 ## Field Access
 

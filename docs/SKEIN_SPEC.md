@@ -302,7 +302,9 @@ without exactly one `@primary` field, is `E0043`.
 on any port, over http or https. A subdomain is
 another host. `capability http.out` with no parameter allows any host. When a
 server redirects a call, the host of every hop is checked in the same way, so an
-allowed host cannot send the program to a host it did not declare (§6.1).
+allowed host cannot send the program to a host it did not declare (§6.1). A URL that
+is written in a call and has no host, or one that no capability can name, is an `E0013`
+whatever the program declares.
 
 A declaration that no call could ever match is a compile error (`E0048`). For
 `http.out` that is everything but a plain host name or IP address: a URL
@@ -967,10 +969,10 @@ line-initial meaning:
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
 expressions: the call with its `Result`, then `not flag`.
 
-A `[` directly behind a value, as in `xs[0]`, is an error (`E0001`) unless it holds the
-type of a call, `json[T]()`. A list that starts there has a space or a line break in front
-of it. The key of a map is read with `Map.get(m, "k")`, and an element of a list with the
-functions of §5.4.
+Skein has no index. A `[` directly behind a value, as in `xs[0]`, is an error (`E0001`)
+unless it holds the type of a call, `json[T]()`. A list that starts there has a space or
+a line break in front of it. The key of a map is read with `Map.get(m, "k")`, and an
+element of a list with the functions of §5.4.
 
 ---
 
@@ -1037,7 +1039,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11). If a variable or a function makes the value in the `Ok`, its type is compared with the `output` block by the rules for the input of a call (§6.5): a record may have more fields, for example.
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum used as a value, calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum or a tool used as a value (`"Shop.Price"` is the text that a variable can hold for `tool.call`), an effect or a stdlib function without its call (`uuid.new`, `&http.get`: to pass one on, call it in a fn and pass `&name`; `&String.upcase` and `&tool.call` are no names of a fn, so they are `E0001`), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
 ### 4.4 Values as JSON
 
@@ -1795,17 +1797,19 @@ a new line at the span's start line, indented to its start column), or
 `delete_line` (remove the spanned lines).
 
 `fix_changes` says what the fix would change. It is set whenever there is a
-`fix_code`:
+`fix_code`. Without a `fix_code` it is `"rules"` when the `fix_hint` tells the
+reader to change a rule, and `null` when the hint is about the code:
 
 - `"rules"`: the fix edits a declaration that limits what the program may do. That
   is a capability (of a module, an agent, or a scenario) or the phase graph of an
   agent.
 - `"code"`: the fix edits anything else.
 
-A tool applies `code` fixes freely. It never applies a `rules` fix without a
-person's approval, and it says which kind it offers. The compiler sees that the
-code and the rule disagree. It cannot know which of the two is wrong, and a tool
-that always changes the rule makes every error go away and the rule with it.
+A tool applies a `code` fix freely, if it is an exact edit. It never applies a
+`rules` fix without a person's approval, and it says which kind it offers. The
+compiler sees that the code and the rule disagree. It cannot know which of the
+two is wrong, and a tool that always changes the rule makes every error go away
+and the rule with it.
 
 The compiler never proposes a wider permission than the code needs. A missing
 capability (E0012) is proposed for the exact target when the source gives it, for
@@ -1824,12 +1828,12 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
 | E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with the name of a type of the language (§3.4). In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own (§3.1) |
 | E0012 | Capability | error | Missing capability declaration |
-| E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
+| E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers, or a URL has no host that can be requested (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a value that is no function of the module, a function used as data (§4.4), `x.name(...)` where `x` has no functions of its own, a field that a record, the output of a tool, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of a value that is no Bool (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name, the name of a tool, a variant without its data, or an effect or a stdlib function without its call used as a value, calling a value that is no function of the module, a function used as data (§4.4), `x.name(...)` where `x` has no functions of its own, a field that a record, the output of a tool, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of a value that is no Bool (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

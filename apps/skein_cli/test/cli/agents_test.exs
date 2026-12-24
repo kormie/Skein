@@ -106,6 +106,13 @@ defmodule Skein.CLI.AgentsTest do
       assert AgentsMd.generated_block() =~ "(skein #{vsn})"
     end
 
+    # An agent that pastes a pattern such as `Option.unwrap(value, default)` gets the next error.
+    test "says which fix_code is an edit, and which is a pattern" do
+      block = AgentsMd.generated_block()
+      assert block =~ "`edit_kind` says if `fix_code` is an edit or a pattern"
+      assert block =~ "It is `null`: do not paste `fix_code`"
+    end
+
     test "is the text of the primer page on the docs site" do
       primer_path =
         Path.expand(

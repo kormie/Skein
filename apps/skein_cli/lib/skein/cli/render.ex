@@ -128,8 +128,8 @@ defmodule Skein.CLI.Render do
   defp duration(_), do: nil
 
   @doc """
-  Renders a compiler diagnostic: where and what, the hint, and a note when the
-  suggested fix changes the rules of the program and not its code. A syntax error
+  Renders a compiler diagnostic: where and what, the hint, and a note when the fix or
+  the hint changes the rules of the program and not its code. A syntax error
   has no note: a declaration that is not finished is not a rule yet.
   """
   @spec diagnostic(map()) :: String.t()
@@ -153,6 +153,8 @@ defmodule Skein.CLI.Render do
 
   defp rules_note(_diagnostic), do: []
 
+  # Only the hint tells what to do, and it may repair the code as well
+  defp name_fix(nil), do: "a change to a capability or a phase"
   defp name_fix(""), do: "removing this"
 
   defp name_fix(fix_code) do

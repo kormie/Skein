@@ -8,7 +8,7 @@ defmodule Skein.CLI.Mcp do
   - `skein_spec_lookup` — fetch a named section of the language spec
   - `skein_docs_search` — search the spec corpus for a query
   - `skein_compile_check` — compile a file or project and return the
-    structured JSON errors (`code`, `fix_hint`, `fix_code`, `fix_changes`)
+    structured JSON errors (`code`, `fix_hint`, `fix_code`, `edit_kind`, `fix_changes`)
 
   The language spec is embedded at build time from `docs/SKEIN_SPEC.md`,
   so the server works from a standalone binary with no repo checkout.
@@ -62,8 +62,11 @@ defmodule Skein.CLI.Mcp do
         "Compile a .skein file or a Skein project directory and return structured " <>
           "JSON compile results, matching what `skein test` reports. Errors AND " <>
           "warnings include code, severity, message, location, fix_hint, " <>
-          "fix_code, and fix_changes; ok reflects errors only. fix_changes says " <>
-          "what fix_code edits. \"code\": safe to apply. \"rules\": it changes " <>
+          "fix_code, span, edit_kind, and fix_changes; ok reflects errors only. " <>
+          "With an edit_kind, fix_code is an exact edit of the text at span. If " <>
+          "edit_kind is null, fix_code is only a pattern: do what fix_hint says, " <>
+          "with your own names and values. fix_changes says what the fix or the " <>
+          "hint changes. \"code\" or null: safe to apply. \"rules\": it changes " <>
           "what the program is allowed to do, so never apply it to an existing " <>
           "program without a person's approval; repair the code or ask.",
       "inputSchema" => %{

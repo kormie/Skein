@@ -191,6 +191,8 @@ module AgentService {
 
 `<output>` is an object with the fields of the `output` block. `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
 
+The name of a tool is not a value, so no variable can hold it. A name that is known only when the program runs is a text: after `let name = "CreateRefund"`, write `tool.call(name, input)`. The capability is then checked when the program runs.
+
 A tool finds the same `memory` whoever calls it. It does not see the [memory of an agent](/Skein/language/agents/#memory) that calls it, so pass it what it needs.
 
 ### What the Input Has to Be

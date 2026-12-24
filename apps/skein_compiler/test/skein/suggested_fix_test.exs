@@ -98,6 +98,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert [%Error{code: "E0030", fix_code: nil} = error] = errors(source)
       assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
+      assert error.fix_changes == :rules
     end
 
     test "is found in an agent without phases" do
@@ -106,6 +107,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert error.message == "There is no phase 'Work', so this handler never runs"
       assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
+      assert error.fix_changes == :rules
     end
   end
 
@@ -146,7 +148,6 @@ defmodule Skein.SuggestedFixTest do
             {"http.get(x)", "host", ~s|capability http.out("host")|},
             {~S|http.get("https://${x}/")|, "host", ~s|capability http.out("host")|},
             {~S|http.get("https://a.example${x}")|, "host", ~s|capability http.out("host")|},
-            {~S|http.get("/v1/refunds")|, "host", ~s|capability http.out("host")|},
             {~S|llm.chat(model: x, system: "s", input: x)|, "model",
              ~s|capability model("model")|},
             {"topic.publish(x, x)", "topic", ~s|capability topic.publish("topic")|},

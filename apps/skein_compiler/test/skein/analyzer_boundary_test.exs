@@ -30,8 +30,25 @@ defmodule Skein.AnalyzerBoundaryTest do
 
   describe "E0037 — :unknown rejected at declared fn-return boundary" do
     test "top-level :unknown returned where a concrete type is declared" do
-      # E0010 for the name that nothing declares, and E0037 for returning a value
-      # of an unknown type
+      # A response is the answer of a handler, and has no type that a fn can declare
+      errors =
+        analyze_errors("""
+        module M {
+          fn get_base() -> Int {
+            respond.text(200, "one")
+          }
+        }
+        """)
+
+      assert [%Skein.Error{code: "E0037"} = error] = errors
+      assert error.severity == :error
+      assert error.message =~ "Int"
+      assert error.message =~ "cannot be verified"
+      assert error.fix_hint != nil
+      assert error.fix_code != nil
+    end
+
+    test "a value without a type because of another error has only that error" do
       errors =
         analyze_errors("""
         module M {
@@ -41,13 +58,7 @@ defmodule Skein.AnalyzerBoundaryTest do
         }
         """)
 
-      assert Enum.any?(errors, &(&1.code == "E0010"))
-      assert [%Skein.Error{} = error] = Enum.filter(errors, &(&1.code == "E0037"))
-      assert error.severity == :error
-      assert error.message =~ "Int"
-      assert error.message =~ "cannot be verified"
-      assert error.fix_hint != nil
-      assert error.fix_code != nil
+      assert [%Skein.Error{code: "E0010"}] = errors
     end
 
     test "a value from memory, whose type is known only at runtime, is accepted" do

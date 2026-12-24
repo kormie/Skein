@@ -1,8 +1,8 @@
--- expect: E0010, E0037
--- A value without a known type cannot be returned where the fn declares one. The
--- type is unknown here because nothing declares the name that is called.
+-- expect: E0037
+-- A value without a known type cannot be returned where the fn declares one. A
+-- response has none: it is the answer of a handler, and not a value for a fn.
 module FnReturnUnknownBoundary {
   fn get_base() -> Int {
-    mystery()!
+    respond.text(200, "one")
   }
 }
