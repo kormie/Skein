@@ -7,9 +7,10 @@ defmodule Skein.Analyzer.Project do
   right can still disagree, and one of them would win without a word. The later file gets
   the error:
 
-  - E0011: a second module or agent of one name, a second tool of one name, and an HTTP
-    handler that never runs, because one in an earlier file answers all its requests
-  - E0043: a store table that has another record type in an earlier file
+  - E0011: two modules with one name, two agents with one name that each have a file of
+    their own, two tools with one name, and an HTTP handler that never runs, because one in
+    an earlier file answers all its requests
+  - E0043: a store table that holds other records in an earlier file
 
   What two files can both have is no error. All handlers of a queue, a topic or a time
   run, and the functions, types and agents of a module belong to it alone.
@@ -19,14 +20,15 @@ defmodule Skein.Analyzer.Project do
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Names
   alias Skein.AST
-  alias Skein.CodeGen.SchemaGen
   alias Skein.Error
 
   @typedoc "The path of a file, and the module or the agent in it"
   @type file :: {String.t(), AST.Module.t() | AST.Agent.t()}
 
   @doc """
-  Finds what the files disagree about, in the order in which they are loaded.
+  Finds what the files disagree about, in this order: modules and agents, tools, store
+  tables, routes. `files` are in the order in which they are loaded. They only have to be
+  parsed, so there can be any mistake in them.
 
   `served` are the paths of the files whose routes one server answers for.
   """
@@ -71,9 +73,14 @@ defmodule Skein.Analyzer.Project do
   defp declared_twice(first, {path, part}) do
     {kind, or_else} =
       case part do
-        %AST.Module{} -> {"module", ", or put everything in one file"}
-        %AST.Agent{} -> {"agent", ", or put everything in one file"}
-        %AST.ToolDecl{} -> {"tool", ". A good name starts with the module, as in 'Shop.Refund'"}
+        %AST.Module{} ->
+          {"module", ", or move everything into one of them and delete the other file"}
+
+        %AST.Agent{} ->
+          {"agent", ", or delete one of the two files"}
+
+        %AST.ToolDecl{} ->
+          {"tool", ". A good name starts with the module, as in 'Shop.Refund'"}
       end
 
     %Error{
@@ -208,10 +215,22 @@ defmodule Skein.Analyzer.Project do
 
   # What the annotations of a field say about its values. The others have no effect on a
   # record.
-  defp limits(%AST.Field{name: name} = field) do
-    schema = SchemaGen.fields_to_schema([field])["properties"][name]
-    {schema["minimum"], schema["maximum"], Enum.sort(schema["enum"] || [])}
+  defp limits(%AST.Field{annotations: annotations}) do
+    for %AST.Annotation{name: name, value: value} <- annotations,
+        name in ~w(min max one_of),
+        into: %{},
+        do: {name, written(value)}
   end
+
+  # The value of an annotation without its place in the file. Nothing has checked it yet, so
+  # this does not ask the generator of the schemas. What cannot be a limit is nil.
+  defp written(%AST.ListLit{elements: elements}),
+    do: elements |> Enum.map(&written/1) |> Enum.sort()
+
+  defp written(%AST.StringLit{segments: segments}), do: Keyword.get_values(segments, :literal)
+  defp written(%AST.UnaryOp{op: :negate, operand: operand}), do: {:minus, written(operand)}
+  defp written(%number{value: value}) when number in [AST.IntLit, AST.FloatLit], do: value
+  defp written(_), do: nil
 
   # ------------------------------------------------------------------
   # Helpers

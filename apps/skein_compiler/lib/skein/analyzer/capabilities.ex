@@ -311,7 +311,7 @@ defmodule Skein.Analyzer.Capabilities do
 
   # A table holds records of one type. All agents of a program share its tables, so the
   # declarations of a module and of all its agents are compared.
-  # `Skein.Analyzer.Project` does the same for the files of a project.
+  # `Skein.Analyzer.Project` compares those of the files of a project.
   defp second_record_type_errors(program) do
     tables = store_tables(program)
 

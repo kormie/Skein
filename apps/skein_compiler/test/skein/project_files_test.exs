@@ -44,14 +44,18 @@ defmodule Skein.ProjectFilesTest do
                  "again in #{shown(dir, "c.skein")}"
 
       assert error.location == %{file: Path.join(dir, "c.skein"), line: 2, col: 1}
-      assert error.fix_hint == "Rename one of the two modules, or put everything in one file"
+
+      assert error.fix_hint ==
+               "Rename one of the two modules, or move everything into one of them and " <>
+                 "delete the other file"
     end
 
     test "is an error for agents", %{tmp_dir: dir} do
       agent = "agent Bot { on start() -> { stop() } }"
 
-      assert [%{code: "E0011", message: message}] = compare([agent, agent], dir)
+      assert [%{code: "E0011", message: message} = error] = compare([agent, agent], dir)
       assert message =~ "agent 'Bot' is in"
+      assert error.fix_hint == "Rename one of the two agents, or delete one of the two files"
     end
 
     test "is an error for tools, whatever modules they are in", %{tmp_dir: dir} do
@@ -160,6 +164,7 @@ defmodule Skein.ProjectFilesTest do
             {"n", "type Note { #{id} n: Int }", "type Note { #{id} n: Option[Int] }"},
             {"n", "type Note { #{id} n: Int @min(1) }", "type Note { #{id} n: Int }"},
             {"n", "type Note { #{id} n: Int @max(3) }", "type Note { #{id} n: Int @max(4) }"},
+            {"n", "type Note { #{id} n: Int @min(-3) }", "type Note { #{id} n: Int @min(-4) }"},
             {"s", ~s|type Note { #{id} s: String @one_of(["a"]) }|,
              ~s|type Note { #{id} s: String @one_of(["b"]) }|},
             {"m", "type Note { #{id} m: Map[Int, Int] }",
@@ -170,6 +175,9 @@ defmodule Skein.ProjectFilesTest do
              "type Note { #{id} c: Color } enum Color { Red Blue }"},
             {"c", "type Note { #{id} c: Color } enum Color { Red(of: Int) }",
              "type Note { #{id} c: Color } enum Color { Red(of: String) }"},
+            # The data of a variant is found by its place
+            {"c", "type Note { #{id} c: Color } enum Color { Red(a: Int, b: Int) }",
+             "type Note { #{id} c: Color } enum Color { Red(b: Int, a: Int) }"},
             {"a", "type Note { #{id} a: Who } type Who { x: Int }",
              "type Note { #{id} a: Who } enum Who { X }"},
             # The key is another one, so the records of the two would not meet
@@ -198,6 +206,26 @@ defmodule Skein.ProjectFilesTest do
       """
 
       assert compare([notes("A", "Note", first), notes("B", "Row", second)], dir) == []
+    end
+
+    test "is compared before anything has checked the types in the two files", %{tmp_dir: dir} do
+      right = "type Note { id: String @primary n: Int @min(1) l: List[Int] }"
+
+      for {written, wrong} <- [
+            {"@min(1)", "@min"},
+            {"@min(1)", "@min(low)"},
+            {"@min(1)", "@one_of(3)"},
+            {"@min(1)", ~S|@one_of([low, "${low}"])|},
+            {"List[Int]", "List[Int, Int]"},
+            {"List[Int]", "List"},
+            {"List[Int]", "Missing[Int]"}
+          ] do
+        mistake = String.replace(right, written, wrong)
+
+        # What is wrong with the mistake is for compile_file to say
+        assert [%{code: "E0043"}] = two_tables(right, mistake, dir)
+        assert two_tables(mistake, mistake, dir) == []
+      end
     end
 
     test "can have a type that contains itself in many ways", %{tmp_dir: dir} do
@@ -330,7 +358,7 @@ defmodule Skein.ProjectFilesTest do
       assert error.fix_hint == "Delete one of the two handlers, or give it another path"
     end
 
-    test "is an error too if the first one only leaves nothing for the second",
+    test "is an error too if the first one answers these requests and others",
          %{tmp_dir: dir} do
       by_id = service("A", [{"GET", "/users/:id"}])
       me = service("B", [{"GET", "/users/me"}])
