@@ -170,6 +170,7 @@ defmodule Skein.LexerTest do
       assert {:error, [error]} = Lexer.tokenize(~s("unterminated))
       assert error.code == "E0002"
       assert error.message =~ "Unterminated string"
+      assert %{line: 1, col: 1} = error.location
     end
 
     test "reports a clear error for expressions in interpolation" do

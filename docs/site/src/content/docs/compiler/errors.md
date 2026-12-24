@@ -78,8 +78,8 @@ two is wrong. If a tool always changes the rule, every error goes away, and so d
 the protection that the rule gave.
 
 - `skein compile` adds a `note:` line to an error whose fix changes the rules. A
-  syntax error (E0001) has no note, because a declaration that is not finished is
-  not a rule yet.
+  syntax error (E0001, E0002) has no note, because a declaration that is not finished
+  is not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
   others it returns `{:refused, :rules}`, and the caller passes `allow: :rules`
   once a person has agreed. An edit with no label is always refused.
@@ -97,6 +97,13 @@ allowed, and only `fix_code` has the wider arrow.
 A character that Skein does not use, such as `#`, has no `fix_code`. It may be all
 that keeps a rule out of the program: without the `#`, `# capability http.out` is a
 real capability. Only a `;` at the end of a line has a fix that deletes it.
+
+A string that lacks its closing quote (E0002) is reported where it starts: at the first
+string that is still open at the end of its line. The fix puts the quote at the end of
+that line. There is no fix when that could be wrong: when the program does not parse with
+the quote there, when another string is on the line, when the line ends in a comma, a
+closing bracket or a comment, or when more than one string is open at the end of its line,
+because a string may go on over more lines.
 
 ## JSON Serialization
 

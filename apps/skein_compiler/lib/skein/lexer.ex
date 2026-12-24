@@ -50,7 +50,7 @@ defmodule Skein.Lexer do
   def tokenize(source) do
     case do_tokenize(source, 1, 1, []) do
       {:ok, tokens} -> {:ok, Enum.reverse(tokens)}
-      {:error, _} = error -> error
+      {:error, [error]} -> {:error, [prefer_missing_quote(error, source)]}
     end
   end
 
@@ -286,20 +286,7 @@ defmodule Skein.Lexer do
 
   # --- String lexing ---
 
-  defp lex_string(<<>>, line, col, _segments) do
-    {:error,
-     %Skein.Error{
-       code: "E0002",
-       severity: :error,
-       message: "Unterminated string literal",
-       location: %{file: "unknown", line: line, col: col},
-       fix_hint: "Add a closing double quote",
-       fix_code: "\"",
-       span: Skein.Error.point(line, col),
-       edit_kind: :insert_after,
-       fix_changes: :code
-     }}
-  end
+  defp lex_string(<<>>, _line, _col, _segments), do: {:error, :unterminated_string}
 
   defp lex_string(<<"\"", rest::binary>>, line, col, segments) do
     {:ok, Enum.reverse(segments), rest, line, col + 1}
@@ -342,6 +329,89 @@ defmodule Skein.Lexer do
   defp lex_string(<<c::utf8, rest::binary>>, line, col, segments) do
     lex_string(rest, line, col + 1, add_literal_char(segments, <<c::utf8>>))
   end
+
+  # A string that lacks its closing quote runs on to the next quote. From there the
+  # quotes pair up wrongly, and the string that is open at the end of the file is the
+  # last one. The broken one is the first that is still open where its line ends.
+  #
+  # On the way to the end the text of the other strings is read as code, and something
+  # in it may not be Skein, such as the `$` of `"${name}"`. That is not what is wrong
+  # if one quote makes the program parse.
+  defp prefer_missing_quote(error, source) do
+    case open_strings(source) do
+      [] ->
+        error
+
+      [first | more] ->
+        missing_quote = missing_quote_error(first, more, source)
+
+        if error == :unterminated_string or missing_quote.fix_code != nil,
+          do: missing_quote,
+          else: error
+    end
+  end
+
+  # For each line that ends inside a string: what is before that string, and its text
+  defp open_strings(source) do
+    line_with_open_string =
+      ~r/\A((?:[^"-]|-(?!-)|"(?:[^"\\]|\\.)*+")*+)"((?:[^"\\]|\\.?)*+)\z/
+
+    for {line_text, line} <- Enum.with_index(String.split(source, ~r/\r\n|\r|\n/), 1),
+        [_, before, text] <- [Regex.run(line_with_open_string, line_text)],
+        do: {line, before, text}
+  end
+
+  defp missing_quote_error({line, before, text}, more, source) do
+    # In characters, as the lexer counts columns
+    [col, width] = for part <- [before, "\"" <> text], do: length(String.codepoints(part))
+
+    error = %Skein.Error{
+      code: "E0002",
+      severity: :error,
+      message: "Unterminated string literal",
+      location: %{file: "unknown", line: line, col: col + 1},
+      fix_hint: "Add a closing double quote where the text ends",
+      span: Skein.Error.span(line, col + 1, width)
+    }
+
+    cond do
+      # A string may go on over more lines, and then it is not known which one is broken
+      more != [] ->
+        %{error | fix_hint: "#{error.fix_hint}, here or in a string further down"}
+
+      # With another string on the line it can be either. And a comma, a bracket or a
+      # comment at the end of the line is likely not a part of the text.
+      before =~ "\"" or text =~ ~r/--|[,)]\s*\z/ ->
+        error
+
+      true ->
+        close_at_end_of_line(error, source)
+    end
+  end
+
+  # Suggests the quote only if the program parses with it.
+  defp close_at_end_of_line(%{span: %{start: start}} = error, source) do
+    closed = %{error | fix_code: "\"", edit_kind: :insert_after, fix_changes: :code}
+
+    with {:ok, fixed} <- Skein.Error.Edit.apply_fix(source, closed),
+         {:ok, tokens} <- do_tokenize(fixed, 1, 1, []),
+         {:ok, program} <- Skein.Parser.parse(Enum.reverse(tokens)) do
+      in_capability? =
+        Enum.any?(Skein.AST.walk(program), fn
+          %Skein.AST.Capability{span: span} ->
+            position(span.start) < position(start) and position(start) < position(span.end)
+
+          _ ->
+            false
+        end)
+
+      if in_capability?, do: %{closed | fix_changes: :rules}, else: closed
+    else
+      _ -> error
+    end
+  end
+
+  defp position(%{line: line, col: col}), do: {line, col}
 
   defp add_literal_char([{:literal, existing} | rest], char) do
     [{:literal, existing <> char} | rest]
