@@ -356,7 +356,7 @@ JSON will do, it is `Json`.
 ```
 enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
 variant     = UpperIdent ["(" variant_field* ")"]
-variant_field = lower_ident ":" type_expr [","]
+variant_field = lower_ident ":" type_expr annotation* [","]
 ```
 
 Only the phases of an agent have arrows between them (§3.7). In any other enum an arrow is
@@ -978,8 +978,9 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
   not tell `1` from `1.0`. An `Int` takes no other number. An `Option[T]` has a `T` as its default.
 - `@one_of` has at least one text, and none twice.
 - `@min` is not above `@max`, and the other annotations of a field allow its default.
-- `@primary` and `@unique` have no value, and are an error on a field of a tool, because no
-  table keeps it. On a type that no table keeps, they do nothing.
+- `@primary` and `@unique` have no value, and are an error on a field of a tool and on the data
+  of a variant, because these are no records of a table. On a type that no table keeps, they do
+  nothing.
 
 ### 4.3 Type Checking Rules
 
@@ -1713,7 +1714,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on a value of any type but `Bool`: no arm takes some of its values (§4.3 rule 4) |
-| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool |
+| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool or the data of a variant |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |

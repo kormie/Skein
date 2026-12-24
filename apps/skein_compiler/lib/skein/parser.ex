@@ -1477,11 +1477,12 @@ defmodule Skein.Parser do
   defp parse_variant_fields(tokens, file, acc) do
     with {:ok, name, rest} <- expect_lower_ident(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
-         {:ok, type, rest} <- parse_type_expr(rest, file) do
+         {:ok, type, rest} <- parse_type_expr(rest, file),
+         {:ok, annotations, rest} <- parse_annotations(rest, file) do
       field = %AST.Field{
         name: name,
         type: type,
-        annotations: [],
+        annotations: annotations,
         meta: meta_from_tokens(tokens, file)
       }
 

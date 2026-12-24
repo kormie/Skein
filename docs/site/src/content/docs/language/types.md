@@ -158,7 +158,7 @@ The variants of one enum need different names. They must also stay different in 
 
 ## Constraint Annotations
 
-The fields of a type, and of the input and output of a tool, support constraint annotations that flow through to generated JSON schemas:
+The fields of a type, the input and output of a tool, and the data of a variant support constraint annotations that flow through to generated JSON schemas:
 
 ```skein
 type Money {
@@ -168,6 +168,11 @@ type Money {
 
 type Config {
   max_retries: Int @min(1) @max(10) @default(3)
+}
+
+enum Action {
+  Refund(cents: Int @min(1) @max(5000))
+  Deny(reason: String)
 }
 ```
 

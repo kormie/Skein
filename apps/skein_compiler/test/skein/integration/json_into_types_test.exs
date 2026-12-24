@@ -175,4 +175,56 @@ defmodule Skein.Integration.JsonIntoTypesTest do
                 "violations" => ["price: out of range for a Float"]
               }}
   end
+
+  test "the limits on the data of a variant hold like those of a record" do
+    source = """
+    module Refunds {
+      capability http.in
+      capability model("example", "m")
+      capability store.table("tickets", Ticket)
+
+      enum Action {
+        Refund(cents: Int @min(1) @max(5000))
+        Deny(reason: String @one_of(["fraud", "late"]))
+        Wait
+      }
+      type Ticket { id: String @primary, action: Action }
+
+      fn asked() -> Result[Action, LlmError] { llm.json[Action]("m", "What now?", "t") }
+      fn kept(cents: Int) -> Result[Ticket, StoreError] {
+        store.tickets.put(Ticket { id: "a", action: Action.Refund(cents) })
+      }
+      handler http POST "/" (req) -> { respond.json(200, req.json[Ticket]()?) }
+
+      scenario "a model that gives too much away" {
+        capability model("example", "m") {
+          implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
+            Ok(LlmResponse { text: "{\\"type\\": \\"Refund\\", \\"cents\\": 9000}" })
+          }
+        }
+        expect { assert Result.is_err(asked()) }
+      }
+    }
+    """
+
+    assert {:module, module} = Compiler.compile_string(source)
+    [%{fn: scenario}] = module.__tests__()
+    apply(module, scenario, [])
+
+    for {action, status} <- [
+          {%{type: "Refund", cents: 5000}, 200},
+          {%{type: "Refund", cents: 5001}, 400},
+          {%{type: "Refund", cents: 0}, 400},
+          {%{type: "Deny", reason: "late"}, 200},
+          {%{type: "Deny", reason: "rude"}, 400},
+          {%{type: "Wait"}, 200}
+        ] do
+      body = Jason.encode!(%{id: "a", action: action})
+      assert {:ok, ^status, _, _} = Handler.dispatch(module, :post, "/", [], body)
+    end
+
+    assert {:ok, _} = module.kept(5000)
+    assert {:error, {:failed, why}} = module.kept(5001)
+    assert why =~ "action.cents: must be <= 5000"
+  end
 end

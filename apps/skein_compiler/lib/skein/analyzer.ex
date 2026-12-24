@@ -1839,6 +1839,9 @@ defmodule Skein.Analyzer do
   defp validate_declaration(%AST.TypeDecl{fields: fields}, env),
     do: Annotations.check(fields, :type, env)
 
+  defp validate_declaration(%AST.EnumDecl{variants: variants}, env),
+    do: variants |> Enum.flat_map(& &1.fields) |> Annotations.check(:variant, env)
+
   defp validate_declaration(%AST.Handler{source: source, meta: meta}, env) do
     required_capability = handler_required_capability(source)
 
@@ -4488,8 +4491,8 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  # An annotation goes into the JSON Schema of a type or a tool, or says how a table stores
-  # a type. The state has neither, so there it would do nothing.
+  # An annotation goes into the JSON Schema of a type, an enum or a tool, or says how a
+  # table stores a type. The state has neither, so there it would do nothing.
   defp state_annotation_errors(%AST.Field{annotations: annotations}, env) do
     for %AST.Annotation{name: name, meta: meta} <- annotations do
       %Error{
@@ -4498,8 +4501,8 @@ defmodule Skein.Analyzer do
         message: "'@#{name}' has no effect on a field of 'state'",
         location: location_from_meta(meta, env.file),
         fix_hint:
-          "Delete it. Annotations are for the fields of a type, and of the input and " <>
-            "output of a tool"
+          "Delete it. Annotations are for the fields of a type, the input and output of a " <>
+            "tool, and the data of a variant"
       }
     end
   end

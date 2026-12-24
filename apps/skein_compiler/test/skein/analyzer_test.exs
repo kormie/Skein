@@ -1077,8 +1077,8 @@ defmodule Skein.AnalyzerTest do
         assert known.message == "'@min' has no effect on a field of 'state'"
 
         assert known.fix_hint ==
-                 "Delete it. Annotations are for the fields of a type, and of the input and " <>
-                   "output of a tool"
+                 "Delete it. Annotations are for the fields of a type, the input and output of a " <>
+                   "tool, and the data of a variant"
 
         assert %{code: "E0025", message: "'@nope' has no effect" <> _} = unknown
       end
