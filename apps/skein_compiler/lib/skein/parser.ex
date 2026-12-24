@@ -1458,16 +1458,43 @@ defmodule Skein.Parser do
     parse_transition_targets(rest, file, acc)
   end
 
-  # A name with an arrow after it is the next phase, so the list should have ended before.
-  defp parse_transition_targets([{:upper_ident, _, _name}, {:arrow, _} | _] = tokens, file, _acc) do
-    expect(:rbracket, tokens, file)
+  # The next phase begins here, or the enum ends, so the list should have ended before.
+  defp parse_transition_targets([{:upper_ident, _, _name}, {:arrow, _} | _] = tokens, file, _acc),
+    do: expect(:rbracket, tokens, file)
+
+  defp parse_transition_targets([{token, _} | _] = tokens, file, _acc)
+       when token in [:rbrace, :eof],
+       do: expect(:rbracket, tokens, file)
+
+  # As it is written in `transition(Phase.Done)`
+  defp parse_transition_targets(
+         [{:upper_ident, {line, col}, "Phase"}, {:dot, _}, {:upper_ident, {line, at}, name} | _],
+         file,
+         _acc
+       ) do
+    single_error({line, col}, file, %Error{
+      code: "E0001",
+      message: "A list of phases has their names alone, and not 'Phase.#{name}'",
+      fix_hint: "Write '#{name}'",
+      fix_code: name,
+      span: Error.span(line, col, at - col + String.length(name)),
+      edit_kind: :replace,
+      fix_changes: :rules
+    })
   end
 
   defp parse_transition_targets([{:upper_ident, _, name} | rest], file, acc) do
     parse_transition_targets(rest, file, [name | acc])
   end
 
-  defp parse_transition_targets(tokens, file, _acc), do: expect(:rbracket, tokens, file)
+  defp parse_transition_targets(tokens, file, _acc) do
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message: "Expected the name of a phase or ']', got #{describe_token(tokens)}",
+      fix_hint: "Write the names of phases, with commas: [Review, Done]",
+      span: token_span(tokens)
+    })
+  end
 
   defp parse_variant_fields([{:rparen, _} | rest], _file, acc) do
     {:ok, Enum.reverse(acc), rest}

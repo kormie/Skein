@@ -75,7 +75,6 @@ defmodule Skein.PhaseArrowsTest do
     for {phases, message} <- [
           {"Work -> [Done\nDone -> []", "Expected ']'"},
           {"Work -> [Done]\nDone -> [", "Expected ']'"},
-          {"Work -> [Done, 5]\nDone -> []", "Expected ']'"},
           {"Work -> Done\nDone -> []", "Expected '['"},
           {"Work ->\nDone -> []", "Expected '['"}
         ] do
@@ -84,6 +83,34 @@ defmodule Skein.PhaseArrowsTest do
       # The phases are a rule of the program, so a person has to approve the fix
       assert error.fix_changes == :rules
     end
+  end
+
+  test "a list of phases has only names in it, and another ']' is no help" do
+    for {list, got} <- [
+          {"Done, 5", "int"},
+          {"done", "ident"},
+          {~s|"Done"|, "string"},
+          {"Done (", "lparen"},
+          {"Step.Done", "dot"}
+        ] do
+      assert {:error, [%{code: "E0001"} = error]} = graph(agent("Work -> [#{list}]\nDone -> []"))
+      assert error.message == "Expected the name of a phase or ']', got '#{got}'"
+      assert error.fix_hint == "Write the names of phases, with commas: [Review, Done]"
+      assert error.fix_code == nil
+    end
+  end
+
+  test "a phase in a list is written without 'Phase.', and the fix takes it away" do
+    source = agent("Work -> [Done, Phase.Work]\nDone -> [Done]")
+
+    assert {:error, [%{code: "E0001"} = error]} = graph(source)
+    assert %{line: 3, col: 16} = error.location
+    assert error.message == "A list of phases has their names alone, and not 'Phase.Work'"
+    assert error.fix_hint == "Write 'Work'"
+
+    assert {:refused, :rules} = Skein.Error.Edit.apply_fix(source, error)
+    assert {:ok, fixed} = Skein.Error.Edit.apply_fix(source, error, allow: :rules)
+    assert graph(fixed) == [{"Work", ["Done", "Work"]}, {"Done", ["Done"]}]
   end
 
   property "a list of phases that is not closed is never read as another graph" do
