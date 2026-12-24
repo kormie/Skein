@@ -62,7 +62,7 @@ Three agents start with this service, and each writes one page. If a model call 
 
 ## Children
 
-A child is an agent of the same module. Any other name is a compile error ([E0047](/Skein/compiler/errors/)) that lists the agents the module has. The same agent can be a child more than once.
+A child is an agent of the same module. Any other name is a compile error ([E0047](/Skein/compiler/errors/)) that lists the agents the module has. To start an agent of another module, put the supervisor into that module. The same agent can be a child more than once.
 
 ### Options
 
@@ -88,13 +88,13 @@ An agent crashes when a `!` meets an `Err`, when a handler ends with an `Err`, o
 
 | `restart` | After a crash | After `stop()` | Use it for |
 |--------|----------|----------|----------|
-| `transient` | Started again | Not started again | Work that has to be done once. This is the default |
+| `transient` | Started again | Not started again | Work that comes to an end. This is the default |
 | `permanent` | Started again | Started again | An agent that should never end |
 | `temporary` | Not started again | Not started again | Work that the service can do without |
 
 An agent that waits after a `suspend` has not ended, so its supervisor leaves it alone.
 
-Restarts come at once, without a pause. That helps against a failure that is gone a moment later. A failure that lasts, such as an outage of another service, uses up `max_restarts` within seconds. Expect such a failure in the agent, with a `match` on the result.
+Restarts come at once, without a pause. That helps against a failure that is gone a moment later. For a failure that lasts, such as an outage of another service, use a `match` on the result in the agent. With a crash, such an agent either uses up [`max_restarts`](#when-a-supervisor-gives-up), or it is started again without end.
 
 ## Strategy
 
@@ -122,17 +122,21 @@ A supervisor does not repair an agent. It starts a new one in its place:
 - Put an idempotency key into the request, if the other service checks one. The key must be the same at the next attempt, so make it from the arguments of `on start` and not with `uuid.new()`.
 - Write what is already done into `store`, which the agents of a module share, and look there first. This makes a repetition rare but not impossible, because a crash can come between the request and the write.
 
+The last one helps only while the service runs. `store` is in memory, so after a deploy, or after a supervisor has given up, it is empty, and every child does its work again. Only the first two help then.
+
 ## When a supervisor gives up
 
-`max_restarts: 5 per 60s` allows 5 restarts in any 60 seconds. When it is left out, the limit is 3 in 5 seconds, as in OTP. After more than that the supervisor stops its agents and gives up.
+`max_restarts: 5 per 60s` allows 5 restarts in any 60 seconds, of all agents of the supervisor together. When it is left out, the limit is 3 in 5 seconds, as in OTP. After more than that the supervisor stops its agents and gives up.
 
 The service then ends too. That is the rule of OTP: a supervisor that gives up is a failure for the level above, and above it is the service. A service that has lost its agents and still answers requests would look healthy and not be. `skein run` prints one line and exits with status 1:
 
 ```
-Error: the service has stopped. Supervisor 'Writers' gave up: it had to restart its agents more than 5 times in 60 seconds. The last error was in 'Writer': {"elapsed_ms":120000,"type":"Timeout"}
+Error: the service has stopped. Supervisor 'Writers' gave up: it had to restart its agents more than 5 times in 60 seconds. The last error was in 'Writer': {"retry_after_ms":60000,"type":"RateLimit"}
 ```
 
-Whatever started the service, such as systemd or Kubernetes, can now start it afresh. A crash of an agent with `restart: temporary` does not count, so an agent that the service can do without never takes it down.
+Whatever started the service, such as systemd or Kubernetes, can now start it afresh, with an empty `store`. A crash of an agent with `restart: temporary` does not count, so an agent that the service can do without never takes it down.
+
+**The limit catches only agents that fail fast.** With `5 per 60s`, an agent that alone takes more than 12 seconds to fail never reaches it, and is started again without end. With `3 per 5s`, 2 seconds are enough. Each attempt repeats its model calls, and you pay for them. A model that does not answer is such a case: the call fails after 2 minutes. If that can happen, use a `match` or `restart: temporary`.
 
 ## Start of the service
 
@@ -144,6 +148,8 @@ If an `on start` fails, the service does not start:
 Error: Supervisor 'Main' could not start 'Importer': no such region: mars
 ```
 
+Only an agent with `restart: temporary` is left out instead. The service starts without it, and prints a warning that says why.
+
 `skein test` starts no supervisors.
 
 ## In the trace
@@ -153,12 +159,12 @@ Each start and each end of a child is in the event log, with the instance id of 
 ```
 $ skein trace --kind supervisor
 Traces (3):
-  2026-01-05T09:32:02.114Z [supervisor] child_started Writer
-  2026-01-05T09:32:02.113Z [supervisor] child_ended Writer {"elapsed_ms":120000,"type":"Timeout"}
+  2026-01-05T09:30:02.204Z [supervisor] child_started Writer
+  2026-01-05T09:30:02.203Z [supervisor] child_ended Writer {"retry_after_ms":60000,"type":"RateLimit"}
   2026-01-05T09:30:02.020Z [supervisor] child_started Writer
 ```
 
-A child that ended with `stop()` has the reason `finished`. An agent that was stopped, because the service ends or because of a sibling, has no `child_ended`.
+A child that ended with `stop()` has the reason `finished`. A long reason is cut to 300 characters. An agent that was stopped, because the service ends or because of a sibling, has no `child_ended`.
 
 ## Runtime Metadata
 

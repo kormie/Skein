@@ -1,13 +1,12 @@
 # Skein Examples
 
-Every example in this directory compiles and runs against the current compiler —
-all of them are covered by the integration suite
-(`apps/skein_compiler/test/skein/examples_test.exs`), so they can't silently rot.
+Every example in this directory compiles and runs against the current compiler.
+All of them are covered by the test suite, so they can't silently rot.
 Coverage goes beyond compiling: handlers are invoked, agent phase handlers are
 driven, every declared supervisor is started, and `market_research` runs from the
-first request to the stored report, with stand-ins for the HTTP API and the LLM. Paths that need live backends (LLM chat phases, real outbound HTTP,
-embeddings) are otherwise exercised up to that boundary and documented in each
-example's notes.
+first request to the stored report, with stand-ins for the HTTP API and the LLM.
+Paths that need live backends (LLM chat phases, real outbound HTTP, embeddings) are
+otherwise exercised up to that boundary and documented in each example's notes.
 
 ## Running the examples
 
@@ -23,6 +22,8 @@ skein run examples/hello_http.skein    # serve one file (HTTP/queue/schedule han
 ```bash
 # Verify every example compiles and behaves correctly
 mise exec -- mix test apps/skein_compiler/test/skein/examples_test.exs
+mise exec -- mix test apps/skein_runtime/test/skein/runtime/declared_supervisors_test.exs
+mise exec -- mix test apps/skein_runtime/test/skein/runtime/market_research_example_test.exs
 
 # Make real LLM calls through compiled Skein code (requires an API key)
 ANTHROPIC_API_KEY=sk-ant-... mise exec -- mix run examples/demo.exs

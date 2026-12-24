@@ -377,7 +377,7 @@ implement_block = "implement" block
 ```
 supervisor   = "supervisor" UpperIdent "{" sup_body "}"
 sup_body     = (child_decl | strategy_decl | max_restarts_decl)*
-child_decl   = "child" UpperIdent ["{" child_option ("," child_option)* "}"]
+child_decl   = "child" UpperIdent ["{" (child_option [","])* "}"]
 child_option = "restart:" ("transient" | "permanent" | "temporary")
              | lower_ident ":" expr
 strategy_decl = "strategy:" ("one_for_one" | "one_for_all" | "rest_for_one")
@@ -438,7 +438,8 @@ itself is the permission to start the agent, so it needs no
 **Start.** Under `skein run` the children start in the order of the source, each after
 `on start` of the one before has ended, and the HTTP server starts after them. If an
 `on start` fails, the service does not start, and the error says which agent failed
-and why. `skein test` starts no supervisors.
+and why. Only an agent with `restart: temporary` is left out instead, with a warning.
+`skein test` starts no supervisors.
 
 **Restart.** An agent crashes when a `!` meets an `Err`, when a handler ends with an
 `Err`, or on any other failure at runtime (§6.8).
@@ -458,21 +459,28 @@ are started again (`one_for_all`), or those declared after it are
 again with the same arguments, and the instance id is a new one. The phase of the old
 instance is not saved. What the old one had in `memory` is still in the table, but
 under the old id (§6.3), so the new one cannot see it. What it has to know goes into
-`store`, which the agents of a module share.
+`store`, which the agents of a module share. `store` is in memory: it outlives an agent,
+but not the service.
 
 So a crash after a side effect repeats the side effect. An agent that asks a payment
 service for a refund and then crashes asks for it again, unless the request has an
 idempotency key that the service checks. Such a key has to be the same at the next
-attempt: made from the arguments of `on start`, not from `uuid.new()`.
+attempt: made from the arguments of `on start`, not from `uuid.new()`. A note in `store`
+that the work is done helps against a restart of the agent only. When the service itself
+starts again, `store` is empty and every child does its work again.
 
 **Giving up.** Restarts come at once, without a pause, and `max_restarts: N per M s` is
-the limit (3 in 5 seconds when it is left out). After more than that the supervisor
-gives up, and the service ends with it, as in OTP, where a supervisor that gives up is
-a failure for the level above. `skein run` prints one line that names the
-supervisor, the agent and the reason, and exits with status 1, so that whatever
-started it can start it afresh. For an agent that the service can do without, use
-`restart: temporary`. A failure to expect, such as an outage of another service, is
-better handled with a `match` in the agent than with a crash.
+the limit for all agents of the supervisor together (3 in 5 seconds when it is left
+out). After more than that the supervisor gives up, and the service ends with it, as in
+OTP, where a supervisor that gives up is a failure for the level above. `skein run`
+prints one line that names the supervisor, the agent and the reason, and exits with
+status 1, so that whatever started it can start it afresh. For an agent that the service
+can do without, use `restart: temporary`.
+
+The limit catches only agents that fail fast. One that alone takes longer than M / N
+seconds to fail never reaches it, and is started again without end. Each attempt repeats
+its model calls. So a failure to expect, such as an outage of another service, is better
+handled with a `match` in the agent than with a crash.
 
 A count or a period that is not a positive number is an `E0041`, and a supervisor
 without children a warning (`E0042`). The event log has a `:supervisor` event for each
@@ -1372,13 +1380,13 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, and calling a non-function value) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
 | E0025 | Type | error | Constraint annotation on wrong type |
-| E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
+| E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |

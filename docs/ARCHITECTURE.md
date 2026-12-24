@@ -340,7 +340,7 @@ A handler returns `{outcome, events}`. The outcome tells the state machine what 
 
 **Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so a resume of a busy agent is refused without asking the agent. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. When two people resume it at the same moment, the second is refused within a fraction of a second, and does not wait for the phase that the first one started. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
 
-**Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); an agent that a supervisor starts again is a new instance: it begins with `on start`, has a new instance id, and so cannot see what the old one had in memory. There is no automatic state checkpoint/resume.
+**Durability:** agent state lives only in the gen_statem process. An agent that a supervisor starts again is a new instance: it begins with `on start`, has a new instance id, and so cannot see what the old one wrote with `memory.put`. There is no automatic state checkpoint/resume. What a new instance has to know goes into `store`, which is in memory and lasts as long as the service. Only the event log, which also has the events that agents `emit`, can be saved to disk.
 
 **Instance ID:** Each agent instance gets a unique 16-byte hex ID (via `:crypto.strong_rand_bytes/16`) stored in the process dictionary as `:skein_agent_instance_id`. The `Memory` module reads this transparently to prefix keys with `{agent_name}:{instance_id}:`, providing automatic isolation between concurrent instances. The `list` operation filters and unscopes keys so callers see only their own unprefixed key names.
 
@@ -685,7 +685,7 @@ Outside this tree:
   no child that could be left out. When a supervisor gives up, the server ends with
   `{:shutdown, {:supervisor_gave_up, message}}`, and `skein run` prints the message
   and exits with status 1. An agent whose `on start` fails keeps the server from
-  starting.
+  starting, unless it is `temporary`.
 - **HTTP serving** is started by `skein run` via `Skein.Runtime.Server`
   (Bandit + the Plug router built from `__handlers__/0` metadata).
 

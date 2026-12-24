@@ -26,7 +26,9 @@ module HelpPages {
     -- One bad answer must not stop the work of the others.
     strategy: one_for_one
 
-    -- After more restarts than this the whole service ends, and says why.
+    -- After more restarts than this the whole service ends, and says why. This catches
+    -- only agents that fail fast. When the model needs 2 minutes to fail each call, they
+    -- are started again without end.
     max_restarts: 5 per 60s
   }
 
