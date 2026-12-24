@@ -1319,10 +1319,6 @@ crashes on miss, `store.users.put(r)?` propagates the error.
 
 ```
 -- Requires: capability memory.kv(namespace)
--- Inside agents: keys automatically prefixed with {agent_name}:{instance_id}:
--- This provides per-instance isolation — concurrent agent instances never collide.
--- memory.list() returns unscoped key names (prefix stripped).
--- Outside agents: keys are used as written.
 memory.put(key: String, value: T) -> Result[T, MemoryError]
 memory.get(key: String) -> Result[T, MemoryError]
 memory.delete(key: String) -> Result[String, MemoryError]
@@ -1333,8 +1329,10 @@ enum MemoryError { NotFound Failed(reason: String) Denied(reason: String) }
 
 As everywhere, unwrap with the postfix operator: `memory.get("k")!`.
 
-**Whose memory.** Each running agent has a memory of its own. All other code with the same
-namespace shares one: handlers, the functions that they call, and tools.
+**Whose memory.** Each running agent has a memory of its own, which no other code can read
+or list. All other code with the same namespace shares one: handlers, the functions that
+they call, and tools. In the event log, the name and the id of the agent are in front of
+its keys.
 
 - Work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent,
   also after the agent has ended.
@@ -1470,8 +1468,8 @@ The compiler checks that each `transition` in a phase follows an arrow of the ph
 the compiler. It crashes the agent, and the log names the step.
 
 **Starting.** `start` takes the parameters of `on start`, by position or by name.
-`Ok` holds the instance id: the event log and the keys of the agent's memory
-(§6.3) have the same id. `on start` has run when the call returns, and an `Err`
+`Ok` holds the instance id, which is also on every event of the agent.
+`on start` has run when the call returns, and an `Err`
 says why it failed. The phases run after that, so a handler can start an agent and
 answer before the agent has asked a model anything. The agent is not linked to the
 code that started it, and it is never started again. An agent that starts with the

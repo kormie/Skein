@@ -101,7 +101,7 @@ This works in the functions, handlers and tools of the module that declares the 
 
 Another module can call a [tool](/Skein/language/tools/) of that module which starts the agent. An agent in a file of its own has no module that could do it. Only [Elixir code](/Skein/runtime/agents/#starting-an-agent) can start it, or the agent itself. If your program has to start it, put the agent inside a module.
 
-`start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
+`start` returns `Result[String, String]`. `Ok` holds the id of the agent. Every event of the agent has the same id, so give it to whoever asked, and they can find the agent again.
 
 The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
 
@@ -370,9 +370,9 @@ agent SessionTracker {
 }
 ```
 
-Every agent has a memory of its own, also when two agents of the same kind run at the same time. The work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent. A tool does not, whoever calls it: handlers, the functions that they call, and tools share one memory. So give a tool what it needs in its input.
+Every agent has a memory of its own, also when two agents of the same kind run at the same time. No other code can read or list its keys. The work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent. A tool does not, whoever calls it: handlers, the functions that they call, and tools share one memory. So give a tool what it needs in its input.
 
-Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, key}`.
+Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, agent, key}`.
 
 ## Events
 

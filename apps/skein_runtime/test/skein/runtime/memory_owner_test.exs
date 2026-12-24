@@ -47,7 +47,7 @@ defmodule Skein.Runtime.MemoryOwnerTest do
       }
       memory.put("found-${step}", found)!
       memory.put("last", step)!
-      memory.put("list-${step}", memory.list("step-"))!
+      memory.put("list-${step}", memory.list(""))!
 
       match List.first(route.left) {
         Some("tool") -> Result.is_ok(tool.call(Memo.Go, {}))
@@ -91,6 +91,9 @@ defmodule Skein.Runtime.MemoryOwnerTest do
   }
   """
 
+  # The owner of what is not from an agent.
+  @shared {nil, nil}
+
   setup_all do
     {:module, mod} = Skein.Compiler.compile_string(@program)
     %{mod: mod}
@@ -106,7 +109,7 @@ defmodule Skein.Runtime.MemoryOwnerTest do
   end
 
   # Goes along the route, and says for each step whose memory it had, which step was there
-  # last, and which steps the memory listed.
+  # last, and the notes of which steps the memory listed.
   defp walk(mod, route) do
     Memory.clear_all()
     Store.clear_all()
@@ -123,13 +126,14 @@ defmodule Skein.Runtime.MemoryOwnerTest do
         owner
       end
 
-    names = owners |> Enum.reject(&(&1 == "")) |> Enum.uniq() |> Enum.with_index(1) |> Map.new()
+    names = owners |> Enum.reject(&(&1 == @shared)) |> Enum.uniq() |> Enum.with_index(1)
+    names = Map.new([{@shared, :shared} | names])
 
     for {owner, step} <- Enum.zip(owners, steps) do
       %{
-        owner: Map.get(names, owner, :shared),
+        owner: names[owner],
         found: notes[{owner, "found", step}],
-        list: notes[{owner, "list", step}] |> Enum.sort()
+        list: notes[{owner, "list", step}] |> Enum.filter(&(&1 =~ "step-")) |> Enum.sort()
       }
     end
   end
@@ -137,9 +141,8 @@ defmodule Skein.Runtime.MemoryOwnerTest do
   # The notes of all steps, when all of them are there.
   defp finished(steps, tries \\ 400) do
     notes =
-      for {{"memo", key}, value} <- :ets.tab2list(:skein_memory),
-          [_, owner, note, step] <-
-            [Regex.run(~r/^(|Walker:[0-9a-f-]+:)(step|found|list|after)-(\d+)$/, key)],
+      for {{"memo", owner, key}, value} <- :ets.tab2list(:skein_memory),
+          [_, note, step] <- [Regex.run(~r/^(step|found|list|after)-(\d+)$/, key)],
           into: %{},
           do: {{owner, note, String.to_integer(step)}, value}
 
@@ -219,19 +222,42 @@ defmodule Skein.Runtime.MemoryOwnerTest do
     owners
   end
 
-  test "an agent has its own memory again after a tool that crashed" do
-    capabilities = [%{kind: "memory.kv", params: ["memo"]}]
-    Memory.clear_all()
+  @capabilities [%{kind: "memory.kv", params: ["memo"]}]
 
-    work =
+  # In a process of its own, because an agent has one too.
+  defp in_agent(id, fun) do
+    Task.await(
       Task.async(fn ->
         Process.put(:skein_agent_name, "Walker")
-        Process.put(:skein_agent_instance_id, "1")
-        assert_raise RuntimeError, fn -> Memory.outside_agents(fn -> raise "no luck" end) end
-        Memory.put("memo", "note", 1, capabilities)
+        Process.put(:skein_agent_instance_id, id)
+        fun.()
       end)
+    )
+  end
 
-    assert Task.await(work) == {:ok, 1}
-    assert Memory.get("memo", "Walker:1:note", capabilities) == {:ok, 1}
+  test "an agent has its own memory again after a tool that crashed" do
+    Memory.clear_all()
+
+    in_agent("1", fn ->
+      assert_raise RuntimeError, fn -> Memory.outside_agents(fn -> raise "no luck" end) end
+      Memory.put("memo", "note", 1, @capabilities)
+    end)
+
+    assert in_agent("1", fn -> Memory.get("memo", "note", @capabilities) end) == {:ok, 1}
+    assert Memory.get("memo", "note", @capabilities) == {:error, :not_found}
+  end
+
+  test "no key gets other code into the memory of an agent, and the log says whose key it was" do
+    Memory.clear_all()
+    EventStore.clear()
+    in_agent("1", fn -> Memory.put("memo", "note", "mine", @capabilities) end)
+    assert [%{key: "Walker:1:note"}] = EventStore.query(kind: :state_change)
+
+    assert Memory.list("memo", "", @capabilities) == []
+    assert Memory.get("memo", "Walker:1:note", @capabilities) == {:error, :not_found}
+    Memory.put("memo", "Walker:1:note", "not mine", @capabilities)
+    Memory.delete("memo", "Walker:1:note", @capabilities)
+
+    assert in_agent("1", fn -> Memory.get("memo", "note", @capabilities) end) == {:ok, "mine"}
   end
 end

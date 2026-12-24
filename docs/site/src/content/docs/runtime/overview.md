@@ -230,7 +230,7 @@ Every operation:
 
 ### `Skein.Runtime.Memory`
 
-Scoped key-value memory for Skein agents and modules. All namespaces share a single ETS table (`:skein_memory`) keyed by `{namespace, key}` -- namespaces are never separate tables. Called by compiled `memory.put`, `memory.get`, `memory.delete`, and `memory.list` effect calls.
+Scoped key-value memory for Skein agents and modules. All namespaces share a single ETS table (`:skein_memory`) keyed by `{namespace, agent, key}` -- namespaces are never separate tables. Called by compiled `memory.put`, `memory.get`, `memory.delete`, and `memory.list` effect calls.
 
 **API:**
 
@@ -250,7 +250,7 @@ Skein.Runtime.Memory.list("sessions", "user:", capabilities)
 
 Every operation:
 1. Validates `memory.kv` capability for the target namespace
-2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, key}` (a single static table — namespace strings are never converted to atoms)
+2. Performs the ETS operation in the shared `:skein_memory` table, keyed by `{namespace, agent, key}` (a single static table — namespace strings are never converted to atoms)
 3. Records a trace span with timing and outcome via the unified EventStore
 4. A put or a delete also leaves a `:state_change` event, with the value in JSON form
 5. Returns `{:ok, _}` or `{:error, _}`

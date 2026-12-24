@@ -292,9 +292,9 @@ agent SessionTracker {
 }
 ```
 
-The namespace comes from `capability memory.kv(namespace)`, of which an agent has at most one, so a call has only the key. All memory is in one ETS table, `:skein_memory`, with `{namespace, key}` as the key. In an agent the runtime puts the name and the id of the agent in front of the key, so two agents of the same kind never see each other's memory.
+The namespace comes from `capability memory.kv(namespace)`, of which an agent has at most one, so a call has only the key. All memory is in one ETS table, `:skein_memory`, with `{namespace, agent, key}` as the key. `agent` is the name and the id of the agent that the code works for, or `{nil, nil}` outside agents. So an agent sees only its own keys, and nobody else sees them. In the event log the name and the id are in front of the key.
 
-Which agent the code works for is in the process dictionary. `process.spawn` and `timer.*` hand it on to the work that an agent gives them (`Skein.Runtime.Memory.bind/1`), so that work finds the memory of the agent. `tool.call` takes it away while the `implement` block runs (`Skein.Runtime.Memory.outside_agents/1`), so a tool finds the same memory whoever calls it. An agent that a task or a tool starts is a new one, with a memory of its own.
+Which agent that is, is in the process dictionary. `process.spawn` and `timer.*` hand it on to the work that an agent gives them (`Skein.Runtime.Memory.bind/1`), so that work finds the memory of the agent. `tool.call` takes it away while the `implement` block runs (`Skein.Runtime.Memory.outside_agents/1`), so a tool finds the same memory whoever calls it. An agent that a task or a tool starts is a new one, with a memory of its own.
 
 ## LLM Integration
 
