@@ -25,7 +25,8 @@ This is a core feature of the language -- when an AI agent generates Skein code 
   fix_hint: "Expected expression after 'let x ='",  # What to do about it
   fix_code: nil,                   # Optional suggested code fix
   span: nil,                       # Exact extent of the problem (1-based, end-exclusive)
-  edit_kind: nil                   # How to apply fix_code mechanically (nil = template)
+  edit_kind: nil,                  # How to apply fix_code mechanically (nil = template)
+  fix_changes: nil                 # What fix_code changes: :code or :rules (nil = no fix_code)
 }
 ```
 
@@ -39,15 +40,17 @@ This is a core feature of the language -- when an AI agent generates Skein code 
 | `location` | Map | Source file, line number, column number |
 | `context` | String or nil | The code around the error for display |
 | `fix_hint` | String or nil | Suggestion for how to fix the issue |
-| `fix_code` | String or nil | Exact code that would fix the issue |
+| `fix_code` | String or nil | Code that would fix the issue: an exact edit, or a template to complete |
 | `span` | Map or nil | `%{start: %{line, col}, end: %{line, col}}` — the exact source extent (1-based; `end.col` exclusive) |
 | `edit_kind` | Atom or nil | How to apply `fix_code` as a mechanical edit (see below) |
+| `fix_changes` | Atom or nil | What `fix_code` changes: `:code`, or `:rules` when it changes what the program is allowed to do (see below) |
 
 ## Machine-Applicable Fixes
 
 When `fix_code` is an exact edit (not an illustrative template), the error
-also carries `span` and `edit_kind`, so any consumer — the LSP, `skein mcp`
-clients, agents — can apply the fix without per-error-code logic:
+also carries `span` and `edit_kind`, which say where and how to apply it, so no
+consumer needs logic for each error code. Whether it may apply the fix is a
+different question, see [Code or Rules](#code-or-rules).
 
 | `edit_kind` | Application |
 |-------------|-------------|
@@ -57,9 +60,43 @@ clients, agents — can apply the fix without per-error-code logic:
 | `:insert_line` | Insert `fix_code` as a new line at `span.start.line`, indented to `span.start.col` |
 | `:delete_line` | Delete the line(s) from `span.start.line` through `span.end.line` |
 
-`Skein.Error.Edit.apply_fix/2` is the reference implementation of these
+`Skein.Error.Edit.apply_fix/3` is the reference implementation of these
 semantics. A `nil` `edit_kind` means the `fix_code` (if any) is a template
 like `"fn name() -> Type { ... }"` — useful as a hint, not a verbatim edit.
+
+## Code or Rules
+
+Every error with a `fix_code` also says what the fix would change:
+
+| `fix_changes` | The fix edits | A tool |
+|---------------|---------------|--------|
+| `:code` | The code | applies it freely |
+| `:rules` | A declaration that limits what the program may do: a capability of a module, an agent or a scenario, or the phase graph of an agent | never applies it without a person's approval |
+
+The compiler sees that the code and a rule disagree. It cannot know which of the
+two is wrong. If a tool always changes the rule, every error goes away, and so does
+the protection that the rule gave.
+
+- `skein compile` adds a `note:` line to an error whose fix changes the rules. A
+  syntax error (E0001) has no note, because a declaration that is not finished is
+  not a rule yet.
+- `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
+  others it returns `{:refused, :rules}`, and the caller passes `allow: :rules`
+  once a person has agreed. An edit with no label is always refused.
+- The language server offers a fix to the rules under a title that says so, and
+  does not mark it as preferred.
+- The [agent primer](/Skein/reference/agent-primer/) tells coding agents not to
+  apply these fixes to an existing program on their own.
+
+The compiler never proposes a wider permission than the code needs. For a missing
+capability it proposes the exact target when the source gives it. When the target is
+computed, `fix_code` is a template that names what to fill in, and it has no
+`edit_kind`. For a forbidden phase transition, `fix_hint` names the phases that are
+allowed, and only `fix_code` has the wider arrow.
+
+A character that Skein does not use, such as `#`, has no `fix_code`. It may be all
+that keeps a rule out of the program: without the `#`, `# capability http.out` is a
+real capability. Only a `;` at the end of a line has a fix that deletes it.
 
 ## JSON Serialization
 
@@ -78,7 +115,8 @@ Errors serialize to JSON for tool integration:
   "fix_hint": "Remove this binding or prefix with _ to indicate it is intentionally unused",
   "fix_code": "_order",
   "span": { "start": { "line": 5, "col": 7 }, "end": { "line": 5, "col": 12 } },
-  "edit_kind": "replace"
+  "edit_kind": "replace",
+  "fix_changes": "code"
 }
 ```
 
@@ -140,12 +178,15 @@ Example:
   "severity": "error",
   "message": "Capability 'http.out' required but not declared. Effect calls to 'http' require this capability.",
   "location": {"file": "service.skein", "line": 5, "col": 5},
-  "fix_hint": "Add a capability declaration to the module: capability http.out",
-  "fix_code": "capability http.out"
+  "fix_hint": "Add a capability declaration to the module: capability http.out(\"api.stripe.com\")",
+  "fix_code": "capability http.out(\"api.stripe.com\")",
+  "span": {"start": {"line": 3, "col": 3}, "end": {"line": 3, "col": 3}},
+  "edit_kind": "insert_line",
+  "fix_changes": "rules"
 }
 ```
 
-The `fix_code` field is especially useful for LLM agents -- it provides the exact text to insert to resolve the error.
+The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: the fix gives the program a permission that it did not have.
 
 ### Type Errors
 

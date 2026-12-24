@@ -26,6 +26,23 @@ defmodule Skein.CLI.BenchReplayTest do
     assert report.summary.tasks == length(Skein.CLI.Bench.Tasks.suite())
   end
 
+  test "the published numbers hold, with and without automatic changes to the rules" do
+    assert {:ok, report} = Bench.run_replay(@recordings)
+
+    # The documentation gives both numbers. The task that needs a rule changed for
+    # it calls a tool that it did not declare.
+    assert report.summary.green == 12
+    assert report.summary.green_without_rule_changes == 11
+
+    assert [{"scenario_providers", ["E0012"]}] =
+             for(
+               task <- report.tasks,
+               codes = Enum.flat_map(task.iterations_detail, & &1.rule_changes),
+               codes != [],
+               do: {task.id, codes}
+             )
+  end
+
   test "the recorded quality bar holds: most tasks compile first-try" do
     assert {:ok, report} = Bench.run_replay(@recordings)
 

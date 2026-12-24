@@ -98,12 +98,13 @@ directly. Warnings are included; `ok` reflects errors only:
     {
       "code": "E0012",
       "severity": "error",
-      "message": "Missing capability declaration for http.out",
+      "message": "Capability 'http.out' required but not declared. Effect calls to 'http' require this capability.",
       "location": { "file": "src/main.skein", "line": 3, "col": 13 },
-      "fix_hint": "Add the capability declaration to the module",
+      "fix_hint": "Add a capability declaration to the module: capability http.out(\"example.com\")",
       "fix_code": "capability http.out(\"example.com\")",
       "span": { "start": { "line": 2, "col": 3 }, "end": { "line": 2, "col": 3 } },
-      "edit_kind": "insert_line"
+      "edit_kind": "insert_line",
+      "fix_changes": "rules"
     }
   ],
   "warnings": [
@@ -113,15 +114,24 @@ directly. Warnings are included; `ok` reflects errors only:
       "message": "Unused capability 'store.table' — declared but never exercised",
       "location": { "file": "src/main.skein", "line": 4, "col": 3 },
       "fix_hint": "Remove this capability declaration if it is no longer needed",
-      "fix_code": ""
+      "fix_code": "",
+      "span": { "start": { "line": 4, "col": 3 }, "end": { "line": 4, "col": 13 } },
+      "edit_kind": "delete_line",
+      "fix_changes": "rules"
     }
   ]
 }
 ```
 
 Skein's compiler errors carry `fix_hint` and `fix_code` precisely so agents
-can apply fixes mechanically — MCP delivers them without shelling out and
-parsing CLI output. When the fix is an exact edit, `span` (1-based,
+can repair a program — MCP delivers them without shelling out and
+parsing CLI output. `fix_changes` says what the fix would change. An agent
+applies a `"code"` fix freely. A `"rules"` fix changes what the program is
+allowed to do, as both fixes above do, so an agent that edits an existing
+program never applies one without a person's approval: it repairs the code or
+asks. The tool's description tells it so.
+
+When the fix is an exact edit, `span` (1-based,
 end-exclusive) and `edit_kind` say where and how to apply it without any
 per-error-code logic: `replace` the spanned text with `fix_code`,
 `insert_before`/`insert_after` it at the span's edges, `insert_line` it as

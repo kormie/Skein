@@ -456,12 +456,15 @@ Produces:
   "code": "E0012",
   "severity": "error",
   "message": "Capability 'http.out' required but not declared. Effect calls to 'http' require this capability.",
-  "fix_hint": "Add a capability declaration to the module: capability http.out",
-  "fix_code": "capability http.out"
+  "fix_hint": "Add a capability declaration to the module, with the host filled in: capability http.out(\"host\")",
+  "fix_code": "capability http.out(\"host\")",
+  "fix_changes": "rules"
 }
 ```
 
-The `fix_code` field gives agents the exact text to add to fix the error.
+The compiler does not know which host `url` will have, so `fix_code` is a template, and you fill in the host. For `http.get("https://api.stripe.com/v1/charges")` it would be the whole declaration, `capability http.out("api.stripe.com")`. It never proposes more than the call needs.
+
+`"fix_changes": "rules"` says that the fix changes what the program is allowed to do, and not its code. A tool must not apply such a fix without a person's approval. See [Code or Rules](/Skein/compiler/errors/#code-or-rules).
 
 ### Error: Target Not Declared (E0013)
 
@@ -483,7 +486,8 @@ Produces:
   "severity": "error",
   "message": "'http.post' may not use host 'api.strpe.com': no 'http.out' capability declares it. Declared: 'api.stripe.com'.",
   "fix_hint": "Use a declared host, or, if this one is meant to be allowed, declare it: capability http.out(\"api.strpe.com\")",
-  "fix_code": "capability http.out(\"api.strpe.com\")"
+  "fix_code": "capability http.out(\"api.strpe.com\")",
+  "fix_changes": "rules"
 }
 ```
 

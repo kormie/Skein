@@ -60,7 +60,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       assert [action] = Enum.filter(actions, &(&1.title =~ "capability"))
 
       edit = single_edit(action)
-      assert edit.new_text == "  capability http.out\n"
+      assert edit.new_text == ~s|  capability http.out("example.com")\n|
       assert edit.range.start == %Position{line: 1, character: 0}
     end
 
@@ -80,7 +80,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       assert [action] = Enum.filter(actions, &(&1.title =~ "capability"))
 
       edit = single_edit(action)
-      assert edit.new_text == "  capability http.out\n"
+      assert edit.new_text == ~s|  capability http.out("example.com")\n|
       assert edit.range.start == %Position{line: 2, character: 0}
     end
   end
@@ -128,6 +128,52 @@ defmodule Skein.Lsp.CodeActionsTest do
 
       assert String.slice(line, edit.range.start.character, 6) == "unused"
       assert edit.range.end.character - edit.range.start.character == 6
+    end
+  end
+
+  describe "what a fix changes" do
+    test "a fix to the code is preferred and has the hint as its title" do
+      assert [action] = actions_for("module M {\n  fn f(amount: Int) -> Int { amout }\n}")
+      assert action.title == "Did you mean 'amount'?"
+      assert action.is_preferred == true
+    end
+
+    test "a fix to the rules says what it does, and is not preferred" do
+      for {source, title} <- [
+            {~s|module M {\n  fn f() -> Int { let _r = http.get("https://a.example/x") 1 }\n}|,
+             ~s|add capability http.out("a.example")|},
+            {~s|module M {\n  capability http.out("a.example")\n  fn f() -> Int { let _r = http.get("https://b.example/x") 1 }\n}|,
+             ~s|add capability http.out("b.example")|},
+            {"module M {\n  capability uuid\n  fn f() -> Int { 1 }\n}", "remove this declaration"},
+            {"module M {\n  capability uuidd\n  fn f() -> Uuid { uuid.new() }\n}", "write uuid"}
+          ] do
+        assert [action] = actions_for(source), source
+        assert action.title == "Change what the program may do: " <> title
+        assert action.is_preferred == false
+      end
+    end
+
+    test "a declaration that a person has to complete is not offered as an edit" do
+      for call <- ["http.get(url)", "store.users.get(url)", "tool.call(url, {})"] do
+        source = "module M {\n  fn f(url: String) -> Int { let _r = #{call} 1 }\n}"
+        assert actions_for(source) == [], call
+      end
+    end
+
+    test "a character that may hide a rule is not offered for removal" do
+      source = ~s|module M {\n  capability http.out(\n    "a.example"\n    # , "evil.example"\n  )\n}|
+      assert actions_for(source) == []
+    end
+
+    test "a fix that does not say what it changes is not offered" do
+      for body <- ["{ amout }", "{ let unused = 1 amount }"] do
+        source = "module M {\n  fn f(amount: Int) -> Int #{body}\n}"
+        {diagnostics, _ast} = Diagnostics.compile_diagnostics(source, "/tmp/code-actions.skein")
+        assert [_] = CodeActions.actions(@uri, source, diagnostics)
+
+        unlabelled = Enum.map(diagnostics, &%{&1 | data: Map.delete(&1.data, "fix_changes")})
+        assert CodeActions.actions(@uri, source, unlabelled) == []
+      end
     end
   end
 
@@ -222,7 +268,7 @@ defmodule Skein.Lsp.CodeActionsTest do
       """
 
       # Simulates a client (or an error path) that ships no span data —
-      # only the phase-1 fields.
+      # only the phase-1 fields and what the fix changes.
       diagnostic = %{
         "code" => "W0001",
         "message" => "Unused binding 'unused'",
@@ -233,7 +279,8 @@ defmodule Skein.Lsp.CodeActionsTest do
         "data" => %{
           "code" => "W0001",
           "fix_hint" => "Remove this binding or prefix with _",
-          "fix_code" => "_unused"
+          "fix_code" => "_unused",
+          "fix_changes" => "code"
         }
       }
 

@@ -159,6 +159,7 @@ Structured errors designed for both human and LLM consumption:
   message: "Unexpected character: ;",
   location: %{file: "hello.skein", line: 5, col: 12},
   fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
-  fix_code: ""
+  fix_code: "",
+  fix_changes: :code
 }
 ```

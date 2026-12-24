@@ -16,6 +16,7 @@ defmodule Skein.CLI.Bench.History do
           model: String.t() | nil,
           tasks: non_neg_integer(),
           green: non_neg_integer(),
+          green_without_rule_changes: non_neg_integer() | nil,
           first_try: non_neg_integer(),
           mean_iterations_to_green: number() | nil
         }
@@ -44,6 +45,7 @@ defmodule Skein.CLI.Bench.History do
         "model" => report.model,
         "tasks" => summary.tasks,
         "green" => summary.green,
+        "green_without_rule_changes" => summary.green_without_rule_changes,
         "first_try" => summary.first_try,
         "mean_iterations_to_green" => summary.mean_iterations_to_green
       })
@@ -59,6 +61,7 @@ defmodule Skein.CLI.Bench.History do
   @doc """
   Loads history entries in file (chronological) order.
 
+  `green_without_rule_changes` is nil in a run recorded before it was measured.
   A missing file is an empty history, not an error.
   """
   @spec load(Path.t()) :: {:ok, [entry()]} | {:error, String.t()}
@@ -82,6 +85,7 @@ defmodule Skein.CLI.Bench.History do
               model: decoded["model"],
               tasks: decoded["tasks"],
               green: decoded["green"],
+              green_without_rule_changes: decoded["green_without_rule_changes"],
               first_try: decoded["first_try"],
               mean_iterations_to_green: decoded["mean_iterations_to_green"]
             }

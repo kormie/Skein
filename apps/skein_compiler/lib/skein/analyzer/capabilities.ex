@@ -127,7 +127,8 @@ defmodule Skein.Analyzer.Capabilities do
       fix_hint: fix_hint,
       fix_code: suggestion,
       span: span,
-      edit_kind: if(span, do: :replace)
+      edit_kind: if(span, do: :replace),
+      fix_changes: if(suggestion, do: :rules)
     }
   end
 
@@ -184,11 +185,12 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  defp check_kind_declared(%{namespace: namespace, capability: capability, meta: meta}, env) do
+  defp check_kind_declared(%{capability: capability} = effect, env) do
     if declarations_of(capability, env) != [] do
       []
     else
-      span = Analyzer.capability_insertion_span(env)
+      {declaration, to_fill_in} = needed_declaration(effect)
+      span = if to_fill_in, do: nil, else: Analyzer.capability_insertion_span(env)
 
       [
         %Error{
@@ -196,16 +198,38 @@ defmodule Skein.Analyzer.Capabilities do
           severity: :error,
           message:
             "Capability '#{capability}' required but not declared. " <>
-              "Effect calls to '#{namespace}' require this capability.",
-          location: Analyzer.location_from_meta(meta, env.file),
-          fix_hint: "Add a capability declaration to the module: capability #{capability}",
-          fix_code: "capability #{capability}",
+              "Effect calls to '#{effect.namespace}' require this capability.",
+          location: Analyzer.location_from_meta(effect.meta, env.file),
+          fix_hint: add_declaration_hint(declaration, to_fill_in),
+          fix_code: declaration,
           span: span,
-          edit_kind: if(span, do: :insert_line)
+          edit_kind: if(span, do: :insert_line),
+          fix_changes: :rules
         }
       ]
     end
   end
+
+  # The declaration a call needs and nothing wider, with what a person still has
+  # to fill in, if anything. A kind that limits its target allows every target in
+  # its short form (`capability http.out`), so that form is never the answer: if
+  # the call does not show its target, only a person knows what to allow.
+  defp needed_declaration(%{capability: "tool.use"}),
+    do: {"capability tool.use(ToolName)", "the tool"}
+
+  defp needed_declaration(%{capability: capability} = effect) do
+    case {Effects.target_word(capability), Effects.written_target(effect)} do
+      {nil, _target} -> {"capability #{capability}", nil}
+      {_word, {:written, target}} -> {declaration(capability, target), nil}
+      {word, _not_shown} -> {declaration(capability, word), "the #{word}"}
+    end
+  end
+
+  defp add_declaration_hint(declaration, nil),
+    do: "Add a capability declaration to the module: #{declaration}"
+
+  defp add_declaration_hint(declaration, to_fill_in),
+    do: "Add a capability declaration to the module, with #{to_fill_in} filled in: #{declaration}"
 
   # ------------------------------------------------------------------
   # Targets: which host, model, topic or queue
@@ -224,7 +248,7 @@ defmodule Skein.Analyzer.Capabilities do
     if target in allowed do
       []
     else
-      declaration = ~s|capability #{capability}("#{escape(target)}")|
+      declaration = declaration(capability, target)
       span = Analyzer.capability_insertion_span(env)
 
       [
@@ -235,12 +259,11 @@ defmodule Skein.Analyzer.Capabilities do
             "'#{effect.name}' may not use #{Effects.target_word(capability)} '#{target}': " <>
               "no '#{capability}' capability declares it. Declared: #{list_targets(allowed)}.",
           location: target_location(effect, env),
-          fix_hint:
-            "Use a declared #{Effects.target_word(capability)}, or, if this one is " <>
-              "meant to be allowed, declare it: #{declaration}",
+          fix_hint: declared_or_declare(Effects.target_word(capability), declaration),
           fix_code: declaration,
           span: span,
-          edit_kind: if(span, do: :insert_line)
+          edit_kind: if(span, do: :insert_line),
+          fix_changes: :rules
         }
       ]
     end
@@ -263,6 +286,14 @@ defmodule Skein.Analyzer.Capabilities do
     do: Analyzer.location_from_meta(meta, env.file)
 
   defp list_targets(allowed), do: Enum.map_join(allowed, ", ", &"'#{&1}'")
+
+  # Leads with the repair of the code. The declaration is for a target that was
+  # meant all along.
+  defp declared_or_declare(word, declaration) do
+    "Use a declared #{word}, or, if this one is meant to be allowed, declare it: #{declaration}"
+  end
+
+  defp declaration(capability, target), do: ~s|capability #{capability}("#{escape(target)}")|
 
   # The text as it is written between quotes in Skein source.
   defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))
@@ -303,7 +334,8 @@ defmodule Skein.Analyzer.Capabilities do
     if has_capability do
       []
     else
-      span = Analyzer.capability_insertion_span(env)
+      # The call names the table, but only a person knows what it stores.
+      declaration = "capability store.table(\"#{table_name}\", RecordType)"
 
       [
         %Error{
@@ -313,11 +345,9 @@ defmodule Skein.Analyzer.Capabilities do
             "Capability 'store.table(\"#{table_name}\")' required but not declared. " <>
               "Store operations on '#{table_name}' require this capability.",
           location: Analyzer.location_from_meta(meta, env.file),
-          fix_hint:
-            "Add a capability declaration to the module: capability store.table(\"#{table_name}\")",
-          fix_code: "capability store.table(\"#{table_name}\")",
-          span: span,
-          edit_kind: if(span, do: :insert_line)
+          fix_hint: add_declaration_hint(declaration, "the type of its records"),
+          fix_code: declaration,
+          fix_changes: :rules
         }
       ]
     end
@@ -367,7 +397,8 @@ defmodule Skein.Analyzer.Capabilities do
               "Add a capability declaration to the module: capability tool.use(#{tool_name})",
             fix_code: "capability tool.use(#{tool_name})",
             span: span,
-            edit_kind: if(span, do: :insert_line)
+            edit_kind: if(span, do: :insert_line),
+            fix_changes: :rules
           }
         ]
 
@@ -385,11 +416,11 @@ defmodule Skein.Analyzer.Capabilities do
               "Tool '#{tool_name}' is not declared in any capability tool.use. " <>
                 "Declared tools: #{Enum.join(declared_names, ", ")}.",
             location: Analyzer.location_from_meta(meta, env.file),
-            fix_hint:
-              "Add '#{tool_name}' to your capability declaration: capability tool.use(#{tool_name})",
+            fix_hint: declared_or_declare("tool", "capability tool.use(#{tool_name})"),
             fix_code: "capability tool.use(#{tool_name})",
             span: span,
-            edit_kind: if(span, do: :insert_line)
+            edit_kind: if(span, do: :insert_line),
+            fix_changes: :rules
           }
         ]
     end
@@ -468,7 +499,6 @@ defmodule Skein.Analyzer.Capabilities do
                 store_table_error(
                   "Record type '#{type_name}' for store table \"#{table}\" must have exactly one @primary field, found #{primary_count}",
                   "Annotate the primary-key field: id: Uuid @primary",
-                  nil,
                   meta,
                   env
                 )
@@ -476,49 +506,53 @@ defmodule Skein.Analyzer.Capabilities do
             end
 
           _ ->
-            [
+            error =
               store_table_error(
                 "Record type '#{type_name}' for store table \"#{table}\" is not a declared type",
                 "Declare the record type this table stores",
-                "type #{type_name} { id: Uuid @primary }",
                 meta,
                 env
               )
-            ]
+
+            fix_code = "type #{type_name} { id: Uuid @primary }"
+            [%{error | fix_code: fix_code, fix_changes: :code}]
         end
 
       [%AST.StringLit{segments: [literal: table]} | _] ->
-        [
+        declaration = "capability store.table(\"#{table}\", RecordType)"
+
+        error =
           store_table_error(
             "capability store.table(\"#{table}\") must also name the table's record type (store tables are typed)",
-            "Add the record type: capability store.table(\"#{table}\", RecordType)",
-            "capability store.table(\"#{table}\", RecordType)",
+            "Add the record type: #{declaration}",
             meta,
             env
           )
-        ]
+
+        [%{error | fix_code: declaration, fix_changes: :rules}]
 
       _ ->
-        [
+        declaration = "capability store.table(\"table_name\", RecordType)"
+
+        error =
           store_table_error(
             "capability store.table requires a table name string and a record type",
-            "Declare as: capability store.table(\"table_name\", RecordType)",
-            "capability store.table(\"table_name\", RecordType)",
+            "Declare as: #{declaration}",
             meta,
             env
           )
-        ]
+
+        [%{error | fix_code: declaration, fix_changes: :rules}]
     end
   end
 
-  defp store_table_error(message, fix_hint, fix_code, meta, env) do
+  defp store_table_error(message, fix_hint, meta, env) do
     %Error{
       code: "E0043",
       severity: :error,
       message: message,
       location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: fix_hint,
-      fix_code: fix_code
+      fix_hint: fix_hint
     }
   end
 

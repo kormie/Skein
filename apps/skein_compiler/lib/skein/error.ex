@@ -27,6 +27,21 @@ defmodule Skein.Error do
   Spans are 1-based like `location`; `end.col` is exclusive (a span
   covering the word `abc` at column 5 ends at column 8). A zero-width
   span (`start == end`) marks a pure insertion point.
+
+  ## What a fix changes
+
+  A refused program can be made to compile in two ways: change the code so that
+  it obeys its declarations, or change the declarations so that they allow the
+  code. `fix_changes` says which of the two `fix_code` does:
+
+    * `:rules`: it edits a declaration that limits what the program may do. That
+      is a capability (in a module, an agent or a scenario envelope) or the
+      phase graph of an agent.
+    * `:code`: it edits anything else. What the program may do stays the same.
+
+  Every error with a `fix_code` has a label, and an error without one has none.
+  A tool may apply `:code` fixes freely. It must not apply a `:rules` fix unless
+  a person approves: the rule may be exactly what should stop this program.
   """
 
   @derive Jason.Encoder
@@ -39,12 +54,14 @@ defmodule Skein.Error do
     :fix_hint,
     :fix_code,
     :span,
-    :edit_kind
+    :edit_kind,
+    :fix_changes
   ]
 
   @type position :: %{line: pos_integer(), col: pos_integer()}
   @type span :: %{start: position(), end: position()}
   @type edit_kind :: :replace | :insert_before | :insert_after | :insert_line | :delete_line
+  @type fix_changes :: :code | :rules
 
   @type t :: %__MODULE__{
           code: String.t(),
@@ -55,7 +72,8 @@ defmodule Skein.Error do
           fix_hint: String.t() | nil,
           fix_code: String.t() | nil,
           span: span() | nil,
-          edit_kind: edit_kind() | nil
+          edit_kind: edit_kind() | nil,
+          fix_changes: fix_changes() | nil
         }
 
   @edit_kinds [:replace, :insert_before, :insert_after, :insert_line, :delete_line]
@@ -63,6 +81,10 @@ defmodule Skein.Error do
   @doc "The edit kinds a machine-applicable error may carry."
   @spec edit_kinds() :: [edit_kind()]
   def edit_kinds, do: @edit_kinds
+
+  @doc "What a fix may change."
+  @spec fix_changes() :: [fix_changes()]
+  def fix_changes, do: [:code, :rules]
 
   @doc """
   Builds a single-line span starting at `{line, col}` and covering

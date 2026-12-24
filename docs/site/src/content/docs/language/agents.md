@@ -78,7 +78,7 @@ enum Phase {
 
 The Skein analyzer validates transitions at compile time:
 
-- **Invalid transition (E0030):** Transitioning to a phase that is not in the current phase's declared target list is a compile error. With the enum above, `transition(Phase.Failed)` inside `on phase(Phase.Analyze)` is an E0030 error because `Failed` is not in `Analyze`'s target list (`Analyze -> [Refund, Done]`).
+- **Invalid transition (E0030):** Transitioning to a phase that is not in the current phase's declared target list is a compile error. With the enum above, `transition(Phase.Failed)` inside `on phase(Phase.Analyze)` is an E0030 error because `Failed` is not in `Analyze`'s target list (`Analyze -> [Refund, Done]`). The hint names the phases that are allowed. Adding the arrow to the enum would also make the error go away, but that changes the rules of the agent, so the compiler labels that fix `rules`.
 - **Unreachable phase (E0031):** A phase that no other phase can transition to (and isn't the start target) generates a warning.
 - **Missing phase handler (E0032):** Every phase variant must have a corresponding `on phase(Phase.X)` handler.
 

@@ -11,6 +11,7 @@ defmodule Skein.CLI.Bench.HistoryTest do
       summary: %{
         tasks: 12,
         green: green,
+        green_without_rule_changes: green - 1,
         failed: [],
         first_try: first_try,
         first_try_rate: Float.round(first_try / 12, 3),
@@ -31,11 +32,19 @@ defmodule Skein.CLI.Bench.HistoryTest do
       assert {:ok, [first, second]} = History.load(path)
       assert first.recorded_at == "2026-07-01T10:00:00Z"
       assert first.green == 10
+      assert first.green_without_rule_changes == 9
       assert first.first_try == 8
       assert second.recorded_at == "2026-07-02T10:00:00Z"
       assert second.tasks == 12
       assert second.mean_iterations_to_green == 1.17
       assert second.model == "test-model"
+    end
+
+    test "a run from before a measure existed has nil for it", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "history.jsonl")
+      File.write!(path, ~s|{"tasks":12,"green":12,"first_try":9}\n|)
+
+      assert {:ok, [%{green: 12, green_without_rule_changes: nil}]} = History.load(path)
     end
 
     test "a missing history file loads as empty" do

@@ -173,11 +173,16 @@
     "code",
     "context",
     "edit_kind",
+    "fix_changes",
     "fix_code",
     "fix_hint",
     "location",
     "message",
     "severity",
     "span"
+  ],
+  "fix_changes": [
+    "code",
+    "rules"
   ]
 }

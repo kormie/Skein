@@ -142,6 +142,7 @@ mod.hello()
 - Use `{:ok, result}` / `{:error, errors}` tuples throughout the pipeline
 - Every error is a `%Skein.Error{}` struct that can serialize to JSON
 - Include `fix_hint` and `fix_code` in errors where possible
+- An error with a `fix_code` also says what the fix changes: `fix_changes: :code`, or `:rules` if it edits a capability or a phase graph. A test fails when the label is missing
 
 ### Testing
 - **TDD is mandatory** -- write tests before or alongside implementation

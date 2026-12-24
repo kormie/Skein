@@ -249,24 +249,25 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, new_col, [{:upper_ident, {line, col}, name} | acc])
   end
 
-  # Semicolon — common habit from other languages; give a targeted hint
-  defp do_tokenize(<<";", _rest::binary>>, line, col, _acc) do
-    {:error,
-     [
-       %Skein.Error{
-         code: "E0001",
-         severity: :error,
-         message: "Unexpected character: ;",
-         location: %{file: "unknown", line: line, col: col},
-         fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
-         fix_code: "",
-         span: Skein.Error.span(line, col, 1),
-         edit_kind: :replace
-       }
-     ]}
+  # A character that Skein does not use may be all that keeps the text behind it
+  # out of the program: whoever writes `# capability http.out` meant a comment, and
+  # without the `#` the capability is real. Only a person knows, so there is no
+  # `fix_code`, except for a semicolon that has nothing behind it.
+  defp do_tokenize(<<";", rest::binary>>, line, col, _acc) do
+    error = %Skein.Error{
+      code: "E0001",
+      severity: :error,
+      message: "Unexpected character: ;",
+      location: %{file: "unknown", line: line, col: col},
+      fix_hint: "Skein does not use semicolons; a statement ends at the end of the line",
+      span: Skein.Error.span(line, col, 1)
+    }
+
+    if rest =~ ~r/\A[ \t]*(--|[\r\n]|\z)/,
+      do: {:error, [%{error | fix_code: "", edit_kind: :replace, fix_changes: :code}]},
+      else: {:error, [error]}
   end
 
-  # Unknown character
   defp do_tokenize(<<c::utf8, _rest::binary>>, line, col, _acc) do
     {:error,
      [
@@ -275,10 +276,10 @@ defmodule Skein.Lexer do
          severity: :error,
          message: "Unexpected character: #{<<c::utf8>>}",
          location: %{file: "unknown", line: line, col: col},
-         fix_hint: "Remove or replace this character",
-         fix_code: "",
-         span: Skein.Error.span(line, col, String.length(<<c::utf8>>)),
-         edit_kind: :replace
+         fix_hint:
+           "Skein does not use this character; a comment starts with '--', and text goes in " <>
+             "double quotes",
+         span: Skein.Error.span(line, col, String.length(<<c::utf8>>))
        }
      ]}
   end
@@ -295,7 +296,8 @@ defmodule Skein.Lexer do
        fix_hint: "Add a closing double quote",
        fix_code: "\"",
        span: Skein.Error.point(line, col),
-       edit_kind: :insert_after
+       edit_kind: :insert_after,
+       fix_changes: :code
      }}
   end
 
@@ -396,7 +398,8 @@ defmodule Skein.Lexer do
              fix_hint: "Add a closing '}' after the interpolation expression",
              fix_code: "}",
              span: Skein.Error.point(end_line, end_col),
-             edit_kind: :insert_after
+             edit_kind: :insert_after,
+             fix_changes: :code
            }}
         end
 
@@ -474,7 +477,8 @@ defmodule Skein.Lexer do
              fix_hint: "Remove the underscores from the float literal",
              fix_code: String.replace(text, "_", ""),
              span: Skein.Error.span(line, col, String.length(text)),
-             edit_kind: :replace
+             edit_kind: :replace,
+             fix_changes: :code
            }}
         else
           value = String.to_float(text)

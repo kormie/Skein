@@ -281,7 +281,7 @@ defmodule Skein.PermissionCheckTest do
       assert error.fix_hint =~ "Use a declared host"
       assert error.fix_code == ~s|capability http.out("evil.example")|
 
-      assert {:ok, fixed} = Edit.apply_fix(source, error)
+      assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
       assert diagnostics(fixed) == []
     end
 
@@ -555,7 +555,7 @@ defmodule Skein.PermissionCheckTest do
       """
 
       assert [%{code: "E0013"} = error] = diagnostics(source)
-      assert {:ok, fixed} = Edit.apply_fix(source, error)
+      assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
       assert diagnostics(fixed) == [], fixed
     end
   end
@@ -621,7 +621,7 @@ defmodule Skein.PermissionCheckTest do
       """
 
       assert [%{code: "E0044"} = error] = diagnostics(source)
-      assert {:ok, fixed} = Edit.apply_fix(source, error)
+      assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
       assert fixed =~ ~s|  capability  http.out("api.stripe.com")\n|
       assert diagnostics(fixed) == []
     end
@@ -669,7 +669,7 @@ defmodule Skein.PermissionCheckTest do
         source = Enum.join(before, "tool.use") <> written <> Enum.join(rest, "tool.use")
 
         assert [%{code: "E0044"} = error] = diagnostics(source), source
-        assert Edit.apply_fix(source, error) == {:ok, @declares_tools}
+        assert Edit.apply_fix(source, error, allow: :rules) == {:ok, @declares_tools}
       end
     end
 
@@ -724,7 +724,8 @@ defmodule Skein.PermissionCheckTest do
         # a wrong guess is not what this test is about.
         if suggestion == kind do
           assert Enum.map(found, & &1.code) -- codes(source) == ["E0044"], written
-          assert Edit.apply_fix(before <> written <> rest, error) == {:ok, source}
+          repaired = Edit.apply_fix(before <> written <> rest, error, allow: :rules)
+          assert repaired == {:ok, source}
         end
       end
     end

@@ -160,7 +160,8 @@ defmodule Skein.Lsp.DiagnosticsTest do
                "fix_hint" => "Add ':' after 'description'",
                "fix_code" => ":",
                "span" => nil,
-               "edit_kind" => nil
+               "edit_kind" => nil,
+               "fix_changes" => nil
              }
     end
 
@@ -174,7 +175,8 @@ defmodule Skein.Lsp.DiagnosticsTest do
           fix_hint: "Remove this binding or prefix with _",
           fix_code: "_order",
           span: Skein.Error.span(3, 7, 5),
-          edit_kind: :replace
+          edit_kind: :replace,
+          fix_changes: :code
         }
       ]
 
@@ -186,6 +188,7 @@ defmodule Skein.Lsp.DiagnosticsTest do
              }
 
       assert diag.data["edit_kind"] == "replace"
+      assert diag.data["fix_changes"] == "code"
 
       # The diagnostic range is the span (0-based)
       assert diag.range.start.line == 2

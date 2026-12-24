@@ -197,6 +197,20 @@ defmodule Skein.CLI.McpTest do
 
       assert %{"start" => %{"line" => 2, "col" => 3}, "end" => %{"line" => 2, "col" => 3}} =
                error["span"]
+
+      assert error["fix_code"] == ~s|capability http.out("example.com")|
+      assert error["fix_changes"] == "rules"
+    end
+
+    test "the tool description tells an agent what it may not apply" do
+      assert {:reply, %{"result" => %{"tools" => tools}}} =
+               Mcp.handle_message(%{"id" => 1, "method" => "tools/list"})
+
+      assert %{"description" => description} =
+               Enum.find(tools, &(&1["name"] == "skein_compile_check"))
+
+      assert description =~ ~s|"rules": it changes what the program is allowed to do|
+      assert description =~ "never apply it"
     end
 
     test "compiles a project directory's src tree", %{tmp_dir: tmp} do

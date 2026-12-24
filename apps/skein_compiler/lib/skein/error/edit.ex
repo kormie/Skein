@@ -6,6 +6,10 @@ defmodule Skein.Error.Edit do
   This is the canonical semantics of `Skein.Error.edit_kind/0`; the LSP
   builds editor `TextEdit`s with the same meaning, and agents consuming
   `skein mcp` compile_check output can apply fixes the same way.
+
+  It is also the canonical answer to which fixes a tool may apply by itself:
+  those that change the code, and not those that change the rules (see
+  `Skein.Error`).
   """
 
   alias Skein.Error
@@ -13,22 +17,46 @@ defmodule Skein.Error.Edit do
   @doc """
   Applies the error's fix to `source`.
 
-  Returns `{:ok, new_source}`, or `:not_applicable` when the error
-  carries no machine-applicable edit (no `edit_kind`, no usable span, or
-  a missing `fix_code` for a kind that inserts or replaces text).
+  Returns one of:
+
+    * `{:ok, new_source}`
+    * `{:refused, :rules}` when the fix would change what the program may do.
+      Pass `allow: :rules` once a person has approved that, or when the program
+      is new and whoever runs the tool is also the author of its rules.
+    * `{:refused, :unlabelled}` when the error does not say what its fix
+      changes. No option lifts this: unknown does not mean harmless.
+    * `:not_applicable` when the error carries no machine-applicable edit (no
+      `edit_kind`, no usable span, or a missing `fix_code` for a kind that
+      inserts or replaces text), or when `source` has a carriage return without
+      a newline. The compiler counts that as the end of a line and this module
+      does not, so the edit would land on the wrong line.
   """
-  @spec apply_fix(String.t(), Error.t()) :: {:ok, String.t()} | :not_applicable
-  def apply_fix(source, %Error{edit_kind: kind, span: span} = error)
-      when not is_nil(kind) and is_map(span) do
+  @spec apply_fix(String.t(), Error.t(), allow: :rules) ::
+          {:ok, String.t()} | {:refused, :rules | :unlabelled} | :not_applicable
+  def apply_fix(source, error, opts \\ [])
+
+  def apply_fix(_source, %Error{edit_kind: nil}, _opts), do: :not_applicable
+
+  def apply_fix(source, %Error{fix_changes: :code} = error, _opts), do: apply_edit(source, error)
+
+  def apply_fix(source, %Error{fix_changes: :rules} = error, opts) do
+    if opts[:allow] == :rules, do: apply_edit(source, error), else: {:refused, :rules}
+  end
+
+  def apply_fix(_source, %Error{}, _opts), do: {:refused, :unlabelled}
+
+  defp apply_edit(source, %Error{edit_kind: kind, span: span} = error) when is_map(span) do
     lines = String.split(source, "\n")
 
-    case edit(lines, kind, span, error.fix_code) do
-      {:ok, new_lines} -> {:ok, Enum.join(new_lines, "\n")}
-      :error -> :not_applicable
+    with false <- source =~ ~r/\r(?!\n)/,
+         {:ok, new_lines} <- edit(lines, kind, span, error.fix_code) do
+      {:ok, Enum.join(new_lines, "\n")}
+    else
+      _ -> :not_applicable
     end
   end
 
-  def apply_fix(_source, %Error{}), do: :not_applicable
+  defp apply_edit(_source, %Error{}), do: :not_applicable
 
   defp edit(lines, :replace, span, fix_code) when is_binary(fix_code) do
     replace_range(lines, span, fix_code)

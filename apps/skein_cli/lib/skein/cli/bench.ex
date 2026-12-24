@@ -10,7 +10,7 @@ defmodule Skein.CLI.Bench do
      for a complete Skein module,
   2. compile it with `Skein.Compiler.check_string/2`,
   3. mechanically apply every machine-applicable fix
-     (`span` + `edit_kind` + `fix_code`, via `Skein.Error.Edit.apply_fix/2`),
+     (`span` + `edit_kind` + `fix_code`, via `Skein.Error.Edit.apply_fix/3`),
   4. feed the remaining structured diagnostics (JSON, exactly what agents
      consume) back to the generator, and iterate to green or a cap.
 
@@ -18,6 +18,13 @@ defmodule Skein.CLI.Bench do
   iterations-to-green, how much work the machine-applicable fixes did,
   and which diagnostics failed to converge (those are P6 bugs — file
   them).
+
+  Some fixes change what the program is allowed to do and not its code
+  (`fix_changes: :rules`). The generator writes a new program, so it is the
+  author of the rules, and the harness applies these fixes too. A tool that
+  edits an existing program must not. So the report counts them apart, and gives
+  a second number next to the tasks that are green: those that got there with no
+  automatic change to the rules.
 
   Replay mode (`run_replay/2`, the default of `main/1`) is deterministic
   and headless: it re-runs the recorded generations through the *current*
@@ -228,7 +235,8 @@ defmodule Skein.CLI.Bench do
           iteration: iteration,
           error_codes: codes(errors),
           warning_codes: codes(warnings),
-          mechanical_fixes: applied,
+          mechanical_fixes: for({:code, code} <- applied, do: code),
+          rule_changes: for({:rules, code} <- applied, do: code),
           error_codes_after_fixes: codes(remaining)
         }
 
@@ -301,9 +309,13 @@ defmodule Skein.CLI.Bench do
   defp mechanical_pass(source, errors, task, applied, rounds) do
     applicable =
       Enum.find_value(errors, fn error ->
-        case Edit.apply_fix(source, error) do
-          {:ok, new_source} when new_source != source -> {error.code, new_source}
-          _ -> nil
+        # The program is new, so its rules are the generator's to write.
+        case Edit.apply_fix(source, error, allow: :rules) do
+          {:ok, new_source} when new_source != source ->
+            {{error.fix_changes, error.code}, new_source}
+
+          _ ->
+            nil
         end
       end)
 
@@ -311,13 +323,13 @@ defmodule Skein.CLI.Bench do
       nil ->
         {source, Enum.reverse(applied), errors}
 
-      {code, new_source} ->
+      {fix, new_source} ->
         case check(new_source, task) do
           {[], _warnings} ->
-            {new_source, Enum.reverse([code | applied]), []}
+            {new_source, Enum.reverse([fix | applied]), []}
 
           {remaining, _warnings} ->
-            mechanical_pass(new_source, remaining, task, [code | applied], rounds - 1)
+            mechanical_pass(new_source, remaining, task, [fix | applied], rounds - 1)
         end
     end
   end
@@ -406,6 +418,7 @@ defmodule Skein.CLI.Bench do
     %{
       tasks: length(results),
       green: length(green),
+      green_without_rule_changes: Enum.count(green, &(rule_changes(&1) == [])),
       failed: failed,
       first_try: first_try,
       first_try_rate:
@@ -416,6 +429,7 @@ defmodule Skein.CLI.Bench do
         |> Enum.flat_map(& &1.iterations_detail)
         |> Enum.map(&length(&1.mechanical_fixes))
         |> Enum.sum(),
+      rule_changes: results |> Enum.flat_map(&rule_changes/1) |> length(),
       non_converged_codes:
         results
         |> Enum.filter(&(&1.status == :failed and &1.non_converged_codes != []))
@@ -423,7 +437,11 @@ defmodule Skein.CLI.Bench do
     }
   end
 
-  defp render_summary(report) do
+  defp rule_changes(result), do: Enum.flat_map(result.iterations_detail, & &1.rule_changes)
+
+  @doc false
+  @spec render_summary(map()) :: String.t()
+  def render_summary(report) do
     summary = report.summary
 
     task_lines =
@@ -436,7 +454,13 @@ defmodule Skein.CLI.Bench do
             %{non_converged_codes: codes} -> "FAILED (#{Enum.join(codes, ", ")})"
           end
 
-        "  #{String.pad_trailing(task.id, 20)} #{status}"
+        rules =
+          case rule_changes(task) do
+            [] -> ""
+            codes -> ", rules changed automatically (#{Enum.join(codes, ", ")})"
+          end
+
+        "  #{String.pad_trailing(task.id, 20)} #{status}#{rules}"
       end)
 
     """
@@ -444,9 +468,11 @@ defmodule Skein.CLI.Bench do
     #{summary.green}/#{summary.tasks} green
     #{Enum.join(task_lines, "\n")}
 
+    green, rules untouched:    #{summary.green_without_rule_changes}/#{summary.tasks}
     first-try compile rate:    #{summary.first_try}/#{summary.tasks} (#{trunc(summary.first_try_rate * 100)}%)
     mean iterations to green:  #{summary.mean_iterations_to_green || "n/a"}
-    mechanical fixes applied:  #{summary.mechanical_fix_applications}\
+    fixes applied to the code: #{summary.mechanical_fix_applications}
+    changes made to the rules: #{summary.rule_changes}\
     #{if summary.failed != [], do: "\nnon-converged: " <> inspect(summary.non_converged_codes), else: ""}
     """
   end

@@ -35,8 +35,20 @@ test/*.skein    -- test modules
 | `skein mcp` | Start the Skein MCP server (stdio) for spec lookup, docs search, and compile checks |
 
 Compiler errors are structured: every error has a `code`, `message`,
-`location`, and usually a `fix_hint` and `fix_code` telling you exactly what to
-change. Read them — they are written for agents.
+`location`, and usually a `fix_hint` and `fix_code` telling you what to change.
+Read them — they are written for agents.
+
+`fix_changes` says what `fix_code` edits:
+
+- `"code"`: the code. Apply it.
+- `"rules"`: what the program is allowed to do, that is, a capability or the
+  phase graph of an agent. Plain output marks these with a `note:` line, except
+  in a syntax error.
+
+Never apply a `rules` fix on your own when you are editing an existing program.
+Repair the code, or stop and ask. The rule may be there to stop exactly what you
+just wrote. In a new program that you write from a brief, the rules are yours to
+write: declare what the task needs and no more.
 
 ## Syntax Cheatsheet
 

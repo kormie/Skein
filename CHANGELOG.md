@@ -94,6 +94,25 @@
   directory that is not writable, is one plain sentence.
 - Options work when they come first, as in `mix skein.trace --last 3`.
 - `examples/demo.exs` compiles again.
+- **New: every suggested fix says what it changes.** An error with a `fix_code` has
+  a new field, `fix_changes`: `"code"` for an edit to the code, `"rules"` for an
+  edit to what the program is allowed to do (a capability, or an agent's phase
+  graph). Skein's own tools apply only `code` fixes. A `rules` fix needs a person's
+  approval: the command line adds a `note:` line, the editor says so in the title
+  and does not prefer it, and `AGENTS.md` tells coding agents not to apply it. Run
+  `skein agents` to refresh yours.
+- `Skein.Error.Edit.apply_fix/3` returns `{:refused, :rules}` for a fix to the rules
+  unless you pass `allow: :rules`, and `{:refused, :unlabelled}` for a fix without a
+  label.
+- **Changed: suggestions are narrower.** The fix for a missing capability (E0012)
+  names the host, model, topic, queue or tool in the call: `http.out("api.stripe.com")`
+  and not `http.out`. If the call does not show it, the fix is a template. The hint
+  for a forbidden phase change (E0030) names the phases that are allowed.
+- **Changed: an unknown character has no automatic fix.** In `# capability http.out`
+  the `#` may be all that keeps a permission out of the program. A `;` is still
+  deleted when it ends a line.
+- The writability benchmark reports a second number: 11 of its 12 recorded tasks
+  compile with no automatic change to the rules. With them it is 12 of 12.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

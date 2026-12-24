@@ -1692,7 +1692,7 @@ defmodule Skein.AnalyzerTest do
         """)
 
       error = Enum.find(errors, &(&1.code == "E0012"))
-      assert error.fix_code == "capability store.table(\"orders\")"
+      assert error.fix_code == "capability store.table(\"orders\", RecordType)"
     end
 
     test "wrong table name still produces error" do

@@ -49,7 +49,8 @@ defmodule Skein.Analyzer.AgentChecks do
                 "Invalid phase transition: '#{source}' declares transition to unknown phase '#{target}'",
               location: Analyzer.location_from_meta(vmeta, env.file),
               fix_hint: "Add '#{target}' as a Phase variant or remove the transition",
-              fix_code: "#{target} -> []"
+              fix_code: "#{target} -> []",
+              fix_changes: :rules
             }
           ]
         end
@@ -82,7 +83,8 @@ defmodule Skein.Analyzer.AgentChecks do
             message: "Phase '#{name}' is unreachable — no transitions lead to it",
             location: Analyzer.location_from_meta(meta, env.file),
             fix_hint: "Add a transition to '#{name}' from another phase or remove it",
-            fix_code: "SomePhase -> [#{name}]"
+            fix_code: "SomePhase -> [#{name}]",
+            fix_changes: :rules
           }
         ]
       end
@@ -122,7 +124,8 @@ defmodule Skein.Analyzer.AgentChecks do
             message: "Phase '#{name}' has no handler — add 'on phase(Phase.#{name}) -> { ... }'",
             location: Analyzer.location_from_meta(meta, env.file),
             fix_hint: "Add a handler for this phase",
-            fix_code: "on phase(Phase.#{name}) -> { ... }"
+            fix_code: "on phase(Phase.#{name}) -> { ... }",
+            fix_changes: :code
           }
         ]
       end
@@ -149,7 +152,8 @@ defmodule Skein.Analyzer.AgentChecks do
         message: "transition() used but no Phase enum is defined in this agent",
         location: Analyzer.location_from_meta(tmeta, env.file),
         fix_hint: "Define an 'enum Phase { ... }' in the agent",
-        fix_code: "enum Phase { Start -> [] }"
+        fix_code: "enum Phase { Start -> [] }",
+        fix_changes: :rules
       }
     end)
   end
@@ -161,7 +165,7 @@ defmodule Skein.Analyzer.AgentChecks do
     # Build transition map: source_phase -> allowed_targets
     transition_map =
       Map.new(variants, fn %AST.Variant{name: name, transitions: targets} ->
-        {name, MapSet.new(targets)}
+        {name, targets}
       end)
 
     variant_names = MapSet.new(variants, & &1.name)
@@ -187,7 +191,8 @@ defmodule Skein.Analyzer.AgentChecks do
                 location: Analyzer.location_from_meta(tmeta, env.file),
                 fix_hint: "Use a valid Phase variant name",
                 fix_code:
-                  "transition(Phase.#{Analyzer.closest_name(target_phase, MapSet.to_list(variant_names))})"
+                  "transition(Phase.#{Analyzer.closest_name(target_phase, MapSet.to_list(variant_names))})",
+                fix_changes: :code
               }
             ]
 
@@ -196,12 +201,13 @@ defmodule Skein.Analyzer.AgentChecks do
             []
 
           true ->
-            allowed = Map.get(transition_map, source_phase, MapSet.new())
+            allowed = Map.get(transition_map, source_phase, [])
 
-            if MapSet.member?(allowed, target_phase) do
+            if target_phase in allowed do
               []
             else
-              allowed_list = allowed |> MapSet.to_list() |> Enum.join(", ")
+              allowed_list = Enum.join(allowed, ", ")
+              known = Enum.filter(allowed, &(&1 in variant_names))
 
               [
                 %Error{
@@ -210,15 +216,37 @@ defmodule Skein.Analyzer.AgentChecks do
                   message:
                     "Invalid transition: Phase.#{source_phase} cannot transition to Phase.#{target_phase}. Allowed targets: [#{allowed_list}]",
                   location: Analyzer.location_from_meta(tmeta, env.file),
-                  fix_hint:
-                    "Update the Phase enum to allow this transition or use an allowed target",
-                  fix_code: "#{source_phase} -> [#{allowed_list}, #{target_phase}]"
+                  fix_hint: transition_hint(source_phase, allowed, variant_names),
+                  # The hint repairs the code. This widens the phase graph, for
+                  # a person who decides that the graph is what is wrong.
+                  fix_code: "#{source_phase} -> [#{Enum.join(known ++ [target_phase], ", ")}]",
+                  fix_changes: :rules
                 }
               ]
             end
         end
       end)
     end)
+  end
+
+  # Never sends anyone to a phase that does not exist: with a typo in the graph or
+  # in the handler, the call may be what is right.
+  defp transition_hint(source, allowed, phases) do
+    {known, unknown} = Enum.split_with(allowed, &(&1 in phases))
+
+    cond do
+      source not in phases ->
+        "There is no phase #{source}: correct the name in 'on phase(Phase.#{source})'"
+
+      known != [] ->
+        "Go to an allowed phase instead: #{Enum.join(known, ", ")}"
+
+      unknown != [] ->
+        "Correct the phase graph first: there is no phase #{Enum.join(unknown, " or ")}"
+
+      true ->
+        "This phase is final: remove the transition"
+    end
   end
 
   defp collect_transitions_from_handlers(handlers) do
@@ -275,7 +303,8 @@ defmodule Skein.Analyzer.AgentChecks do
         "transition() can only be used in agent handlers, not in module functions or handlers",
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: "Move this to an agent handler (on start/on phase) — phases only exist in agents",
-      fix_code: "on phase(Phase.Name) -> { transition(Phase.Next) }"
+      fix_code: "on phase(Phase.Name) -> { transition(Phase.Next) }",
+      fix_changes: :code
     }
   end
 
@@ -287,7 +316,8 @@ defmodule Skein.Analyzer.AgentChecks do
         "suspend() can only be used in agent handlers, not in module functions or handlers",
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: "Move this to an agent handler (on start/on phase)",
-      fix_code: "on phase(Phase.Name) -> { suspend(\"reason\") }"
+      fix_code: "on phase(Phase.Name) -> { suspend(\"reason\") }",
+      fix_changes: :code
     }
   end
 
@@ -298,7 +328,8 @@ defmodule Skein.Analyzer.AgentChecks do
       message: "stop() can only be used in agent handlers, not in module functions or handlers",
       location: Analyzer.location_from_meta(meta, env.file),
       fix_hint: "Move this to an agent handler (on start/on phase)",
-      fix_code: "on phase(Phase.Name) -> { stop() }"
+      fix_code: "on phase(Phase.Name) -> { stop() }",
+      fix_changes: :code
     }
   end
 

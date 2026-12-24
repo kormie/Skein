@@ -16,7 +16,8 @@ defmodule Skein.Error.EditTest do
       location: %{file: "test.skein", line: 1, col: 1},
       fix_code: fix_code,
       span: span,
-      edit_kind: kind
+      edit_kind: kind,
+      fix_changes: :code
     }
   end
 
@@ -97,7 +98,48 @@ defmodule Skein.Error.EditTest do
     end
   end
 
+  describe "what a fix changes" do
+    @source "module M {\n}"
+
+    defp labelled(label),
+      do: %{error(:insert_line, Error.point(2, 3), "capability uuid") | fix_changes: label}
+
+    test "a fix to the rules is refused unless the caller allows it" do
+      assert Edit.apply_fix(@source, labelled(:rules)) == {:refused, :rules}
+      assert Edit.apply_fix(@source, labelled(:rules), []) == {:refused, :rules}
+      assert Edit.apply_fix(@source, labelled(:rules), allow: :code) == {:refused, :rules}
+
+      assert Edit.apply_fix(@source, labelled(:rules), allow: :rules) ==
+               {:ok, "module M {\n  capability uuid\n}"}
+    end
+
+    test "a fix that does not say what it changes is refused, whatever the caller allows" do
+      assert Edit.apply_fix(@source, labelled(nil)) == {:refused, :unlabelled}
+      assert Edit.apply_fix(@source, labelled(nil), allow: :rules) == {:refused, :unlabelled}
+    end
+
+    test "a template is not applicable, whatever it would change" do
+      for label <- [:code, :rules, nil] do
+        template = %{labelled(label) | edit_kind: nil}
+        assert Edit.apply_fix(@source, template, allow: :rules) == :not_applicable
+      end
+    end
+  end
+
   describe "not applicable" do
+    test "a text in which the compiler and this module count the lines differently" do
+      # A lone carriage return ends a line for the compiler. Counted in newlines, the
+      # semicolon would be on the line of the comment, and that would lose its dashes.
+      source = "module M { -- one\r\n  -- two\r  -- three\n  ;\n  -- capability uuid\n}"
+      assert {:error, [%Error{edit_kind: :replace} = err]} = Skein.Lexer.tokenize(source)
+      assert err.location.line == 4
+      assert Edit.apply_fix(source, err) == :not_applicable
+
+      windows = String.replace(source, "\r  -- three", "")
+      assert {:error, [err]} = Skein.Lexer.tokenize(windows)
+      assert Edit.apply_fix(windows, err) == {:ok, String.replace(windows, ";", "")}
+    end
+
     test "no edit_kind" do
       err = error(nil, Error.span(1, 1, 1), "x")
       assert Edit.apply_fix("source", err) == :not_applicable

@@ -840,7 +840,8 @@ defmodule Skein.Analyzer do
                   message: "Unknown argument '#{name}' in call to #{callee}",
                   location: location_from_meta(meta, env.file),
                   fix_hint: "Valid argument names: #{Enum.join(param_names, ", ")}",
-                  fix_code: "#{closest_name(name, param_names)}:"
+                  fix_code: "#{closest_name(name, param_names)}:",
+                  fix_changes: :code
                 }
               ]
           end
@@ -1114,7 +1115,8 @@ defmodule Skein.Analyzer do
       location: location_from_meta(meta, env.file),
       context: "'#{namespace}' has no '#{method}' method",
       fix_hint: "Available methods: #{Enum.join(known, ", ")}",
-      fix_code: "#{namespace}.#{closest_name(method, known)}"
+      fix_code: "#{namespace}.#{closest_name(method, known)}",
+      fix_changes: :code
     }
   end
 
@@ -1140,7 +1142,8 @@ defmodule Skein.Analyzer do
                 "Effect '#{namespace}.#{method}' expects #{expected} argument(s) (#{Enum.join(names, ", ")}), got #{actual}",
               location: location_from_meta(meta, env.file),
               fix_hint: "Pass #{expected} argument(s) to '#{namespace}.#{method}'",
-              fix_code: call_skeleton("#{namespace}.#{method}", max_arity)
+              fix_code: call_skeleton("#{namespace}.#{method}", max_arity),
+              fix_changes: :code
             }
           ]
         else
@@ -1175,7 +1178,8 @@ defmodule Skein.Analyzer do
                 "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
               location: location_from_meta(meta, env.file),
               fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-              fix_code: "#{namespace}.#{method}(#{param_name}: value)"
+              fix_code: "#{namespace}.#{method}(#{param_name}: value)",
+              fix_changes: :code
             }
           ]
         end
@@ -1280,7 +1284,8 @@ defmodule Skein.Analyzer do
             "Cannot interpolate '#{name}': string interpolation accepts let bindings, parameters, and field access on them",
           location: location_from_meta(meta, env.file),
           fix_hint: "Bind the value to a lowercase name first, then interpolate that binding",
-          fix_code: "let value = #{name}"
+          fix_code: "let value = #{name}",
+          fix_changes: :code
         }
       ]
     else
@@ -1663,7 +1668,8 @@ defmodule Skein.Analyzer do
             "Add a capability declaration to the module: capability #{required_capability}",
           fix_code: "capability #{required_capability}",
           span: span,
-          edit_kind: if(span, do: :insert_line)
+          edit_kind: if(span, do: :insert_line),
+          fix_changes: :rules
         }
       ]
     end
@@ -1710,7 +1716,8 @@ defmodule Skein.Analyzer do
                 "Invalid supervisor strategy '#{inspect(strategy)}', expected one_for_one, one_for_all, or rest_for_one",
               location: location_from_meta(sup.meta, env.file),
               fix_hint: "Use one of: one_for_one, one_for_all, rest_for_one",
-              fix_code: "strategy: one_for_one"
+              fix_code: "strategy: one_for_one",
+              fix_changes: :code
             }
           ]
       end
@@ -1733,7 +1740,8 @@ defmodule Skein.Analyzer do
                 "Invalid max_restarts value, expected positive integers for count and period",
               location: location_from_meta(sup.meta, env.file),
               fix_hint: "Use format: max_restarts: N per Xs",
-              fix_code: "max_restarts: 3 per 5s"
+              fix_code: "max_restarts: 3 per 5s",
+              fix_changes: :code
             }
           ]
       end
@@ -1748,7 +1756,8 @@ defmodule Skein.Analyzer do
               message: "Supervisor '#{sup.name}' has no children",
               location: location_from_meta(sup.meta, env.file),
               fix_hint: "Add child declarations to the supervisor",
-              fix_code: "child worker_fn { }"
+              fix_code: "child worker_fn { }",
+              fix_changes: :code
             }
           ]
 
@@ -1793,7 +1802,8 @@ defmodule Skein.Analyzer do
             fix_hint: "Did you mean one of: #{suggest_types(name, env)}?",
             fix_code: first_type_suggestion(name, env),
             span: span,
-            edit_kind: if(span, do: :replace)
+            edit_kind: if(span, do: :replace),
+            fix_changes: :code
           }
         ]
       end
@@ -1824,8 +1834,9 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @min can only be applied to Int or Float, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @min or change the field type to Int or Float",
-        fix_code: "Int"
+        fix_hint: "Change the field type to Int or Float, or remove @min",
+        fix_code: "Int",
+        fix_changes: :code
       }
     ]
   end
@@ -1838,8 +1849,9 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @max can only be applied to Int or Float, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @max or change the field type to Int or Float",
-        fix_code: "Int"
+        fix_hint: "Change the field type to Int or Float, or remove @max",
+        fix_code: "Int",
+        fix_changes: :code
       }
     ]
   end
@@ -1852,8 +1864,9 @@ defmodule Skein.Analyzer do
         severity: :error,
         message: "Annotation @one_of can only be applied to String, got #{format_type(type)}",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Remove @one_of or change the field type to String",
-        fix_code: "String"
+        fix_hint: "Change the field type to String, or remove @one_of",
+        fix_code: "String",
+        fix_changes: :code
       }
     ]
   end
@@ -1906,7 +1919,8 @@ defmodule Skein.Analyzer do
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
             fix_hint: "Change the return type or fix the function body",
-            fix_code: "-> #{format_type(actual_return)}"
+            fix_code: "-> #{format_type(actual_return)}",
+            fix_changes: :code
           }
         ]
       end
@@ -1942,7 +1956,8 @@ defmodule Skein.Analyzer do
           "':unknown' is an internal inference state; it never crosses a declared boundary",
         fix_hint:
           "Convert the value to #{format_type(declared)} explicitly (parse it, or match on it and return a typed value)",
-        fix_code: "match value { Ok(v) -> v Err(e) -> ... }"
+        fix_code: "match value { Ok(v) -> v Err(e) -> ... }",
+        fix_changes: :code
       }
     ]
   end
@@ -1965,7 +1980,8 @@ defmodule Skein.Analyzer do
               "incompatible branch types must not silently widen through a declared boundary",
             fix_hint:
               "Make every branch produce the same type, or convert the divergent value explicitly before returning",
-            fix_code: "Result.map_err(value, &convert_error)"
+            fix_code: "Result.map_err(value, &convert_error)",
+            fix_changes: :code
           }
         ]
     end
@@ -2063,7 +2079,8 @@ defmodule Skein.Analyzer do
           location: location_from_meta(meta, env.file),
           context: "the runtime invokes the implement body and matches on Ok/Err",
           fix_hint: "Wrap the output shape in Ok(...), or return Err(...) for failures",
-          fix_code: "Ok({ ... })"
+          fix_code: "Ok({ ... })",
+          fix_changes: :code
         }
       ]
     end
@@ -2112,7 +2129,8 @@ defmodule Skein.Analyzer do
           message: "Missing required output field '#{fname}' in tool '#{tool}' implement result",
           location: location_from_meta(meta, env.file),
           fix_hint: "Add '#{fname}: ...' to the Ok(...) payload",
-          fix_code: "#{fname}: ..."
+          fix_code: "#{fname}: ...",
+          fix_changes: :code
         }
       end
 
@@ -2236,7 +2254,8 @@ defmodule Skein.Analyzer do
                "'#{name}' is a function — use '&#{name}' to reference it, or '#{name}(...)' to call it",
              location: location_from_meta(meta, env.file),
              fix_hint: "Function values are written with '&'",
-             fix_code: "&#{name}"
+             fix_code: "&#{name}",
+             fix_changes: :code
            }
          ]}
 
@@ -2266,7 +2285,8 @@ defmodule Skein.Analyzer do
                      "'#{name}' is a Result constructor and must be called: #{name}(value)",
                    location: location_from_meta(meta, env.file),
                    fix_hint: "Wrap a value: #{name}(value)",
-                   fix_code: "#{name}(value)"
+                   fix_code: "#{name}(value)",
+                   fix_changes: :code
                  }
                ]}
             else
@@ -2305,7 +2325,8 @@ defmodule Skein.Analyzer do
              location: location_from_meta(meta, env.file),
              fix_hint:
                "Skein has no 'return' statement; a function returns the value of its last expression",
-             fix_code: ""
+             fix_code: "",
+             fix_changes: :code
            }
          ]}
 
@@ -2321,7 +2342,8 @@ defmodule Skein.Analyzer do
              message: "'#{name}' is not a Skein construct",
              location: location_from_meta(meta, env.file),
              fix_hint: Map.fetch!(@absent_keyword_hints, name),
-             fix_code: "match condition {\n  true -> ...\n  false -> ...\n}"
+             fix_code: "match condition {\n  true -> ...\n  false -> ...\n}",
+             fix_changes: :code
            }
          ]}
 
@@ -2349,7 +2371,8 @@ defmodule Skein.Analyzer do
              fix_hint: fix_hint,
              fix_code: fix_code,
              span: span,
-             edit_kind: if(span, do: :replace)
+             edit_kind: if(span, do: :replace),
+             fix_changes: :code
            }
          ]}
     end
@@ -2393,7 +2416,8 @@ defmodule Skein.Analyzer do
                   "Operator '#{op}' requires numeric operands, got #{format_type(left_type)} and #{format_type(right_type)}",
                 location: location_from_meta(meta, env.file),
                 fix_hint: fix_hint,
-                fix_code: if(string_concat?, do: ~s("${a}${b}"), else: nil)
+                fix_code: if(string_concat?, do: ~s("${a}${b}"), else: nil),
+                fix_changes: if(string_concat?, do: :code)
               }
             ]
         }
@@ -2533,7 +2557,8 @@ defmodule Skein.Analyzer do
                  "Operator '-' (negation) requires Int or Float operand, got #{format_type(other)}",
                location: location_from_meta(meta, env.file),
                fix_hint: "Negate only Int or Float values",
-               fix_code: "-0"
+               fix_code: "-0",
+               fix_changes: :code
              }
            ]}
     end
@@ -2566,7 +2591,8 @@ defmodule Skein.Analyzer do
                message: "Operator '!' (unwrap) requires a Result type, got #{format_type(other)}",
                location: location_from_meta(meta, env.file),
                fix_hint: "Use '!' only on Result values, or wrap the value in Result.ok()",
-               fix_code: "Result.ok(value)"
+               fix_code: "Result.ok(value)",
+               fix_changes: :code
              }
            ]}
     end
@@ -2599,7 +2625,8 @@ defmodule Skein.Analyzer do
                 "Operator '?' (propagate) requires a Result type, got #{format_type(other)}",
               location: location_from_meta(meta, env.file),
               fix_hint: "Use '?' only on Result values",
-              fix_code: "Result.ok(value)"
+              fix_code: "Result.ok(value)",
+              fix_changes: :code
             }
           ]
       end
@@ -2626,7 +2653,8 @@ defmodule Skein.Analyzer do
                   "but '?' requires the enclosing function to return a Result type",
               location: location_from_meta(meta, env.file),
               fix_hint: "Change the function return type to Result or use '!' to unwrap instead",
-              fix_code: "-> Result[#{format_type(other_ret)}, String]"
+              fix_code: "-> Result[#{format_type(other_ret)}, String]",
+              fix_changes: :code
             }
           ]
       end
@@ -2652,7 +2680,8 @@ defmodule Skein.Analyzer do
                 fix_hint:
                   "Convert the error before propagating (match and re-wrap it) or change the " <>
                     "enclosing error type to #{format_type(propagated_err)}",
-                fix_code: "Result.map_err(value, &convert_error)"
+                fix_code: "Result.map_err(value, &convert_error)",
+                fix_changes: :code
               }
             ]
           end
@@ -2745,7 +2774,8 @@ defmodule Skein.Analyzer do
                   "Function '#{name}' expects #{expected_arity} argument(s), got #{actual_arity}",
                 location: location_from_meta(meta, env.file),
                 fix_hint: "Pass #{expected_arity} argument(s) to '#{name}'",
-                fix_code: call_skeleton(name, expected_arity)
+                fix_code: call_skeleton(name, expected_arity),
+                fix_changes: :code
               }
             ]
           else
@@ -2774,7 +2804,8 @@ defmodule Skein.Analyzer do
                       "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                     location: location_from_meta(meta, env.file),
                     fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-                    fix_code: "#{name}(#{param_name}: value)"
+                    fix_code: "#{name}(#{param_name}: value)",
+                    fix_changes: :code
                   }
                 ]
               end
@@ -2802,7 +2833,8 @@ defmodule Skein.Analyzer do
                     message: "Unknown function '#{mod_name}.#{fn_name}'",
                     location: location_from_meta(meta, env.file),
                     fix_hint: "Available functions: #{Enum.join(Map.keys(mod_registry), ", ")}",
-                    fix_code: "#{mod_name}.#{closest_name(fn_name, Map.keys(mod_registry))}"
+                    fix_code: "#{mod_name}.#{closest_name(fn_name, Map.keys(mod_registry))}",
+                    fix_changes: :code
                   }
                 ]
             }
@@ -2821,7 +2853,8 @@ defmodule Skein.Analyzer do
                       "Function '#{mod_name}.#{fn_name}' expects #{expected_arity} argument(s), got #{actual_arity}",
                     location: location_from_meta(meta, env.file),
                     fix_hint: "Pass #{expected_arity} argument(s) to '#{mod_name}.#{fn_name}'",
-                    fix_code: call_skeleton("#{mod_name}.#{fn_name}", expected_arity)
+                    fix_code: call_skeleton("#{mod_name}.#{fn_name}", expected_arity),
+                    fix_changes: :code
                   }
                 ]
               else
@@ -2921,7 +2954,8 @@ defmodule Skein.Analyzer do
                     message: "Constructor '#{name}' expects 1 argument, got #{length(args)}",
                     location: location_from_meta(meta, env.file),
                     fix_hint: "Wrap exactly one value: #{name}(value)",
-                    fix_code: "#{name}(value)"
+                    fix_code: "#{name}(value)",
+                    fix_changes: :code
                   }
                 ]
               end
@@ -2985,7 +3019,8 @@ defmodule Skein.Analyzer do
                    message: "Unknown function '#{name}'",
                    location: location_from_meta(meta, env.file),
                    fix_hint: fn_suggestion_hint(env),
-                   fix_code: "#{closest_name(name, Map.keys(env.functions))}(...)"
+                   fix_code: "#{closest_name(name, Map.keys(env.functions))}(...)",
+                   fix_changes: :code
                  }
                ]}
         end
@@ -3006,7 +3041,8 @@ defmodule Skein.Analyzer do
                message: "Unknown store method 'store.#{table}.#{method}'",
                location: location_from_meta(meta, env.file),
                fix_hint: "Store tables support: #{Enum.join(@store_methods, ", ")}",
-               fix_code: "store.#{table}.#{closest_name(method, @store_methods)}(...)"
+               fix_code: "store.#{table}.#{closest_name(method, @store_methods)}(...)",
+               fix_changes: :code
              }
            ]}
 
@@ -3081,7 +3117,8 @@ defmodule Skein.Analyzer do
                    "Variant '#{enum_name}.#{variant_name}' has #{length(fields)} field(s) — construct it with arguments",
                  location: location_from_meta(meta, env.file),
                  fix_hint: variant_construction_hint(enum_name, variant_name, fields),
-                 fix_code: variant_construction_skeleton(enum_name, variant_name, fields)
+                 fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
+                 fix_changes: :code
                }
              ]}
         end
@@ -3125,7 +3162,8 @@ defmodule Skein.Analyzer do
              message: "Unknown function '&#{name}' — no fn '#{name}' is declared in this module",
              location: location_from_meta(meta, env.file),
              fix_hint: fn_suggestion_hint(env),
-             fix_code: "&#{closest_name(name, Map.keys(env.functions))}"
+             fix_code: "&#{closest_name(name, Map.keys(env.functions))}",
+             fix_changes: :code
            }
          ]}
     end
@@ -3211,7 +3249,8 @@ defmodule Skein.Analyzer do
               message: "Missing required field '#{fname}' in '#{name}' literal",
               location: location_from_meta(meta, env.file),
               fix_hint: "Add '#{fname}: ...' to the #{name} literal",
-              fix_code: "#{fname}: ..."
+              fix_code: "#{fname}: ...",
+              fix_changes: :code
             }
           end
 
@@ -3277,7 +3316,8 @@ defmodule Skein.Analyzer do
                message: "Unknown type '#{name}' in record literal",
                location: location_from_meta(meta, env.file),
                fix_hint: "Did you mean one of: #{suggest_types(name, env)}?",
-               fix_code: first_type_suggestion(name, env)
+               fix_code: first_type_suggestion(name, env),
+               fix_changes: :code
              }
            ]}
     end
@@ -3405,7 +3445,8 @@ defmodule Skein.Analyzer do
                         message: "Type '#{type_name}' has no field '#{field}'",
                         location: location_from_meta(meta, env.file),
                         fix_hint: "Available fields: #{Enum.map_join(fields, ", ", & &1.name)}",
-                        fix_code: closest_name(field, Enum.map(fields, & &1.name))
+                        fix_code: closest_name(field, Enum.map(fields, & &1.name)),
+                        fix_changes: :code
                       }
                     ]
                 }
@@ -3457,7 +3498,8 @@ defmodule Skein.Analyzer do
                    "Variant '#{enum_name}.#{variant_name}' expects #{expected_arity} argument(s), got #{actual_arity}",
                  location: location_from_meta(meta, env.file),
                  fix_hint: variant_construction_hint(enum_name, variant_name, fields),
-                 fix_code: variant_construction_skeleton(enum_name, variant_name, fields)
+                 fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
+                 fix_changes: :code
                }
              ]}
 
@@ -3478,7 +3520,8 @@ defmodule Skein.Analyzer do
                         "Type mismatch in '#{enum_name}.#{variant_name}': field '#{field_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
                       location: location_from_meta(meta, env.file),
                       fix_hint: "Pass a #{format_type(expected)} for '#{field_name}'",
-                      fix_code: variant_construction_skeleton(enum_name, variant_name, fields)
+                      fix_code: variant_construction_skeleton(enum_name, variant_name, fields),
+                      fix_changes: :code
                     }
                   ]
                 else
@@ -3500,7 +3543,8 @@ defmodule Skein.Analyzer do
       message: "Enum '#{enum_name}' has no variant '#{variant_name}'",
       location: location_from_meta(meta, env.file),
       fix_hint: "Declared variants: #{Enum.join(variant_names, ", ")}",
-      fix_code: "#{enum_name}.#{closest_name(variant_name, variant_names)}"
+      fix_code: "#{enum_name}.#{closest_name(variant_name, variant_names)}",
+      fix_changes: :code
     }
   end
 
@@ -3560,7 +3604,8 @@ defmodule Skein.Analyzer do
         end,
       fix_code: suggestion,
       span: span,
-      edit_kind: if(span, do: :replace)
+      edit_kind: if(span, do: :replace),
+      fix_changes: if(suggestion, do: :code)
     }
   end
 
@@ -3661,7 +3706,8 @@ defmodule Skein.Analyzer do
             location: location_from_meta(meta, env.file),
             context: "variant patterns bind every declared field positionally",
             fix_hint: "Bind each field: #{name}(#{field_names})",
-            fix_code: "#{name}(#{field_names})"
+            fix_code: "#{name}(#{field_names})",
+            fix_changes: :code
           }
         ]
       end
@@ -3883,7 +3929,8 @@ defmodule Skein.Analyzer do
             message: "Non-exhaustive match: missing pattern 'true'",
             location: location_from_meta(meta, env.file),
             fix_hint: "Add a 'true -> ...' arm or a wildcard '_' pattern",
-            fix_code: "true -> value"
+            fix_code: "true -> value",
+            fix_changes: :code
           }
         ]
 
@@ -3895,7 +3942,8 @@ defmodule Skein.Analyzer do
             message: "Non-exhaustive match: missing pattern 'false'",
             location: location_from_meta(meta, env.file),
             fix_hint: "Add a 'false -> ...' arm or a wildcard '_' pattern",
-            fix_code: "false -> value"
+            fix_code: "false -> value",
+            fix_changes: :code
           }
         ]
 
@@ -3960,7 +4008,8 @@ defmodule Skein.Analyzer do
                     "Non-exhaustive match on #{enum_name}: missing pattern(s) #{missing_list}",
                   location: location_from_meta(meta, env.file),
                   fix_hint: "Add arms for #{missing_list} or a wildcard '_' pattern",
-                  fix_code: missing |> MapSet.to_list() |> Enum.map_join("\n", &"#{&1} -> value")
+                  fix_code: missing |> MapSet.to_list() |> Enum.map_join("\n", &"#{&1} -> value"),
+                  fix_changes: :code
                 }
               ]
             end
@@ -4046,7 +4095,8 @@ defmodule Skein.Analyzer do
               message: "Non-exhaustive match on #{type_name}: missing pattern(s) #{missing_list}",
               location: location_from_meta(meta, env.file),
               fix_hint: "Add arms for #{missing_list} or a wildcard '_' pattern",
-              fix_code: Enum.map_join(cases, "\n", &"#{&1} -> value")
+              fix_code: Enum.map_join(cases, "\n", &"#{&1} -> value"),
+              fix_changes: :code
             }
           ]
       end
@@ -4469,7 +4519,8 @@ defmodule Skein.Analyzer do
       context: nil,
       fix_hint: "Declare a tool envelope and control the effects '#{tool_name}' exercises",
       fix_code:
-        "capability tool.use(#{tool_name}) {\n  // implement the effects this tool uses\n}"
+        "capability tool.use(#{tool_name}) {\n  // implement the effects this tool uses\n}",
+      fix_changes: :rules
     }
   end
 
@@ -4482,7 +4533,8 @@ defmodule Skein.Analyzer do
       location: location_from_meta(meta, env.file),
       context: nil,
       fix_hint: "Add the missing capability inside the 'tool.use(#{tool_name})' envelope",
-      fix_code: req_to_capability_decl(req)
+      fix_code: req_to_capability_decl(req),
+      fix_changes: :rules
     }
   end
 
@@ -4829,7 +4881,8 @@ defmodule Skein.Analyzer do
             message: "Unreachable code after stop()",
             location: location_from_meta(next_meta, file),
             fix_hint: "Remove the code after stop() — it will never be executed",
-            fix_code: ""
+            fix_code: "",
+            fix_changes: :code
           }
         ]
       else
@@ -4869,7 +4922,8 @@ defmodule Skein.Analyzer do
         message: "idempotent() can only be used in handler bodies, not in regular functions",
         location: location_from_meta(meta, env.file),
         fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }"
+        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
+        fix_changes: :code
       }
     end)
   end
@@ -4886,7 +4940,8 @@ defmodule Skein.Analyzer do
         message: "idempotent() can only be used in handler bodies, not in agent functions",
         location: location_from_meta(meta, env.file),
         fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }"
+        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
+        fix_changes: :code
       }
     end)
   end
@@ -4938,7 +4993,8 @@ defmodule Skein.Analyzer do
         location: location_from_meta(meta, env.file),
         fix_hint:
           "Call '#{fn_name}' directly without the module prefix; qualified calls are reserved for stdlib modules",
-        fix_code: call_skeleton(fn_name, arity)
+        fix_code: call_skeleton(fn_name, arity),
+        fix_changes: :code
       }
     else
       tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
@@ -4952,7 +5008,8 @@ defmodule Skein.Analyzer do
         fix_hint:
           "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call",
         fix_code:
-          "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })"
+          "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })",
+        fix_changes: :rules
       }
     end
   end

@@ -66,7 +66,8 @@ defmodule Skein.Analyzer.Warnings do
             location: Analyzer.location_from_meta(pattern_meta, env.file),
             fix_hint:
               "Add a '#{pattern_name}(...)' arm with variable bindings or a wildcard '_' arm",
-            fix_code: "_ -> value"
+            fix_code: "_ -> value",
+            fix_changes: :code
           }
         ]
       end
@@ -113,7 +114,8 @@ defmodule Skein.Analyzer.Warnings do
               "Remove this binding or prefix with _ to indicate it is intentionally unused",
             fix_code: "_#{name}",
             span: span,
-            edit_kind: if(span, do: :replace)
+            edit_kind: if(span, do: :replace),
+            fix_changes: :code
           }
         ]
       end
@@ -234,7 +236,8 @@ defmodule Skein.Analyzer.Warnings do
             fix_hint: "Remove this capability declaration if it is no longer needed",
             fix_code: "",
             span: span,
-            edit_kind: if(span, do: :delete_line)
+            edit_kind: if(span, do: :delete_line),
+            fix_changes: :rules
           }
         ]
       end
