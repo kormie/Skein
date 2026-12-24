@@ -54,6 +54,22 @@ defmodule Skein.Lsp.ServerTest do
   end
 
   describe "initialize" do
+    test "says which version of Skein it is part of", %{client: client} do
+      project = File.read!(Path.expand("../../../../../mix.exs", __DIR__))
+      [_, version] = Regex.run(~r/version: "([^"]+)"/, project)
+
+      request(client, %{
+        method: "initialize",
+        id: 11,
+        jsonrpc: "2.0",
+        params: %{capabilities: %{}, rootUri: "file:///tmp/other"}
+      })
+
+      assert_result(11, %{
+        "serverInfo" => %{"name" => "Skein Language Server", "version" => ^version}
+      })
+    end
+
     test "advertises the expected capabilities", %{client: client} do
       request(client, %{
         method: "initialize",
