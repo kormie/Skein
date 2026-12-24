@@ -47,7 +47,7 @@ defmodule Skein.Lsp.Completions do
         true ->
           keyword_completions(prefix) ++
             type_completions(ast) ++
-            symbol_completions(ast, prefix) ++
+            symbol_completions(ast, after_dot?(source, line, character)) ++
             effect_namespace_completions() ++
             snippet_completions(prefix)
       end
@@ -183,9 +183,9 @@ defmodule Skein.Lsp.Completions do
 
   # -- Symbol completions (functions, variables) --
 
-  defp symbol_completions(nil, _prefix), do: []
+  defp symbol_completions(nil, _after_dot?), do: []
 
-  defp symbol_completions(%{__struct__: Skein.AST.Module} = mod, _prefix) do
+  defp symbol_completions(%{__struct__: Skein.AST.Module} = mod, _after_dot?) do
     (mod.declarations || [])
     |> Enum.flat_map(fn
       %{__struct__: Skein.AST.Fn, name: name, params: params, return_type: ret} ->
@@ -211,7 +211,7 @@ defmodule Skein.Lsp.Completions do
     end)
   end
 
-  defp symbol_completions(%{__struct__: Skein.AST.Agent} = agent, _prefix) do
+  defp symbol_completions(%{__struct__: Skein.AST.Agent} = agent, after_dot?) do
     fn_items =
       (agent.fns || [])
       |> Enum.map(fn f ->
@@ -231,7 +231,7 @@ defmodule Skein.Lsp.Completions do
             label: name,
             detail: "state field: #{format_type(type)}",
             kind: CompletionItemKind.property(),
-            insert_text: "state.#{name}"
+            insert_text: if(after_dot?, do: name, else: "state.#{name}")
           }
 
         _ ->
@@ -476,6 +476,12 @@ defmodule Skein.Lsp.Completions do
           _ -> ""
         end
     end
+  end
+
+  # Whether the word that is being written comes after a dot, as in `state.co`
+  defp after_dot?(source, line_0, char_0) do
+    line_text = source |> String.split("\n") |> Enum.at(line_0, "")
+    String.slice(line_text, 0, max(char_0, 0)) =~ ~r/\.\w*$/
   end
 
   defp prefix_at(source, line_0, char_0) do

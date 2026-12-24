@@ -114,7 +114,8 @@ defmodule Skein.Lsp.CompletionsTest do
     end
 
     test "every effect namespace is offered" do
-      labels = nil |> Completions.complete("", %Position{line: 0, character: 0}) |> Enum.map(& &1.label)
+      items = Completions.complete(nil, "", %Position{line: 0, character: 0})
+      labels = Enum.map(items, & &1.label)
 
       assert Map.keys(Skein.EffectABI.effect_methods()) -- labels == []
     end
@@ -152,9 +153,9 @@ defmodule Skein.Lsp.CompletionsTest do
       source = "module M { fn f(xs: List[Int]) -> Map[String, List[Int]] { {} } }"
       {:ok, tokens} = Skein.Lexer.tokenize(source)
       {:ok, ast} = Skein.Parser.parse(tokens)
-      [item] = Completions.complete(ast, "f", %Position{line: 0, character: 1}) |> Enum.filter(&(&1.label == "f"))
+      items = Completions.complete(ast, "f", %Position{line: 0, character: 1})
 
-      assert item.detail == "fn f(xs) -> Map[String, List[Int]]"
+      assert Enum.find(items, &(&1.label == "f")).detail == "fn f(xs) -> Map[String, List[Int]]"
     end
 
     test "a state field is inserted the way it is read" do
@@ -162,8 +163,18 @@ defmodule Skein.Lsp.CompletionsTest do
       {:ok, tokens} = Skein.Lexer.tokenize(source)
       {:ok, ast} = Skein.Parser.parse(tokens)
 
-      assert [%{label: "count", insert_text: "state.count"}] =
-               Completions.complete(ast, "cou", %Position{line: 0, character: 3})
+      for {written, inserted} <- [
+            {"cou", "state.count"},
+            {"  let n = co", "state.count"},
+            {"let n = 1 + (co", "state.count"},
+            {"  let n = state.co", "count"},
+            {"let n = user.co", "count"}
+          ] do
+        position = %Position{line: 0, character: String.length(written)}
+        items = Completions.complete(ast, written, position)
+
+        assert %{insert_text: ^inserted} = Enum.find(items, &(&1.label == "count")), written
+      end
     end
 
     test "provides function completions from AST" do
