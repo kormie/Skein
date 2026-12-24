@@ -139,6 +139,25 @@ defmodule Skein.Lsp.CompletionsTest do
       assert Enum.sort(offered_after("store.users.")) == Enum.sort(signatures)
     end
 
+    test "an agent offers start and resume" do
+      source = """
+      module M {
+        agent RefundAgent { on start(order: String) -> { stop() } }
+        -- agent Later {
+        fn f() -> Int { \
+      """
+
+      assert offered_after(source <> "RefundAgent.") == [
+               {"start",
+                "RefundAgent.start(<the parameters of on start>) -> Result[String, String]"},
+               {"resume",
+                "RefundAgent.resume(id: String, phase: Phase.<Name>) -> Result[String, String]"}
+             ]
+
+      assert offered_after(source <> "Later.") == []
+      assert offered_after(source <> "Refund.") == []
+    end
+
     test "a type is described the way it is written" do
       items = Completions.complete(nil, "", %Position{line: 0, character: 0})
       details = Map.new(items, &{&1.label, &1.detail})
