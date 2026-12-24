@@ -26,6 +26,7 @@ defmodule Skein.Runtime.Topic do
   use GenServer
 
   alias Skein.Runtime.BackgroundHandler
+  alias Skein.Runtime.Trace
 
   @doc """
   Starts the topic dispatcher process.
@@ -66,15 +67,17 @@ defmodule Skein.Runtime.Topic do
   """
   @spec publish(String.t(), term(), list()) :: {:ok, String.t()} | {:error, String.t()}
   def publish(topic_name, message, capabilities) do
-    case check_capability("topic.publish", topic_name, capabilities) do
-      :ok ->
-        ensure_started()
-        GenServer.cast(__MODULE__, {:publish, topic_name, message})
-        {:ok, topic_name}
+    Trace.with_span(%{kind: :topic, method: :publish, topic: topic_name}, fn ->
+      case check_capability("topic.publish", topic_name, capabilities) do
+        :ok ->
+          ensure_started()
+          GenServer.cast(__MODULE__, {:publish, topic_name, message})
+          {:ok, topic_name}
 
-      {:error, _reason} = error ->
-        error
-    end
+        {:error, _reason} = error ->
+          error
+      end
+    end)
   end
 
   @doc """

@@ -28,7 +28,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     [
       {"PATH", "#{erl_dir}:#{System.get_env("PATH")}"},
       {"SKEIN_TEST_CTEX", Path.join(dir, "propcheck.ctex")},
-      {"SKEIN_ENV", nil}
+      {"SKEIN_ENV", nil},
+      {"ANTHROPIC_API_KEY", nil}
     ]
   end
 
@@ -224,17 +225,211 @@ defmodule Skein.CLI.FirstTenMinutesTest do
       approve = String.replace(approve, "ID", id)
       eventually(fn -> assert {202, _} = post(http_port, approve, "") end)
 
-      trace =
-        eventually(fn ->
-          assert {trace, 0} = skein(tmp, tmp, ["trace"])
-          assert trace =~ "[user_event] RefundIssued"
-          trace
-        end)
+      [_, story] = Regex.run(~r/^```text\n(\[agent\].+?)^```$/ms, readme)
 
-      assert trace =~ "[llm] chat claude-opus-4-8 ok"
-      assert trace =~ "[agent] resume RefundAgent ok"
+      eventually(fn ->
+        assert {trace, 0} = skein(tmp, tmp, ["trace"])
+        shown = for line <- lines(trace), do: String.replace(line, ~r/^ *\S+Z /, "")
+
+        # Each line of the README, after the one before it.
+        Enum.reduce(lines(story), shown, fn line, rest ->
+          rest = Enum.drop_while(rest, &(not String.starts_with?(&1, line)))
+          assert rest != [], "no '#{line}' at its place in:\n#{trace}"
+          tl(rest)
+        end)
+      end)
     end)
   end
+
+  # The section "Golden Tests" of the docs, typed in as it is printed there. Only the
+  # weather service and the model are other ones: a server of this test is both.
+  test "a golden test, as the docs say: record, test, change", %{tmp_dir: tmp} do
+    [_, section] = docs("language/testing.md") |> String.split("### Record, test, change")
+    [section, _] = String.split(section, "### What a golden test checks")
+
+    [program, golden] = snippets(section, "skein")
+    [toml] = snippets(section, "toml")
+    [start, save, run_test] = snippets(section, "bash")
+    assert ["export ANTHROPIC_API_KEY=" <> _, "skein run weather.skein" | _] = lines(start)
+    [saved, passed, failed] = snippets(section, "")
+    [_, path] = Regex.run(~r{^curl http://localhost:4000(/\S+)$}m, section)
+    [answer] = snippets(section, "json")
+    [_, changed_prompt] = Regex.run(~r/Now change the system prompt to `("[^`]+")`/, section)
+
+    fake = fake_services(Jason.decode!(answer)["advice"])
+    here = &String.replace(&1, "https://api.open-meteo.com", "http://127.0.0.1:#{fake}")
+    program = program |> here.() |> String.replace("api.open-meteo.com", "127.0.0.1")
+    file = Path.join(tmp, "weather.skein")
+    project_toml = Path.join(tmp, "skein.toml")
+    http_port = free_port()
+
+    File.write!(file, program)
+
+    File.write!(project_toml, """
+    [llm]
+    backend = "openai_compatible"
+    base_url = "http://127.0.0.1:#{fake}/v1"
+    """)
+
+    with_service(tmp, tmp, http_port, ["weather.skein"], fn ->
+      assert get(http_port, path) == {200, String.trim(answer)}
+      # Something else happens before the recording is made.
+      assert {404, _} = get(http_port, "/advice")
+    end)
+
+    assert {output, 0} = skein(tmp, tmp, arguments_of(save))
+    assert without_times(output) == without_times(here.(saved))
+
+    assert received() == ["/v1/forecast", "/v1/chat/completions"]
+
+    # From here on with the file of the docs, and without a key.
+    File.write!(project_toml, toml)
+
+    # The body of the module ends in the golden test.
+    program = String.replace(program, ~r/}\n\z/, golden <> "}\n")
+    File.write!(file, program)
+    assert skein(tmp, tmp, arguments_of(run_test)) == {passed, 0}
+
+    prompt = "\"Say in one sentence what to wear.\""
+    assert program =~ prompt
+    File.write!(file, String.replace(program, prompt, changed_prompt))
+    assert {output, 1} = skein(tmp, tmp, arguments_of(run_test))
+    assert output == failed
+
+    # It asks nobody, whether it passes or fails.
+    assert received() == []
+
+    # The file has the story and nothing around it.
+    recording = Path.join(tmp, "traces/toronto.json")
+
+    assert [
+             %{"kind" => "http", "status" => 200, "response_body" => weather},
+             %{"kind" => "llm", "system" => "Say in one" <> _, "input" => input}
+           ] = recording |> File.read!() |> Jason.decode!()
+
+    assert Jason.decode!(weather) == Jason.decode!(input)
+
+    for private <- ["wall_time", "duration_us", "user-agent", "base_url"],
+        do: refute(File.read!(recording) =~ private)
+  end
+
+  # The same for an agent, with the example that the docs name.
+  test "a golden test of an agent, as the docs say", %{tmp_dir: tmp} do
+    [_, section] = docs("language/testing.md") |> String.split("### Agents in a golden test")
+    [golden | _] = snippets(section, "skein")
+    [_, details] = Regex.run(~r/details: "([^"]+)"/, golden)
+    example = Path.expand("../../../../examples/refund_agent.skein", __DIR__) |> File.read!()
+
+    fake = fake_services("approve")
+    http_port = free_port()
+    File.write!(Path.join(tmp, "refund_agent.skein"), example)
+
+    File.write!(Path.join(tmp, "skein.toml"), """
+    [llm]
+    backend = "openai_compatible"
+    base_url = "http://127.0.0.1:#{fake}/v1"
+    """)
+
+    printed =
+      with_service(tmp, tmp, http_port, ["refund_agent.skein"], fn ->
+        post = fn path, body ->
+          url = ~c"http://127.0.0.1:#{http_port}#{path}"
+          request = {url, [], ~c"application/json", Jason.encode!(body)}
+
+          assert {:ok, {{_, 202, _}, _, body}} =
+                   :httpc.request(:post, request, [], body_format: :binary)
+
+          Jason.decode!(body)["id"]
+        end
+
+        id = post.("/refunds", %{id: "t-1", details: details})
+        waits = wait_for_trace(tmp, ["--kind", "agent"], ~r/suspended in Review/)
+
+        # What a person needs to know: what to approve, and under which id.
+        assert waits =~ "Approve the refund for ticket t-1? (id #{id})"
+
+        assert {_, 0} = skein(tmp, tmp, ~w(trace --golden traces/waiting.json))
+        assert post.("/refunds/#{id}/approve", %{}) == id
+        wait_for_trace(tmp, ["--kind", "agent"], ~r/RefundAgent finished in Refund/)
+      end)
+
+    assert printed =~ "RefundAgent suspended in Review: Approve the refund for ticket t-1?"
+    assert {_, 0} = skein(tmp, tmp, ~w(trace --golden traces/refund.json --run RefundAgent))
+    received()
+
+    module = fn golden -> String.replace(example, ~r/}\n\z/, golden <> "}\n") end
+    File.write!(Path.join(tmp, "refund_agent.skein"), module.(golden))
+
+    assert {"Tests: 1 passed, 0 failed (1 total)\n", 0} =
+             skein(tmp, tmp, ~w(test refund_agent.skein))
+
+    # Before the approval, the story was another one.
+    waiting = String.replace(golden, "refund.json", "waiting.json")
+    File.write!(Path.join(tmp, "refund_agent.skein"), module.(waiting))
+    assert {output, 1} = skein(tmp, tmp, ~w(test refund_agent.skein))
+    assert output =~ "RefundAgent was resumed and went from Review to Refund"
+    assert received() == []
+  end
+
+  defp docs(page) do
+    "../../../../docs/site/src/content/docs"
+    |> Path.expand(__DIR__)
+    |> Path.join(page)
+    |> File.read!()
+  end
+
+  defp snippets(text, language) do
+    for [_, ^language, snippet] <- Regex.scan(~r/^```(\w*)\n(.*?)^```$/ms, text), do: snippet
+  end
+
+  defp lines(snippet), do: String.split(snippet, "\n", trim: true)
+
+  defp arguments_of("skein " <> arguments), do: String.split(arguments)
+
+  defp wait_for_trace(tmp, args, expected, attempts \\ 50) do
+    {trace, _status} = skein(tmp, tmp, ["trace" | args])
+
+    cond do
+      trace =~ expected -> trace
+      attempts == 0 -> flunk("never in the trace: #{inspect(expected)}\n#{trace}")
+      true -> wait_for_trace(tmp, args, expected, attempts - 1)
+    end
+  end
+
+  # A server on this computer that is the weather service, and a model that always gives
+  # this answer. It tells the test about each request.
+  defp fake_services(answer) do
+    test = self()
+
+    plug = fn conn, _opts ->
+      send(test, {:received, conn.request_path})
+
+      body =
+        if conn.request_path == "/v1/chat/completions",
+          do: %{choices: [%{message: %{content: answer}, finish_reason: "stop"}]},
+          else: %{current: %{temperature_2m: -8.5, rain: 0.4}}
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(200, Jason.encode!(body))
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+    {:ok, {_address, port}} = ThousandIsland.listener_info(server)
+    port
+  end
+
+  defp received do
+    receive do
+      {:received, path} -> [path | received()]
+    after
+      0 -> []
+    end
+  end
+
+  defp without_times(trace), do: Regex.replace(~r/\S+Z |\(\S+ms\)/, trace, "")
 
   test "a service that loses its agents says in one line why, and ends", %{tmp_dir: tmp} do
     # So many events that some still wait to be stored when the service ends.
@@ -270,10 +465,13 @@ defmodule Skein.CLI.FirstTenMinutesTest do
 
     # What led to it is there to read afterwards.
     assert {trace, 0} = skein(tmp, tmp, ["trace", "--kind", "supervisor"])
-    assert [gave_up | before] = String.split(trace, "\n", trim: true) |> tl()
-    assert gave_up =~ "[supervisor] gave_up Payer Supervisor 'Main' gave up"
-    assert length(before) == 6
-    assert hd(before) =~ "[supervisor] child_ended Payer the card service of eu is closed"
+    assert [_, gave_up] = lines(trace)
+    assert gave_up =~ "[supervisor] Supervisor 'Main' gave up"
+
+    assert {trace, 0} = skein(tmp, tmp, ["trace", "--kind", "agent", "--last", "20"])
+    assert [_, crash | _] = lines(trace)
+    assert crash =~ "[agent] Payer crashed in Paying: the card service of eu is closed"
+    assert length(Regex.scan(~r/Payer started by supervisor 'Main'/, trace)) == 3
   end
 
   test "a service whose agent cannot start does not start either", %{tmp_dir: tmp} do
@@ -300,7 +498,7 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     test "#{page}: the change that is refused, and what skein says", %{tmp_dir: tmp} do
       page = read(unquote(page))
       [diff] = blocks(page, "diff")
-      ["$ skein " <> shown] = blocks(page, "text")
+      ["$ skein " <> shown | _trace] = blocks(page, "text")
       [command, output] = String.split(shown, "\n", parts: 2)
       ["compile", file] = String.split(command)
 

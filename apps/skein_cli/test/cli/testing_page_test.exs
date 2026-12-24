@@ -22,8 +22,8 @@ defmodule Skein.CLI.TestingPageTest do
             Regex.scan(~r/^```skein\n(module .*?)^```/ms, File.read!(@page),
               capture: :all_but_first
             ),
-          # The page has no trace file to go with it
-          not (code =~ "from trace"),
+          # `FirstTenMinutesTest` types in the page's golden test, with its recording
+          code =~ ~r/^\s*(test|scenario) "/m,
           do: code
 
     assert Enum.any?(modules, &(&1 =~ "implement(req: HttpRequest)")), "no stand-in on the page"

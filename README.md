@@ -65,7 +65,18 @@ curl -X POST localhost:4000/refunds/ID/approve
 skein trace
 ```
 
-The trace, newest first, shows the model call, your approval (`resume`) and `RefundIssued`. Now add the `"approve"` line from above, and run `skein compile refund_agent.skein`.
+The trace, newest first, tells you what happened. Here it is without the times, the ids and the HTTP lines:
+
+```text
+[agent] RefundAgent finished in Refund
+[user_event] RefundIssued
+[agent] RefundAgent was resumed and went from Review to Refund
+[agent] RefundAgent suspended in Review: Approve the refund for ticket t-1?
+[agent] RefundAgent went from Analyze to Review
+[llm] chat claude-opus-4-8 ok
+```
+
+Now add the `"approve"` line from above, and run `skein compile refund_agent.skein`.
 
 `skein new my_service` makes a project with a test and a guide for your coding agent. The [quickstart](https://kormie.github.io/Skein/getting-started/quickstart/) goes on from there.
 
@@ -123,7 +134,7 @@ The two `capability` lines are all that this module may do: take HTTP requests a
 | The types of requests, model answers and tool inputs | code that reads a field they don't have | checks the data against the JSON Schema made from the type |
 | In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP that has no stand-in, and gives fixed answers for a model and the clock |
 
-What a program does goes into an event log, which `skein trace` shows.
+What a program does goes into an event log. You can save one run from it as a test: the code runs again with the recorded answers, and must do the same.
 
 A note for language people: I say "capability" because everyone does. These are declared permissions. You can't hold one, pass it on or give it up.
 

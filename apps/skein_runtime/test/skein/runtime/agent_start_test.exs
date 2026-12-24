@@ -8,6 +8,8 @@ defmodule Skein.Runtime.AgentStartTest do
 
   import ExUnit.CaptureLog
 
+  @moduletag :capture_log
+
   alias Skein.Runtime.Agent
   alias Skein.Runtime.AgentSupervisor
   alias Skein.Runtime.EventStore
@@ -210,7 +212,6 @@ defmodule Skein.Runtime.AgentStartTest do
       assert [_one] = EventStore.query(kind: :agent, method: :start)
     end
 
-    @tag :capture_log
     test "gives an Err that says why, when on start fails", %{mod: mod} do
       assert {:error, reason} = mod.begin("fails")
       assert reason == "Starter did not start: no such ticket"
@@ -245,7 +246,6 @@ defmodule Skein.Runtime.AgentStartTest do
       assert {:ok, _id} = Task.await(slow)
     end
 
-    @tag :capture_log
     test "keeps the rules of the test that it is started in", %{mod: mod} do
       assert_raise LiveEffectError, fn ->
         TestPolicy.with_policy([allow_live: []], fn -> mod.begin("asks") end)
@@ -291,7 +291,16 @@ defmodule Skein.Runtime.AgentStartTest do
       assert {:error, reason} = mod.approve(id)
       assert reason =~ "No RefundAgent with id '#{id}' is running"
 
-      assert [%{instance_id: ^id, pool: "refunds", to: :refund, outcome: :error}, %{outcome: :ok}] =
+      assert [
+               %{
+                 instance_id: ^id,
+                 pool: "refunds",
+                 to: "Refund",
+                 outcome: :error,
+                 error: ^reason
+               },
+               %{instance_id: ^id, phase: "Review", to: "Refund", outcome: :ok}
+             ] =
                EventStore.query(kind: :agent, method: :resume)
     end
 
@@ -380,7 +389,6 @@ defmodule Skein.Runtime.AgentStartTest do
       assert reason =~ "or the id is wrong"
     end
 
-    @tag :capture_log
     test "from on start goes to any phase, as on start does", %{mod: mod} do
       {:ok, id} = mod.begin("waits")
       assert {:ok, ^id} = mod.begin_later(id)

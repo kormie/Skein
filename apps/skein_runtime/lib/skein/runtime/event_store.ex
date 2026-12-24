@@ -9,7 +9,13 @@ defmodule Skein.Runtime.EventStore do
 
   ## Event Kinds
 
-  - `:effect` — an effect call (HTTP, memory access, LLM, etc.) with timing
+  - `:http`, `:llm`, `:tool`, `:store`, `:memory`, `:queue`, `:topic`, `:process`,
+    `:timer`, `:uuid`, `:instant` — an effect call, with timing. The kind is the name
+    of the effect, and `method` is what was called
+  - `:handler`, `:schedule`, and `:queue`, `:topic`, `:timer`, `:process` where a
+    handler or a task ran — what came in, and how the work ended
+  - `:agent` — a step in the life of an agent (`Skein.Runtime.Agent`)
+  - `:idempotent` — a handler was skipped, because its key is processed
   - `:annotation` — a `trace.annotate(key, value)` marker
   - `:user_event` — a `event.log(name, data)` user-defined event
   - `:state_change` — a memory mutation (put/delete) recording the data change
@@ -18,8 +24,8 @@ defmodule Skein.Runtime.EventStore do
 
   Backed by a single ETS ordered set (`:skein_events`). Events are keyed by
   `{monotonic_timestamp, unique_integer}` for stable chronological ordering.
-  Events reloaded from an earlier run get keys that sort before every event of
-  this run, because their monotonic timestamps mean nothing here.
+  Events from before a restart get keys that sort before every event after it,
+  because their monotonic timestamps mean nothing here.
 
   The log is size-bounded: once it exceeds the configured maximum, the oldest
   events are evicted on append. Configure the bound with:
@@ -42,9 +48,11 @@ defmodule Skein.Runtime.EventStore do
 
   Every event gets automatic metadata:
   - `id` — unique hex identifier
-  - `timestamp` — monotonic microsecond timestamp, comparable within one run
+  - `timestamp` — monotonic microsecond timestamp, comparable until the next restart
   - `wall_time` — the time of day, in microseconds since the Unix epoch
   - `_key` — internal ETS ordering key
+  - `run`, `by` and `in_tool` — which run it belongs to, and which part of it, if it
+    is part of one (`Skein.Runtime.Run`)
 
   ## Design
 
@@ -60,6 +68,7 @@ defmodule Skein.Runtime.EventStore do
 
   alias Skein.Runtime.Capability
   alias Skein.Runtime.EventStore.Persistence
+  alias Skein.Runtime.Run
 
   @table :skein_events
   @default_max_events 100_000
@@ -113,7 +122,7 @@ defmodule Skein.Runtime.EventStore do
   Appends an event to the log.
 
   The event map must contain at least a `:kind` field. Automatic metadata
-  (`id`, `timestamp`, `wall_time`, `_key`) is added before storage.
+  (`id`, `timestamp`, `wall_time`, `_key`, and the run) is added before storage.
 
   Returns `:ok`.
   """
@@ -125,7 +134,8 @@ defmodule Skein.Runtime.EventStore do
     key = {timestamp, System.unique_integer([:monotonic, :positive])}
 
     enriched =
-      event
+      Run.context()
+      |> Map.merge(event)
       |> Map.put(:id, generate_id())
       |> Map.put(:timestamp, timestamp)
       |> Map.put_new(:wall_time, System.system_time(:microsecond))
@@ -206,7 +216,6 @@ defmodule Skein.Runtime.EventStore do
   @doc """
   Returns all events in chronological order (oldest first).
 
-  This is the format used for golden test snapshots and event export.
   Internal metadata (`_key`) is stripped for clean serialization.
   """
   @spec snapshot() :: [map()]

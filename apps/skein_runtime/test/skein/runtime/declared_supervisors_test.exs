@@ -76,9 +76,9 @@ defmodule Skein.Runtime.DeclaredSupervisorsTest do
       on_exit(fn -> Enum.each(supervisors, &stop/1) end)
 
       started =
-        [kind: :supervisor, event: :child_started] |> EventStore.query() |> Enum.reverse()
+        [kind: :agent, method: :start] |> EventStore.query() |> Enum.reverse()
 
-      assert Enum.map(started, &{&1.supervisor, &1.child}) == declared
+      assert Enum.map(started, &{&1.supervisor, &1.agent}) == declared
       assert started |> Enum.uniq_by(& &1.instance_id) |> length() == length(declared)
     end
   end

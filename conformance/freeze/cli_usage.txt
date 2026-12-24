@@ -32,6 +32,10 @@ Options:
                                 prompts and responses, go to .skein/events.db)
   run --env <name>              LLM profile from skein.toml (or set SKEIN_ENV)
   trace --last <n>              Number of events (default: 10)
-  trace --kind <kind>           Only this kind: handler, http, llm, tool, ...
+  trace --kind <kind>           Only this kind: handler, http, llm, agent, ...
+  trace --run <what>            Only one run: the path of a request, or an
+                                agent id (default: the events of all runs)
+  trace --golden <file>         Save one run for a golden test
+                                (default: the newest, or the one of --run)
   --json                        JSON output in a versioned, documented envelope
                                 (compile, build, test, trace)

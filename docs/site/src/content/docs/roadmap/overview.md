@@ -50,8 +50,8 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 ### Running a program
 
 - Store tables, `memory.kv`, queues, timers and agents live in memory, on one node. A restart
-  loses them. Only the event log is saved. It holds prompts and responses as plain text, and
-  `--no-persist` turns it off.
+  loses them. Only the event log is saved. It holds whole prompts, responses, URLs and request
+  bodies as plain text, so personal data and keys in them too. `--no-persist` turns it off.
 - `idempotent(key)` lets one run for each key succeed, on one node, for one hour. A failed run frees
   its key, so a retry can repeat a step that another service already did. That is not "exactly once".
 - Nothing is tried again by itself. A message whose handler failed is gone, and an agent that a

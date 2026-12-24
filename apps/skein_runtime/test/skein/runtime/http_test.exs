@@ -452,9 +452,16 @@ defmodule Skein.Runtime.HttpTest do
         end)
       end
 
-      Replay.with_replay([Map.put(event, "url", "https://api.example.com/other")], fn ->
-        assert {:error, {:denied, "Replay mismatch" <> _}} = Http.get(@written, @any_host)
-      end)
+      assert_raise Skein.Runtime.ReplayError,
+                   ~r{recorded: http.get https://api.example.com/other},
+                   fn ->
+                     Replay.with_replay(
+                       [Map.put(event, "url", "https://api.example.com/other")],
+                       fn ->
+                         Http.get(@written, @any_host)
+                       end
+                     )
+                   end
     end
   end
 

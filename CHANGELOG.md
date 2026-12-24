@@ -237,7 +237,7 @@
   `stop()`, and `restart: temporary` for one that the service can do without.
 - **A service that loses its agents says why.** When a supervisor gives up, or an agent cannot
   start, `skein run` prints one line with the supervisor, the agent and the reason, and exits with
-  status 1. `skein trace` shows how each supervised agent ended.
+  status 1. `skein trace` shows which supervisor started an agent, and how each agent ended.
 - **The docs no longer say that memory survives a restart.** A restarted agent runs `on start` again
   as a new instance, so a crash after a side effect repeats the side effect. `store` is empty after
   the service itself restarts, and `max_restarts` does not stop an agent that takes long to fail.
@@ -249,6 +249,20 @@
 - **Fixed: a wrong word after `strategy:` in a `supervisor` is an E0040**, as the documentation always
   said, with the three valid words and a fix that an editor can apply. It was a general syntax error.
 - The language server says that a `Duration` is in whole seconds. It said milliseconds.
+- **The log tells what an agent did.** `skein trace` has a line for the start of an agent, each change of phase, each `suspend` with its reason, each resume, the end, and a crash with its reason. Each line ends with the id that `resume` needs. `skein run` also prints a line when an agent starts to wait for a person.
+- **Record a golden test with one command.** `skein trace --golden traces/toronto.json` saves the newest run that did something a test can replay. A run is one request, message, tick or timer, with the agents and tasks that it started. A relative path is one in the project's directory, for `skein trace` and for `skein test`.
+- **`skein trace --run <what>`** shows only one run, or picks the one that `--golden` saves. `<what>` is the path of a request, also with its method (`POST /notes`), the name of a queue, topic, agent, or task of a timer or of `process.spawn`, a cron expression, or an id.
+- **Golden tests replay agents and spawned tasks.** `start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to do, and it gets its own recorded answers.
+- **Golden tests fail when the program does something else.** They compare the URL, the model, the system prompt, the input, the body of a request, the name and input of a tool call, the phases of an agent, the reason of a `suspend`, and how an agent or a task ends, with the error of a crash. A call that was not recorded, and a recorded call that the program does not make, fail the test too. The message shows the recorded and the new text. An `Err` arm in the program cannot hide a difference. Before, the program got an `Err` and could go on.
+- **Old recordings may have to be made again.** Prompts in them were cut after 200 characters and no longer match. Recorded calls that the test does not use must be deleted from the file.
+- **A streamed answer is recorded in its pieces**, and a golden test gives the program the same pieces. A tool that crashed in the recording crashes again.
+- **A mistake in a recording that a person wrote is named**, with the event that has it.
+- **`queue.publish` and `topic.publish` are in the event log**, without the message. A handler that `idempotent` skipped is there too, with the key.
+- **The event of a timer's work is written when the work ends**, so a crash is no longer logged as a success. Work given to `process.spawn` has such an event too.
+- **Crashes in the event log use the names of the program**, such as `ProviderError`, and no longer the internal form of the runtime.
+- **The event log holds whole prompts, inputs and request bodies as plain text.** Before, prompts were cut after 200 characters. The headers that a request sends are not recorded. A recording holds the same data, so read it before you commit it.
+- `skein trace --json` has new fields: `run`, `instance_id`, `supervisor`, `phase`, `to`, `reason` and `error`. `reason` and `error` can quote data of the program.
+- `skein test` writes warnings and crash reports to stderr, so standard output has only the result.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

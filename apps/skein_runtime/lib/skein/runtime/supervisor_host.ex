@@ -10,14 +10,14 @@ defmodule Skein.Runtime.SupervisorHost do
   The agents of a supervisor start in the order of the source, each after `on start`
   of the one before it has ended.
 
-  The event log has an event of kind `:supervisor` for each `:child_started`,
-  `:child_ended` and `:gave_up`. A supervisor starts an agent again with the same call,
-  so restarts are in the log too. An agent that is shut down, because a sibling crashed
-  or the service stops, does not leave a `:child_ended`.
+  Each agent logs its own start and end, with the name of its supervisor. A supervisor
+  starts an agent again with the same call, so restarts are in the event log too. The
+  only event of the supervisor itself says that it has given up.
   """
 
   alias Skein.Runtime.Agent
   alias Skein.Runtime.EventStore
+  alias Skein.Runtime.Trace
 
   require Logger
 
@@ -80,54 +80,28 @@ defmodule Skein.Runtime.SupervisorHost do
   end
 
   @doc """
-  Starts an agent for a supervisor, and logs how it starts and how it ends. The
-  supervisor calls this for every restart too.
+  Starts an agent for a supervisor. The supervisor calls this for every restart too.
 
   A `temporary` agent that cannot start is left out, with a warning, because the service
   can do without it.
   """
   @spec start_child(String.t(), map()) :: {:ok, pid()} | :ignore | {:error, term()}
   def start_child(supervisor, %{target: target, agent: agent, args: args, restart: restart}) do
-    instance_id = Agent.new_instance_id()
+    supervised = %{supervisor: supervisor, agent_module: agent, restart: restart}
 
-    about = %{
-      kind: :supervisor,
-      supervisor: supervisor,
-      child: target,
-      agent_module: agent,
-      instance_id: instance_id,
-      restart: restart
-    }
+    with {:error, reason} when restart == :temporary <- Agent.start_link(agent, args, supervised) do
+      Logger.warning(
+        "Supervisor '#{supervisor}' goes on without '#{target}', which could not start: " <>
+          describe(reason)
+      )
 
-    # The agent logs this itself. It can be at its end before its start is known here.
-    notify = fn
-      :started ->
-        EventStore.append(Map.merge(about, %{event: :child_started, pid: inspect(self())}))
-
-      {:ended, why} ->
-        EventStore.append(Map.merge(about, %{event: :child_ended, reason: why}))
-    end
-
-    with {:error, reason} <-
-           Agent.start_link(agent, args, instance_id: instance_id, notify: notify) do
-      why = Agent.describe_end(reason)
-      notify.({:ended, why})
-
-      if restart == :temporary do
-        Logger.warning(
-          "Supervisor '#{supervisor}' goes on without '#{target}', which could not start: #{why}"
-        )
-
-        :ignore
-      else
-        {:error, reason}
-      end
+      :ignore
     end
   end
 
   defp describe_failed_start(%{name: name}, reason) do
     {:shutdown, {:failed_to_start_child, {target, _index}, why}} = reason
-    "Supervisor '#{name}' could not start '#{target}': #{Agent.describe_end(why)}"
+    "Supervisor '#{name}' could not start '#{target}': #{describe(why)}"
   end
 
   @doc """
@@ -138,18 +112,12 @@ defmodule Skein.Runtime.SupervisorHost do
   def gave_up(%{name: name} = declaration) do
     {count, seconds} = declaration.max_restarts || @default_max_restarts
     times = if count == 1, do: "once", else: "#{count} times"
-    last = last_counted_end(declaration)
 
     reason =
       "Supervisor '#{name}' gave up: it had to restart its agents more than #{times} in " <>
-        "#{seconds} seconds. " <> describe_last(last)
+        "#{seconds} seconds. " <> (declaration |> last_counted_end() |> describe_last())
 
-    child = if last, do: %{child: last.child}, else: %{}
-
-    EventStore.append(
-      Map.merge(%{kind: :supervisor, event: :gave_up, supervisor: name, reason: reason}, child)
-    )
-
+    EventStore.append(%{kind: :supervisor, method: :gave_up, supervisor: name, reason: reason})
     reason
   end
 
@@ -158,22 +126,35 @@ defmodule Skein.Runtime.SupervisorHost do
   defp last_counted_end(%{name: name, children: children}) do
     agents = Enum.map(children, & &1.agent)
 
-    [kind: :supervisor, event: :child_ended, supervisor: name]
+    [kind: :agent, supervisor: name]
     |> EventStore.query()
-    |> Enum.find(&(&1[:agent_module] in agents and counts?(&1)))
+    |> Enum.find(&(&1.agent_module in agents and counts?(&1)))
   end
 
   defp counts?(%{restart: :temporary}), do: false
-  defp counts?(%{restart: :transient, reason: "finished"}), do: false
-  defp counts?(_ended), do: true
+  defp counts?(%{method: :stop, restart: restart}), do: restart == :permanent
+  defp counts?(%{method: :start, outcome: outcome}), do: outcome == :error
+  defp counts?(%{method: method}), do: method == :crash
 
   defp describe_last(nil), do: "The log says how they ended"
 
-  defp describe_last(%{child: child, reason: "finished"}) do
-    "'#{child}' had finished: with restart: permanent an agent is started again also after " <>
+  defp describe_last(%{agent: agent, method: :stop}) do
+    "'#{agent}' had finished: with restart: permanent an agent is started again also after " <>
       "a stop()"
   end
 
-  defp describe_last(%{child: child, reason: reason}),
-    do: "The last error was in '#{child}': #{reason}"
+  defp describe_last(%{agent: agent, error: error}),
+    do: "The last error was in '#{agent}': #{one_line(error)}"
+
+  # Why an agent did not start.
+  defp describe({:handler_failed, _handler, error}), do: error |> Trace.error_text() |> one_line()
+
+  # Here a crash has no stacktrace.
+  defp describe(reason), do: reason |> Trace.crash_text([]) |> one_line()
+
+  # An error can hold a whole page that a server has answered with.
+  defp one_line(text) do
+    line = text |> String.split() |> Enum.join(" ")
+    if String.length(line) > 300, do: String.slice(line, 0, 300) <> "...", else: line
+  end
 end

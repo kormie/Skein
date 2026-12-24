@@ -18,15 +18,16 @@ defmodule Skein.CLI.Json do
   and encoding are separate so the envelope structure can be asserted directly
   in tests without depending on byte-level JSON ordering.
 
-  Span maps are projected down to a fixed field set (`:time`, `:kind`, `:method`,
-  `:target`, `:url`, `:status`, `:outcome`, `:duration_us`) so arbitrary,
-  non-JSON-encodable payloads recorded on a live span (tuples, pids, ...) never
-  leak into — or break — the contract.
+  Span maps are projected down to a fixed field set (`@trace_span_fields`), so that
+  what a live span holds besides (tuples, pids, ...) cannot break the contract. The
+  prompts, answers and bodies of calls are not in it. `:reason` and `:error` are text
+  of the program or the runtime, and can quote some of that data.
   """
 
   alias Skein.Error
 
-  @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us]
+  @trace_span_fields [:time, :kind, :method, :target, :url, :status, :outcome, :duration_us] ++
+                       [:run, :instance_id, :supervisor, :phase, :to, :reason, :error]
 
   @doc """
   Renders an envelope map (from `compile/1`, `build/1`, `test/1`, `trace/1`) to
@@ -45,11 +46,12 @@ defmodule Skein.CLI.Json do
   Builds the `skein.trace/v1` envelope from a `Skein.CLI.trace/1` result.
   """
   @spec trace({:ok, map()} | {:error, String.t()}) :: map()
-  def trace({:ok, %{spans: spans, count: count}}) do
-    envelope("skein.trace/v1", true, %{
-      spans: Enum.map(spans, &project_span/1),
-      count: count
-    })
+  def trace({:ok, %{spans: spans, count: count} = result}) do
+    data = %{spans: Enum.map(spans, &project_span/1), count: count}
+
+    # The file, when the run was saved for a golden test.
+    data = if result[:golden], do: Map.put(data, :golden, result.golden), else: data
+    envelope("skein.trace/v1", true, data)
   end
 
   def trace({:error, message}), do: error_envelope("skein.trace/v1", message)
@@ -59,6 +61,8 @@ defmodule Skein.CLI.Json do
     |> Enum.reduce(%{}, fn key, acc ->
       case field(span, key) do
         nil -> acc
+        # The error of a model or a tool can hold the whole answer.
+        payload when is_map(payload) -> acc
         value -> Map.put(acc, key, scalar(value))
       end
     end)

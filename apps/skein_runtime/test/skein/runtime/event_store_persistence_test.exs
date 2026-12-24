@@ -33,6 +33,7 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.EventStore.Persistence
   alias Skein.Runtime.EventStore.SqliteBackend
+  alias Skein.Runtime.Replay
 
   setup do
     tmp_dir =
@@ -333,6 +334,42 @@ defmodule Skein.Runtime.EventStore.PersistenceTest do
         [%{id: id}] = EventStore.recent(1)
         assert :ok = Persistence.flush()
         assert {:ok, [%{id: ^id}]} = SqliteBackend.read_recent(db_path, limit: 1)
+      end
+    end
+  end
+
+  describe "SqliteBackend.newest_run/1" do
+    # Every field that decides it. The names are those that the runtime writes.
+    defp event_of_a_run do
+      gen all(
+            kind <-
+              member_of(
+                ~w(http llm tool uuid instant agent process handler store memory queue timer)a
+              ),
+            method <- member_of(~w(get call chat start resume stop spawn run register publish)a),
+            rest <-
+              fixed_map(%{
+                instance_id: member_of([nil, "a1"]),
+                in_tool: member_of([nil, nil, "Orders.Find"]),
+                not_sent: member_of([nil, nil, true]),
+                outcome: member_of([nil, :ok, :error])
+              })
+          ) do
+        rest
+        |> Map.reject(&match?({_field, nil}, &1))
+        |> Map.merge(%{kind: kind, method: method, run: "r1"})
+      end
+    end
+
+    property "finds a run if a golden test can replay something of it", %{db_path: db_path} do
+      assert :ok = Persistence.enable(db_path)
+
+      check all(event <- event_of_a_run(), max_runs: 300) do
+        SqliteBackend.clear()
+        SqliteBackend.persist(Map.merge(event, %{id: "1", timestamp: 1}))
+
+        expected = if Replay.recording([event]) != [], do: "r1"
+        assert SqliteBackend.newest_run(db_path) == {:ok, expected}
       end
     end
   end

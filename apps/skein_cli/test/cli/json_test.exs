@@ -60,6 +60,16 @@ defmodule Skein.CLI.JsonTest do
       assert {:ok, _} = Jason.decode(Json.encode(Json.trace(result)))
     end
 
+    test "the error of an agent is text, and the answer in the error of a model stays out" do
+      agent = %{"kind" => "agent", "method" => "crash", "phase" => "Ask", "error" => "no answer"}
+      model = %{"kind" => "llm", "error" => %{"type" => "ParseFailed", "raw" => "a whole answer"}}
+
+      assert Json.trace({:ok, %{spans: [agent, model], count: 2}}).data.spans == [
+               %{kind: "agent", method: "crash", phase: "Ask", error: "no answer"},
+               %{kind: "llm"}
+             ]
+    end
+
     test "an empty trace is ok with zero spans" do
       assert %{schema: "skein.trace/v1", ok: true, data: %{spans: [], count: 0}} =
                Json.trace({:ok, %{spans: [], count: 0}})

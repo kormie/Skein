@@ -154,17 +154,19 @@ Only an agent with `restart: temporary` is left out instead. The service starts 
 
 ## In the trace
 
-Each start and each end of a child is in the event log, with the instance id of the agent, and so is the end of the supervisor:
+The event log says how each agent ended, and what started it again. The second start has a new id, because it is a new agent:
 
 ```
-$ skein trace --kind supervisor
-Traces (3):
-  2026-01-05T09:30:02.204Z [supervisor] child_started Writer
-  2026-01-05T09:30:02.203Z [supervisor] child_ended Writer {"retry_after_ms":60000,"type":"RateLimit"}
-  2026-01-05T09:30:02.020Z [supervisor] child_started Writer
+$ skein trace --kind agent
+Traces (5):
+  2026-01-05T09:30:02.204Z [agent] Writer went to Writing (id 77c1...)
+  2026-01-05T09:30:02.204Z [agent] Writer started by supervisor 'Writers' (id 77c1...)
+  2026-01-05T09:30:02.203Z [agent] Writer crashed in Writing: {"retry_after_ms":60000,"type":"RateLimit"} (id 0a1b...)
+  2026-01-05T09:30:02.020Z [agent] Writer went to Writing (id 0a1b...)
+  2026-01-05T09:30:02.020Z [agent] Writer started by supervisor 'Writers' (id 0a1b...)
 ```
 
-A child that ended with `stop()` has the reason `finished`. A long reason is cut to 300 characters. An agent that was stopped, because the service ends or because of a sibling, has no `child_ended`.
+An agent that was stopped from outside, because the service ends or because of a sibling, leaves no last line. When a supervisor gives up, the log has the same sentence that `skein run` prints.
 
 ## Runtime Metadata
 

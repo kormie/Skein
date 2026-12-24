@@ -20,6 +20,7 @@ defmodule Skein.CLI do
   alias Skein.CLI.AgentsMd
   alias Skein.Compiler
   alias Skein.Runtime.EventStore.{Persistence, SqliteBackend}
+  alias Skein.Runtime.Replay
 
   # ------------------------------------------------------------------
   # compile — single file compilation
@@ -353,7 +354,9 @@ defmodule Skein.CLI do
         trace)
           _arguments \\
             '--last[Number of events (default 10)]:count:' \\
-            '--kind[Only events of this kind]:kind:(http llm tool memory store queue topic schedule handler)' \\
+            '--kind[Only events of this kind]:kind:(http llm tool agent memory store queue topic schedule handler)' \\
+            '--run[Only one run]:path or id:' \\
+            '--golden[Save one run for a golden test]:file:_files -g "*.json"' \\
             '--json[Machine-readable JSON output]' \\
             '*:project directory:_directories'
           ;;
@@ -741,12 +744,15 @@ defmodule Skein.CLI do
       # Phase 1: compile and load everything before any test runs
       {compiled, compile_failed} = compile_files(sources.load)
 
-      # Phase 2: run tests for the modules that compiled
+      # Phase 2: run tests for the modules that compiled. The recording of a golden
+      # test is in the project, wherever the command was started.
       all_results =
-        for {file, mod} <- compiled,
-            file in sources.targets,
-            result <- run_tests_for_file(mod, file, allow_live),
-            do: result
+        File.cd!(sources.project_dir, fn ->
+          for {file, mod} <- compiled,
+              file in sources.targets,
+              result <- run_tests_for_file(mod, file, allow_live),
+              do: result
+        end)
 
       passed = Enum.count(all_results, &(&1.status == :passed))
       failed = Enum.count(all_results, &(&1.status == :failed))
@@ -960,7 +966,7 @@ defmodule Skein.CLI do
 
   defp stored_events_notice(sources, true) do
     [
-      "Events, including model prompts and responses, are stored as plain text in " <>
+      "Events, with the prompts, answers and data in them, are stored as plain text in " <>
         "#{shown_path(sources, ".skein/events.db")}. Use --no-persist to store nothing."
     ]
   end
@@ -1029,24 +1035,33 @@ defmodule Skein.CLI do
 
   Options:
   - `--last <n>` — Number of events to return (default: 10)
-  - `--kind <kind>` — Only events of this kind (e.g., "http", "llm", "tool");
-    `--last` counts the events that are left
+  - `--kind <kind>` — Only events of this kind (e.g., "http", "llm", "tool")
+  - `--run <what>` — Only the newest run that this names: the path of a request, also
+    with its method (`POST /notes`), the name of a queue, topic, task or agent, a cron
+    expression, or the id of an agent or run. `--last` counts the events that are left
+  - `--golden <file>` — Save a whole run to this file, for a golden test. It is the
+    newest run that did something a test can replay, of those that `--run` names. A
+    relative path is one in the project's directory, as in the test
 
   Each span is the recorded event plus `:target`, what was called (a URL, a route,
   a model, a table), and `:time`, the time of day in UTC, where the event has them.
 
   Returns `{:ok, %{spans: [...], count: n, kind: kind, kinds: [...]}}`, where `:kind`
   is the one that was asked for or `nil` and `:kinds` lists all that are recorded.
-  Returns `{:error, reason}` for malformed flags and for a project that has no
-  database.
+  With `--golden`, the spans are all those of the run, and `:golden` is the file.
+  Returns `{:error, reason}` for malformed flags, for a project that has no
+  database, and for a run that is not there or cannot be replayed.
   """
   @spec trace([String.t()]) :: {:ok, map()} | {:error, String.t()}
   def trace(args) do
-    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()) do
+    with {:ok, project_dir, opts} <- parse_project_args(args, trace_flag_spec()),
+         :ok <- check_golden_flags(opts) do
       db_path = events_db_path(Path.expand(project_dir))
 
       if File.regular?(db_path) do
-        read_trace(db_path, Keyword.get(opts, :last, 10), opts[:kind])
+        if opts[:golden],
+          do: save_golden(db_path, project_dir, opts),
+          else: read_trace(db_path, opts)
       else
         {:error,
          "No recorded events: there is no #{db_path}. If the project is somewhere else, " <>
@@ -1056,22 +1071,106 @@ defmodule Skein.CLI do
     end
   end
 
-  defp read_trace(db_path, limit, kind) do
-    with {:ok, events} <- SqliteBackend.read_recent(db_path, limit: limit, kind: kind),
-         {:ok, kinds} <- SqliteBackend.kinds(db_path) do
-      spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
-      {:ok, %{spans: spans, count: length(spans), kind: kind, kinds: kinds}}
-    else
-      {:error, reason} -> {:error, "Cannot read #{db_path}: #{reason}"}
+  # Half a run is no recording.
+  defp check_golden_flags(opts) do
+    if opts[:golden] && (opts[:last] || opts[:kind]),
+      do: {:error, "--golden saves a whole run. Leave out --last and --kind"},
+      else: :ok
+  end
+
+  defp read_trace(db_path, opts) do
+    with {:ok, run} <- find_run(db_path, opts[:run]),
+         filters = [limit: Keyword.get(opts, :last, 10), kind: opts[:kind], run: run],
+         {:ok, events} <- read_db(db_path, &SqliteBackend.read_recent(&1, filters)),
+         {:ok, kinds} <- read_db(db_path, &SqliteBackend.kinds/1) do
+      {:ok, spans(events) |> Map.merge(%{kind: opts[:kind], kinds: kinds})}
     end
   end
 
-  # What was called, under the name each kind of event has for it.
-  @target_keys ~w(url path model table name namespace queue topic cron task event key agent)
+  defp save_golden(db_path, project_dir, opts) do
+    file = golden_file(opts[:golden], project_dir)
 
-  defp put_target(%{"child" => child, kind: :supervisor, event: what} = event) do
-    Map.merge(event, %{method: what, target: child})
+    with {:ok, run} when run != nil <- golden_run(db_path, opts[:run]),
+         filters = [limit: :infinity, run: run],
+         {:ok, newest_first} <- read_db(db_path, &SqliteBackend.read_recent(&1, filters)),
+         events = Enum.reverse(newest_first),
+         :ok <- check_finished(events, run),
+         recording = Replay.recording(events),
+         :ok <- write_golden(file, Replay.to_json(recording)) do
+      {:ok, spans(newest_first) |> Map.merge(%{golden: file, saved: length(recording)})}
+    else
+      {:ok, nil} ->
+        {:error,
+         "There is no run to save: no request called a model, a tool or another service, or " <>
+           "started an agent or a task. Do something with the service that does, then try again."}
+
+      {:error, _reason} = error ->
+        error
+    end
   end
+
+  # `skein test` looks for it in the project, wherever it is started.
+  defp golden_file(file, project_dir) do
+    if Path.type(file) == :absolute,
+      do: file,
+      else: file |> Path.expand(project_dir) |> Path.relative_to_cwd()
+  end
+
+  defp golden_run(db_path, nil), do: read_db(db_path, &SqliteBackend.newest_run/1)
+
+  defp golden_run(db_path, what) do
+    with {:ok, nil} <- read_db(db_path, &SqliteBackend.find_run(&1, what, to_replay: true)),
+         {:ok, _run} <- find_run(db_path, what) do
+      {:error,
+       "A golden test could replay nothing of '#{what}': it did not call a model, a tool or " <>
+         "another service, and started no agent or task."}
+    end
+  end
+
+  defp find_run(_db_path, nil), do: {:ok, nil}
+
+  defp find_run(db_path, what) do
+    with {:ok, nil} <- read_db(db_path, &SqliteBackend.find_run(&1, what)) do
+      {:error,
+       "No run is called '#{what}'. Give the path of a request as 'skein trace' shows it, such " <>
+         "as '/notes' or 'POST /notes', the name of a queue, topic, task or agent, or the id " <>
+         "of an agent."}
+    end
+  end
+
+  # The answers would run out in the middle of it.
+  defp check_finished(events, run) do
+    case Replay.unfinished(events) do
+      [] ->
+        :ok
+
+      parts ->
+        {:error,
+         "The run #{run} has not ended: #{Enum.join(parts, " and ")} was still at work when the " <>
+           "last event was written. Wait for it, or choose another run with --run."}
+    end
+  end
+
+  defp write_golden(file, json) do
+    with :ok <- File.mkdir_p(Path.dirname(file)),
+         :ok <- File.write(file, json) do
+      :ok
+    else
+      {:error, reason} -> {:error, "Cannot write #{file}: #{:file.format_error(reason)}"}
+    end
+  end
+
+  defp read_db(db_path, read) do
+    with {:error, reason} <- read.(db_path), do: {:error, "Cannot read #{db_path}: #{reason}"}
+  end
+
+  defp spans(events) do
+    spans = Enum.map(events, &(&1 |> put_target() |> put_time()))
+    %{spans: spans, count: length(spans)}
+  end
+
+  # What was called, under the name each kind of event has for it.
+  @target_keys ~w(url path model table name namespace queue topic cron task event key agent supervisor)
 
   defp put_target(event) do
     # Events read back from the database have atom keys only for the fields the
@@ -1107,6 +1206,8 @@ defmodule Skein.CLI do
         end
       end,
       "--kind" => fn kind -> {:ok, {:kind, kind}} end,
+      "--run" => fn what -> {:ok, {:run, what}} end,
+      "--golden" => fn file -> {:ok, {:golden, file}} end,
       "--interactive" => {:flag, {:interactive, true}},
       "--no-tui" => {:flag, {:no_tui, true}}
     }

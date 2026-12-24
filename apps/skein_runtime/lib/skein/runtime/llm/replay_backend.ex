@@ -5,51 +5,38 @@ defmodule Skein.Runtime.Llm.ReplayBackend do
   Selected automatically by `Skein.Runtime.Llm` when `Skein.Runtime.Replay`
   has replay state active in the calling process. Never contacts a real
   provider: every call consumes the next recorded `llm` event from the
-  trace, validating that the recorded model and method match the live call.
-  Divergence — a different model/method, or a trace with no responses
-  left — returns a structured `provider_error` naming the problem.
+  trace. A call that is not the recorded one, or asks something else, fails the
+  test (`Skein.Runtime.ReplayError`).
   """
 
   @behaviour Skein.Runtime.Llm.Backend
 
-  alias Skein.Runtime.Llm.Error
+  alias Skein.Runtime.Llm
   alias Skein.Runtime.Replay
 
   @impl true
-  def chat(model, _system, _input), do: consume(model, :chat)
+  def chat(model, system, input), do: consume(:chat, model, system, input)
 
   @impl true
-  def json(model, _system, _input, _schema), do: consume(model, :json)
+  def json(model, system, input, _schema), do: consume(:json, model, system, input)
 
   @impl true
-  def stream(model, _system, _input) do
-    case consume(model, :stream) do
-      {:ok, chunks} when is_list(chunks) -> {:ok, chunks}
+  def stream(model, system, input) do
+    case consume(:stream, model, system, input) do
       {:ok, text} when is_binary(text) -> {:ok, [text]}
-      {:error, _} = error -> error
+      chunks_or_error -> chunks_or_error
     end
   end
 
   @impl true
-  def embed(model, _input), do: consume(model, :embed)
+  def embed(model, input), do: replay(%{method: :embed, model: model, input: input})
 
-  defp consume(model, method) do
-    case Replay.next_response(:llm, %{model: model, method: method}) do
-      {:ok, response} ->
-        {:ok, response}
+  defp consume(method, model, system, input) do
+    replay(%{method: method, model: model, system: system, input: Llm.input_text(input)})
+  end
 
-      :exhausted ->
-        {:error,
-         Error.provider_error(
-           "replay",
-           "Replay trace exhausted: no recorded llm response remains for #{method} on '#{model}'"
-         )}
-
-      {:mismatch, message} ->
-        {:error, Error.provider_error("replay", message)}
-
-      :no_replay ->
-        {:error, Error.provider_error("replay", "Replay context is not active in this process")}
-    end
+  defp replay(call) do
+    {:ok, answer} = Replay.next_response(:llm, call)
+    answer
   end
 end

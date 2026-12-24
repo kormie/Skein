@@ -290,7 +290,7 @@ Every operation:
 2. Dispatches to the active backend (defaults to `TestBackend` for deterministic testing)
 3. For `json/5`, parses the response as JSON and validates structure
 4. For `stream/5`, delivers each chunk to the callback, then returns the assembled text
-5. Records a trace span with model, timing, and outcome
+5. Records a trace span with the model, the prompt, the answer or error, timing, and outcome
 6. Returns `{:ok, _}` or `{:error, <LlmError ABI tuple>}` — the frozen matchable form (C2/#297), e.g. `{:provider_error, code, message}`; internal `%Llm.Error{}` structs are converted at the public boundary
 
 **Production backends** (selected via the `[llm]` profile in skein.toml):
@@ -388,9 +388,9 @@ Skein.Runtime.EventStore.recent(10)
 
 # Count events
 Skein.Runtime.EventStore.count()
-Skein.Runtime.EventStore.count(kind: :effect)
+Skein.Runtime.EventStore.count(kind: :llm)
 
-# Chronological snapshot for golden tests
+# All events, oldest first
 Skein.Runtime.EventStore.snapshot()
 #=> [oldest_event, ..., newest_event]
 
@@ -402,13 +402,19 @@ Skein.Runtime.EventStore.clear()
 
 | Kind | Source | Description |
 |------|--------|-------------|
-| `:http`, `:memory`, `:llm`, `:store`, `:tool`, `:process`, `:timer` | Effect calls | Effect spans with timing, outcome, method |
-| `:agent` | `RefundAgent.start(...)`, `RefundAgent.resume(...)` | An agent was started or resumed; carries `agent` and `instance_id` |
+| `:http`, `:llm`, `:tool`, `:store`, `:memory`, `:queue`, `:topic`, `:process`, `:timer`, `:uuid`, `:instant` | Effect calls | Effect spans with timing, outcome, method |
+| `:handler`, `:schedule`, and `:queue`, `:topic`, `:timer`, `:process` | Handlers and tasks that ran | What came in, and how the work ended |
+| `:agent` | [The life of an agent](/Skein/runtime/agents/#the-life-of-an-agent-in-the-event-log) | Start, phase changes, suspend, resume, the end or the crash; carries `agent` and `instance_id` |
+| `:idempotent` | `idempotent(key)` | A handler was skipped, because a run with its `key` had succeeded |
 | `:annotation` | `trace.annotate(key, value)` | Key-value markers |
 | `:user_event` | `event.log(name, data)`, agent `emit` | User-defined structured events; agent emits carry `agent`/`instance_id`/`phase` tags |
 | `:state_change` | `memory.put` / `memory.delete` | Memory mutation audit trail with key/value data |
 
-Every event carries: `id` (unique hex), `timestamp` (monotonic microseconds, comparable only within one run), `wall_time` (microseconds since the Unix epoch), `kind`, and kind-specific fields. Events reloaded from an earlier run sort before every event of the current one.
+Every event carries: `id` (unique hex), `timestamp` (monotonic microseconds, comparable only until the next restart), `wall_time` (microseconds since the Unix epoch), `kind`, and kind-specific fields. Events from before a restart sort before every event after it.
+
+An effect that runs leaves an event. An `:http`, `:llm` or `:tool` event also has what was sent and what came back, because a [golden test](/Skein/language/testing/#golden-tests) needs both. Two things are not recorded. The headers that a request sends can hold a password. The records of `store.*` and the messages of `queue.publish` and `topic.publish` are of no use to a golden test, and the log should not be one more copy of your data.
+
+An event also says which run it belongs to: `run` is the id of the request, message, tick or timer that caused it, `by` is the id of the agent or task that did it, and `in_tool` is the tool whose implementation did it (`Skein.Runtime.Run`).
 
 ### `Skein.Runtime.Trace`
 
@@ -447,8 +453,9 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.AgentSupervisor` | Runs the agents that a program starts with `RefundAgent.start(...)`, and finds a running agent by its instance id |
 | `Skein.Runtime.Tool` | Tool registry and dispatch — `call/3` executes registered tools with schema-checked input/output |
 | `Skein.Runtime.Idempotent` | `idempotent(key)` guard: at most one run per key succeeds. Handlers run inside `run/2`, which frees the key again if the handler fails. The keys are in ETS |
-| `Skein.Runtime.Replay` | Replay engine for golden trace tests — deterministic playback of recorded event streams |
-| `Skein.Runtime.SupervisorHost` | Starts an OTP supervisor for each `supervisor` declaration, with its agents. Logs each start and each end of an agent, and when a supervisor gives up |
+| `Skein.Runtime.Run` | Which run an event belongs to: everything that one request, message, tick or timer caused |
+| `Skein.Runtime.Replay` | Runs a golden test against the recording of a run, and makes the recordings. A difference raises `Skein.Runtime.ReplayError` |
+| `Skein.Runtime.SupervisorHost` | Starts an OTP supervisor for each `supervisor` declaration, with its agents, and says why when one gives up |
 | `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |
 | `Skein.Runtime.Dynamic` | Field access on a value whose type the compiler does not know, such as a response body |
 | `Skein.Runtime.EventStore.Persistence` | Opt-in SQLite write-through for the event log (C6) — enabled by default under `skein run` |

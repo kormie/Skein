@@ -3,8 +3,10 @@ defmodule Skein.Runtime.ReplayTest do
   Tests for the Skein replay engine used by golden trace tests.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Skein.Runtime.Replay
+  alias Skein.Runtime.ReplayError
 
   @tmp_dir Path.expand("../../tmp/replay_test", __DIR__)
 
@@ -58,28 +60,137 @@ defmodule Skein.Runtime.ReplayTest do
       assert length(spans) == 3
     end
 
-    test "raises on missing file" do
-      assert_raise RuntimeError, ~r/Could not read golden trace file/, fn ->
-        Replay.load_trace("/nonexistent/path.json")
-      end
+    test "a file that is not there is an error that says where it looked and what to do" do
+      error = assert_raise RuntimeError, fn -> Replay.load_trace("traces/none.json") end
+      assert error.message =~ "There is no recording #{File.cwd!()}/traces/none.json."
+      assert error.message =~ "'skein trace --golden traces/none.json'"
     end
 
     test "raises on invalid JSON", %{tmp_dir: tmp} do
       path = Path.join(tmp, "bad.json")
       File.write!(path, "{not valid json")
+      assert_raise RuntimeError, ~r/#{path} is not JSON/, fn -> Replay.load_trace(path) end
+    end
 
-      assert_raise RuntimeError, ~r/invalid JSON/, fn ->
-        Replay.load_trace(path)
+    test "raises when JSON is not an array of objects", %{tmp_dir: tmp} do
+      path = Path.join(tmp, "object.json")
+
+      for json <- [~s({"kind": "handler"}), ~s(["http"])] do
+        File.write!(path, json)
+        error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
+        assert error.message =~ "must be a JSON array with one object for each event"
+      end
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # A recording that a person wrote or shortened
+  # ------------------------------------------------------------------
+
+  describe "load_trace/1 with a recording that a person wrote" do
+    test "names the event that has a mistake", %{tmp_dir: tmp} do
+      path = Path.join(tmp, "by_hand.json")
+
+      for {event, mistake} <- [
+            {%{url: 5}, "event 2 does not say which 'kind' it is"},
+            {%{kind: "http", url: 5}, "the 'url' of event 2 is not text"},
+            {%{kind: "llm", by: 1}, "the 'by' of event 2 is not text"},
+            {%{kind: "agent", method: true}, "the 'method' of event 2 is not text"}
+          ] do
+        File.write!(path, Jason.encode!([%{kind: "uuid", value: "u"}, event]))
+        error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
+        assert error.message == "The recording #{path} has a mistake: #{mistake}"
       end
     end
 
-    test "raises when JSON is not an array", %{tmp_dir: tmp} do
-      path = Path.join(tmp, "object.json")
-      File.write!(path, ~s({"kind": "handler"}))
-
-      assert_raise RuntimeError, ~r/must contain a JSON array/, fn ->
-        Replay.load_trace(path)
+    test "takes any JSON where the program can have any" do
+      for event <- [
+            %{"kind" => "tool", "input" => %{"a" => 1}, "error" => %{"type" => "NotFound"}},
+            %{"kind" => "http", "request_body" => [1], "status" => 200, "method" => nil},
+            %{"kind" => "agent", "method" => "crash", "error" => %{"type" => "Closed"}},
+            %{"kind" => "handler", "url" => 5}
+          ] do
+        path = Path.join(@tmp_dir, "any.json")
+        File.write!(path, Jason.encode!([event]))
+        assert Replay.load_trace(path) == [event]
       end
+    end
+  end
+
+  # One of each kind, with every field that a recording can have.
+  @whole [
+    %{
+      "kind" => "http",
+      "method" => "post",
+      "url" => "https://x.test/a",
+      "request_body" => "b",
+      "status" => 200,
+      "response_body" => "c"
+    },
+    %{
+      "kind" => "llm",
+      "method" => "chat",
+      "model" => "m",
+      "system" => "s",
+      "input" => "i",
+      "response" => "r"
+    },
+    %{
+      "kind" => "tool",
+      "method" => "call",
+      "name" => "Find",
+      "input" => %{"a" => 1},
+      "response" => %{"b" => 2}
+    },
+    %{"kind" => "process", "method" => "spawn", "task" => "t", "instance_id" => "t1"},
+    %{
+      "kind" => "process",
+      "method" => "run",
+      "task" => "t",
+      "instance_id" => "t1",
+      "outcome" => "error",
+      "error" => "e"
+    }
+    | for method <- ~w(start transition suspend resume idle stop crash) do
+        %{
+          "kind" => "agent",
+          "method" => method,
+          "agent" => "A",
+          "instance_id" => "a1",
+          "phase" => "P",
+          "to" => "Q",
+          "reason" => "r",
+          "outcome" => if(method in ~w(start crash), do: "error", else: "ok"),
+          "error" => if(method in ~w(start crash), do: %{"type" => "Closed"})
+        }
+      end
+  ]
+
+  # Of these a recording can have only one form.
+  @needed %{"tool" => ~w(method), "process" => ~w(method instance_id)}
+
+  property "a difference is told in words, whatever a person left out of the recording" do
+    check all(
+            event <- member_of(@whole),
+            optional = Map.keys(event) -- ["kind" | Map.get(@needed, event["kind"], [])],
+            left_out <- list_of(member_of(optional), max_length: length(optional)),
+            compared <- member_of([nil | optional])
+          ) do
+      recorded = Map.drop(event, left_out)
+      # The program does nothing, or the same call with one thing changed.
+      now = if compared, do: Map.put(event, compared, "other")
+
+      error =
+        assert_raise ReplayError, fn ->
+          Replay.with_replay([recorded], fn ->
+            if now, do: Replay.next_event(String.to_atom(event["kind"]), now)
+            # Where the changed field is not compared, there is no difference yet.
+            if now, do: Replay.next_event(String.to_atom(event["kind"]), now)
+          end)
+        end
+
+      refute error.message =~ ~r/function clause|nil|null|''|""|  +(of|with)/
+      assert error.message =~ "skein trace --golden"
     end
   end
 
@@ -105,9 +216,8 @@ defmodule Skein.Runtime.ReplayTest do
       ]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, "4"} = Replay.next_response(:llm)
-        assert {:ok, "6"} = Replay.next_response(:llm)
-        assert :exhausted = Replay.next_response(:llm)
+        assert {:ok, {:ok, "4"}} = Replay.next_response(:llm)
+        assert {:ok, {:ok, "6"}} = Replay.next_response(:llm)
       end)
     end
 
@@ -142,7 +252,7 @@ defmodule Skein.Runtime.ReplayTest do
 
         assert :no_replay = Task.await(task)
         # In this process, it works
-        assert {:ok, "hello"} = Replay.next_response(:llm)
+        assert {:ok, {:ok, "hello"}} = Replay.next_response(:llm)
       end)
     end
 
@@ -150,7 +260,7 @@ defmodule Skein.Runtime.ReplayTest do
       trace = [%{"kind" => "llm", "response" => "hi"}]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, "hi"} = Replay.next_response(:llm)
+        assert {:ok, {:ok, "hi"}} = Replay.next_response(:llm)
       end)
 
       # After with_replay, no replay state
@@ -185,7 +295,7 @@ defmodule Skein.Runtime.ReplayTest do
       trace = [%{"kind" => "llm", "method" => "chat", "model" => "m1", "response" => "hi"}]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, "hi"} = Replay.next_response(:llm, %{model: "m1", method: :chat})
+        assert {:ok, {:ok, "hi"}} = Replay.next_response(:llm, %{model: "m1", method: :chat})
       end)
     end
 
@@ -193,22 +303,20 @@ defmodule Skein.Runtime.ReplayTest do
       trace = [%{"kind" => "llm", "response" => "hi"}]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, "hi"} = Replay.next_response(:llm, %{model: "m1", method: :chat})
+        assert {:ok, {:ok, "hi"}} = Replay.next_response(:llm, %{model: "m1", method: :chat})
       end)
     end
 
-    test "returns a mismatch without consuming the event" do
+    test "raises when the program makes another call than the recorded one" do
       trace = [%{"kind" => "llm", "method" => "chat", "model" => "m1", "response" => "hi"}]
 
-      Replay.with_replay(trace, fn ->
-        assert {:mismatch, message} = Replay.next_response(:llm, %{model: "m2"})
-        assert message =~ "Replay mismatch"
-        assert message =~ "m1"
-        assert message =~ "m2"
-
-        # The mismatched event is still there for a correctly-sequenced call.
-        assert {:ok, "hi"} = Replay.next_response(:llm, %{model: "m1"})
-      end)
+      assert_raise ReplayError,
+                   ~r/recorded: llm.chat with model 'm1'\n  now:      llm.chat with model 'm2'/,
+                   fn ->
+                     Replay.with_replay(trace, fn ->
+                       Replay.next_response(:llm, %{method: :chat, model: "m2"})
+                     end)
+                   end
     end
 
     test "compares methods case-insensitively" do
@@ -228,10 +336,14 @@ defmodule Skein.Runtime.ReplayTest do
       end)
     end
 
-    test "returns :exhausted when all events of the kind are consumed" do
-      Replay.with_replay([], fn ->
-        assert :exhausted = Replay.next_response(:llm, %{model: "m1"})
-      end)
+    test "raises when the recording has no more of them" do
+      assert_raise ReplayError,
+                   ~r/does not have, or not as often:\n  llm.chat with model 'm1'/,
+                   fn ->
+                     Replay.with_replay([], fn ->
+                       Replay.next_response(:llm, %{method: :chat, model: "m1"})
+                     end)
+                   end
     end
 
     test "returns :no_replay outside a replay context" do
@@ -248,7 +360,7 @@ defmodule Skein.Runtime.ReplayTest do
       trace = [%{kind: :llm, method: :chat, model: "m1", response: "hello"}]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, "hello"} = Replay.next_response(:llm, %{model: "m1", method: :chat})
+        assert {:ok, {:ok, "hello"}} = Replay.next_response(:llm, %{model: "m1", method: :chat})
       end)
     end
 
@@ -258,7 +370,7 @@ defmodule Skein.Runtime.ReplayTest do
       ]
 
       Replay.with_replay(trace, fn ->
-        assert {:ok, %{"x" => 1}} = Replay.next_response(:tool, %{name: "echo"})
+        assert {:ok, {:ok, %{"x" => 1}}} = Replay.next_response(:tool, %{name: "echo"})
       end)
     end
   end

@@ -14,6 +14,7 @@ defmodule Skein.Runtime.BackgroundHandler do
 
   alias Skein.Runtime.HandlerError
   alias Skein.Runtime.Idempotent
+  alias Skein.Runtime.Run
   alias Skein.Runtime.Trace
 
   @typedoc "A handler of a compiled module, or a function (for testing)."
@@ -29,11 +30,13 @@ defmodule Skein.Runtime.BackgroundHandler do
   def run(span, source, handler, input) do
     name = ~s(#{span.kind} "#{source}"#{module_name(handler)})
 
-    Trace.with_recorded_span(span, fn ->
-      case attempt(name, handler, input) do
-        :ok -> {:ok, %{}}
-        {:error, reason} = failed -> {failed, %{error: reason}}
-      end
+    Run.new(fn ->
+      Trace.with_recorded_span(span, fn ->
+        case attempt(name, handler, input) do
+          :ok -> {:ok, %{}}
+          {:error, reason} = failed -> {failed, %{error: reason}}
+        end
+      end)
     end)
 
     :ok

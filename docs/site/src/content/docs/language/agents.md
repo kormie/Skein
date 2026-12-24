@@ -164,6 +164,12 @@ on phase(Phase.Review) -> {
 }
 ```
 
+`skein run` prints the question with the id of the agent, and `skein trace` shows it later:
+
+```
+[agent] RefundAgent suspended in Review: Approve the refund for ticket t-1? (id 0a1b...)
+```
+
 `resume` on the name of the agent sends it on. It takes the id that `start` returned, and the phase to go to:
 
 ```skein
@@ -557,7 +563,17 @@ curl -X POST localhost:4000/refunds \
   -d '{"id": "t-1", "details": "It arrived broken"}'
 # {"id":"0a1b..."}
 curl -X POST localhost:4000/refunds/0a1b.../approve
-skein trace --kind user_event
+skein trace --kind agent
+```
+
+```
+Traces (6):
+  2026-01-15T09:31:40.217Z [agent] RefundAgent finished in Refund (id 0a1b...)
+  2026-01-15T09:31:40.216Z [agent] RefundAgent was resumed and went from Review to Refund (id 0a1b...)
+  2026-01-15T09:30:14.902Z [agent] RefundAgent suspended in Review: Approve the refund for ticket t-1? (id 0a1b...)
+  2026-01-15T09:30:14.901Z [agent] RefundAgent went from Analyze to Review (id 0a1b...)
+  2026-01-15T09:30:13.115Z [agent] RefundAgent went to Analyze (id 0a1b...)
+  2026-01-15T09:30:13.114Z [agent] RefundAgent started (id 0a1b...)
 ```
 
 ## Compilation
@@ -593,7 +609,7 @@ The new agent begins from the beginning: `on start` runs again with the same arg
 
 ## Testing Agents
 
-A Skein test can check two things about an agent.
+A Skein test can check three things about an agent.
 
 **What it decides.** Put the decision in a `fn`. A `test` can call it, because it has no effects:
 
@@ -636,7 +652,9 @@ module Reviews {
 }
 ```
 
-A scenario cannot wait for the phases that run after `on start`. To follow an agent through its phases, test it from Elixir. The agent answers a question when it has nothing left to do by itself, so the test needs no waiting:
+**What it does from start to end.** A `golden` test runs the agent against the recording of an earlier run. It gets the answers that the model gave then, and must go through the same phases and stop for a person where it did. See [Agents in a golden test](/Skein/language/testing/#agents-in-a-golden-test).
+
+A scenario cannot wait for the phases that run after `on start`. To follow an agent through its phases without a recording, test it from Elixir. The agent answers a question when it has nothing left to do by itself, so the test needs no waiting:
 
 ```elixir
 test "a review waits for a person" do

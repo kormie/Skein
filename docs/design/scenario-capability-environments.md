@@ -72,8 +72,8 @@ It was not built, for three reasons:
   handles errors well would otherwise turn "this test tried to reach the network" into a pass.
 - **Spawned work has the same stand-ins.** `process.spawn` and `timer` copy them from the process that
   starts the work. Without that, the network would be reachable from a background task in a test.
-- **A `golden` test does not copy its recording to spawned work.** Each recorded answer is for one call.
-  With a copy, two processes could both take the same one.
+- **In a `golden` test, each agent and task gets its own recorded answers.** They are kept apart by who
+  made the call, so two processes cannot take the same one.
 
 ## What a scenario cannot do
 

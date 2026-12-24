@@ -34,13 +34,12 @@ defmodule Skein.Runtime.LlmTraceTest do
       assert is_integer(span.duration_us)
     end
 
-    test "chat traces truncate long inputs" do
-      long_input = String.duplicate("x", 300)
-      {:ok, _} = Llm.chat("test-model", "System", long_input, @capabilities)
-      [span] = Trace.recent_spans(1)
+    test "keeps the whole text that the model is sent, which a golden test compares" do
+      system = String.duplicate("s", 300)
+      input = String.duplicate("x", 300)
+      {:ok, _} = Llm.chat("test-model", system, input, @capabilities)
 
-      # 200 + "..."
-      assert String.length(span.input) == 203
+      assert [%{system: ^system, input: ^input}] = Trace.recent_spans(1)
     end
 
     test "chat traces work with structured input" do
@@ -127,6 +126,9 @@ defmodule Skein.Runtime.LlmTraceTest do
       assert span.system == "System"
       assert span.input == "Hello"
       assert span.outcome == :error
+
+      # As the program names it, so that a golden test can give it again.
+      assert %{"type" => "ProviderError", "code" => "500"} = span.error
     end
   end
 end

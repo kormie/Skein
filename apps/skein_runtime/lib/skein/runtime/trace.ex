@@ -19,6 +19,7 @@ defmodule Skein.Runtime.Trace do
   """
 
   alias Skein.Runtime.EventStore
+  alias Skein.Runtime.JsonSchema
 
   @doc """
   Ensures the event store ETS table exists. Called automatically by the application.
@@ -118,7 +119,7 @@ defmodule Skein.Runtime.Trace do
           Map.merge(metadata, %{
             duration_us: duration,
             outcome: :error,
-            error: Exception.message(exception)
+            error: crash_text(exception, __STACKTRACE__)
           })
 
         EventStore.append(span)
@@ -164,11 +165,42 @@ defmodule Skein.Runtime.Trace do
           Map.merge(metadata, %{
             duration_us: duration,
             outcome: :error,
-            error: Exception.message(exception)
+            error: crash_text(exception, __STACKTRACE__)
           })
 
         EventStore.append(span)
         reraise exception, __STACKTRACE__
+    end
+  end
+
+  @doc """
+  Why a process crashed, as text for the event log. All events that a crash causes say the
+  same: that of the tool which failed, and that of the agent which it took down.
+  """
+  @spec crash_text(term(), Exception.stacktrace()) :: String.t()
+  def crash_text(reason, stacktrace) do
+    case Exception.normalize(:error, reason, stacktrace) do
+      # The error of a failed `!`.
+      %ErlangError{original: error} -> error_text(error)
+      exception -> Exception.message(exception)
+    end
+  end
+
+  @doc "An error of the program as text, with the names that the program uses."
+  @spec error_text(term()) :: String.t()
+  def error_text(error) do
+    case JsonSchema.encode_for_log(error) do
+      # A variant that more than one enum has, such as NotFound.
+      ":" <> name when is_atom(error) -> Macro.camelize(name)
+      text when is_binary(text) -> text
+      value -> encode(value)
+    end
+  end
+
+  defp encode(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _not_text} -> inspect(value)
     end
   end
 end

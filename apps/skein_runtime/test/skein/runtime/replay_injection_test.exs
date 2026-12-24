@@ -13,6 +13,7 @@ defmodule Skein.Runtime.ReplayInjectionTest do
   alias Skein.Runtime.Http
   alias Skein.Runtime.Llm
   alias Skein.Runtime.Replay
+  alias Skein.Runtime.ReplayError
   alias Skein.Runtime.Tool
   alias Skein.Runtime.Trace
 
@@ -54,13 +55,8 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         %{"kind" => "llm", "method" => "chat", "model" => "other-model", "response" => "x"}
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:provider_error, "replay", message}} =
-                 Llm.chat("test-model", "sys", "hi", @model_caps)
-
-        assert message =~ "Replay mismatch"
-        assert message =~ "other-model"
-      end)
+      assert difference(trace, fn -> Llm.chat("test-model", "sys", "hi", @model_caps) end) =~
+               "recorded: llm.chat with model 'other-model'\n  now:      llm.chat with model 'test-model'"
     end
 
     test "method mismatch produces a clear error" do
@@ -68,12 +64,8 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         %{"kind" => "llm", "method" => "chat", "model" => "test-model", "response" => "x"}
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:provider_error, "replay", message}} =
-                 Llm.json("test-model", "sys", "hi", %{}, @model_caps)
-
-        assert message =~ "Replay mismatch"
-      end)
+      assert difference(trace, fn -> Llm.json("test-model", "sys", "hi", %{}, @model_caps) end) =~
+               "recorded: llm.chat with model 'test-model'\n  now:      llm.json with model 'test-model'"
     end
 
     test "exhausted trace produces a clear error" do
@@ -81,14 +73,10 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         %{"kind" => "llm", "method" => "chat", "model" => "test-model", "response" => "only"}
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:ok, "only"} = Llm.chat("test-model", "sys", "hi", @model_caps)
-
-        assert {:error, {:provider_error, "replay", message}} =
-                 Llm.chat("test-model", "sys", "hi again", @model_caps)
-
-        assert message =~ "exhausted"
-      end)
+      assert difference(trace, fn ->
+               assert {:ok, "only"} = Llm.chat("test-model", "sys", "hi", @model_caps)
+               Llm.chat("test-model", "sys", "hi again", @model_caps)
+             end) =~ "does not have, or not as often:\n  llm.chat with model 'test-model'"
     end
 
     test "json parses a recorded raw JSON response" do
@@ -253,6 +241,18 @@ defmodule Skein.Runtime.ReplayInjectionTest do
       end)
     end
 
+    test "a recorded body without a status is a mistake in the file, not a lost connection" do
+      trace = [%{"kind" => "http", "url" => "http://localhost:1/x", "response_body" => "hi"}]
+
+      error =
+        assert_raise ReplayError, fn ->
+          Replay.with_replay(trace, fn -> Http.get("http://localhost:1/x", @http_caps) end)
+        end
+
+      assert error.message ==
+               "The recording of http.get http://localhost:1/x has a 'response_body' and no 'status'."
+    end
+
     test "method mismatch produces a clear error" do
       trace = [
         %{
@@ -264,10 +264,8 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         }
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:denied, message}} = Http.get("http://localhost:1/a", @http_caps)
-        assert message =~ "Replay mismatch"
-      end)
+      assert difference(trace, fn -> Http.get("http://localhost:1/a", @http_caps) end) =~
+               "recorded: http.post http://localhost:1/a\n  now:      http.get http://localhost:1/a"
     end
 
     test "url mismatch produces a clear error" do
@@ -281,18 +279,13 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         }
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:denied, message}} = Http.get("http://localhost:1/b", @http_caps)
-        assert message =~ "Replay mismatch"
-        assert message =~ "http://localhost:1/a"
-      end)
+      assert difference(trace, fn -> Http.get("http://localhost:1/b", @http_caps) end) =~
+               "recorded: http.get http://localhost:1/a\n  now:      http.get http://localhost:1/b"
     end
 
     test "exhausted trace produces a clear error" do
-      Replay.with_replay([], fn ->
-        assert {:error, {:denied, message}} = Http.get("http://localhost:1/a", @http_caps)
-        assert message =~ "exhausted"
-      end)
+      assert difference([], fn -> Http.get("http://localhost:1/a", @http_caps) end) =~
+               "does not have, or not as often:\n  http.get http://localhost:1/a"
     end
 
     test "capability checks still apply during replay" do
@@ -308,10 +301,13 @@ defmodule Skein.Runtime.ReplayInjectionTest do
 
       capabilities = [%{kind: "http.out", params: ["api.allowed.com"]}]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:denied, reason}} = Http.get("https://api.blocked.com/x", capabilities)
-        assert reason =~ "not declared"
-      end)
+      # The recorded call is not made, so the program is not the recorded one any more.
+      assert difference(trace, fn ->
+               assert {:error, {:denied, reason}} =
+                        Http.get("https://api.blocked.com/x", capabilities)
+
+               assert reason =~ "not declared"
+             end) =~ "more than the program did:\n  http.get https://api.blocked.com/x"
     end
 
     test "live requests record status and response body for later replay" do
@@ -369,24 +365,15 @@ defmodule Skein.Runtime.ReplayInjectionTest do
         %{"kind" => "tool", "method" => "call", "name" => "other_tool", "response" => %{}}
       ]
 
-      Replay.with_replay(trace, fn ->
-        assert {:error, {:execution_error, "echo", error_message}} =
-                 Tool.call("echo", %{}, @tool_caps)
-
-        assert error_message =~ "Replay mismatch"
-        assert error_message =~ "other_tool"
-      end)
+      assert difference(trace, fn -> Tool.call("echo", %{}, @tool_caps) end) =~
+               "recorded: tool.call of 'other_tool'\n  now:      tool.call of 'echo'"
 
       refute_received {:tool_executed, _}
     end
 
     test "exhausted trace produces a clear error" do
-      Replay.with_replay([], fn ->
-        assert {:error, {:execution_error, "echo", error_message}} =
-                 Tool.call("echo", %{}, @tool_caps)
-
-        assert error_message =~ "exhausted"
-      end)
+      assert difference([], fn -> Tool.call("echo", %{}, @tool_caps) end) =~
+               "does not have, or not as often:\n  tool.call of 'echo'"
 
       refute_received {:tool_executed, _}
     end
@@ -451,6 +438,11 @@ defmodule Skein.Runtime.ReplayInjectionTest do
   # ------------------------------------------------------------------
   # Helpers
   # ------------------------------------------------------------------
+
+  # What a golden test with this body says when it fails.
+  defp difference(trace, body) do
+    assert_raise(ReplayError, fn -> Replay.with_replay(trace, body) end).message
+  end
 
   # Round-trips recorded spans through JSON, oldest first, the way a
   # trace file written to disk would look.

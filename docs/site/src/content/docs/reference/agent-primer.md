@@ -30,7 +30,7 @@ test/*.skein    -- test modules
 | `skein test` | Run all `test`/`scenario` declarations in `src/` and `test/`, or in one file: `skein test <file>` |
 | `skein run` | Start the service (HTTP handlers; `--port <n>`, default 4000), or serve one file: `skein run <file>` |
 | `skein compile <file>` | Check a single file |
-| `skein trace` | Show the newest events that `skein run` stored (`--last <n>`, `--kind <kind>`) |
+| `skein trace` | Show the newest events that `skein run` stored (`--last <n>`, `--kind <kind>`, `--run <path or id>`). `--golden <file>` saves a run for a golden test |
 | `skein agents` | Regenerate the generated block of this file |
 | `skein mcp` | Start the Skein MCP server (stdio) for spec lookup, docs search, and compile checks |
 

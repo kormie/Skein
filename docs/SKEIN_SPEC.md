@@ -506,8 +506,8 @@ its model calls. So a failure to expect, such as an outage of another service, i
 handled with a `match` in the agent than with a crash.
 
 A count or a period that is not a positive number is an `E0041`, and a supervisor
-without children a warning (`E0042`). The event log has a `:supervisor` event for each
-`:child_started`, `:child_ended` (with the reason) and `:gave_up`.
+without children a warning (`E0042`). The event log has each start and each end of an agent,
+with the name of its supervisor, and an event when a supervisor gives up.
 
 ### 3.10 Tests
 
@@ -633,6 +633,31 @@ repeatable CLI flag `skein test --allow-live <effect>[:<scope>]`: `--allow-live 
 permits exactly that host, a scopeless `--allow-live model` permits every model, and the gatable
 effect tokens are `http.out`, `model`, `uuid`, `instant`. Outside `skein test` (i.e. `skein run` in
 production) no policy is active and effects resolve straight to live.
+
+**Golden tests.** `golden "..." from trace "<file>" { ... }` runs its body against the recording
+of an earlier run, which `skein trace --golden <file>` takes out of the event log (§6.10). A
+relative path is one in the project's directory. The body, and the agents and `process.spawn` tasks
+that it starts, get what the recording has:
+
+| Effect | In a golden test |
+|---|---|
+| `http.*`, `llm.*`, `tool.call` | the recorded answer or error, if the program asks for what was recorded: the same method and URL, model, tool, system prompt, input and request body. The implementation of a tool does not run |
+| `uuid.new`, `instant.now` | the recorded value |
+| `Agent.start`, `Agent.resume` | an agent with the recorded id. It must go through the recorded phases, suspend for the recorded reason, and end or crash as recorded |
+| `process.spawn` with work | the work runs. It must end or crash as recorded |
+| everything else | as in a `scenario` |
+
+`start`, `resume` and `process.spawn` with work return when the agent or task has nothing left to
+do, so the body sees what it did. Timers and the handlers of messages are runs of their own: a
+golden test gives them no answers. A call that crashed in the run crashes in the test too.
+
+A difference fails the test. So does a call that the recording does not have, and a recorded call
+that the program does not make. Like a blocked live effect, a difference is raised
+(`Skein.Runtime.ReplayError`) and is never an `Err`, so a fallback in the program cannot hide it.
+
+The file is a JSON array of events, oldest first. A field that is left out is not compared, so a
+person can write or shorten one. A mistake in it fails the test. It holds prompts, answers and
+data as plain text.
 
 ### 3.11 Expressions
 
@@ -1308,7 +1333,13 @@ with a reason, if the arrow is missing, if the agent is not suspended, or if no
 agent with this id is running, because it has finished or the service was
 restarted.
 
-Both calls are effects like `process.spawn` (§6.11): they are in the event log, and
+**In the event log** (§6.10) is the whole life of an agent: the start, each change of
+phase, each `suspend` with its reason, each resume, and the end, or the crash with its
+reason. Every one of these events has the name and the id of the agent, so `skein trace`
+tells a person what an agent waits for and which id to resume. An agent that is killed, or
+that runs when the service stops, leaves no last event.
+
+Both calls are effects like `process.spawn` (§6.11), and
 a `test` body cannot make them (`E0029`). Elixir code resumes an agent by process
 id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 
@@ -1341,7 +1372,18 @@ all handlers of a node share, so two handlers of one queue or topic need differe
 
 ### 6.10 Trace and Event Store
 
-All runtime events — effect spans, trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
+All runtime events — effect spans, the runs of handlers, the lives of agents (§6.8), trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
+
+An effect that runs leaves an event, with what was called and how it ended. What a program
+writes itself (`emit`, `event.log`, `trace.annotate`) is there as it was written, and
+`idempotent` leaves an event when it skips a handler. The events of `http.*`, `llm.*` and
+`tool.call` also have what was sent and what came back, because a golden test (§3.10) needs
+both. Two things are left out on purpose. The headers of a request can hold a password. The records of `store.*` and the
+messages of `queue.publish` and `topic.publish` are of no use to a golden test, and the log
+should not be one more copy of the data.
+
+A **run** is everything that one HTTP request, message, tick of a schedule or firing of a
+timer caused, with the agents and tasks that it started. Its events have the same `run`.
 
 ```
 trace.annotate(key: String, value: String) -> ()             -- add metadata to current span
@@ -1387,7 +1429,8 @@ take down the caller. A task whose function returns an `Err` crashes with it
 
 The optional `work` argument is a `&fn` reference to a zero-parameter
 function in the same module; the function runs inside the supervised
-task. Without `work`, the task is a named no-op recorded in the trace.
+task, and a second event says how it ended. Without `work`, the task is a
+named no-op recorded in the trace.
 The same applies to timers: with `work`, the function runs in a
 supervised task each time the timer fires; without it, each fire records
 a named no-op span.

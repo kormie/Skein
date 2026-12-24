@@ -9,7 +9,7 @@ defmodule Skein.CLI.TraceTest do
   alias Skein.CLI.{Json, Render}
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.EventStore.{Persistence, SqliteBackend}
-  alias Skein.Runtime.Trace
+  alias Skein.Runtime.{Run, Trace}
 
   @tmp_dir Path.expand("../../tmp/trace_test", __DIR__)
 
@@ -247,10 +247,10 @@ defmodule Skein.CLI.TraceTest do
         {%{kind: :process, method: :spawn, task: "sync", pool: "background"}, "sync"},
         {%{kind: :user_event, event: "user.login", data: %{}}, "user.login"},
         {%{kind: :annotation, key: "user", value: "Bob"}, "user"},
-        {%{kind: :supervisor, event: :child_started, supervisor: "Main", child: "Poller"},
-         "Poller"},
-        {%{kind: :supervisor, event: :child_ended, child: "Mailer", reason: "no connection"},
-         "Mailer"}
+        {%{kind: :idempotent, method: :skip, key: "n-1"}, "n-1"},
+        {%{kind: :agent, method: :start, agent: "Poller", supervisor: "Main"}, "Poller"},
+        {%{kind: :supervisor, method: :gave_up, supervisor: "Main", reason: "Main gave up"},
+         "Main"}
       ]
 
       service_recorded(tmp, Enum.map(events, &elem(&1, 0)))
@@ -260,10 +260,288 @@ defmodule Skein.CLI.TraceTest do
 
       assert targets(CLI.trace([tmp, "--last", "1", "--kind", "handler"])) == ["/users/7"]
 
-      # Which child it was does not replace what happened to it, and why.
-      assert {:ok, result} = CLI.trace([tmp, "--kind", "supervisor"])
-      assert Render.trace(result) =~ "[supervisor] child_started Poller"
-      assert Render.trace(result) =~ "[supervisor] child_ended Mailer no connection"
+      assert {:ok, result} = CLI.trace([tmp, "--last", "2"])
+      assert Render.trace(result) =~ "[agent] Poller started by supervisor 'Main'\n"
+      assert Render.trace(result) =~ "[supervisor] Main gave up\n"
+    end
+  end
+
+  # The runs of a service: each is what one trigger caused, oldest first.
+  defp service_ran(project_dir, runs) do
+    :ok = Persistence.enable(db_path(project_dir))
+    for {run, spans} <- runs, do: Run.within(%{run: run}, fn -> record_all(spans) end)
+    stop_service()
+    EventStore.clear()
+  end
+
+  defp record_all(spans), do: Enum.each(spans, &Trace.record_span/1)
+
+  defp without_times(trace), do: Regex.replace(~r/  \S+Z \[/, trace, "  [")
+
+  defp request(path), do: %{kind: :handler, method: :get, path: path, outcome: :ok}
+
+  # What an agent with the id "a1" that waits for a person writes.
+  defp waiting_agent do
+    for event <- [
+          %{method: :start},
+          %{method: :transition, phase: "Triage", to: "Review"},
+          %{method: :suspend, phase: "Review", reason: "Approve the refund for ticket t-1?"}
+        ],
+        do: Map.merge(event, %{kind: :agent, agent: "Refund", instance_id: "a1", by: "a1"})
+  end
+
+  describe "what an agent did" do
+    test "is a sentence, with the reason and the id that a person needs", %{tmp_dir: tmp} do
+      service_ran(tmp, [{"r1", waiting_agent() ++ [request("/refunds")]}])
+      assert {:ok, result} = CLI.trace([tmp, "--kind", "agent"])
+
+      assert without_times(Render.trace(result)) == """
+             Traces (3):
+               [agent] Refund suspended in Review: Approve the refund for ticket t-1? (id a1)
+               [agent] Refund went from Triage to Review (id a1)
+               [agent] Refund started (id a1)
+             """
+
+      assert %{
+               run: "r1",
+               instance_id: "a1",
+               phase: "Review",
+               reason: "Approve the refund for ticket t-1?"
+             } = hd(Json.trace({:ok, result}).data.spans)
+    end
+  end
+
+  describe "--run" do
+    test "keeps the newest run with this path, or this id", %{tmp_dir: tmp} do
+      service_ran(tmp, [
+        {"r1", [http_span("/1"), request("/a")]},
+        {"r2", [http_span("/2"), request("/a")]},
+        {"r3", [http_span("/3"), request("/b")]}
+      ])
+
+      assert targets(CLI.trace([tmp, "--run", "/a"])) == ["/a", "/2"]
+      assert targets(CLI.trace([tmp, "--run", "r1"])) == ["/a", "/1"]
+      assert targets(CLI.trace([tmp, "--run", "/a", "--kind", "http"])) == ["/2"]
+      assert targets(CLI.trace([tmp, "--run", "/a", "--last", "1"])) == ["/a"]
+    end
+
+    test "knows a run by an agent in it, also after a later request", %{tmp_dir: tmp} do
+      finish = %{kind: :agent, method: :stop, agent: "Refund", instance_id: "a1", by: "a1"}
+
+      service_ran(tmp, [
+        {"r1", waiting_agent() ++ [request("/refunds")]},
+        {"r2", [request("/refunds/a1/approve")]},
+        {"r1", [Map.put(finish, :phase, "Refund")]}
+      ])
+
+      for what <- ["a1", "Refund", "/refunds"] do
+        assert {:ok, %{count: 5}} = result = CLI.trace([tmp, "--run", what])
+        assert Render.trace(elem(result, 1)) =~ "[agent] Refund finished in Refund (id a1)"
+      end
+    end
+
+    test "is not led to a later request by a resume that was refused there", %{tmp_dir: tmp} do
+      refused = %{
+        kind: :agent,
+        method: :resume,
+        agent: "Refund",
+        instance_id: "a1",
+        outcome: :error,
+        error: "Refund 'a1' is not suspended"
+      }
+
+      service_ran(tmp, [
+        {"r1", waiting_agent() ++ [request("/refunds")]},
+        {"r2", [refused, request("/refunds/a1/approve")]}
+      ])
+
+      for what <- ["a1", "Refund"] do
+        assert targets(CLI.trace([tmp, "--run", what])) == ~w(/refunds Refund Refund Refund)
+      end
+    end
+
+    test "knows a run by what started it, and not by what it sent", %{tmp_dir: tmp} do
+      publish = &%{kind: &1, method: :publish, queue: "orders", topic: "alerts", outcome: :ok}
+
+      service_ran(tmp, [
+        {"by-queue", [%{kind: :queue, queue: "orders", outcome: :ok}]},
+        {"by-topic", [%{kind: :topic, topic: "alerts", outcome: :ok}]},
+        {"by-cron", [%{kind: :schedule, cron: "0 9 * * *", outcome: :ok}]},
+        {"by-timer", [%{kind: :timer, event: :fire, task: "remind", outcome: :ok}]},
+        {"by-task", [%{kind: :process, method: :spawn, task: "sync", instance_id: "t1"}]},
+        {"sender", [publish.(:queue), publish.(:topic), request("/orders")]}
+      ])
+
+      for {what, run} <- [
+            {"orders", "by-queue"},
+            {"alerts", "by-topic"},
+            {"0 9 * * *", "by-cron"},
+            {"remind", "by-timer"},
+            {"sync", "by-task"}
+          ] do
+        result = CLI.trace([tmp, "--run", what])
+        assert %{data: %{spans: [%{run: ^run}]}} = Json.trace(result)
+      end
+    end
+
+    test "knows a request by its method too", %{tmp_dir: tmp} do
+      service_ran(tmp, [
+        {"r1", [%{request("/notes") | method: :post}]},
+        {"r2", [request("/notes")]}
+      ])
+
+      for {what, run} <- [
+            {"/notes", "r2"},
+            {"POST /notes", "r1"},
+            {"post /notes", "r1"},
+            {"GET /notes", "r2"}
+          ] do
+        result = CLI.trace([tmp, "--run", what])
+        assert %{data: %{spans: [%{run: ^run}]}} = Json.trace(result)
+      end
+    end
+
+    test "that is not there is an error that says what it can be", %{tmp_dir: tmp} do
+      service_ran(tmp, [{"r1", [request("/a")]}])
+
+      for args <- [[], ["--golden", "x.json"]] do
+        assert {:error, message} = CLI.trace([tmp, "--run", "/b" | args])
+        assert message =~ "No run is called '/b'"
+        assert message =~ "path of a request"
+        assert message =~ "id of an agent"
+      end
+    end
+  end
+
+  describe "--golden" do
+    setup %{tmp_dir: tmp}, do: %{golden: Path.join(tmp, "traces/run.json")}
+
+    defp recorded(file), do: file |> File.read!() |> Jason.decode!()
+
+    test "saves the newest run with something to replay, and says what it saved",
+         %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [
+        {"r1", [http_span("/1"), request("/a")]},
+        {"r2", [http_span("/2", %{status: 200}), llm_span(), request("/a")]},
+        {"r3", [request("/health")]}
+      ])
+
+      assert {:ok, result} = CLI.trace([tmp, "--golden", file])
+
+      assert without_times(Render.trace(result)) == """
+             Saved this run to #{file}. A golden test needs 2 of its 3 events:
+               [http] get /2 -> 200 ok (1.5ms)
+               [llm] chat m ok (3.2ms)
+               [handler] get /a ok
+             The file holds prompts, answers and data as plain text. Read it before you commit it.
+             """
+
+      # Not when it was, or how long it took: that is another one each time.
+      assert recorded(file) == [
+               %{"kind" => "http", "method" => "get", "url" => "/2", "status" => 200},
+               %{"kind" => "llm", "method" => "chat", "model" => "m"}
+             ]
+
+      assert %{ok: true, data: %{golden: ^file, count: 3}} = Json.trace({:ok, result})
+    end
+
+    test "saves the run of --run, over an earlier recording", %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [
+        {"r1", [http_span("/1"), request("/a")]},
+        {"r2", [http_span("/2"), request("/b")]}
+      ])
+
+      for {path, url} <- [{"/b", "/2"}, {"/a", "/1"}] do
+        assert {:ok, _} = CLI.trace([tmp, "--golden", file, "--run", path])
+        assert [%{"url" => ^url}] = recorded(file)
+      end
+    end
+
+    test "passes over newer runs of that name without anything to replay",
+         %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [
+        {"r1", [http_span("/1"), %{request("/notes") | method: :post}]},
+        {"r2", [%{kind: :store, method: :query, table: "notes"}, request("/notes")]}
+      ])
+
+      assert {:ok, _} = CLI.trace([tmp, "--golden", file, "--run", "/notes"])
+      assert [%{"url" => "/1"}] = recorded(file)
+    end
+
+    test "writes where the test of the project reads", %{tmp_dir: tmp} do
+      service_ran(tmp, [{"r1", [http_span("/1"), request("/a")]}])
+      on_exit(fn -> File.rm_rf!("traces") end)
+
+      # Started somewhere else.
+      assert {:ok, result} = CLI.trace([tmp, "--golden", "traces/run.json"])
+      assert [%{"url" => "/1"}] = recorded(Path.join(tmp, "traces/run.json"))
+      refute File.exists?("traces/run.json")
+
+      shown = Path.relative_to_cwd(Path.join(tmp, "traces/run.json"))
+      assert result.golden == shown
+      assert Render.trace(result) =~ "Saved this run to #{shown}. "
+
+      # In the project, as the docs do it.
+      File.cd!(tmp, fn ->
+        assert {:ok, %{golden: "traces/again.json"}} =
+                 CLI.trace(["--golden", "traces/again.json"])
+
+        assert [%{"url" => "/1"}] = recorded("traces/again.json")
+      end)
+    end
+
+    test "saves all events of a long run", %{tmp_dir: tmp, golden: file} do
+      calls = for i <- 1..30, do: http_span("/#{i}")
+      service_ran(tmp, [{"r1", calls ++ [request("/a")]}])
+
+      assert {:ok, _} = CLI.trace([tmp, "--golden", file])
+      assert Enum.map(recorded(file), & &1["url"]) == for(i <- 1..30, do: "/#{i}")
+    end
+
+    test "does not save a run that is still at work", %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [
+        {"no-end", [http_span("/1")]},
+        {"agent-at-work", Enum.take(waiting_agent(), 2) ++ [request("/refunds")]}
+      ])
+
+      for {run, who} <- [
+            {"no-end", "what started the run was still at work"},
+            {"agent-at-work", "Refund (id a1) was still at work"}
+          ] do
+        assert {:error, message} = CLI.trace([tmp, "--golden", file, "--run", run])
+        assert message =~ "The run #{run} has not ended"
+        assert message =~ who
+        assert message =~ "--run"
+      end
+
+      refute File.exists?(file)
+    end
+
+    test "says so if there is nothing to replay", %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [{"r1", [%{kind: :store, method: :put, table: "t"}, request("/a")]}])
+
+      assert {:error, message} = CLI.trace([tmp, "--golden", file])
+      assert message =~ "There is no run to save"
+
+      assert {:error, message} = CLI.trace([tmp, "--golden", file, "--run", "/a"])
+      assert message =~ "A golden test could replay nothing of '/a'"
+      refute File.exists?(file)
+    end
+
+    test "is a whole run", %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [{"r1", [http_span("/1"), request("/a")]}])
+
+      for args <- [["--last", "3"], ["--kind", "http"]] do
+        assert {:error, message} = CLI.trace([tmp, "--golden", file | args])
+        assert message =~ "Leave out --last and --kind"
+      end
+    end
+
+    test "names the file that it cannot write", %{tmp_dir: tmp} do
+      service_ran(tmp, [{"r1", [http_span("/1"), request("/a")]}])
+
+      assert {:error, message} = CLI.trace([tmp, "--golden", tmp])
+      assert message =~ "Cannot write #{tmp}: "
     end
   end
 end

@@ -418,10 +418,9 @@ defmodule Skein.CLI.RunTest do
       port = get_free_port()
       assert {:ok, pid} = CLI.run([tmp, "--no-persist", "--port", "#{port}"])
 
-      events = Skein.Runtime.EventStore.query(kind: :supervisor, event: :child_started)
-      assert [event] = events
+      assert [event] = Skein.Runtime.EventStore.query(kind: :agent, method: :start)
       assert event.supervisor == "Main"
-      assert event.child == "Worker"
+      assert event.agent == "Worker"
 
       GenServer.stop(pid)
     end
@@ -496,11 +495,22 @@ defmodule Skein.CLI.RunTest do
       GenServer.stop(pid)
       Skein.Runtime.EventStore.Persistence.flush()
 
-      # `skein trace` names the agent.
-      assert {:ok, %{spans: spans}} = CLI.trace([tmp, "--kind", "agent"])
+      # All that a person needs to know is in `skein trace`.
+      assert {:ok, trace} = CLI.trace([tmp, "--kind", "agent"])
+      lines = trace |> Skein.CLI.Render.trace() |> String.split("\n", trim: true)
 
-      assert [{"resume", "Review"}, {"resume", "Review"}, {"start", "Review"}] =
-               Enum.map(spans, &{to_string(&1.method), &1.target})
+      assert [_header, refused | life] =
+               Enum.map(lines, &Regex.replace(~r/^.*\[agent\] /, &1, ""))
+
+      assert refused =~ "Resume refused: No Review with id '#{id}' is running"
+
+      assert life == [
+               "Review finished in Closed (id #{id})",
+               "Review was resumed and went from Waiting to Closed (id #{id})",
+               "Review suspended in Waiting: Close it? (id #{id})",
+               "Review went to Waiting (id #{id})",
+               "Review started (id #{id})"
+             ]
     end
   end
 
