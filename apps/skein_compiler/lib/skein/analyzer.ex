@@ -18,7 +18,8 @@ defmodule Skein.Analyzer do
 
   ### Name Resolution (E001x)
   - E0010: Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond`
-  - E0011: Duplicate definition (same name declared twice in a scope)
+  - E0011: Duplicate definition (same name declared twice in a scope, or for two parameters, two values of a pattern, or two `given` values)
+  - E0054: Reserved function name (`__...`, `module_info`, and `start_link` where there is an agent)
   - E0012: Missing capability declaration
   - E0013: Target written in an effect call (host, model, topic, queue) not covered by any declaration
 
@@ -78,6 +79,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.AgentChecks
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.Names
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.Scenarios
   alias Skein.Analyzer.Warnings
@@ -427,6 +429,11 @@ defmodule Skein.Analyzer do
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variant_fields(&1, env))
 
+    # An agent inside the module has a run of its own (Pass 9)
+    own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
+    errors = errors ++ Names.check_duplicates(own_declarations, env)
+    errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
+
     # Pass 1: Validate type and enum declarations
     errors = errors ++ validate_declarations(ast.declarations, env)
 
@@ -527,6 +534,9 @@ defmodule Skein.Analyzer do
     phase_atoms = [&Variant.atom/1, &Variant.phase_atom/1]
     errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
     errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
+    errors = errors ++ check_duplicate_definitions(ast.fns, env)
+    errors = errors ++ Names.check_duplicates(ast.handlers ++ ast.fns, env)
+    errors = errors ++ Names.check_reserved(ast.fns, true, env)
     errors = errors ++ AgentChecks.validate_phase_transitions(ast, env)
 
     # Pass 3: Check that all reachable phases have handlers

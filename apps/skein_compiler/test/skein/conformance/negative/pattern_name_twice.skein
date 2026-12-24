@@ -1,0 +1,13 @@
+-- expect: E0011
+-- A pattern does not compare. The same name for two values would lose one of them,
+-- so it is an error, and the two are compared in a guard.
+module PatternNameTwice {
+  enum Shape { Rect(width: Int, height: Int), Line(length: Int) }
+
+  fn square(shape: Shape) -> Bool {
+    match shape {
+      Rect(side, side) -> true
+      _ -> false
+    }
+  }
+}

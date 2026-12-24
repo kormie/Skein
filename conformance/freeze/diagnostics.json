@@ -92,6 +92,10 @@
       "category": "Test",
       "severity": "error"
     },
+    "E0054": {
+      "category": "Name",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"

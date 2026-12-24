@@ -305,6 +305,10 @@ params      = (param ("," param)*)?
 param       = lower_ident ":" type_expr
 ```
 
+No two parameters have the same name (`E0011`). A function cannot have a name that the compiled module
+uses itself (`E0054`): one that starts with `__`, `module_info`, and `start_link` in an agent or in a
+module with an agent, which gets the functions of the module.
+
 ### 3.4 Types
 
 ```
@@ -437,7 +441,8 @@ an error (`E0053`), because the test would pass whatever it is. A call that give
 it also does something, such as a write to a store.
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
-scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Because
+scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Each has a name
+of its own (`E0011`). Because
 `store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
 above), `given` is the home for **seeding stateful fixtures** — e.g.
 `given { seeded: store.games.put(Game { ... })! }` pre-populates the scenario-local store the tool
@@ -602,6 +607,10 @@ module/agent and for effect calls with documented signatures (section 6);
 unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
+
+A pattern gives each value a name of its own. The same name twice in one pattern
+is an error (`E0011`). It does not compare the two values. A guard does that:
+`Move(a, b) if a == b -> ...`.
 
 Match arms may carry a guard: `pattern if expr -> body`. The arm is selected
 only when the pattern matches **and** the guard evaluates to `true`; a failing
@@ -1307,7 +1316,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1342,6 +1351,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()` |
