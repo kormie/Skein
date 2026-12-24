@@ -237,8 +237,8 @@ defmodule Skein.PermissionCheckTest do
           enum Phase { Work -> [] }
           on start(u: String) -> { transition(Phase.Work) }
           on phase(Phase.Work) -> {
-            let a = http.get("https://a.example/")
-            let b = http.get("https://b.example/")
+            http.get("https://a.example/")
+            http.get("https://b.example/")
             stop()
           }
         }
@@ -672,7 +672,7 @@ defmodule Skein.PermissionCheckTest do
         enum Phase { Work -> [] }
         on start(u: String) -> { transition(Phase.Work) }
         on phase(Phase.Work) -> {
-          let paid = tool.call(Bank.Pay, {})
+          tool.call(Bank.Pay, {})
           stop()
         }
       }

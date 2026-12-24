@@ -134,7 +134,7 @@ handler http POST "/orders" (req) -> {
 }
 ```
 
-The compiler warns about `let order = req.json[CreateOrder]()` if nothing looks at `order` after that (W0001), because the handler then goes on with a body that may be wrong.
+The compiler warns about `let order = req.json[CreateOrder]()` if nothing looks at `order` after that, and about a line that has only the call (W0001). In both, the handler goes on with a body that may be wrong.
 
 ### Size of the Request Body
 

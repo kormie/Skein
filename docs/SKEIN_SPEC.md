@@ -1661,7 +1661,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
 | E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, a call that takes none and has one, or a call of `json` without one (§3.4) |
-| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, or a value in `given` that is not used and has no effect of its own |
+| W0001 | Warning | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

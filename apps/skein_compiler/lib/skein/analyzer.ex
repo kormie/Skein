@@ -505,6 +505,9 @@ defmodule Skein.Analyzer do
     own_caps_env = %{env | capabilities: Map.get(env, :own_capabilities, env.capabilities)}
     errors = errors ++ Warnings.check_unused_capabilities(all_decls, own_caps_env)
 
+    # Pass 9: Unused binding warnings
+    errors = errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
+
     # Only a handler can call idempotent(), and not a fn
     errors ++ check_idempotent_in_agent_fns(ast.fns, env)
   end

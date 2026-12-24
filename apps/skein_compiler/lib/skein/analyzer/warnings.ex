@@ -2,7 +2,7 @@ defmodule Skein.Analyzer.Warnings do
   @moduledoc """
   Finds what a program declares and does not use, and matches that may miss a value.
 
-  - W0001: a `let`, or a value in `given`, that nothing uses.
+  - W0001: a `let`, a value in `given`, or the result of a `json`, that nothing uses.
   - W0002: a capability that no effect and no handler needs.
   - W0004: a match in which a variant only has arms for some values of its data.
   """
@@ -72,11 +72,14 @@ defmodule Skein.Analyzer.Warnings do
   # ------------------------------------------------------------------
 
   @unused_hint "Remove this binding or prefix with _ to indicate it is intentionally unused"
+  @unused_json_hint "Nothing looks at this result, and it is an Err if the JSON does not fit the " <>
+                      "type. Put a '?' after the call to stop there, or match on"
 
   @doc """
   W0001: warn on `let` bindings that are never referenced (unless prefixed
-  with `_`), in functions, handlers and tests, and on values in `given` that are
-  not used either and have no effect of their own.
+  with `_`), in functions, handlers and tests, on a `json` there that has a line
+  to itself, and on values in `given` that are not used either and have no effect
+  of their own.
   """
   @spec check_unused_bindings_in_declarations([struct()], map()) :: [Error.t()]
   def check_unused_bindings_in_declarations(declarations, env) do
@@ -114,30 +117,27 @@ defmodule Skein.Analyzer.Warnings do
   end
 
   defp unused_bindings(body, %{meta: fn_meta}) do
+    file = Map.get(fn_meta, :file, "unknown")
     let_bindings = collect_let_bindings(body)
     referenced = collect_referenced_identifiers(body)
 
     # A name with a `_` in front is not used on purpose.
-    for %AST.Let{name: name} = binding <- let_bindings,
-        name not in referenced and not String.starts_with?(name, "_"),
-        do: unused_binding(binding, Map.get(fn_meta, :file, "unknown"))
+    unused =
+      for %AST.Let{name: name} = binding <- let_bindings,
+          name not in referenced and not String.starts_with?(name, "_"),
+          do: unused_binding(binding, file)
+
+    unused ++ unused_json(body, file)
   end
 
   defp unused_binding(%AST.Let{name: name, value: value, meta: meta} = binding, file) do
-    warning = %Error{
-      code: "W0001",
-      severity: :warning,
-      message: "Unused binding '#{name}'",
-      location: Analyzer.location_from_meta(meta, file)
-    }
+    warning = unused("binding '#{name}'", meta, file)
 
-    if json_result?(value) do
+    if json_call(value) do
       # No edit: `_name` would hide that nothing checks the JSON
       %{
         warning
-        | fix_hint:
-            "Nothing looks at this result, and it is an Err if the JSON does not fit the " <>
-              "type. Put a '?' after the call to stop there, or match on '#{name}'",
+        | fix_hint: "#{@unused_json_hint} '#{name}'",
           fix_code: "match #{name} { Ok(value) -> ... Err(reasons) -> ... }",
           fix_changes: :code
       }
@@ -155,14 +155,40 @@ defmodule Skein.Analyzer.Warnings do
     end
   end
 
-  # `req.json[T]()`, `msg.json[T]()` or `llm.json[T](...)`, without a `?` or `!`
-  defp json_result?(%AST.Call{
-         target: %AST.FieldAccess{field: "json"},
-         type_param: %AST.TypeRef{}
-       }),
-       do: true
+  # `req.json[T]()` on a line of its own looks as if it checks the body. Only the last
+  # expression of a block gives its value to something.
+  defp unused_json(body, file) do
+    for %AST.Block{expressions: expressions} <- AST.walk(body),
+        expression <- Enum.drop(expressions, -1),
+        %AST.Call{target: %{subject: %{name: name}}, meta: meta} <- [json_call(expression)],
+        do: %{
+          unused("result of '#{name}.json'", meta, file)
+          | fix_hint: "#{@unused_json_hint} it"
+        }
+  end
 
-  defp json_result?(_value), do: false
+  defp unused(what, meta, file) do
+    %Error{
+      code: "W0001",
+      severity: :warning,
+      message: "Unused #{what}",
+      location: Analyzer.location_from_meta(meta, file)
+    }
+  end
+
+  # The call of `json` that the value comes from, if its result is still a Result
+  defp json_call(
+         %AST.Call{
+           target: %AST.FieldAccess{subject: %AST.Identifier{}, field: "json"},
+           type_param: %AST.TypeRef{}
+         } = call
+       ),
+       do: call
+
+  defp json_call(%AST.Pipe{right: right}), do: json_call(right)
+  defp json_call(%AST.Block{expressions: expressions}), do: json_call(List.last(expressions))
+  defp json_call(%AST.Match{arms: arms}), do: Enum.find_value(arms, &json_call(&1.body))
+  defp json_call(_value), do: nil
 
   defp collect_let_bindings(%AST.Block{expressions: exprs}) do
     Enum.flat_map(exprs, &collect_let_bindings/1)
@@ -203,6 +229,14 @@ defmodule Skein.Analyzer.Warnings do
 
   defp collect_referenced_identifiers(%AST.Idempotent{key: key}) do
     collect_referenced_identifiers(key)
+  end
+
+  defp collect_referenced_identifiers(%AST.Emit{fields: fields}) do
+    Enum.flat_map(fields, fn {_key, value} -> collect_referenced_identifiers(value) end)
+  end
+
+  defp collect_referenced_identifiers(%AST.Suspend{reason: reason}) do
+    collect_referenced_identifiers(reason)
   end
 
   defp collect_referenced_identifiers(%AST.BinaryOp{left: left, right: right}) do

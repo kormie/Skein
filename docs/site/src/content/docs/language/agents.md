@@ -360,8 +360,8 @@ agent SessionTracker {
   }
 
   on phase(Phase.Active) -> {
-    let user = memory.get("current_user")!
-    let keys = memory.list("user:")
+    trace.annotate("user", memory.get("current_user")!)
+    trace.annotate("keys", memory.list("user:"))
     memory.delete("old_key")
     stop()
   }

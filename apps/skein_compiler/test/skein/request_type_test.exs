@@ -467,6 +467,71 @@ defmodule Skein.RequestTypeTest do
       end
     end
 
+    test "is a warning however the program gets to it" do
+      for call <- [
+            "{ req.json[Order]() }",
+            "match 1 { 1 -> req.json[Order]() _ -> Result.err(\"\") }",
+            ~s/"m" |> llm.json[Int]("s", "i")/
+          ] do
+        source = handler("let a = #{call}\nrespond.json(200, 1)")
+        assert [%{code: "W0001", edit_kind: nil, fix_hint: hint}] = warnings(source)
+        assert hint =~ "Put a '?' after the call"
+      end
+    end
+
+    test "is a warning without a name for it too" do
+      for {call, name} <- [
+            {"req.json[Order]()", "req.json"},
+            {"{ req.json[Order]() }", "req.json"},
+            {~s|llm.json[Int]("m", "s", "i")|, "llm.json"}
+          ] do
+        assert [%{code: "W0001", severity: :warning} = warning] =
+                 warnings(handler("#{call}\nrespond.json(200, 1)"))
+
+        assert warning.message == "Unused result of '#{name}'"
+
+        assert warning.fix_hint ==
+                 "Nothing looks at this result, and it is an Err if the JSON does not fit the " <>
+                   "type. Put a '?' after the call to stop there, or match on it"
+
+        # The last value of a body is its result
+        assert warnings(handler("match #{call} { Ok(_) -> 1 Err(_) -> 2 }")) == []
+        assert warnings(handler(call)) == []
+        assert warnings(handler("#{call}?\nrespond.json(200, 1)")) == []
+      end
+    end
+
+    test "is a warning in an agent too" do
+      agent = fn start, phase ->
+        """
+        agent Bot {
+          capability model("anthropic", "m")
+          capability event.log("bot")
+          enum Phase { A -> [] }
+          fn one() -> Int { #{start} 1 }
+          on start(n: Int) -> { #{start} transition(Phase.A) }
+          on phase(Phase.A) -> { #{phase} }
+        }
+        """
+      end
+
+      let = ~s|let order = llm.json[Int]("m", "s", "i")|
+      assert [in_fn, in_start, in_phase] = warnings(agent.("let spare = 1", "#{let} stop()"))
+
+      for warning <- [in_fn, in_start],
+          do:
+            assert(
+              %{code: "W0001", fix_code: "_spare", message: "Unused binding 'spare'"} = warning
+            )
+
+      assert %{code: "W0001", message: "Unused binding 'order'", fix_hint: hint} = in_phase
+      assert hint =~ "Put a '?' after the call"
+
+      for use <- ["emit Seen { order: name }", "suspend(name)", ~s|suspend("${name}")|] do
+        assert warnings(agent.("", ~s|let name = "a" #{use}|)) == [], use
+      end
+    end
+
     test "is an ordinary unused name if '?' looked at it" do
       source = handler(~s|let order = req.json[Order]()? respond.json(201, "ok")|)
       assert [%{code: "W0001", fix_code: "_order", edit_kind: :replace}] = warnings(source)
