@@ -2,8 +2,9 @@ defmodule Skein.Runtime.Router do
   @moduledoc """
   Makes a plug from the HTTP handlers of compiled Skein modules.
 
-  It answers 404 if no handler has the route, 405 for a method that it does not know, and 500
-  if the handler fails. The 500 does not say why. All other answers come from
+  It answers 404 if no handler has the route, 405 for a method that it does not know, 413
+  for a body of more than 8 MB, and 500 if the handler fails. The 500 does not say why. All
+  other answers come from
   `Skein.Runtime.Handler`, also the 400 for a body that does not fit the `T` of
   `req.json[T]`, and the 409 for an `idempotent` key that another run holds.
 
@@ -15,6 +16,11 @@ defmodule Skein.Runtime.Router do
 
   alias Skein.Runtime.Handler
   alias Skein.Runtime.HandlerError
+
+  # The largest request body, in bytes. The whole body is in memory while its handler runs,
+  # so there has to be a limit. Phoenix has the same one, and it is ample for JSON. The page
+  # about handlers names it.
+  @max_body_bytes 8_000_000
 
   @doc """
   Returns a plug for the handlers of one module.
@@ -96,13 +102,48 @@ defmodule Skein.Runtime.Router do
   """
   @spec dispatch_multi(Plug.Conn.t(), [module()]) :: Plug.Conn.t()
   def dispatch_multi(conn, skein_modules) do
-    conn = read_body_if_needed(conn)
+    case read_body(conn, "") do
+      {:ok, body, conn} ->
+        answer(conn, skein_modules, body)
 
+      {:too_large, conn} ->
+        error = %{error: "Request body too large", max_bytes: @max_body_bytes}
+        send_error(conn, 413, error)
+
+      {:error, reason} ->
+        Logger.warning("Skein router: failed to read request body: #{inspect(reason)}")
+        send_error(conn, 400, %{error: "Bad Request"})
+    end
+  end
+
+  # A server may hand over the body in several pieces.
+  defp read_body(conn, read) do
+    case Plug.Conn.read_body(conn, length: @max_body_bytes) do
+      {_, piece, conn} when byte_size(read) + byte_size(piece) > @max_body_bytes ->
+        {:too_large, conn}
+
+      {:more, piece, conn} ->
+        read_body(conn, read <> piece)
+
+      {:ok, piece, conn} ->
+        {:ok, read <> piece, conn}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp send_error(conn, status, error) do
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(status, Jason.encode!(error))
+  end
+
+  defp answer(conn, skein_modules, body) do
     case method_atom(conn.method) do
       {:ok, method} ->
         path = conn.request_path
         headers = Map.new(conn.req_headers)
-        body = conn.assigns[:raw_body] || ""
 
         attempt_modules(conn, skein_modules, method, path, headers, body)
 
@@ -147,21 +188,6 @@ defmodule Skein.Runtime.Router do
   # ------------------------------------------------------------------
   # Helpers
   # ------------------------------------------------------------------
-
-  defp read_body_if_needed(conn) do
-    case Plug.Conn.read_body(conn) do
-      {:ok, body, conn} ->
-        Plug.Conn.assign(conn, :raw_body, body)
-
-      {:more, _partial, conn} ->
-        Logger.warning("Skein router: request body exceeded read limit; treating body as empty")
-        Plug.Conn.assign(conn, :raw_body, "")
-
-      {:error, reason} ->
-        Logger.warning("Skein router: failed to read request body: #{inspect(reason)}")
-        Plug.Conn.assign(conn, :raw_body, "")
-    end
-  end
 
   # The method comes from outside. If any text became an atom, a client could fill the
   # table of atoms, and the VM would stop.

@@ -106,6 +106,16 @@ module OrderService {
 }
 ```
 
+### Size of the Request Body
+
+A request body can have up to 8 MB (8,000,000 bytes). For a larger one no handler runs, and the client gets status 413 with this body:
+
+```json
+{"error": "Request body too large", "max_bytes": 8000000}
+```
+
+The whole body is in memory while its handler runs, so the limit is there to protect the service. It is not a setting. Larger files belong in a file store: let the client upload them there, and send the handler their address.
+
 ## Queue Handlers
 
 Queue handlers process messages from named message queues. They are triggered asynchronously when a message is published to the subscribed queue.

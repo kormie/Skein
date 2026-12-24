@@ -364,6 +364,70 @@ defmodule Skein.Runtime.RouterTest do
   # Request body access
   # ------------------------------------------------------------------
 
+  # What a web server may do: hand over the body in small pieces, or fail to read it.
+  defmodule InPieces do
+    def read_req_body(state, _opts), do: Plug.Adapters.Test.Conn.read_req_body(state, length: 3)
+    defdelegate send_resp(state, status, headers, body), to: Plug.Adapters.Test.Conn
+  end
+
+  defmodule Unreadable do
+    def read_req_body(_state, _opts), do: {:error, :closed}
+    defdelegate send_resp(state, status, headers, body), to: Plug.Adapters.Test.Conn
+  end
+
+  describe "the size of a request body" do
+    setup do
+      module =
+        compile_module!("""
+        module RouterBodySize {
+          capability http.in
+
+          handler http POST "/size" (req) -> {
+            respond.json(200, String.length(req.body))
+          }
+
+          handler http POST "/echo" (req) -> {
+            respond.text(200, req.body)
+          }
+        }
+        """)
+
+      %{module: module, limit: 8_000_000}
+    end
+
+    test "up to the limit the handler gets all of it", %{module: module, limit: limit} do
+      conn = call_router(module, :post, "/size", String.duplicate("a", limit))
+      assert {conn.status, conn.resp_body} == {200, "#{limit}"}
+    end
+
+    test "above the limit the answer is 413 and no handler runs", %{module: module, limit: limit} do
+      conn = call_router(module, :post, "/size", String.duplicate("a", limit + 1))
+
+      assert conn.status == 413
+
+      assert Jason.decode!(conn.resp_body) == %{
+               "error" => "Request body too large",
+               "max_bytes" => limit
+             }
+    end
+
+    test "it does not matter in how many pieces it arrives", %{module: module} do
+      text = "one two three four"
+      conn = post_with(InPieces, module, "/echo", text)
+      assert {conn.status, conn.resp_body} == {200, text}
+    end
+
+    test "a body that cannot be read is not an empty body", %{module: module} do
+      conn = post_with(Unreadable, module, "/echo", "text")
+      assert {conn.status, conn.resp_body} == {400, ~s({"error":"Bad Request"})}
+    end
+
+    defp post_with(adapter, module, path, body) do
+      %{adapter: {_, state}} = conn = Plug.Test.conn(:post, path, body)
+      Router.dispatch(%{conn | adapter: {adapter, state}}, module)
+    end
+  end
+
   describe "request body" do
     test "POST handler receives request body" do
       mod =

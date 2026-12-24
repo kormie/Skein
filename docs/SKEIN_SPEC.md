@@ -351,7 +351,8 @@ request. A handler that is left with nothing to answer is an error (`E0011`).
 difference. `/users/me` below `/users/:id` is another: write it above.
 
 An HTTP handler answers with `respond.*`. If its body ends in any other value, the
-answer is that value as JSON, with status 200.
+answer is that value as JSON, with status 200. A request body of more than 8,000,000
+bytes gets status 413, and no handler runs.
 
 **A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
 passed up with `?` or is the last value of the body. A failed handler is treated as

@@ -334,6 +334,7 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - A router made from the `__handlers__/0` of the module (`Skein.Runtime.Router`)
 - Several modules behind one port, with `modules: [...]` in place of `module:`
 - A 500 response and a log entry for a handler that crashes or ends in an `Err`
+- A 413 response for a request body of more than 8 MB
 
 ### `Skein.Runtime.Request`
 
