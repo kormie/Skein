@@ -1,46 +1,22 @@
 defmodule Skein.Runtime.SpawnContext do
   @moduledoc """
-  Propagation of the scenario capability context across spawn boundaries.
+  Hands on what a process knows about its test and its run to the agent or task that it
+  starts.
 
-  The dynamic scenario capability stack (`Skein.Runtime.CapabilityStack`) and the
-  `skein test` effect policy (`Skein.Runtime.TestPolicy`) are **process-scoped**:
-  both live in the process dictionary so production effects resolve exactly as
-  before and tests stay isolated. The process dictionary does **not** cross a
-  process boundary, so work the runtime spawns in a fresh process — a
-  `process.spawn` body, a `timer` task body — would otherwise lose the context
-  and silently fall back to live/default resolution.
+  Both are in the process dictionary, and a new process has an empty one. Without this,
+  the work of a `process.spawn` in a test would send real requests and read the real
+  clock.
 
-  `bind/1` closes that gap. It captures the spawning (or, for timers, the
-  scheduling) process's context *now*, while that process is still on the stack,
-  and returns a zero-arity function that reinstalls the captured context inside
-  the spawned process before running the original work. The capture must happen
-  in the originating process; the restore happens in the spawned one.
+  `bind/1` carries the envelopes of the scenario (`Skein.Runtime.CapabilityStack`) and the
+  policy of `skein test` (`Skein.Runtime.TestPolicy`). The counters for the ids and times
+  of a test are copied, so two tasks can get the same id.
 
-  Two things travel together so spawned work resolves effects identically to
-  inline work:
+  `bind_part/2` is for an agent, or a task of `process.spawn`, which are part of the run of
+  the process that starts them. It carries the run (`Skein.Runtime.Run`) and the replay of
+  a golden test (`Skein.Runtime.Replay`) as well. The work of a timer gets neither, because
+  a timer starts a new run each time it fires.
 
-    * the **capability stack**: the scenario and the envelopes of the tools that are
-      running, so the stand-ins that are in effect when work is spawned also answer
-      inside the body, and a tool that the body calls has its envelope; and
-    * the **test policy**, so blocked-live (`http.out`/`model`) stays blocked and
-      `uuid`/`instant` stay deterministic inside the body.
-
-  In production the stack is empty and no policy is active, so the captured
-  context is empty and the restore is a transparent no-op: spawned work behaves
-  exactly as it did before. The deterministic `uuid`/`instant` counters are copied
-  by value (there is no shared counter across processes), so each spawned body
-  continues its own deterministic sequence from the captured point.
-
-  `bind_part/2` is for an agent, or a task of `process.spawn`: work that belongs to the
-  run of the process that starts it. Two more things travel with it:
-
-    * the **run** (`Skein.Runtime.Run`), so that its events say which run they are from
-      and which part of it made them; and
-    * the **replay** of a golden test (`Skein.Runtime.Replay`), which gives it its own
-      part of the recording.
-
-  The work of a timer has neither. Each firing is a run of its own, long after the
-  one that set the timer.
+  Outside a test there are no envelopes and no policy, and `bind/1` changes nothing.
   """
 
   alias Skein.Runtime.CapabilityStack
@@ -49,12 +25,8 @@ defmodule Skein.Runtime.SpawnContext do
   alias Skein.Runtime.TestPolicy
 
   @doc """
-  Captures the calling process's scenario capability context and wraps `fun` so
-  that the context is reinstalled before `fun` runs in the spawned process.
-
-  Call this in the process that owns the context (the one performing the
-  `process.spawn`, or scheduling the `timer`), then run the returned function in
-  the spawned process.
+  Returns a function that runs `fun` with the scenario and the policy of the calling
+  process. Call this before the new process starts, and the returned function in it.
   """
   @spec bind((-> result)) :: (-> result) when result: var
   def bind(fun) when is_function(fun, 0) do

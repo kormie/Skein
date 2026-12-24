@@ -1,16 +1,11 @@
 defmodule Skein.Runtime.Agent do
   @moduledoc """
-  Runtime support for Skein agent state machines.
+  Runs an agent as a `:gen_statem`.
 
-  Provides a thin wrapper around `:gen_statem` that manages the agent lifecycle:
-  - Starting agents with initial parameters
-  - Phase transitions with validation
-  - Stop and emit operations
-  - State access within handlers
-
-  Uses internal events to trigger phase handler execution. When a transition
-  occurs, the gen_statem moves to the new state and queues an `:execute_phase`
-  internal event, which then runs the phase handler.
+  Its state is the phase, and its data has the fields of `state { ... }` and the events that
+  it emitted. A `transition` goes to the next state with an internal event,
+  `:execute_phase`, which then runs the handler of that phase. While a handler runs, the
+  process answers nobody.
 
   ## How a handler ends
 
@@ -40,14 +35,14 @@ defmodule Skein.Runtime.Agent do
   An agent that is killed, or that ends together with the service, has no time to
   write anything.
 
-  ## Generated Module Interface
+  ## What the compiler makes of an agent
 
-  Each compiled Skein agent generates a module with:
-  - `start_link/1` — Start the agent with initial params
-  - `__phases__/0` — Return phase metadata (variants and transitions)
-  - `__state_fields__/0`: The start parameters that the agent keeps as its state
-  - `__start_handler__/2` — The `on start(...)` handler
-  - `__phase_handler__/3` — Phase-specific handlers dispatched by phase name
+  - `start_link/1`: calls `start_link/2` here, with the module
+  - `__phases__/0`: the phases, and to which others each may go
+  - `__enums__/0`: the JSON Schema of the `Phase` enum
+  - `__state_fields__/0`: the parameters of `on start` that the agent keeps as its state
+  - `__start_handler__/2`: the body of `on start(...)`
+  - `__phase_handler__/3`: the bodies of the `on phase(...)` handlers
   """
 
   require Logger
@@ -420,10 +415,8 @@ defmodule Skein.Runtime.Agent do
   # ------------------------------------------------------------------
 
   @doc """
-  Starts an agent process. Called by the generated `start_link/1`.
-
-  `module` is the compiled agent module atom.
-  `args` is the map of initial parameters passed to `on start(...)`.
+  Starts an agent process that is not linked to the caller. `args` is a map of the
+  parameters of `on start(...)`.
   """
   @spec start(module(), map()) :: {:ok, pid()} | {:error, term()}
   def start(module, args) do
@@ -451,7 +444,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   @doc """
-  Returns the current phase of the agent.
+  Returns the phase that the agent is in, in lower case, or `:suspended`.
   """
   @spec get_phase(pid()) :: atom()
   def get_phase(pid) do
@@ -459,7 +452,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   @doc """
-  Returns the current state data of the agent.
+  Returns the fields of `state { ... }` with their values.
   """
   @spec get_state(pid()) :: map()
   def get_state(pid) do
@@ -467,7 +460,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   @doc """
-  Returns the list of events emitted by the agent.
+  Returns the events that the agent emitted, oldest first.
   """
   @spec get_events(pid()) :: [map()]
   def get_events(pid) do
@@ -475,7 +468,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   @doc """
-  Returns whether the agent is currently suspended.
+  If the agent is suspended.
   """
   @spec is_suspended?(pid()) :: boolean()
   def is_suspended?(pid) do
@@ -483,7 +476,7 @@ defmodule Skein.Runtime.Agent do
   end
 
   @doc """
-  Returns the suspension reason if the agent is suspended, nil otherwise.
+  Returns why the agent is suspended, or `nil` if it is not.
   """
   @spec get_suspend_reason(pid()) :: String.t() | nil
   def get_suspend_reason(pid) do
@@ -518,7 +511,7 @@ defmodule Skein.Runtime.Agent do
   def init({module, args, init}) do
     instance_id = Map.get_lazy(init, :instance_id, &new_instance_id/0)
 
-    # Store in process dictionary so Memory module can scope keys transparently
+    # `Skein.Runtime.Memory` keeps the memory of each agent apart by these.
     Process.put(:skein_agent_instance_id, instance_id)
     Process.put(:skein_agent_name, agent_name(module))
     AgentSupervisor.register(instance_id, module)
@@ -553,7 +546,6 @@ defmodule Skein.Runtime.Agent do
   end
 
   @impl true
-  # Internal event to execute the phase handler after a transition
   def handle_event(:internal, :execute_phase, phase, data),
     do: or_different(data, fn -> run_phase(phase, data) end)
 
@@ -576,7 +568,6 @@ defmodule Skein.Runtime.Agent do
   # The end of an agent that stopped in `on start`.
   def handle_event(:internal, :finish, _phase, data), do: {:stop, :normal, data}
 
-  # Query operations via call
   def handle_event({:call, from}, :get_phase, phase, data) do
     {:keep_state, data, [{:reply, from, phase}]}
   end
@@ -625,7 +616,6 @@ defmodule Skein.Runtime.Agent do
     end
   end
 
-  # Fallback — ignore unknown events
   def handle_event(_event_type, _event, _phase, data) do
     {:keep_state, data}
   end

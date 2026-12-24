@@ -1,50 +1,33 @@
 defmodule Skein.Runtime.EventStore.Persistence do
   @moduledoc """
-  Opt-in SQLite persistence for the EventStore (issue #299 / roadmap C6).
+  Writes the event log to a SQLite file as well, once `enable/1` was called.
 
-  This GenServer owns the persistence lifecycle. By default the EventStore
-  is in-memory only; calling `enable/1` with a database path makes every
-  ordinary `Skein.Runtime.EventStore.append/1` also write the event to
-  SQLite (via `Skein.Runtime.EventStore.SqliteBackend`). `skein run`
-  enables persistence by default at `<project>/.skein/events.db`
-  (`--no-persist` opts out).
+  `skein run` calls it with `<project>/.skein/events.db`, unless it is started with
+  `--no-persist`. It opens the file through `Skein.Runtime.Repo`, puts the events that are
+  in it back into the log, and from then on `Skein.Runtime.EventStore.append/1` hands
+  every event to this process.
 
-  ## Lifecycle
+  This process writes the events one after the other, and the program does not wait for
+  it. So the last ones can be lost if the VM crashes. `flush/0` waits until all are
+  written. The log in memory drops its oldest events, and the file keeps them.
 
-  - `enable/1` (idempotent) starts `Skein.Runtime.Repo` on the given
-    database, runs the backend migration, reloads previously persisted
-    events into the ETS log (deduplicated by event id, so a restarted
-    service sees its history), and flips the persistence flag.
-  - `disable/0` clears the flag; the Repo is left running.
-  - Writes are asynchronous: `EventStore.append/1` casts the enriched
-    event here (`record/1`), and this process writes it to SQLite.
-    `flush/0` blocks until the write queue has drained — call it before
-    shutdown (or in tests) to force durability.
+  ## What an event looks like when it is read back
 
-  ## Persisted-and-reloaded event shape
+  It has gone through JSON, so it is not quite the event that was appended:
 
-  Events round-trip through JSON, so a reloaded event is NOT bit-identical
-  to what was appended:
+  - The keys `id`, `kind`, `timestamp`, `event`, `stream`, `data`, `method`, `operation`,
+    `namespace`, `key`, `value`, `order`, `outcome`, `duration_us` and `wall_time` are
+    atoms again. All other keys are strings
+  - The values of `kind`, `method`, `operation` and `outcome` are atoms again. Any other
+    atom is a string. `nil`, `true` and `false` stay what they are
+  - An enum value with data that the runtime put in is a list, `["shipped", "ups"]`. An
+    optional field that is present is its bare value, and one that is absent is missing
+  - A map inside an event has strings as keys, all the way down
+  - `timestamp` is from an earlier start of the VM, so it orders only the events of that
+    start. Between two starts, the order is that in which they were written
+  - `wall_time` is missing in an event of an old file that did not have it
 
-  - keys in the backend's known metadata set (`id`, `kind`, `timestamp`,
-    `event`, `stream`, `data`, `method`, `operation`, `namespace`, `key`,
-    `value`, `order`, `outcome`, `duration_us`, `wall_time`) come back as
-    atom keys; all other keys come back as string keys
-  - `kind`/`method`/`operation`/`outcome` values are re-atomized; all
-    other atom values come back as strings (`nil` and booleans are
-    preserved as JSON null/booleans)
-  - an enum value with data comes back as a list, `["shipped", "ups"]`; a
-    present optional field as its bare value, and an absent one not at all
-  - nested map data keeps its JSON shape (string keys throughout)
-  - `id`, `timestamp` and `wall_time` are the original append-time values.
-    `timestamp` is a monotonic time from an earlier VM run, so it only orders
-    that run's own events. Order across runs is the order of insertion.
-    `wall_time` is missing on events written before it was recorded.
-
-  These shapes are FROZEN as of the Wave F gate (#332): the frozen
-  vectors in `event_store_snapshot_test.exs` pin the reloaded map per
-  persisted class. Shapes only gain fields within a major
-  (`docs/STABILITY.md`).
+  `event_store_snapshot_test.exs` has examples.
   """
 
   use GenServer
@@ -61,8 +44,8 @@ defmodule Skein.Runtime.EventStore.Persistence do
   # ------------------------------------------------------------------
 
   @doc """
-  Starts the persistence server (normally supervised by the runtime
-  application; `enable/1` starts it on demand as a fallback).
+  Starts the process. The runtime application does this. `enable/1` does it too, for a VM
+  in which the application is not started.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -70,13 +53,10 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   @doc """
-  Enables persistence against the SQLite database at `db_path`. Idempotent.
+  Saves events to the SQLite file at `db_path` from now on, and loads those that are in it.
 
-  Starts `Skein.Runtime.Repo` on `db_path` (restarting it if it is already
-  running against a different database), runs the backend migration,
-  reloads previously persisted events into the ETS log (deduplicated by
-  event id), and flips the persistence flag so subsequent
-  `EventStore.append/1` calls are persisted.
+  A second call with the same path changes nothing. One with another path closes the file
+  that is open and goes on with the new one.
   """
   @spec enable(String.t()) :: :ok | {:error, term()}
   def enable(db_path) when is_binary(db_path) do
@@ -86,8 +66,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   @doc """
-  Disables persistence: ordinary appends stop being written to SQLite.
-  The Repo is left running. Already-persisted events are untouched.
+  Stops saving events. The file stays open, and what is in it stays there.
   """
   @spec disable() :: :ok
   def disable do
@@ -96,7 +75,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   @doc """
-  Returns true when persistence is enabled.
+  If events are being saved.
   """
   @spec enabled?() :: boolean()
   def enabled? do
@@ -104,10 +83,8 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   @doc """
-  Asynchronously persists an enriched event (as produced by
-  `EventStore.append/1`, with `:id`/`:timestamp` set and the internal
-  `:_key` already dropped). Called by `EventStore.append/1` when the
-  persistence flag is set; a no-op cast when the server is not running.
+  Hands an event to this process, and does not wait until it is written.
+  `Skein.Runtime.EventStore.append/1` calls this.
   """
   @spec record(map()) :: :ok
   def record(event) when is_map(event) do
@@ -115,8 +92,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   @doc """
-  Blocks until all queued asynchronous writes have been flushed to SQLite.
-  Returns `:ok` immediately when the server is not running.
+  Waits until every event that was handed over is written.
   """
   @spec flush() :: :ok
   def flush do
@@ -148,8 +124,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
   end
 
   def handle_call(:flush, _from, state) do
-    # Casts are processed in order, so by the time this call is served
-    # every previously queued write has hit SQLite.
+    # Messages are taken in order, so every event sent before this one is written now.
     {:reply, :ok, state}
   end
 
@@ -191,11 +166,8 @@ defmodule Skein.Runtime.EventStore.Persistence do
 
       {:error, {:already_started, _pid}} ->
         if state.db_path == db_path do
-          # Already running against the requested database.
           :ok
         else
-          # Running against a different (or unknown) database — restart it
-          # on the requested path.
           restart_repo(db_path)
         end
 

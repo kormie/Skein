@@ -1,34 +1,17 @@
 defmodule Skein.Runtime.Memory do
   @moduledoc """
-  Runtime scoped KV memory for Skein agents and modules.
+  Runs `memory.put`, `memory.get`, `memory.delete` and `memory.list` of a Skein program.
 
-  Provides per-namespace key-value storage used by `memory.put`, `memory.get`,
-  `memory.delete`, and `memory.list` effect calls in Skein source
-  (`memory.get(key)!` unwraps via the postfix `!` operator).
+  The values are in one ETS table, under `{namespace, key}`. They are gone when the VM
+  stops. The namespace is the one that `capability memory.kv("...")` names: the program does
+  not write it in the call, the compiler passes it. In an agent, the key also gets the name
+  and the id of the agent, so that two agents never see each other's values.
 
-  ## Dual Storage Architecture
+  Names stay strings all the way. An atom for each would be a leak, because the VM never
+  frees atoms.
 
-  Memory uses two storage layers:
-
-  1. **ETS cache** — a single ETS table (`:skein_memory`) keyed by
-     `{namespace, key}` for fast read/write access. Using one static table
-     means namespace strings are never converted to atoms (atoms are never
-     garbage-collected, so dynamic atom creation is a leak)
-  2. **EventStore** — each mutation (put/delete) appends a `:state_change` event
-     to the unified event log
-
-  The ETS cache is the primary read path for performance. The EventStore events
-  provide an audit trail and enable memory reconstruction from the event stream
-  (see `rebuild_from_events/1`).
-
-  Every operation is:
-  1. Checked against the module's declared `memory.kv` capabilities
-  2. Traced with timing, metadata, and outcome (via `Trace.with_span`)
-  3. Mutations also emit a `:state_change` event with the key/value data
-  4. Returns `{:ok, result}` or `{:error, reason}`
-
-  This module is called by compiled Skein code — the codegen emits calls like
-  `Skein.Runtime.Memory.put("sessions", key, value, capabilities)`.
+  Every call is an event in the log. `put` and `delete` write a second one, `:state_change`,
+  with the value.
   """
 
   alias Skein.Runtime.Trace
@@ -37,9 +20,7 @@ defmodule Skein.Runtime.Memory do
   @table :skein_memory
 
   @doc """
-  Stores a value under the given key in the specified namespace.
-
-  Returns `{:ok, value}` on success or `{:error, reason}` on failure.
+  Stores a value under a key, and returns it.
   """
   @spec put(String.t(), String.t(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
   def put(namespace, key, value, capabilities),
@@ -72,18 +53,14 @@ defmodule Skein.Runtime.Memory do
           {:ok, value}
 
         {:error, reason} ->
-          # MemoryError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
   end
 
   @doc """
-  Retrieves a value by key from the specified namespace.
-
-  Returns `{:ok, value}` or `{:error, :not_found}`. The miss value is the atom
-  `:not_found` so it matches the spec's `Result[T, NotFound]` contract — the
-  `Err(NotFound)` pattern lowers to `{:error, :not_found}` (skein-testing#3).
+  Returns the value under a key, or `{:error, :not_found}`, which is what the pattern
+  `Err(NotFound)` compiles to.
   """
   @spec get(String.t(), String.t(), [map()]) :: {:ok, any()} | {:error, :not_found | String.t()}
   def get(namespace, key, capabilities)
@@ -100,16 +77,13 @@ defmodule Skein.Runtime.Memory do
           end
 
         {:error, reason} ->
-          # MemoryError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
   end
 
   @doc """
-  Deletes a key from the specified namespace.
-
-  Returns `{:ok, key}` on success or `{:error, reason}` on failure.
+  Deletes a key, and returns it, also if it was not there.
   """
   @spec delete(String.t(), String.t(), [map()]) :: {:ok, String.t()} | {:error, String.t()}
   def delete(namespace, key, capabilities)
@@ -131,16 +105,14 @@ defmodule Skein.Runtime.Memory do
           {:ok, key}
 
         {:error, reason} ->
-          # MemoryError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
   end
 
   @doc """
-  Lists all keys in the namespace matching the given prefix.
-
-  Returns a list of key strings, or `{:error, reason}` on capability failure.
+  Returns the keys that start with `prefix`. An agent gets only its own, without its name
+  and id.
   """
   @spec list(String.t(), String.t(), [map()]) :: [String.t()] | {:error, String.t()}
   def list(namespace, prefix, capabilities)
@@ -155,11 +127,9 @@ defmodule Skein.Runtime.Memory do
           :ets.match(@table, {{namespace, :"$1"}, :_})
           |> Enum.map(fn [key] -> key end)
           |> Enum.filter(fn key ->
-            # Filter to current agent instance's keys if in agent context
             in_scope =
               if instance_prefix, do: String.starts_with?(key, instance_prefix), else: true
 
-            # Apply user prefix filter on the unscoped key
             unscoped =
               if instance_prefix && in_scope,
                 do: String.replace_prefix(key, instance_prefix, ""),
@@ -170,14 +140,13 @@ defmodule Skein.Runtime.Memory do
           |> Enum.map(&unscope_key/1)
 
         {:error, reason} ->
-          # MemoryError.Denied(reason) — the frozen ABI form (C2/#297).
           {:error, {:denied, reason}}
       end
     end)
   end
 
   @doc """
-  Clears all entries from a namespace. Used in testing.
+  Deletes everything in a namespace, for tests.
   """
   @spec clear(String.t()) :: :ok
   def clear(namespace) when is_binary(namespace) do
@@ -187,8 +156,7 @@ defmodule Skein.Runtime.Memory do
   end
 
   @doc """
-  Clears every namespace's entries. The test runner calls this between scenarios
-  so memory state never leaks from one test to the next (#283).
+  Deletes everything. The test runner does this before each test.
   """
   @spec clear_all() :: :ok
   def clear_all do
@@ -198,21 +166,15 @@ defmodule Skein.Runtime.Memory do
   end
 
   @doc """
-  Rebuilds memory state for a namespace from the unified event stream.
+  Works out from the event log what is in a namespace, as `%{key => value}`. The values are
+  in JSON form, as they are in the log.
 
-  Replays all `:state_change` events for the given namespace in chronological
-  order, applying puts and deletes to reconstruct the current state.
-
-  Returns a map of `%{key => value}` representing the reconstructed state. The
-  values are in JSON form, as they are in the log.
-
-  This enables event-sourced memory: the ETS cache is an optimization,
-  but the event log is the source of truth.
+  Nothing in the runtime calls this. The log drops its oldest events, so after enough of
+  them the result lacks the keys that were written long ago.
   """
   @spec rebuild_from_events(String.t()) :: %{String.t() => any()}
   def rebuild_from_events(namespace) when is_binary(namespace) do
     EventStore.query(kind: :state_change, namespace: namespace)
-    # query returns newest first; reverse to get chronological order
     |> Enum.reverse()
     |> Enum.reduce(%{}, fn event, acc ->
       case event.operation do
@@ -233,8 +195,6 @@ defmodule Skein.Runtime.Memory do
     )
   end
 
-  # Scope a key with the agent instance prefix if running inside an agent process.
-  # This provides automatic isolation between concurrent agent instances.
   defp scope_key(key) do
     case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
       {name, id} when is_binary(name) and is_binary(id) ->
@@ -245,7 +205,7 @@ defmodule Skein.Runtime.Memory do
     end
   end
 
-  # Strip the agent instance prefix from a scoped key to return the user-facing key.
+  # The key as the program wrote it.
   defp unscope_key(scoped_key) do
     case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
       {name, id} when is_binary(name) and is_binary(id) ->
@@ -262,7 +222,7 @@ defmodule Skein.Runtime.Memory do
     end
   end
 
-  # Returns the agent instance prefix for filtering in list operations, or nil.
+  # What the keys of the agent that is calling start with. `nil` outside an agent.
   defp agent_prefix do
     case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
       {name, id} when is_binary(name) and is_binary(id) -> "#{name}:#{id}:"

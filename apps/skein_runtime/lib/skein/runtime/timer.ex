@@ -78,9 +78,8 @@ defmodule Skein.Runtime.Timer do
   def unquote(:after)(group, delay_ms, task, work, capabilities)
       when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and delay_ms >= 0 and
              is_binary(task) and is_function(work, 0) do
-    # Capture the scenario capability context here, at schedule time, so the body
-    # resolves effects under the scheduling scenario's envelope/policy when it
-    # later fires inside the timer manager — not in that manager's bare context (#282).
+    # `work` runs in another process, so it takes the stand-ins and the test policy of
+    # this one with it.
     apply(__MODULE__, :after, [
       group,
       delay_ms,
@@ -141,8 +140,7 @@ defmodule Skein.Runtime.Timer do
   def interval(group, interval_ms, task, work, capabilities)
       when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and interval_ms > 0 and
              is_binary(task) and is_function(work, 0) do
-    # Capture the scenario capability context at schedule time so every fire runs
-    # the body under the scheduling scenario's envelope/policy (#282).
+    # As in `after/5`.
     interval(group, interval_ms, {:named_work, task, SpawnContext.bind(work)}, capabilities)
   end
 
@@ -151,10 +149,8 @@ defmodule Skein.Runtime.Timer do
 
   The group is the scoped capability label (spec §3.2); see `after/4`.
 
-  Cancellation is idempotent: an unknown or already-fired ref still
-  succeeds. Returns `{:ok, timer_ref}` — the spec §6.11 contract is
-  `timer.cancel(ref) -> Result[String, String]` (C1/#296); `Err` is a
-  scope-label denial.
+  An unknown timer, or one that has fired, is no error. Returns `{:ok, timer_ref}`, or
+  `{:error, reason}` if the group is not declared.
   """
   @spec cancel(String.t() | nil, String.t(), list()) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -295,8 +291,7 @@ defmodule Skein.Runtime.Timer do
     )
   end
 
-  # Fallback for environments where the application supervisor isn't
-  # running (e.g. tests with --no-start). Tolerates concurrent start races.
+  # For a VM in which the application is not started (`--no-start`).
   defp ensure_started do
     case Process.whereis(__MODULE__) do
       nil ->

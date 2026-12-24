@@ -5,7 +5,7 @@ defmodule Skein.Runtime.Llm.OpenAiCompatibleBackend do
   Speaks the de facto local standard — `POST {base_url}/chat/completions`
   — which oMLX, Ollama, LM Studio, llama.cpp and vLLM all serve. Intended
   for development traffic so capability declarations never change between
-  environments (issue #107): the `model_map` config remaps the model named
+  environments: the `model_map` config remaps the model named
   in the `capability model(...)` declaration to whatever the local server
   hosts; unmapped models pass through unchanged.
 

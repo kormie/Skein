@@ -1,6 +1,6 @@
 defmodule Skein.Runtime.Llm.AnthropicBackend do
   @moduledoc """
-  Production Anthropic LLM backend for Skein.
+  Anthropic LLM backend for Skein.
 
   Implements the `Skein.Runtime.Llm.Backend` behaviour using the Anthropic
   Messages API (https://api.anthropic.com/v1/messages).

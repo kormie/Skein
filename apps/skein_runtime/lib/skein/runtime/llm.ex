@@ -1,22 +1,16 @@
 defmodule Skein.Runtime.Llm do
   @moduledoc """
-  Provider-agnostic LLM client for Skein.
+  Runs `llm.chat`, `llm.json`, `llm.stream` and `llm.embed` of a Skein program.
 
-  Provides `chat/4` for unstructured text responses, `json/5` for
-  schema-constrained structured responses, `stream/5` for streaming
-  chunked responses, and `embed/3` for text embeddings. Called by compiled
-  Skein code when `llm.chat(...)`, `llm.json(...)`, `llm.stream(...)`,
-  or `llm.embed(...)` effect calls are encountered.
+  Each call is checked against the `model` capabilities of the module, answered by a
+  backend, and written to the event log with the whole prompt and the whole answer. A
+  backend is a module with the behaviour `Skein.Runtime.Llm.Backend`, or such a module with
+  its configuration as `{module, config}`. `skein.toml` chooses one. Without it,
+  `Skein.Runtime.Llm.TestBackend` answers.
 
-  Uses a pluggable backend system:
-  - `Skein.Runtime.Llm.TestBackend` — deterministic responses for testing
-  - `Skein.Runtime.Llm.StreamingTestBackend` — deterministic streaming for testing
-  - Custom backends implement the `Skein.Runtime.Llm.Backend` behaviour
-
-  Every operation is:
-  1. Checked against the module's declared `model` capabilities
-  2. Traced with model, token counts, and timing metadata
-  3. Returns `{:ok, result}` or `{:error, %Llm.Error{}}`
+  An error reaches the program in the form of its `LlmError` enum (spec §6.4), such as
+  `{:rate_limit, 1000}`. Backends return a `Skein.Runtime.Llm.Error`, and
+  `Skein.Runtime.Llm.Error.to_abi/1` converts it.
   """
 
   alias Skein.Runtime.CapabilityStack
@@ -31,10 +25,7 @@ defmodule Skein.Runtime.Llm do
   @default_truncate_length 200
 
   @doc """
-  Sends an unstructured chat request to the LLM.
-
-  Returns `{:ok, response_text}` or `{:error, <LlmError ABI tuple>}` —
-  the frozen matchable form (C2/#297), e.g. `{:provider_error, code, message}`.
+  Asks the model, and returns the text of its answer.
   """
   @spec chat(String.t(), String.t(), any(), [map()]) ::
           {:ok, String.t()} | {:error, Error.abi()}
@@ -56,12 +47,10 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Sends a schema-constrained JSON request to the LLM.
+  Asks the model for JSON that fits `schema`, and returns it as a value of the program.
 
-  The `schema` is a JSON Schema map that the response must conform to.
-  The response is parsed as JSON and validated against the schema.
-
-  Returns `{:ok, parsed_map}` or `{:error, <LlmError ABI tuple>}` (C2/#297).
+  An answer that is not JSON is a `ParseFailed`, and one that does not fit the schema an
+  `InvalidSchema`.
   """
   @spec json(String.t(), String.t(), any(), map(), [map()]) ::
           {:ok, map()} | {:error, Error.abi()}
@@ -84,15 +73,8 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Sends a streaming request to the LLM, delivering chunks via `on_chunk` callback.
-
-  The `on_chunk` callback receives each text chunk as it arrives.
-  The full response is assembled from all chunks and returned.
-
-  When called from compiled Skein code without a callback (e.g. `llm.stream(model, system, input)`),
-  the codegen passes a no-op callback and returns the assembled response.
-
-  Returns `{:ok, assembled_text}` or `{:error, <LlmError ABI tuple>}` (C2/#297).
+  Asks the model, calls `on_chunk` with each piece of the answer, and returns the whole
+  text. The pieces come when the answer is complete, not while the model writes.
   """
   @spec stream(String.t(), String.t(), any(), function(), [map()]) ::
           {:ok, String.t()} | {:error, Error.abi()}
@@ -124,10 +106,7 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Generates an embedding vector for the given input text.
-
-  Returns `{:ok, [float()]}` or `{:error, %Llm.Error{}}`.
-  The vector dimensionality depends on the model used.
+  Returns the embedding of a text, as a list of numbers. How many depends on the model.
   """
   @spec embed(String.t(), String.t(), [map()]) ::
           {:ok, [float()]} | {:error, Error.abi()}
@@ -146,9 +125,7 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Sets the active LLM backend. Useful for testing.
-
-  Accepts a module atom or a `{module, config}` tuple for dynamic backends.
+  Chooses the backend for all calls from now on: a module, or `{module, config}`.
   """
   @spec set_backend(module() | {module(), any()}) :: :ok
   def set_backend(backend) when is_atom(backend) do
@@ -162,7 +139,7 @@ defmodule Skein.Runtime.Llm do
   end
 
   @doc """
-  Returns the currently active LLM backend.
+  Returns the backend that answers calls.
   """
   @spec get_backend() :: module() | {module(), any()}
   def get_backend do
@@ -170,7 +147,6 @@ defmodule Skein.Runtime.Llm do
       :persistent_term.get(:skein_llm_backend)
     rescue
       ArgumentError ->
-        # Fall back to Application config, then TestBackend
         Application.get_env(:skein_runtime, :llm_backend, Skein.Runtime.Llm.TestBackend)
     end
   end
@@ -186,11 +162,9 @@ defmodule Skein.Runtime.Llm do
   # Internal
   # ------------------------------------------------------------------
 
-  # Resolution order (#282/#283): a scenario `model` implement provider on the
-  # active capability stack wins; then an active replay context; then the
-  # configured backend. Under `skein test` (TestPolicy active) a *live* backend
-  # is blocked unless the run opted in with `--allow-live model[:<model>]` — a
-  # deterministic test backend stays allowed so offline tests run without setup.
+  # The stand-in of a scenario answers first, then the recording of a golden test, and
+  # then the backend. In a test, a backend that reaches a real model needs
+  # `--allow-live model`.
   defp resolve_backend(model) do
     cond do
       # Also when only other models have a stand-in: the backend then refuses the
@@ -206,12 +180,8 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # `llm.embed` has no `implement` provider form — `LlmResponse` is
-  # text-only (#279) — so it resolves PAST a scenario `model` provider,
-  # through the normal remaining order: replay, then the configured
-  # backend under the live policy (a live backend stays blocked under
-  # `skein test` unless `--allow-live model`). This keeps embeds
-  # deterministic offline inside scenario envelopes instead of erroring.
+  # A scenario cannot stand in for `llm.embed`: the `LlmResponse` of its `implement` block
+  # has text, and an embedding is numbers.
   defp resolve_embed_backend(model) do
     cond do
       Replay.active?() ->
@@ -222,7 +192,7 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # Backends that never touch the network — safe under the test policy.
+  # Backends that never use the network.
   @offline_backends [
     Skein.Runtime.Llm.TestBackend,
     Skein.Runtime.Llm.StreamingTestBackend,
@@ -241,9 +211,7 @@ defmodule Skein.Runtime.Llm do
   defp live_backend?({module, _config}), do: live_backend?(module)
   defp live_backend?(module) when is_atom(module), do: module not in @offline_backends
 
-  # Span metadata identifying which backend (and base_url, for local
-  # servers) serves the call — a trace should never leave you guessing
-  # whether tokens were spent.
+  # The event says which backend answered, so that nobody has to guess if tokens were spent.
   defp backend_span_meta({module, config}) do
     meta = %{backend: backend_name(module)}
 
@@ -259,7 +227,6 @@ defmodule Skein.Runtime.Llm do
 
   defp backend_name(module), do: module |> Module.split() |> List.last()
 
-  # Call chat on the backend, handling both module and {module, config} tuple backends
   defp call_chat({module, config}, model, system, input) do
     module.chat(model, system, input, config)
   end
@@ -268,7 +235,6 @@ defmodule Skein.Runtime.Llm do
     module.chat(model, system, input)
   end
 
-  # Call json on the backend, handling both module and {module, config} tuple backends
   defp call_json(backend, model, system, input, schema) do
     schema = JsonSchema.standard(schema)
 
@@ -278,7 +244,6 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # Call stream on the backend, handling both module and {module, config} tuple backends
   defp call_stream({module, config}, model, system, input) do
     module.stream(model, system, input, config)
   end
@@ -287,7 +252,6 @@ defmodule Skein.Runtime.Llm do
     module.stream(model, system, input)
   end
 
-  # Call embed on the backend, handling both module and {module, config} tuple backends
   defp call_embed({module, config}, model, input) do
     module.embed(model, input, config)
   end
@@ -307,8 +271,7 @@ defmodule Skein.Runtime.Llm do
         {:error, "Model capability 'model(...)' not declared. LLM calls blocked."}
 
       caps ->
-        # Check if the requested model matches any declared capability.
-        # Capability params: ["provider", "model"] or ["model"] (single param).
+        # The capability has a provider and a model, or only a model.
         match =
           Enum.any?(caps, fn cap ->
             case cap.params do
@@ -352,9 +315,7 @@ defmodule Skein.Runtime.Llm do
         {:ok, parsed}
 
       {:error, %Jason.DecodeError{} = decode_error} ->
-        # Models often wrap the JSON object in prose or a ```json code
-        # fence. Retry against any embedded candidate before giving up so
-        # a chatty-but-correct response still parses (skein-testing #27).
+        # Models often put the JSON in a sentence or in a code fence.
         case extract_json_candidate(raw_text) do
           {:ok, candidate} ->
             case Jason.decode(candidate) do
@@ -371,9 +332,8 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # Pull a JSON object/array out of surrounding prose or markdown fences.
-  # Prefers a fenced block (```json ... ```), then falls back to the span
-  # from the first opening bracket to the last matching closing bracket.
+  # What is in the first code fence, or else from the first opening bracket to the last
+  # closing one of its kind.
   defp extract_json_candidate(raw_text) do
     fenced =
       Regex.run(~r/```(?:json)?\s*(.*?)```/s, raw_text, capture: :all_but_first)
@@ -388,7 +348,7 @@ defmodule Skein.Runtime.Llm do
   end
 
   defp bracket_span(text) do
-    # Whichever of the object/array spans opens earliest in the text wins.
+    # An object or an array, whichever starts first.
     [slice_between(text, "{", "}"), slice_between(text, "[", "]")]
     |> Enum.flat_map(fn
       {:ok, {offset, span}} -> [{offset, span}]
@@ -412,12 +372,6 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # Schema-directed key atomization is shared with the HTTP JSON path so
-  # llm.json[T] and req.json[T] coerce keys identically.
-  # C3/#298: llm.json[T] now VALIDATES against the derived schema (the
-  # moduledoc always promised this; before C3 it only atomized). A
-  # well-formed-JSON response that violates the schema is
-  # LlmError.InvalidSchema(violations).
   defp decode_by_schema(parsed, schema) do
     case JsonSchema.decode(parsed, schema) do
       {:ok, decoded} -> {:ok, decoded}
@@ -425,7 +379,7 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # -- Enriched span recording ---------------------------------------------
+  # -- What the event says ---------------------------------------------------
 
   # What the model is sent, whole: a golden test compares it.
   defp asked(system, input) do
@@ -471,9 +425,9 @@ defmodule Skein.Runtime.Llm do
     end
   end
 
-  # Extract trace metadata from backend result, normalizing Response vs raw
-  # strings. The full (untruncated) response is recorded under :response so
-  # the trace can later be replayed via Skein.Runtime.Replay.
+  # Returns the outcome, the result of the call without what only the event needs, and the
+  # fields of the event. `:output` is short, for people. `:response` is whole, for a golden
+  # test.
   defp extract_result_meta({:ok, %Response{} = resp}, truncate) do
     meta = %{
       output: Response.truncate(resp.text, truncate),
@@ -509,7 +463,6 @@ defmodule Skein.Runtime.Llm do
     {:ok, {:ok, chunks}, %{output: Response.truncate(text, truncate), response: chunks}}
   end
 
-  # json method returns {parsed, response} as a 3-tuple
   defp extract_result_meta({:ok, parsed, %Response{} = resp}, truncate) do
     meta = %{
       output: Response.truncate(resp.text || inspect(parsed), truncate),
@@ -560,17 +513,8 @@ end
 
 defmodule Skein.Runtime.Llm.Error do
   @moduledoc """
-  Structured error type for LLM operations.
-
-  Matches the Skein `LlmError` enum with variants:
-  - `:parse_failed` — response couldn't be parsed as expected type
-  - `:refused` — LLM refused to generate a response
-  - `:rate_limit` — rate limited, includes retry-after duration
-  - `:timeout` — request timed out
-  - `:content_filtered` — response was filtered by content policy
-  - `:invalid_schema` — response didn't match the expected JSON schema
-  - `:provider_error` — provider returned an error
-  - `:capability_error` — missing capability declaration
+  What a backend returns when a call fails. There is one kind for each variant of the
+  `LlmError` enum of Skein (spec §6.4). The kind of `Denied` is `:capability_error`.
   """
 
   defstruct [:kind, :detail]
@@ -647,9 +591,8 @@ defmodule Skein.Runtime.Llm.Error do
   end
 
   @typedoc """
-  The frozen structured-error ABI form (C2/#297): the tuple/atom shape a
-  Skein `LlmError` variant pattern lowers to, so `Err(LlmError.RateLimit(ms))`
-  really matches. See `Skein.EffectABI.error_enums/0` and spec §6.4.
+  The error as a Skein program sees it. The pattern `Err(LlmError.RateLimit(ms))` compiles
+  to `{:error, {:rate_limit, ms}}`, for example. `Skein.EffectABI.error_enums/0` has the list.
   """
   @type abi ::
           {:parse_failed, String.t(), String.t(), String.t()}
@@ -662,9 +605,8 @@ defmodule Skein.Runtime.Llm.Error do
           | {:denied, String.t()}
 
   @doc """
-  Converts the internal error struct to its frozen ABI tuple (C2/#297).
-  Already-converted tuples (e.g. from a scenario `implement` provider, whose
-  compiled body returns lowered `LlmError` variants) pass through unchanged.
+  Converts the error to the form that a program sees. The stand-in of a scenario returns
+  one in that form already, and it stays as it is.
   """
   @spec to_abi(t() | abi()) :: abi()
   def to_abi(%__MODULE__{kind: :parse_failed, detail: d}) do
@@ -684,7 +626,7 @@ defmodule Skein.Runtime.Llm.Error do
   def to_abi(%__MODULE__{kind: :capability_error, detail: d}), do: {:denied, d.reason}
   def to_abi(already_abi), do: already_abi
 
-  @doc "Applies `to_abi/1` to the error side of a result; success passes through."
+  @doc "Applies `to_abi/1` to the error of a result. An `:ok` stays as it is."
   @spec to_abi_result({:ok, any()} | {:error, t() | abi()}) :: {:ok, any()} | {:error, abi()}
   def to_abi_result({:error, error}), do: {:error, to_abi(error)}
   def to_abi_result(other), do: other
@@ -692,7 +634,7 @@ end
 
 defmodule Skein.Runtime.Llm.Backend do
   @moduledoc """
-  Behaviour for LLM provider backends.
+  What a module needs to answer the model calls of a program.
   """
 
   @callback chat(model :: String.t(), system :: String.t(), input :: any()) ::
@@ -712,7 +654,7 @@ end
 
 defmodule Skein.Runtime.Llm.TestBackend do
   @moduledoc """
-  Test backend that returns deterministic responses.
+  Answers without a model: always the same text, or JSON, for the same call.
   """
 
   @behaviour Skein.Runtime.Llm.Backend
@@ -724,10 +666,6 @@ defmodule Skein.Runtime.Llm.TestBackend do
 
   @impl true
   def json(_model, _system, _input, schema) do
-    # Synthesize a value that conforms to the requested schema so
-    # structured-output logic can be unit-tested deterministically against
-    # any type T, not only the old canned {action, amount, reason} shape
-    # (skein-testing #4).
     case Skein.Runtime.Llm.TestData.synthesize(schema) do
       %{} = object -> {:ok, object}
       # A bare string would be taken for the text of a response.
@@ -737,8 +675,6 @@ defmodule Skein.Runtime.Llm.TestBackend do
 
   @impl true
   def stream(_model, _system, input) do
-    # Chunk the same canned text chat/1 returns so llm.stream can be
-    # exercised offline like chat/embed (skein-testing #19).
     text = "Test response for: #{inspect(input)}"
     {:ok, chunk_text(text)}
   end
@@ -752,13 +688,11 @@ defmodule Skein.Runtime.Llm.TestBackend do
 
   @impl true
   def embed(_model, input) do
-    # Generate a deterministic 8-dimensional embedding vector from the input hash.
-    # Same input always produces the same vector; different inputs produce different vectors.
+    # Eight numbers between -1 and 1 that depend only on the input.
     hash = :erlang.phash2(input, 1_000_000)
 
     vector =
       for i <- 0..7 do
-        # Seed-based deterministic float in [-1.0, 1.0]
         :erlang.phash2({hash, i}, 2_000_001) / 1_000_000 - 1.0
       end
 
@@ -768,7 +702,7 @@ end
 
 defmodule Skein.Runtime.Llm.StreamingTestBackend do
   @moduledoc """
-  Test backend that returns deterministic streaming chunks.
+  Answers a stream always with the same pieces, for the tests of the runtime.
   """
 
   @behaviour Skein.Runtime.Llm.Backend
@@ -791,15 +725,12 @@ end
 
 defmodule Skein.Runtime.Llm.TestData do
   @moduledoc """
-  Synthesizes deterministic values conforming to a JSON Schema, used by
-  the test LLM backend so `llm.json[T]` returns a value shaped like the
-  requested type `T` rather than a single canned map. Keys are strings
-  (the backend convention); `Skein.Runtime.Llm` atomizes declared fields.
+  Makes a value that fits a JSON Schema, so that `llm.json[T]` with
+  `Skein.Runtime.Llm.TestBackend` returns a `T`. It is parsed JSON: the keys are strings.
   """
 
   @spec synthesize(map()) :: term()
-  # An empty/unconstrained schema (schemaless `llm.json`) still needs to
-  # decode as a JSON object, so yield a map rather than a scalar.
+  # `llm.json` without a type still needs an object.
   def synthesize(schema) when map_size(schema) == 0, do: %{}
 
   # Where a type contains itself, stop: take a variant that does not recurse,
@@ -822,7 +753,7 @@ defmodule Skein.Runtime.Llm.TestData do
         do: {name, synthesize(sub_schema)}
   end
 
-  # Map[K, V] / opaque object: keys are data, so an empty map conforms.
+  # A Map can be empty.
   def synthesize(%{"type" => "object"}), do: %{}
 
   def synthesize(%{"type" => "array", "items" => items}),
@@ -837,7 +768,6 @@ defmodule Skein.Runtime.Llm.TestData do
   def synthesize(%{"type" => "string", "format" => format}), do: string_for_format(format)
   def synthesize(%{"type" => "string"}), do: "test"
 
-  # Unconstrained / unrecognized schema.
   def synthesize(_schema), do: "test"
 
   defp recursive?(%{"$ref" => _}), do: true

@@ -1,22 +1,12 @@
 defmodule Skein.Runtime.Router do
   @moduledoc """
-  Plug-based HTTP router for compiled Skein handler modules.
+  Makes a plug from the HTTP handlers of compiled Skein modules.
 
-  Builds a Plug pipeline that:
-  1. Dispatches requests to compiled Skein handlers
-  2. Returns 404 for unmatched routes
+  It answers 404 if no handler has the route, and 500 if the handler fails. The response
+  does not say why a handler failed.
 
-  ## Usage
-
-      # Build a router module for a compiled Skein module
       router = Skein.Runtime.Router.build(MySkeinModule)
-
-      # Use with Bandit
       Bandit.start_link(plug: router, port: 4000)
-
-      # Or test directly with Plug.Test
-      conn = Plug.Test.conn(:get, "/hello")
-      conn = router.call(conn, router.init([]))
   """
 
   require Logger
@@ -25,18 +15,14 @@ defmodule Skein.Runtime.Router do
   alias Skein.Runtime.HandlerError
 
   @doc """
-  Builds a Plug module that routes requests to the given Skein module's handlers.
-
-  Returns a module that implements the Plug behaviour, suitable for passing
-  to `Bandit.start_link/1` or calling directly in tests.
+  Returns a plug for the handlers of one module.
   """
   @spec build(module()) :: module()
   def build(skein_module) do
-    # Generate a unique router module name based on the Skein module
     router_name =
       Module.concat([Skein.Runtime.Router, Generated, skein_module])
 
-    # If already defined, purge and redefine to pick up changes
+    # The module may have been compiled again.
     if :code.is_loaded(router_name) do
       :code.purge(router_name)
       :code.delete(router_name)
@@ -60,11 +46,8 @@ defmodule Skein.Runtime.Router do
   end
 
   @doc """
-  Builds a Plug module that routes across several Skein modules.
-
-  A multi-module `skein run` mounts every module's HTTP handlers behind a
-  single server: each request is tried against the modules in order and
-  the first one with a matching route handles it (skein-testing#21).
+  Returns a plug for the handlers of several modules. The first module with a route for the
+  request handles it.
   """
   @spec build_multi([module()]) :: module()
   def build_multi(skein_modules) do
@@ -99,9 +82,7 @@ defmodule Skein.Runtime.Router do
   end
 
   @doc """
-  Dispatches a `Plug.Conn` to the appropriate Skein handler or built-in endpoint.
-
-  This is the core routing function called by generated router modules.
+  Answers a request with the handlers of one module.
   """
   @spec dispatch(Plug.Conn.t(), module()) :: Plug.Conn.t()
   def dispatch(conn, skein_module) do
@@ -109,8 +90,7 @@ defmodule Skein.Runtime.Router do
   end
 
   @doc """
-  Dispatches a `Plug.Conn` across a list of Skein modules, trying each in
-  order until one has a matching route.
+  Answers a request with the handlers of the first module that has a route for it.
   """
   @spec dispatch_multi(Plug.Conn.t(), [module()]) :: Plug.Conn.t()
   def dispatch_multi(conn, skein_modules) do
@@ -131,9 +111,6 @@ defmodule Skein.Runtime.Router do
     end
   end
 
-  # Try each module in turn; the first matching route wins. A non-matching
-  # module returns {:error, _} and we fall through to the next. Only when no
-  # module matches do we 404.
   defp attempt_modules(conn, [], _method, _path, _headers, _body) do
     conn
     |> Plug.Conn.put_resp_content_type("application/json")
@@ -175,7 +152,6 @@ defmodule Skein.Runtime.Router do
         Plug.Conn.assign(conn, :raw_body, body)
 
       {:more, _partial, conn} ->
-        # For now, we don't handle chunked bodies
         Logger.warning("Skein router: request body exceeded read limit; treating body as empty")
         Plug.Conn.assign(conn, :raw_body, "")
 
@@ -185,9 +161,8 @@ defmodule Skein.Runtime.Router do
     end
   end
 
-  # Only whitelisted methods are converted to atoms. The method string comes
-  # straight off the wire, so an open-ended String.to_atom/1 here would let
-  # any client exhaust the atom table.
+  # The method comes from outside. If any text became an atom, a client could fill the
+  # table of atoms, and the VM would stop.
   defp method_atom("GET"), do: {:ok, :get}
   defp method_atom("POST"), do: {:ok, :post}
   defp method_atom("PUT"), do: {:ok, :put}

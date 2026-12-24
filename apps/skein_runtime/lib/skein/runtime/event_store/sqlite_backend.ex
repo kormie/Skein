@@ -1,15 +1,10 @@
 defmodule Skein.Runtime.EventStore.SqliteBackend do
   @moduledoc """
-  SQLite persistent backend for the EventStore.
+  Reads and writes the events in the SQLite file.
 
-  Events are serialized to JSON and stored in a `skein_events` table.
-  ETS remains the fast read path; this module handles persistence
-  so events survive BEAM restarts.
-
-  Wired onto the ordinary append path by
-  `Skein.Runtime.EventStore.Persistence` (opt-in — `skein run` enables it
-  by default). See that module for the pinned persisted-and-reloaded
-  event shape.
+  Each event is one row of the table `skein_events`, with the whole event as JSON.
+  `Skein.Runtime.EventStore.Persistence` says when events are written, and what they look
+  like when they are read back. `skein trace` reads the file through this module too.
   """
 
   alias Exqlite.Sqlite3
@@ -19,15 +14,13 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   @table_name "skein_events"
   @max_sqlite_integer 0x7FFF_FFFF_FFFF_FFFF
 
-  # @table_name is interpolated into the SQL strings below, which is only
-  # safe while it stays a static identifier. Fail the build if it is ever
-  # changed to something that could enable SQL injection.
+  # The name goes into the SQL below as it is, so it must be a plain identifier.
   unless Regex.match?(~r/^[a-zA-Z_][a-zA-Z0-9_]*$/, @table_name) do
     raise ArgumentError, "@table_name must be a plain SQL identifier, got: #{@table_name}"
   end
 
   @doc """
-  Creates the skein_events table if it doesn't exist.
+  Creates the table, unless it is there.
   """
   @spec migrate() :: :ok
   def migrate do
@@ -52,11 +45,10 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   @doc """
-  Appends an event to both ETS (via EventStore) and SQLite.
+  Appends an event to the log in memory and to the file.
   """
   @spec append(map()) :: :ok
   def append(event) when is_map(event) do
-    # First append to ETS to get enriched event with id/timestamp
     EventStore.init()
 
     timestamp = System.monotonic_time(:microsecond)
@@ -69,18 +61,13 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
       |> Map.put(:timestamp, timestamp)
       |> Map.put(:_key, key)
 
-    # Write to ETS
     :ets.insert(:skein_events, {key, enriched})
 
-    # Write to SQLite (minus internal _key)
     persist(Map.delete(enriched, :_key))
   end
 
   @doc """
-  Writes an already-enriched event (as produced by `EventStore.append/1`,
-  with `:id` and `:timestamp` set and the internal `:_key` dropped) to
-  SQLite only — ETS is not touched. This is the write path used by
-  `Skein.Runtime.EventStore.Persistence` for the ordinary append path.
+  Writes an event of the log to the file. It has its `:id` and `:timestamp`, and no `:_key`.
   """
   @spec persist(map()) :: :ok
   def persist(%{id: id, timestamp: timestamp} = event)
@@ -100,10 +87,10 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   @doc """
-  Loads all events from SQLite, oldest first.
+  Reads all events, oldest first.
 
-  The order is the order of insertion. Timestamps are monotonic per run, so they
-  cannot order events of different runs.
+  The order is that in which they were written. The timestamps cannot tell it, because
+  their clock starts again with each start of the VM.
   """
   @spec load_all() :: [map()]
   def load_all do
@@ -245,7 +232,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   @doc """
-  Queries events from SQLite by filters.
+  Reads the events whose fields have these values. See `Skein.Runtime.EventStore.query/1`.
   """
   @spec query(keyword()) :: [map()]
   def query(filters) when is_list(filters) do
@@ -259,14 +246,10 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   @doc """
-  Loads all SQLite events into the ETS cache, skipping events whose id is
-  already present (so repeated loads — e.g. an idempotent
-  `Persistence.enable/1` — never duplicate the log).
-  Call on startup to restore state.
+  Puts the events of the file into the log in memory, except those that are there already.
 
-  Loaded events are placed before every event of this run, in the order in which
-  they were written. Their own timestamps cannot do that: each run's monotonic
-  clock starts near the same value.
+  They go before every event since the VM started, in the order in which they were written.
+  Their timestamps cannot do that: the monotonic clock starts near the same value each time.
   """
   @spec load_into_ets() :: :ok
   def load_into_ets do
@@ -290,7 +273,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   end
 
   @doc """
-  Removes all events from SQLite.
+  Deletes all events in the file.
   """
   @spec clear() :: :ok
   def clear do
@@ -314,7 +297,6 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     |> Jason.encode!()
   end
 
-  # Decode JSON back to event map with atom keys where appropriate
   defp decode_event(json) do
     json
     |> Jason.decode!()
@@ -346,7 +328,7 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   defp json_key(key) when is_binary(key), do: String.replace_invalid(key)
   defp json_key(key), do: inspect(key)
 
-  # Convert known keys back to atoms
+  # The keys, and below the keys of the values, that are atoms again after reading.
   @atom_keys ~w(id kind timestamp method operation namespace key value event stream data order outcome duration_us wall_time)
 
   defp atomize_event(map) when is_map(map) do
@@ -359,7 +341,6 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
     |> Map.new()
   end
 
-  # Known atom-valued fields
   @atom_value_keys [:kind, :method, :operation, :outcome]
 
   defp atomize_value(key, v) when key in @atom_value_keys and is_binary(v) do

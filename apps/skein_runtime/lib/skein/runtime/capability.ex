@@ -1,10 +1,9 @@
 defmodule Skein.Runtime.Capability do
   @moduledoc """
-  Runtime capability enforcement for Skein.
+  Checks a call against the capabilities of its module when it is made.
 
-  Provides the second layer of defense beyond compile-time capability checking.
-  Validates that effect calls target only hosts declared in the module's
-  capability list.
+  The compiler has refused every undeclared target that is written in the source. What a
+  target in a variable holds is known only here. Both must follow the same rules.
   """
 
   @doc """
@@ -31,19 +30,11 @@ defmodule Skein.Runtime.Capability do
   def same_host?(one, other), do: String.downcase(one, :ascii) == String.downcase(other, :ascii)
 
   @doc """
-  Checks a call against a scoped capability label (spec §3.2).
+  Checks a call of `process.spawn`, `timer.*` or `event.log`.
 
-  For `process.spawn`, `timer`, and `event.log` the capability parameter
-  names a scope label (pool/group/stream) that the compiler threads into
-  every generated runtime call. Rules:
-
-    * no capability of `kind` declared — blocked
-    * any declaration of `kind` with empty params — unscoped, any label
-      (including `nil`) is permitted
-    * otherwise the call's label must exactly match one of the declared
-      params; `nil` (a label-less call) is blocked
-
-  Returns `:ok` or `{:error, reason}`.
+  `label` is the pool, group or stream that the capability names (spec §3.2). The program
+  does not write it in the call: the compiler passes it. A capability that names none
+  allows any label, also `nil`. Otherwise the label must be one that is declared.
   """
   @spec check_scoped(String.t(), String.t() | nil, [map()]) :: :ok | {:error, String.t()}
   def check_scoped(kind, label, capabilities)
@@ -78,14 +69,8 @@ defmodule Skein.Runtime.Capability do
   end
 
   @doc """
-  Checks whether an HTTP request to the given URL is allowed by the
-  declared capabilities.
-
-  Capabilities are maps with `:kind` and `:params` keys.
-  An `http.out` capability with empty params acts as a wildcard (allows any host).
-  An `http.out` capability with params restricts to those specific hosts.
-
-  Returns `:ok` or `{:error, reason}`.
+  Checks if a request may go to this URL. An `http.out` capability that names no host
+  allows any.
   """
   @spec check_http(String.t(), [map()]) :: :ok | {:error, String.t()}
   def check_http(url, capabilities) when is_binary(url) and is_list(capabilities) do
@@ -99,7 +84,6 @@ defmodule Skein.Runtime.Capability do
         {:error, "HTTP capability 'http.out' not declared. Request to #{url} blocked."}
 
       caps ->
-        # Check if any capability allows this URL
         has_wildcard = Enum.any?(caps, fn cap -> cap.params == [] end)
 
         if has_wildcard do

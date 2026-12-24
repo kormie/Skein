@@ -1,28 +1,17 @@
 defmodule Skein.Runtime.Trace do
   @moduledoc """
-  Trace capture and storage for Skein effect calls.
+  Runs effect calls and writes an event for each to `Skein.Runtime.EventStore`.
 
-  This module is a facade over `Skein.Runtime.EventStore`. All spans are
-  stored in the unified event log and can be queried alongside user events,
-  memory state changes, and annotations.
-
-  Records trace spans for every effect call with timing, metadata, and outcome.
-
-  Spans are stored as maps with at minimum:
-  - `:kind` — the effect type (e.g., `:http`)
-  - `:method` — the specific operation (e.g., `:get`, `:post`)
-  - `:url` — the target URL
-  - `:status` — HTTP status code (if applicable)
-  - `:duration_us` — wall-clock duration in microseconds
-  - `:outcome` — `:ok` or `:error`
-  - `:timestamp` — monotonic timestamp when the span was recorded
+  The event is what the caller says about the call (its `:kind`, and such things as the URL
+  or the table), with `:duration_us` and `:outcome`, which is `:ok` or `:error`. If the call
+  crashed, `:error` has the reason as text.
   """
 
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.JsonSchema
 
   @doc """
-  Ensures the event store ETS table exists. Called automatically by the application.
+  Ensures that the table of the event log exists.
   """
   @spec init() :: :ok
   def init do
@@ -30,7 +19,7 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Records a trace span. Adds a monotonic timestamp automatically.
+  Writes an event.
   """
   @spec record_span(map()) :: :ok
   def record_span(span) when is_map(span) do
@@ -38,7 +27,7 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Returns the most recent `count` spans, ordered newest first.
+  Returns the newest `count` events, newest first.
   """
   @spec recent_spans(pos_integer()) :: [map()]
   def recent_spans(count) when is_integer(count) and count > 0 do
@@ -46,7 +35,7 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Removes all recorded spans.
+  Removes all events from the log in memory.
   """
   @spec clear() :: :ok
   def clear do
@@ -54,12 +43,7 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Adds a key-value annotation to the trace log.
-
-  Annotations are recorded as spans with `kind: :annotation`, making them
-  visible alongside regular effect spans in the trace output.
-
-  This is the runtime backing for `trace.annotate(key, value)` in Skein source.
+  Writes an event of the kind `:annotation`.
   """
   @spec annotate(String.t(), String.t()) :: :ok
   def annotate(key, value) do
@@ -67,11 +51,8 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Adds a key-value annotation to the trace log.
-
-  Three-argument form used by compiled Skein code. The capabilities
-  argument is accepted for consistency with other effect calls but is
-  not used — trace annotations do not require any capability.
+  Runs `trace.annotate(key, value)` of a Skein program. It needs no capability, so the
+  list that the compiler passes to every effect is not used.
   """
   @spec annotate(String.t(), String.t(), list()) :: :ok
   def annotate(key, value, _capabilities) do
@@ -79,15 +60,9 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Executes a function and records a trace span with timing.
+  Runs `fun`, writes the event, and returns the result of `fun` or raises what it raised.
 
-  The `metadata` map should contain at least `:kind`, `:method`, and `:url`.
-  The function's return value determines the outcome:
-  - `{:ok, _}` or any non-error value → `:ok`
-  - `{:error, _}` → `:error`
-  - exception → `:error` with error message
-
-  Returns the function's return value (re-raises exceptions).
+  The outcome is `:error` if the result is `{:error, _}` or `fun` raised.
   """
   @spec with_span(map(), (-> any())) :: any()
   def with_span(metadata, fun) when is_map(metadata) and is_function(fun, 0) do
@@ -128,13 +103,8 @@ defmodule Skein.Runtime.Trace do
   end
 
   @doc """
-  Executes a function and records a trace span with timing plus extra
-  span fields supplied by the function itself.
-
-  Like `with_span/2`, but `fun` returns `{result, extra_meta}` — the extra
-  map is merged into the recorded span while only `result` is returned to
-  the caller. Used by effect runtimes that record response payloads
-  (HTTP bodies, tool results) so traces are replayable.
+  Like `with_span/2`, but `fun` returns `{result, fields}`, and the event gets these fields
+  too. They are what a golden test needs, such as the body of a response.
   """
   @spec with_recorded_span(map(), (-> {any(), map()})) :: any()
   def with_recorded_span(metadata, fun) when is_map(metadata) and is_function(fun, 0) do

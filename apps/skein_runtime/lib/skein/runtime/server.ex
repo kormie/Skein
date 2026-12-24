@@ -132,8 +132,7 @@ defmodule Skein.Runtime.Server do
     :ok
   end
 
-  # Schedule, queue, and topic handlers fire from runtime dispatch rather
-  # than HTTP routing — register each one so a running service receives them.
+  # Schedule, queue and topic handlers have no route. Their own processes call them.
   defp register_background_handlers(module) do
     if function_exported?(module, :__handlers__, 0) do
       Enum.each(module.__handlers__(), &register_background_handler(&1, module))

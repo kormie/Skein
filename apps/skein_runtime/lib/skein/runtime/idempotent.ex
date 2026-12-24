@@ -1,9 +1,9 @@
 defmodule Skein.Runtime.Idempotent do
   @moduledoc """
-  Idempotency guard for Skein handlers.
+  Lets one run of a handler succeed for each key.
 
-  One run per key succeeds. `idempotent(key)` in a handler compiles to
-  `check!/1`, and the runtime runs the handler in `run/2`:
+  `idempotent(key)` in a handler compiles to `check!/1`, and the runtime runs the handler
+  in `run/2`:
 
   - The first run claims the key and goes on.
   - If it succeeds, the key is processed: a later run is skipped, by throwing
@@ -236,10 +236,7 @@ defmodule Skein.Runtime.Idempotent do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  # The TTL is re-read from application config at each check and sweep. It
-  # is assumed to be effectively constant at runtime: changing it while keys
-  # are live shifts expiry for already-recorded keys (a key checked under
-  # one TTL may be swept under another). Configure it once at boot.
+  # Read each time, so a new value also applies to the keys that are there.
   defp ttl_ms do
     Application.get_env(:skein_runtime, :idempotent_ttl_ms, @default_ttl_ms)
   end

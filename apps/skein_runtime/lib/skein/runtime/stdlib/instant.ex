@@ -7,13 +7,13 @@ defmodule Skein.Runtime.Stdlib.Instant do
 
   ## Examples (Skein)
 
-      let now = Instant.now()
+      let now = instant.now()
       let later = Instant.add(now, Duration.hours(2))
       Instant.is_before(now, later)  -- true
       Instant.diff(later, now)       -- Duration (2 hours)
   """
 
-  @doc "Returns the current UTC timestamp as an ISO 8601 string."
+  @doc "The current time in UTC as an ISO 8601 string. `instant.now()` asks for it."
   @spec now() :: binary()
   def now do
     DateTime.utc_now() |> DateTime.to_iso8601()
