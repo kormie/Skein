@@ -189,6 +189,57 @@ defmodule Skein.Lsp.CompletionsTest do
       assert labels.(~s|  fn f() -> Int { request.|) == []
     end
 
+    test "a value with the name of a request that ended, or that another replaced, is no request" do
+      labels = fn text -> for {label, _} <- offered_after(text), do: label end
+
+      source = """
+      module M {
+        capability http.in
+        handler http POST "/orders/:id" (req) -> {
+          respond.json(200, req.path)
+        }
+      """
+
+      for text <- [
+            "  fn total(req: Order) -> Int { req.",
+            "  test \"a total\" { let a = req.",
+            """
+              scenario "the shop answers" {
+                capability http.out("shop.example") {
+                  implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+                    respond.json(200, req.\
+            """,
+            "  tool Shop.Buy { input { req: Order } output { n: Int } implement { req.",
+            "  agent Bot {\n    on start(req: Order) -> { req."
+          ] do
+        assert labels.(source <> text) == [], text
+      end
+
+      handler = ~s|module M {\n  handler http POST "/orders/:id" (req) -> {\n|
+
+      for body <- [
+            "let req = req.json[Order]()? respond.json(200, req.",
+            "let req = req.json[Order]()?\n respond.json(200, req.",
+            "match req.json[Order]() { Ok(req) -> respond.json(200, req.",
+            "match req.json[Order]() {\n Err(e) -> 1\n Ok(req) -> req.",
+            "match shape() { Rectangle(req, height) -> req.",
+            "match total() { req if req > 1 -> req.",
+            "match total() { Some(req) if req > 1 -> req."
+          ] do
+        assert labels.(handler <> body) == [], body
+      end
+
+      # Still the request
+      for body <- [
+            "let req = req.",
+            "match Map.get(req.headers, \"a\") { Some(a) -> respond.json(200, req.",
+            "let a = {\n type: 1 }\n req.",
+            "let requested = 1\n req."
+          ] do
+        assert labels.(handler <> body) == ~w(params headers body method path json), body
+      end
+    end
+
     test "a type is described the way it is written" do
       items = Completions.complete(nil, "", %Position{line: 0, character: 0})
       details = Map.new(items, &{&1.label, &1.detail})

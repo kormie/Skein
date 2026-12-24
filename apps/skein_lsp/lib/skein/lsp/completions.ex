@@ -307,25 +307,35 @@ defmodule Skein.Lsp.Completions do
     end
   end
 
-  # The handler that the cursor is in is the last one that starts above it. This too is read
-  # from the text
+  # This too is read from the text. The declaration that the cursor is in is the last one
+  # that starts on a line above it. If that is a handler, its parameter is the request until
+  # something else has the name.
   defp request_completions(source, line, character) do
-    lines =
+    declaration =
       source
       |> String.split("\n")
       |> Enum.take(line + 1)
       |> List.update_at(-1, &String.slice(&1, 0, character))
+      |> Enum.join("\n")
+      |> String.split(
+        ~r/\n\s*(?=(handler|fn|type|enum|tool|agent|supervisor|capability|test|scenario|golden)\s)/
+      )
+      |> List.last()
 
-    handlers =
-      Regex.scan(~r/^\s*handler\s+(\w+)[^"\n]*"([^"]*)"\s*\(\s*(\w+)/m, Enum.join(lines, "\n"))
-
-    with [_, "http", route, request] <- List.last(handlers),
-         [_, ^request | params] <- Regex.run(~r/\b(\w+)\.(params\.)?\s*$/, List.last(lines)) do
+    with [head, route, request] <-
+           Regex.run(~r/\Ahandler\s+http\s[^"\n]*"([^"]*)"\s*\(\s*(\w+)\s*\)/, declaration),
+         body = String.replace_prefix(declaration, head, ""),
+         [access, ^request | params] <- Regex.run(~r/\b(\w+)\.(params\.)?\s*\z/, body),
+         false <- named_again?(request, String.replace_suffix(body, access, "")) do
       if params == [], do: request_fields(request), else: route_parameters(route)
     else
       _ -> []
     end
   end
+
+  # By a `let` that is finished, or in the pattern of a match arm
+  defp named_again?(name, text),
+    do: text =~ ~r/\blet\s+#{name}\s*=\s*\S|\b#{name}\b[\w\s,()]*(\bif\b[^\n]*)?->/
 
   defp request_fields(request) do
     fields =
