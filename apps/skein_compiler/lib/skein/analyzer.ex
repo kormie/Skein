@@ -737,13 +737,22 @@ defmodule Skein.Analyzer do
        when is_map_key(agents, name) and action in ["start", "resume"] do
     {namespace, agent} = Map.fetch!(agents, name)
     action = String.to_existing_atom(action)
-    params = agent |> agent_action_params(action) |> Enum.map(& &1.name)
-    %{action: action, name: name, namespace: namespace, params: params}
+    params = agent_action_params(agent, action)
+
+    %{
+      action: action,
+      name: name,
+      namespace: namespace,
+      params: params && Enum.map(params, & &1.name)
+    }
   end
 
   defp agent_action(_target, _env), do: nil
 
-  defp agent_action_params(agent, :start), do: AgentChecks.start_params(agent)
+  # `nil` for an agent that cannot be started: no argument is right or wrong then.
+  defp agent_action_params(agent, :start) do
+    if Enum.any?(agent.handlers, &(&1.kind == :start)), do: AgentChecks.start_params(agent)
+  end
 
   defp agent_action_params(_agent, :resume) do
     for {name, type} <- [{"id", "String"}, {"phase", "Phase"}],
@@ -1015,8 +1024,10 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  defp callee_param_names(%AST.Call{agent: %{} = agent}, _env),
-    do: {:ok, "'#{agent.name}.#{agent.action}'", agent.params, []}
+  defp callee_param_names(%AST.Call{agent: %{} = agent, args: args}, _env) do
+    params = agent.params || for(%AST.NamedArg{name: name} <- args, uniq: true, do: name)
+    {:ok, "'#{agent.name}.#{agent.action}'", params, []}
+  end
 
   defp callee_param_names(%AST.Call{target: %AST.Identifier{name: name}}, env) do
     case Map.fetch(env.functions, name) do
@@ -3041,17 +3052,16 @@ defmodule Skein.Analyzer do
       Enum.map(values, &infer_type(&1, env)) ++ Enum.map(phase, fn _ -> {:unknown, []} end)
 
     callee = "#{name}.#{action}"
+    params = agent_action_params(agent, action)
+
+    argument_errors =
+      if params,
+        do: argument_errors({"'#{callee}'", callee}, params, results, meta, env),
+        else: []
 
     errors =
       Enum.flat_map(results, &elem(&1, 1)) ++
-        AgentChecks.check_agent_call(call, agent, env) ++
-        argument_errors(
-          {"'#{callee}'", callee},
-          agent_action_params(agent, action),
-          results,
-          meta,
-          env
-        )
+        AgentChecks.check_agent_call(call, agent, env) ++ argument_errors
 
     {{:result, :string, :string}, errors}
   end

@@ -134,6 +134,10 @@ defmodule Skein.AgentStartTest do
 
       assert message =~ "NoStart"
       assert hint =~ "on start"
+
+      # The arguments are not wrong as well.
+      assert [%{code: "E0046"}] = errors(refunds(~s|NoStart.start(ticket_id: "t-1", amount: 5)|))
+      assert [%{code: "E0046"}] = errors(refunds("NoStart.start(id, n)"))
     end
 
     test "is not allowed in a test, not even through a fn, but is in a scenario" do

@@ -354,13 +354,13 @@ defmodule Skein.AST do
     @typedoc """
     What `RefundAgent.start(...)` or `RefundAgent.resume(...)` does, and to which
     agent. `namespace` is the module that declares the agent, or nil for an agent
-    outside a module.
+    outside a module. `params` is nil for an agent that has no `on start`.
     """
     @type agent_action :: %{
             action: :start | :resume,
             name: String.t(),
             namespace: String.t() | nil,
-            params: [String.t()]
+            params: [String.t()] | nil
           }
 
     # `arg_types` is the inferred type of each argument, in order. The analyzer

@@ -27,7 +27,7 @@ defmodule Skein.Runtime.Agent do
   Each compiled Skein agent generates a module with:
   - `start_link/1` — Start the agent with initial params
   - `__phases__/0` — Return phase metadata (variants and transitions)
-  - `__state_fields__/0` — The start parameters that the agent keeps as its state
+  - `__state_fields__/0`: The start parameters that the agent keeps as its state
   - `__start_handler__/2` — The `on start(...)` handler
   - `__phase_handler__/3` — Phase-specific handlers dispatched by phase name
   """
