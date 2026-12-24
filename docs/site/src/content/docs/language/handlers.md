@@ -34,6 +34,27 @@ handler http METHOD "route" (param) -> {
 - **route**: A string path, optionally with `:param` segments for path parameters
 - **param**: The name bound to the request map
 
+The route is a fixed text. It cannot hold a value with `${...}`: a part of the path that changes is a `:param`.
+
+Only one handler answers a request: the first one in the source with its method and its path. A handler that is left with nothing to answer is a compile error (E0011):
+
+```skein
+module Users {
+  capability http.in
+
+  handler http GET "/users/:id" (req) -> {
+    respond.text(200, req.params.id)
+  }
+
+  -- error E0011: 'GET /users/me' never runs, because 'GET /users/:id' answers its requests
+  handler http GET "/users/me" (req) -> {
+    respond.text(200, "you")
+  }
+}
+```
+
+Write the route with the fixed text above the one with the parameter. Two routes that differ only in the name of a parameter, such as `/users/:id` and `/users/:name`, are the same route.
+
 A path parameter arrives percent-decoded: a request for `/hello/Ada%20Lovelace` on the route `/hello/:name` gives `req.params.name` the value `"Ada Lovelace"`.
 
 ### Request Map

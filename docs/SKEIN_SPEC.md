@@ -311,6 +311,11 @@ type_expr   = UpperIdent                              -- simple type: String, In
             | UpperIdent "[" type_expr ("," type_expr)* "]"  -- parameterized: Option[T], Result[T, E]
 ```
 
+No two fields of a type have the same name, and a field has an annotation at most once
+(`E0011`). A type or an enum cannot be called `Map`, or have the name of a built-in type
+without parameters, such as `Duration` (§4.1): the name would still mean the built-in
+type (`E0011`).
+
 ### 3.5 Enums
 
 ```
@@ -334,6 +339,16 @@ handler_source = "http" http_method | "queue" | "topic" | "schedule"
 http_method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 handler_route = string
 ```
+
+The route is a fixed text, without `${...}` (`E0001`). For `http` it is a path, where
+`:id` is a parameter that the handler reads as `req.params.id`; for `queue` and `topic`
+it is a name, and for `schedule` a cron expression.
+
+**Which handler runs.** Every handler of a queue, a topic or a time runs. Of the `http`
+handlers only one does: the first in the source with the method and the path of the
+request. A handler that is left with nothing to answer is an error (`E0011`).
+`/users/:name` below `/users/:id` is one, for the name of a parameter makes no
+difference. `/users/me` below `/users/:id` is another: write it above.
 
 An HTTP handler answers with `respond.*`. If its body ends in any other value, the
 answer is that value as JSON, with status 200.
@@ -378,6 +393,9 @@ does not change while the agent runs: what one phase works out for a later one
 goes into `memory.kv`. The `fn`s of an agent do not see `state`; pass them what
 they need.
 
+An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
+handler for each phase (`E0011`).
+
 An agent is started and resumed with calls on its name (§6.8).
 
 ### 3.8 Tools
@@ -392,6 +410,9 @@ output_block  = "output" "{" field* "}"
 errors_block  = "errors" "{" UpperIdent* "}"
 implement_block = "implement" block
 ```
+
+The blocks can be in any order, and each is there at most once (`E0001`). The
+description is a fixed text, without `${...}`.
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -1518,11 +1539,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type with the name of a built-in type |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |

@@ -147,7 +147,7 @@ defmodule Skein.Parser do
          {:ok, agent_parts, rest} <-
            parse_agent_body(rest, file, %{
              capabilities: [],
-             state: [],
+             state: nil,
              phases: nil,
              handlers: [],
              fns: []
@@ -156,7 +156,7 @@ defmodule Skein.Parser do
       ast = %AST.Agent{
         name: name,
         capabilities: agent_parts.capabilities,
-        state: agent_parts.state,
+        state: agent_parts.state || [],
         phases: agent_parts.phases,
         handlers: agent_parts.handlers,
         fns: agent_parts.fns,
@@ -185,8 +185,9 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_agent_body([{:ident, {line, col}, "state"} | rest], file, acc) do
-    with {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
+  defp parse_agent_body([{:ident, at, "state"} | rest], file, acc) do
+    with :ok <- once(acc.state, "state", "agent", at, file),
+         {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
          {:ok, fields, rest} <- parse_fields(rest, file, []),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
       state_fields =
@@ -194,18 +195,16 @@ defmodule Skein.Parser do
           %{field | meta: Map.put(field.meta, :file, file)}
         end)
 
-      _ = {line, col}
       parse_agent_body(rest, file, %{acc | state: state_fields})
     end
   end
 
-  defp parse_agent_body([{:enum, _}, {:upper_ident, _, "Phase"} | _] = tokens, file, acc) do
-    case parse_enum_decl(tokens, file) do
-      {:ok, enum_decl, rest} ->
-        parse_agent_body(rest, file, %{acc | phases: enum_decl})
-
-      {:error, _} = error ->
-        fix_changes_rules(error)
+  defp parse_agent_body([{:enum, at}, {:upper_ident, _, "Phase"} | _] = tokens, file, acc) do
+    with :ok <- once(acc.phases, "enum Phase", "agent", at, file),
+         {:ok, enum_decl, rest} <- parse_enum_decl(tokens, file) do
+      parse_agent_body(rest, file, %{acc | phases: enum_decl})
+    else
+      {:error, _} = error -> fix_changes_rules(error)
     end
   end
 
@@ -524,7 +523,7 @@ defmodule Skein.Parser do
   # handler http METHOD "/path" (param) -> { body }
   defp parse_http_handler(rest, file, line, col) do
     with {:ok, method, rest} <- expect_http_method(rest, file),
-         {:ok, route, rest} <- expect_string_literal(rest, file),
+         {:ok, route, rest} <- parse_fixed_text(rest, file, "A route", "a route string"),
          {:ok, _lparen, rest} <- expect(:lparen, rest, file),
          {:ok, param, rest} <- expect_lower_ident(rest, file),
          {:ok, _rparen, rest} <- expect(:rparen, rest, file),
@@ -545,7 +544,8 @@ defmodule Skein.Parser do
 
   # handler queue "queue-name" (param) -> { body }
   defp parse_queue_handler(rest, file, line, col) do
-    with {:ok, queue_name, rest} <- expect_string_literal(rest, file),
+    with {:ok, queue_name, rest} <-
+           parse_fixed_text(rest, file, "The name of a queue", "a queue name string"),
          {:ok, _lparen, rest} <- expect(:lparen, rest, file),
          {:ok, param, rest} <- expect_lower_ident(rest, file),
          {:ok, _rparen, rest} <- expect(:rparen, rest, file),
@@ -566,7 +566,8 @@ defmodule Skein.Parser do
 
   # handler schedule "cron-expr" () -> { body }
   defp parse_schedule_handler(rest, file, line, col) do
-    with {:ok, cron_expr, rest} <- expect_string_literal(rest, file),
+    with {:ok, cron_expr, rest} <-
+           parse_fixed_text(rest, file, "The time of a schedule", "a cron string"),
          {:ok, _lparen, rest} <- expect(:lparen, rest, file) do
       # Schedule handlers may have an empty param list or a single param
       case rest do
@@ -607,7 +608,8 @@ defmodule Skein.Parser do
 
   # handler topic "topic-name" (param) -> { body }
   defp parse_topic_handler(rest, file, line, col) do
-    with {:ok, topic_name, rest} <- expect_string_literal(rest, file),
+    with {:ok, topic_name, rest} <-
+           parse_fixed_text(rest, file, "The name of a topic", "a topic name string"),
          {:ok, _lparen, rest} <- expect(:lparen, rest, file),
          {:ok, param, rest} <- expect_lower_ident(rest, file),
          {:ok, _rparen, rest} <- expect(:rparen, rest, file),
@@ -635,22 +637,6 @@ defmodule Skein.Parser do
     unexpected_token_error(tokens, file, "an HTTP method (GET, POST, PUT, PATCH, DELETE)")
   end
 
-  defp expect_string_literal([{:string, _, segments} | rest], _file) do
-    route =
-      segments
-      |> Enum.map(fn
-        {:literal, text} -> text
-        {:interpolation, _} -> ""
-      end)
-      |> Enum.join()
-
-    {:ok, route, rest}
-  end
-
-  defp expect_string_literal(tokens, file) do
-    unexpected_token_error(tokens, file, "a route string")
-  end
-
   # ------------------------------------------------------------------
   # Tool declaration
   # tool DottedName { description: "..." input { ... } output { ... } errors { ... } implement { ... } }
@@ -664,7 +650,7 @@ defmodule Skein.Parser do
              description: nil,
              input: nil,
              output: nil,
-             errors: [],
+             errors: nil,
              implement: nil
            }),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
@@ -717,7 +703,7 @@ defmodule Skein.Parser do
             description: tool_parts.description,
             input: tool_parts.input,
             output: tool_parts.output,
-            errors: tool_parts.errors,
+            errors: tool_parts.errors || [],
             implement: tool_parts.implement,
             meta: %{line: line, col: col, file: file}
           }
@@ -757,67 +743,41 @@ defmodule Skein.Parser do
     {:ok, acc, tokens}
   end
 
-  defp parse_tool_body([{:ident, _, "description"}, {:colon, _} | rest], file, acc) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        desc =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
-
-        parse_tool_body(rest2, file, %{acc | description: desc})
-
-      _ ->
-        unexpected_token_error(rest, file, "a description string")
+  defp parse_tool_body([{:ident, at, "description"}, {:colon, _} | rest], file, acc) do
+    with :ok <- once(acc.description, "description", "tool", at, file),
+         {:ok, description, rest} <-
+           parse_fixed_text(rest, file, "The description of a tool", "a description string") do
+      parse_tool_body(rest, file, %{acc | description: description})
     end
   end
 
-  defp parse_tool_body([{:ident, _, "input"}, {:lbrace, _} | rest], file, acc) do
-    case parse_fields(rest, file, []) do
-      {:ok, fields, [{:rbrace, _} | rest2]} ->
-        parse_tool_body(rest2, file, %{acc | input: fields})
-
-      {:ok, _, rest2} ->
-        unexpected_token_error(rest2, file, "'}'")
-
-      {:error, _} = error ->
-        error
+  defp parse_tool_body([{:ident, at, "input"}, {:lbrace, _} | rest], file, acc) do
+    with :ok <- once(acc.input, "input", "tool", at, file),
+         {:ok, fields, rest} <- parse_fields(rest, file, []),
+         {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
+      parse_tool_body(rest, file, %{acc | input: fields})
     end
   end
 
-  defp parse_tool_body([{:ident, _, "output"}, {:lbrace, _} | rest], file, acc) do
-    case parse_fields(rest, file, []) do
-      {:ok, fields, [{:rbrace, _} | rest2]} ->
-        parse_tool_body(rest2, file, %{acc | output: fields})
-
-      {:ok, _, rest2} ->
-        unexpected_token_error(rest2, file, "'}'")
-
-      {:error, _} = error ->
-        error
+  defp parse_tool_body([{:ident, at, "output"}, {:lbrace, _} | rest], file, acc) do
+    with :ok <- once(acc.output, "output", "tool", at, file),
+         {:ok, fields, rest} <- parse_fields(rest, file, []),
+         {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
+      parse_tool_body(rest, file, %{acc | output: fields})
     end
   end
 
-  defp parse_tool_body([{:ident, _, "errors"}, {:lbrace, _} | rest], file, acc) do
-    case parse_error_names(rest, file, []) do
-      {:ok, names, rest2} ->
-        parse_tool_body(rest2, file, %{acc | errors: names})
-
-      {:error, _} = error ->
-        error
+  defp parse_tool_body([{:ident, at, "errors"}, {:lbrace, _} | rest], file, acc) do
+    with :ok <- once(acc.errors, "errors", "tool", at, file),
+         {:ok, names, rest} <- parse_error_names(rest, file, []) do
+      parse_tool_body(rest, file, %{acc | errors: names})
     end
   end
 
-  defp parse_tool_body([{:implement, _} | rest], file, acc) do
-    case parse_block(rest, file) do
-      {:ok, block, rest2} ->
-        parse_tool_body(rest2, file, %{acc | implement: block})
-
-      {:error, _} = error ->
-        error
+  defp parse_tool_body([{:implement, at} | rest], file, acc) do
+    with :ok <- once(acc.implement, "implement", "tool", at, file),
+         {:ok, block, rest} <- parse_block(rest, file) do
+      parse_tool_body(rest, file, %{acc | implement: block})
     end
   end
 
@@ -879,7 +839,8 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_test_decl([{:test, {line, col}} | rest], file) do
-    with {:ok, description, rest} <- parse_description(rest, file, "a test description string"),
+    with {:ok, description, rest} <-
+           parse_fixed_text(rest, file, "The name of a test", "a test description string"),
          {:ok, body, rest} <- parse_block(rest, file) do
       test_node = %AST.Test{
         description: description,
@@ -891,15 +852,15 @@ defmodule Skein.Parser do
     end
   end
 
-  # The name of a test is there before the test runs, so no value can be in it.
-  defp parse_description([{:string, {line, col}, segments} | rest], file, _expected) do
+  # A text that is there before the program runs, so no value can be in it.
+  defp parse_fixed_text([{:string, {line, col}, segments} | rest], file, what, _expected) do
     if List.keymember?(segments, :interpolation, 0) do
       {:error,
        [
          %Error{
            code: "E0001",
            severity: :error,
-           message: "The name of a test is a fixed text and cannot hold a value with '${...}'",
+           message: "#{what} is a fixed text and cannot hold a value with '${...}'",
            location: %{file: file, line: line, col: col},
            fix_hint: "Write the text itself, or '\\${' for these two signs",
            fix_code: nil
@@ -910,7 +871,7 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_description(tokens, file, expected),
+  defp parse_fixed_text(tokens, file, _what, expected),
     do: unexpected_token_error(tokens, file, expected)
 
   # ------------------------------------------------------------------
@@ -920,7 +881,7 @@ defmodule Skein.Parser do
 
   defp parse_scenario_decl([{:scenario, {line, col}} | rest], file) do
     with {:ok, description, rest} <-
-           parse_description(rest, file, "a scenario description string"),
+           parse_fixed_text(rest, file, "The name of a test", "a scenario description string"),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
          {:ok, items, rest} <-
            parse_scenario_items(rest, file, %{capabilities: [], given_vars: [], expect_body: nil}),
@@ -1164,10 +1125,11 @@ defmodule Skein.Parser do
 
   defp parse_golden_decl([{:golden, {line, col}} | rest], file) do
     with {:ok, description, rest} <-
-           parse_description(rest, file, "a golden test description string"),
+           parse_fixed_text(rest, file, "The name of a test", "a golden test description string"),
          {:ok, _from, rest} <- expect_ident_value(rest, file, "from"),
          {:ok, _trace, rest} <- expect_ident_value(rest, file, "trace"),
-         {:ok, trace_file, rest} <- expect_string_literal(rest, file),
+         {:ok, trace_file, rest} <-
+           parse_fixed_text(rest, file, "The name of a trace file", "a trace file string"),
          {:ok, body, rest} <- parse_block(rest, file) do
       golden = %AST.Golden{
         description: description,
@@ -1759,12 +1721,21 @@ defmodule Skein.Parser do
 
   defp expect_no_parentheses(_target, _tokens, _file), do: :ok
 
+  # For a part that a declaration has once. `part` is what was read for it so far.
+  # A second one is refused, for it would replace the first one without a word.
+  defp once(nil, _name, _owner, _at, _file), do: :ok
+
+  defp once(_part, name, owner, at, file) do
+    hint = "Put both in one '#{name}', or delete one of them"
+    given_twice_error(name, owner, at, file, hint)
+  end
+
   # There is no fix: only the author knows which of the two is right.
-  defp given_twice_error(name, owner, at, file) do
+  defp given_twice_error(name, owner, at, file, hint \\ "Keep one of the two") do
     single_error(at, file, %Error{
       code: "E0001",
       message: "'#{name}' is given twice for this #{owner}",
-      fix_hint: "Keep one of the two"
+      fix_hint: hint
     })
   end
 

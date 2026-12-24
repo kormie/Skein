@@ -131,6 +131,8 @@ type User {
 }
 ```
 
+No two fields of a type have the same name (E0011). A type cannot have the name of a built-in type such as `Duration` or `Map` either, because the name would still mean the built-in type.
+
 Enum types define variants with optional associated data:
 
 ```skein

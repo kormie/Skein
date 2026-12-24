@@ -348,12 +348,14 @@ defmodule Skein.Analyzer do
 
     # Pass 0: Check for duplicate definitions
     errors = errors ++ check_duplicate_definitions(ast.declarations, env)
+    errors = errors ++ Enum.flat_map(ast.declarations, &check_type_name(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variant_fields(&1, env))
 
     # An agent inside the module has a run of its own (Pass 9)
     own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ Names.check_duplicates(own_declarations, env)
+    errors = errors ++ Names.check_routes(own_declarations, env)
     errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
 
     # Pass 1: Validate type and enum declarations
@@ -453,7 +455,7 @@ defmodule Skein.Analyzer do
     errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
     errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
     errors = errors ++ check_duplicate_definitions(ast.fns, env)
-    errors = errors ++ Names.check_duplicates(ast.handlers ++ ast.fns, env)
+    errors = errors ++ Names.check_duplicates([ast], env)
     errors = errors ++ Names.check_reserved(ast.fns, true, env)
     errors = errors ++ AgentChecks.validate_phase_transitions(ast, env)
 
@@ -4892,9 +4894,9 @@ defmodule Skein.Analyzer do
   # E0011: Duplicate definition detection
   # ------------------------------------------------------------------
 
-  # A type and an enum cannot share a name. A supervisor can have the name of a type,
-  # because nothing in a program refers to a supervisor. But the event log does, so two
-  # supervisors cannot share one.
+  # A type and an enum cannot share a name. An agent or a tool can have the name of a
+  # type, because a program uses them in other places. So can a supervisor, which nothing
+  # in a program refers to. But the event log does, so two supervisors cannot share one.
   defp check_duplicate_definitions(declarations, env) do
     named =
       Enum.flat_map(declarations, fn
@@ -4902,12 +4904,16 @@ defmodule Skein.Analyzer do
         %AST.TypeDecl{name: name, meta: meta} -> [{:type, name, meta}]
         %AST.EnumDecl{name: name, meta: meta} -> [{:enum, name, meta}]
         %AST.Supervisor{name: name, meta: meta} -> [{:supervisor, name, meta}]
+        %AST.Agent{name: name, meta: meta} -> [{:agent, name, meta}]
+        %AST.ToolDecl{name: name, meta: meta} -> [{:tool, name, meta}]
         _ -> []
       end)
 
     named
-    |> Enum.group_by(fn {kind, name, _meta} -> {kind == :supervisor, name} end)
-    |> Enum.flat_map(fn {{_supervisor?, name}, entries} ->
+    |> Enum.group_by(fn {kind, name, _meta} ->
+      {if(kind in [:supervisor, :agent, :tool], do: kind), name}
+    end)
+    |> Enum.flat_map(fn {{_kind, name}, entries} ->
       if length(entries) > 1 do
         entries
         |> Enum.drop(1)
@@ -4926,6 +4932,30 @@ defmodule Skein.Analyzer do
       end
     end)
   end
+
+  # `Duration` means the type of the language, also if the program declares one: that
+  # declaration would do nothing. `Set` needs a parameter to mean the one of the language.
+  defp check_type_name(%struct{name: name, meta: meta}, env)
+       when struct in [AST.TypeDecl, AST.EnumDecl] do
+    kind = if struct == AST.EnumDecl, do: "enum", else: "type"
+
+    case resolve_type(%AST.TypeRef{name: name, params: []}, env.types) do
+      {own, ^name} when own in [:user_type, :enum] ->
+        []
+
+      _the_language_has_it ->
+        [
+          duplicate_error(
+            "#{kind} '#{name}' has the name of a type of the language",
+            "Choose another name",
+            meta,
+            env
+          )
+        ]
+    end
+  end
+
+  defp check_type_name(_declaration, _env), do: []
 
   # Variants are atoms in the compiled program. If two of them were the same
   # atom, a match could not tell them apart, and neither could the code that
