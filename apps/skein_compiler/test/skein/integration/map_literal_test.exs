@@ -181,7 +181,9 @@ defmodule Skein.Integration.MapLiteralTest do
 
   property "a map literal and the same map built with Map.put cannot be told apart" do
     name = member_of(~w(a b c id kind body))
-    entries = uniq_list_of({name, integer()}, uniq_fun: &elem(&1, 0), max_length: 5)
+
+    entries =
+      map(list_of({name, integer()}, max_length: 8), &Enum.uniq_by(&1, fn {name, _} -> name end))
 
     check all(fields <- entries, key <- name, value <- integer(), max_runs: 40) do
       literal = Enum.map_join(fields, ", ", fn {name, value} -> "#{name}: #{value}" end)
