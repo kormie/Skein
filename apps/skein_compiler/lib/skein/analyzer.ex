@@ -4813,26 +4813,26 @@ defmodule Skein.Analyzer do
     for declaration <- declarations,
         not is_struct(declaration, AST.Handler),
         %AST.Idempotent{meta: meta} <- AST.walk(declaration) do
+      handler = handler_for_idempotent(declaration)
+      hint = if handler, do: "If #{handler}, put it there. If not, delete it", else: "Delete it"
+
       %Error{
         code: "E0035",
         severity: :error,
         message: "idempotent() can only be used in a handler: http, queue, topic or schedule",
         location: location_from_meta(meta, env.file),
-        fix_hint: idempotent_hint(declaration),
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
-        fix_changes: :code
+        fix_hint: hint <> ". Only a handler can be skipped because it has run before",
+        fix_code: if(handler, do: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }"),
+        fix_changes: if(handler, do: :code)
       }
     end
   end
 
-  defp idempotent_hint(%AST.Fn{}), do: "Put it in the handler that calls this function"
-  defp idempotent_hint(%AST.ToolDecl{}), do: "Put it in the handler that calls this tool"
-
-  defp idempotent_hint(%AST.Agent{}),
-    do: "Put it in the handler that starts the agent. An agent cannot be skipped"
-
-  defp idempotent_hint(_test_or_supervisor),
-    do: "Delete it. Only a handler can be skipped because it has run before"
+  # The handler that it may have been meant for. There is none for a test or a supervisor.
+  defp handler_for_idempotent(%AST.Fn{}), do: "a handler calls this function"
+  defp handler_for_idempotent(%AST.ToolDecl{}), do: "a handler calls this tool"
+  defp handler_for_idempotent(%AST.Agent{}), do: "a handler starts this agent"
+  defp handler_for_idempotent(_test_or_supervisor), do: nil
 
   # ------------------------------------------------------------------
   # Suggestions

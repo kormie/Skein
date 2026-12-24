@@ -605,7 +605,7 @@ Skein.Runtime.Http.get(url, [%{kind: "http.out", params: ["api.example.com"]}])
 
 ## Idempotency
 
-The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration — it is available in any handler.
+The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration. It works in every `http`, `queue`, `topic` and `schedule` handler, and nowhere else: `on start` and `on phase` of an agent cannot use it.
 
 ```skein
 handler queue "events" (msg) -> {

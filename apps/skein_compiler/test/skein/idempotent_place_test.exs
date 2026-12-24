@@ -162,26 +162,38 @@ defmodule Skein.IdempotentPlaceTest do
     end
   end
 
-  test "the hint says where to put it" do
-    hints =
+  test "the hint says what to do with it, and the fix does not say something else" do
+    errors =
       Map.new(refused(@expression), fn {declaration, source} ->
-        assert [%{severity: :error, message: message, fix_hint: hint}] = e0035(source)
+        assert [%{severity: :error, message: message} = error] = e0035(source)
 
         assert message ==
                  "idempotent() can only be used in a handler: http, queue, topic or schedule"
 
-        {declaration, hint}
+        {declaration, error}
       end)
 
-    assert hints["a fn"] =~ "Put it in the handler that calls this function"
-    assert hints["a tool"] =~ "Put it in the handler that calls this tool"
+    delete = "Only a handler can be skipped because it has run before"
 
-    for {declaration, hint} <- hints, declaration =~ "of an agent" do
-      assert hint =~ "Put it in the handler that starts the agent", declaration
+    # Perhaps no handler calls it, but only an agent, a supervisor or nobody.
+    for {declaration, how} <-
+          [{"a fn", "calls this function"}, {"a tool", "calls this tool"}] ++
+            for({name, _} <- errors, name =~ "of an agent", do: {name, "starts this agent"}) do
+      error = errors[declaration]
+      assert error.fix_hint == "If a handler #{how}, put it there. If not, delete it. #{delete}"
+      assert "handler queue" <> _ = error.fix_code
+      assert error.fix_changes == :code
     end
 
-    for declaration <- ["a test", "a golden", "the options of a child"] do
-      assert hints[declaration] =~ "Delete it", declaration
+    for declaration <- [
+          "a test",
+          "the expect of a scenario",
+          "a golden",
+          "the options of a child"
+        ] do
+      error = errors[declaration]
+      assert error.fix_hint == "Delete it. #{delete}"
+      assert %{fix_code: nil, fix_changes: nil} = error
     end
   end
 end
