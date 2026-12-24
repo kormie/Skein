@@ -394,7 +394,8 @@ goes into `memory.kv`. The `fn`s of an agent do not see `state`; pass them what
 they need.
 
 An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
-handler for each phase (`E0011`).
+handler for each phase (`E0011`). A handler for a phase that is not in `enum Phase` would
+never run, so it is an error too (`E0030`).
 
 An agent is started and resumed with calls on its name (§6.8).
 
@@ -1561,7 +1562,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
-| E0030 | Agent | error | Invalid phase transition |
+| E0030 | Agent | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
 | E0031 | Agent | warning | Unreachable phase |
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |

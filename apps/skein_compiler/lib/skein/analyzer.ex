@@ -5362,7 +5362,8 @@ defmodule Skein.Analyzer do
 
   # The candidate that `name` looks like a slip for. A fix that is applied
   # without asking rests on this, so it has to be close: `App` is not `Map`.
-  defp similar_name(name, candidates) do
+  @doc false
+  def similar_name(name, candidates) do
     likeness = fn candidate ->
       if String.downcase(candidate) == String.downcase(name),
         do: 1.0,
