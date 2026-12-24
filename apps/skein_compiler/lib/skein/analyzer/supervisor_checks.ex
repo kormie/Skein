@@ -43,7 +43,7 @@ defmodule Skein.Analyzer.SupervisorChecks do
             "limit: both numbers must be greater than 0",
         location: Analyzer.location_from_meta(span.start, env.file),
         fix_hint:
-          "'max_restarts: N per Ms' allows at most N restarts in M seconds. For an agent " <>
+          "'max_restarts: 3 per 60s' allows at most 3 restarts in 60 seconds. For an agent " <>
             "that must not be started again, use 'restart: temporary'",
         fix_code: "#{positive(count, @default_count)} per #{positive(period, @default_period)}s",
         span: span,

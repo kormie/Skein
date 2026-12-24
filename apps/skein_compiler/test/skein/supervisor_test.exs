@@ -330,6 +330,9 @@ defmodule Skein.SupervisorTest do
         # The place of the numbers, and not of the supervisor
         assert %{line: 4, col: 19} = error.location
         assert error.message =~ "greater than 0"
+
+        assert error.fix_hint =~
+                 "'max_restarts: 3 per 60s' allows at most 3 restarts in 60 seconds"
       end
     end
 
