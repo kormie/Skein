@@ -199,7 +199,7 @@ defmodule Skein.Runtime.JsonSchema do
     do: violations(MapSet.to_list(set), schema, path, ctx)
 
   defp violations(%ValidationError{} = error, %{"type" => "object"} = schema, path, ctx),
-    do: violations(json_error(error), schema, path, ctx)
+    do: violations(ValidationError.record(error), schema, path, ctx)
 
   defp violations(value, %{"type" => "object"} = schema, path, ctx)
        when is_map(value) and not is_struct(value) do
@@ -355,8 +355,13 @@ defmodule Skein.Runtime.JsonSchema do
     end
   end
 
-  # It stays what it is, so that a handler can still pass it on.
-  defp convert(%ValidationError{} = error, %{"type" => "object"}, _ctx), do: error
+  # The error of `req.json[T]()`. The program has it as a struct wherever it came from, and
+  # any other type gets the record that is in it.
+  defp convert(%ValidationError{} = error, %{"type" => "object"} = schema, ctx),
+    do: error |> ValidationError.record() |> convert(schema, ctx)
+
+  defp convert(value, %{"x-skein-json-error" => true} = schema, ctx),
+    do: struct!(ValidationError, convert(value, Map.delete(schema, "x-skein-json-error"), ctx))
 
   # A record has the fields that its type declares and no others: one that came with a
   # name that the type does not have is left out. An absent Option field becomes None, so
@@ -522,7 +527,7 @@ defmodule Skein.Runtime.JsonSchema do
   defp write_unknown(%MapSet{} = set, ctx),
     do: set |> MapSet.to_list() |> write_unknown(ctx)
 
-  defp write_unknown(%ValidationError{} = error, _ctx), do: json_error(error)
+  defp write_unknown(%ValidationError{} = error, _ctx), do: ValidationError.record(error)
 
   defp write_unknown(%_{} = struct, ctx) do
     if Jason.Encoder.impl_for(struct) == Jason.Encoder.Any,
@@ -691,10 +696,6 @@ defmodule Skein.Runtime.JsonSchema do
       _ -> %{}
     end
   end
-
-  # The error of `req.json[T]()` as the record that a program sees, a `JsonError`. It is a
-  # struct because the handler that gets it back has to know it.
-  defp json_error(error), do: Map.take(error, [:message, :violations])
 
   # The schema of the value inside an Option.
   defp required(%{"anyOf" => [inner, _null]}), do: inner

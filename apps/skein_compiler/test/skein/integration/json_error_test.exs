@@ -153,6 +153,99 @@ defmodule Skein.Integration.JsonErrorTest do
     assert Memory.get("signup", "last", caps) == {:ok, @error["message"]}
   end
 
+  # The same error can come from the program, from a request, a model, a store or a tool
+  describe "one that was read from JSON" do
+    @reads """
+    module Refusals {
+      capability http.in
+      capability model("example", "m")
+      capability memory.kv("refusals")
+      capability store.table("refusals", Refusal)
+      capability tool.use(Refusals.Echo)
+
+      type Refusal { id: String @primary, why: JsonError, before: Option[JsonError] }
+
+      tool Refusals.Echo {
+        input { why: JsonError }
+        output { why: JsonError }
+        implement { Ok({ why: why }) }
+      }
+
+      fn late() -> JsonError { JsonError { message: "late", violations: ["a: late"] } }
+      fn reason(refusal: Refusal) -> JsonError { refusal.why }
+      fn refuse(why: JsonError) -> Result[Int, JsonError] { Err(why) }
+      fn ask() -> Refusal { llm.json[Refusal]("m", "Why?", "x")! }
+
+      handler http POST "/same" (req) -> {
+        let read = req.json[Refusal]()?
+        let _key = store.refusals.put(read)!
+        let kept = store.refusals.query({ why: late() })!
+        respond.json(200, [
+          read.why == late()
+          List.contains([late()], read.why)
+          List.map(kept, &reason) == [late()]
+          Option.unwrap(read.before, read.why) == late()
+          Option.is_some(read.before)
+        ])
+      }
+
+      handler http POST "/whole" (req) -> { respond.json(200, req.json[JsonError]()? == late()) }
+      handler http POST "/propagate" (req) -> {
+        respond.json(200, refuse(req.json[Refusal]()?.why)?)
+      }
+      handler http POST "/unwrap" (req) -> {
+        respond.json(200, refuse(req.json[Refusal]()?.why)!)
+      }
+      handler http POST "/tool" (req) -> {
+        let echo = tool.call(Refusals.Echo, { why: memory.get("why")! })!
+        respond.json(200, refuse(echo.why)?)
+      }
+
+      scenario "a model that refuses" {
+        capability model("example", "m") {
+          implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
+            Ok(LlmResponse { text: "BODY" })
+          }
+        }
+        expect { assert ask().why == late() }
+      }
+
+      test "fails" { assert [late()] == [] }
+    }
+    """
+
+    @late %{"message" => "late", "violations" => ["a: late"]}
+    @body Jason.encode!(%{"id" => "1", "why" => @late, "before" => @late})
+
+    setup do
+      source = String.replace(@reads, "BODY", String.replace(@body, "\"", "\\\""))
+      assert {:module, module} = Compiler.compile_string(source)
+      Tool.register_module(module)
+      %{module: module}
+    end
+
+    test "is the same as one that the program made", %{module: module} do
+      assert post(module, "/same", @body) == {200, [true, true, true, true, true]}
+      assert post(module, "/whole", Jason.encode!(@late)) == {200, true}
+      assert module.__test_0__() == :ok
+    end
+
+    test "is a 400 if a handler passes it on", %{module: module} do
+      refused = {400, %{"error" => "validation_failed", "violations" => ["a: late"]}}
+      assert post(module, "/propagate", @body) == refused
+      assert post(module, "/unwrap", @body) == refused
+
+      caps = [%{kind: "memory.kv", params: ["refusals"]}]
+      {:ok, _} = Memory.put("refusals", "why", @late, @late, caps)
+      assert post(module, "/tool", @body) == refused
+    end
+
+    test "has the two fields that the program knows in a failed assert", %{module: module} do
+      error = assert_raise Skein.Runtime.AssertionError, fn -> module.__test_1__() end
+      assert Exception.message(error) =~ ~s(left:  [%{message: "late", violations: ["a: late"]}])
+    end
+  end
+
   describe "the compiler" do
     defp errors(body, declarations \\ "") do
       source = """
