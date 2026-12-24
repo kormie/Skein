@@ -88,6 +88,9 @@ identifier.)
 {  }  (  )  [  ]
 ```
 
+A comma may stand between the names or values of any list, such as fields, variants, arguments, or
+elements. Between pieces of code (statements, the arms of a `match`, declarations) there is none.
+
 ### 2.6 Literals
 
 ```
@@ -316,7 +319,7 @@ type_expr   = UpperIdent                              -- simple type: String, In
 ### 3.5 Enums
 
 ```
-enum_decl   = "enum" UpperIdent "{" variant* "}"
+enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
 variant     = UpperIdent [transition_decl] ["(" field* ")"]
 transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
 ```

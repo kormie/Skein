@@ -1310,14 +1310,7 @@ defmodule Skein.Parser do
         meta: meta_from_tokens(tokens, file)
       }
 
-      # Optional comma separator
-      rest =
-        case rest do
-          [{:comma, _} | r] -> r
-          r -> r
-        end
-
-      parse_fields(rest, file, [field | acc])
+      rest |> skip_comma() |> parse_fields(file, [field | acc])
     end
   end
 
@@ -1444,7 +1437,7 @@ defmodule Skein.Parser do
       meta: %{line: line, col: col, file: file}
     }
 
-    parse_variants(rest, file, [variant | acc])
+    rest |> skip_comma() |> parse_variants(file, [variant | acc])
   end
 
   defp parse_variants(tokens, file, _acc) do
@@ -1743,6 +1736,9 @@ defmodule Skein.Parser do
      ]}
   end
 
+  defp parse_block_body([{:comma, position} | _], file, [_ | _]),
+    do: comma_in_code_error("statements", position, file)
+
   defp parse_block_body(tokens, file, acc) do
     case parse_expression(tokens, file) do
       {:ok, expr, rest} ->
@@ -1878,6 +1874,9 @@ defmodule Skein.Parser do
   defp parse_match_arms([{:rbrace, _} | _] = tokens, _file, acc) do
     {:ok, Enum.reverse(acc), tokens}
   end
+
+  defp parse_match_arms([{:comma, position} | _], file, [_ | _]),
+    do: comma_in_code_error("the arms of a 'match'", position, file)
 
   defp parse_match_arms(tokens, file, acc) do
     case parse_match_arm(tokens, file) do
@@ -3064,6 +3063,28 @@ defmodule Skein.Parser do
          fix_code: fix_code,
          span: token_span(tokens),
          edit_kind: edit_kind,
+         fix_changes: :code
+       }
+     ]}
+  end
+
+  # A comma may stand between the names or values of a list. Between pieces of code
+  # there is none.
+  defp skip_comma([{:comma, _} | rest]), do: rest
+  defp skip_comma(tokens), do: tokens
+
+  defp comma_in_code_error(pieces, {line, col}, file) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "There is no comma between #{pieces}",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Remove the comma",
+         fix_code: "",
+         span: Error.span(line, col, 1),
+         edit_kind: :replace,
          fix_changes: :code
        }
      ]}
