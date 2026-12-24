@@ -599,10 +599,37 @@ defmodule Skein.Analyzer.Capabilities do
   # type with exactly one `@primary` field, which is the key. A nested agent checks its
   # own.
   defp check_store_table_declarations(env) do
-    env
-    |> Map.get(:own_capabilities, env.capabilities)
-    |> Enum.filter(&match?(%AST.Capability{kind: "store.table"}, &1))
-    |> Enum.flat_map(&store_table_declaration_errors(&1, env))
+    {declared, inherited} =
+      env.capabilities
+      |> Enum.filter(&match?(%AST.Capability{kind: "store.table"}, &1))
+      |> Enum.split_with(&(&1 in Map.get(env, :own_capabilities, env.capabilities)))
+
+    Enum.flat_map(declared, &store_table_declaration_errors(&1, env)) ++
+      second_record_type_errors(record_types(declared), record_types(inherited), env)
+  end
+
+  defp record_types(declarations) do
+    for %AST.Capability{
+          params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
+          meta: meta
+        } <- declarations,
+        do: {table, type, meta}
+  end
+
+  # A table holds records of one type. `inherited` are the tables that an agent has from
+  # its module.
+  defp second_record_type_errors(declared, inherited, env) do
+    for {table, type, meta} <- declared,
+        {^table, first_type, _meta} = List.keyfind(inherited ++ declared, table, 0),
+        type != first_type do
+      store_table_error(
+        "Store table \"#{table}\" is declared with two record types, '#{first_type}' and " <>
+          "'#{type}'",
+        "Delete one of the two declarations, or give this table another name",
+        meta,
+        env
+      )
+    end
   end
 
   defp store_table_declaration_errors(%AST.Capability{params: params, meta: meta}, env) do

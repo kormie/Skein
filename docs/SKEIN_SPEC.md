@@ -1190,7 +1190,8 @@ is that type: `put` takes a `Game` (nominally constructed, argument-checked at
 compile time), `get`/`delete` take the `@primary` field's type, and
 `get`/`query` return `Game` values. A declaration missing the record type, or
 naming an unknown type, or whose type does not have exactly one `@primary`
-field, is `E0043`. At runtime every `put` is additionally schema-checked
+field, is `E0043`. So is a second declaration of a table with another record
+type. At runtime every `put` is additionally schema-checked
 against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
 
@@ -1573,7 +1574,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
-| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
+| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type |
 | E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |

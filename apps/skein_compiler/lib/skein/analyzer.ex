@@ -989,7 +989,8 @@ defmodule Skein.Analyzer do
     |> Enum.reduce(%{}, fn %AST.Capability{params: params}, acc ->
       case params do
         [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type_name} | _] ->
-          Map.put(acc, table, type_name)
+          # As in the code generator, the first one counts. A second is E0043.
+          Map.put_new(acc, table, type_name)
 
         _ ->
           acc

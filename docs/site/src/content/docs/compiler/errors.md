@@ -236,7 +236,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0040 | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` |
 | E0041 | error | The count or the period of `max_restarts` is not a positive number |
 | E0042 | warning | Supervisor has no children |
-| E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
+| E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field, and a table has one record type) |
 | E0047 | error | A child of a supervisor is not an agent of this module |
 
 ### Test Errors

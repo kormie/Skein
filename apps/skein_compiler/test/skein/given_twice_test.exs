@@ -141,6 +141,44 @@ defmodule Skein.GivenTwiceTest do
       end
     end
 
+    test "is an error: two types for the records of one table" do
+      module = fn first, second ->
+        """
+        module M {
+          capability store.table("games", #{first})
+          capability store.table("games", #{second})
+          type Game { id: Int @primary }
+          type Player { id: Int @primary }
+          fn get(id: Int) -> Result[Game, StoreError] { store.games.get(id) }
+        }
+        """
+      end
+
+      assert [%{code: "E0043"} = error] = errors(module.("Game", "Player"))
+
+      assert error.message ==
+               "Store table \"games\" is declared with two record types, 'Game' and 'Player'"
+
+      assert error.fix_hint ==
+               "Delete one of the two declarations, or give this table another name"
+
+      assert error.location.line == 3
+
+      # An agent has the tables of its module too
+      agent = """
+      agent A {
+        capability store.table("games", Player)
+        on start() -> { store.games.delete(1)! stop() }
+      }
+      """
+
+      assert [%{code: "E0043", location: %{line: 8}}] =
+               errors(String.replace(module.("Game", "Game"), ~r/}\n\z/, agent <> "}"))
+
+      # The same declaration again takes nothing away
+      assert errors(module.("Game", "Game")) == []
+    end
+
     test "is an error: fields of the state of an agent, and of an event" do
       assert [%{code: "E0011"} = error] = agent_errors("state { a: Int, a: String }")
       assert error.message =~ "field 'a' is already defined in the state of agent 'A'"
