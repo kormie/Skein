@@ -1,5 +1,8 @@
 # Skein Language Audit: First Principles vs. Reality
 
+> **Written 11 February 2026.**
+> Kept for the record; describes the code at that time, not the code today.
+
 **Date:** 2026-02-11
 **Scope:** Full codebase audit against `docs/skein_first_principles.md` and `docs/SKEIN_SPEC.md`
 

@@ -41,11 +41,7 @@ if File.dir?(umbrella_build) do
         :public_key,
         :ssl,
         :inets,
-        :ecto,
-        :ecto_sql,
-        :telemetry,
-        :db_connection,
-        :decimal
+        :telemetry
       ] do
     Application.ensure_all_started(app)
   end

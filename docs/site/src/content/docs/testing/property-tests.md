@@ -44,7 +44,6 @@ apps/skein_runtime/test/skein/runtime/
   request_property_test.exs          # StreamData
   schedule_property_test.exs         # StreamData
   store_property_test.exs            # StreamData
-  store_ecto_property_test.exs       # StreamData
   timer_property_test.exs            # StreamData
   tool_property_test.exs             # StreamData
   topic_property_test.exs            # StreamData

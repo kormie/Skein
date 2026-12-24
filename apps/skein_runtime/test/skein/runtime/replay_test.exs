@@ -84,66 +84,6 @@ defmodule Skein.Runtime.ReplayTest do
   end
 
   # ------------------------------------------------------------------
-  # replay/1
-  # ------------------------------------------------------------------
-
-  describe "replay/1" do
-    test "replays handler spans" do
-      spans = [%{"kind" => "handler", "method" => "get", "path" => "/hello", "status" => 200}]
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :handler
-      assert result.method == "get"
-      assert result.replayed == true
-    end
-
-    test "replays LLM spans" do
-      spans = [%{"kind" => "llm", "model" => "gpt-4"}]
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :llm
-      assert result.model == "gpt-4"
-      assert result.replayed == true
-    end
-
-    test "replays memory spans" do
-      spans = [%{"kind" => "memory", "operation" => "put"}]
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :memory
-      assert result.operation == "put"
-    end
-
-    test "replays HTTP spans" do
-      spans = [%{"kind" => "http", "method" => "post", "url" => "https://api.example.com"}]
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :http
-      assert result.method == "post"
-    end
-
-    test "replays unknown spans gracefully" do
-      spans = [%{"kind" => "custom", "data" => "value"}]
-      [{_span, result}] = Replay.replay(spans)
-      assert result.kind == :unknown
-      assert result.replayed == true
-    end
-
-    test "replays empty trace" do
-      assert [] = Replay.replay([])
-    end
-
-    test "replays mixed span types" do
-      spans = [
-        %{"kind" => "handler", "method" => "get", "path" => "/"},
-        %{"kind" => "llm", "model" => "claude"},
-        %{"kind" => "memory", "operation" => "get"}
-      ]
-
-      results = Replay.replay(spans)
-      assert length(results) == 3
-      kinds = Enum.map(results, fn {_span, result} -> result.kind end)
-      assert kinds == [:handler, :llm, :memory]
-    end
-  end
-
-  # ------------------------------------------------------------------
   # Recorded response injection
   # ------------------------------------------------------------------
 

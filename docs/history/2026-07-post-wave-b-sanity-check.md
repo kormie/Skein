@@ -1,5 +1,8 @@
 # Skein Post-Wave-B Sanity Check: Goals, Roadmap, and Factor Quality
 
+> **Written 2 July 2026.**
+> Kept for the record; describes the code at that time, not the code today.
+
 **Date:** 2026-07-02
 **Scope:** Full audit of the codebase against its stated goals (`docs/skein_first_principles.md`, `docs/SKEIN_SPEC.md` §4.3, CLAUDE.md design constraints), of the remaining roadmap (`docs/ROADMAP.md` Waves A–F), and of the codebase's own maintainability for an agent developer. Follows the source-verified, severity-ranked format of `docs/AUDIT_FIRST_PRINCIPLES.md` (2026-02-11) and the 2026-06-19 contract audit.
 **Method:** Every claim below was verified against the code at `main` = `822c2be` (the B4/#293 merge that completed Wave B). Candidate findings were adversarially probed through `Skein.Compiler.compile_string/1` before being filed; refuted candidates are recorded as refuted.

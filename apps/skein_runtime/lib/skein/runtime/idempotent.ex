@@ -9,9 +9,11 @@ defmodule Skein.Runtime.Idempotent do
 
   ## TTL
 
-  Keys expire after a configurable TTL (default: 1 hour). Expired keys are
-  cleaned up lazily on the next `check!/1` call and periodically by the
-  cleanup sweep.
+  Keys expire after `config :skein_runtime, :idempotent_ttl_ms`, a number of
+  milliseconds (default: 1 hour) or `:infinity`. `check!/1` treats an expired
+  key as new. This module is also a small process, supervised by the runtime
+  application, that deletes expired keys once a minute. Without it the table
+  would keep every key it ever saw, because most keys are never checked again.
 
   ## Storage
 
@@ -20,8 +22,22 @@ defmodule Skein.Runtime.Idempotent do
   store (future enhancement).
   """
 
+  use GenServer
+
   @table :skein_idempotent_keys
   @default_ttl_ms :timer.hours(1)
+  @default_sweep_every_ms :timer.minutes(1)
+
+  @doc """
+  Starts the process that deletes expired keys.
+
+  Options: `:sweep_every_ms` (default one minute) and `:name`.
+  """
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts \\ []) do
+    {name, opts} = Keyword.pop(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
 
   @doc """
   Checks whether the given key has already been processed.
@@ -94,22 +110,39 @@ defmodule Skein.Runtime.Idempotent do
   end
 
   @doc """
-  Removes expired keys from the table.
+  Removes expired keys from the table and returns how many there were.
   """
   @spec sweep_expired() :: non_neg_integer()
   def sweep_expired do
+    sweep_older_than(ttl_ms())
+  end
+
+  defp sweep_older_than(:infinity), do: 0
+
+  defp sweep_older_than(ttl) do
     ensure_table()
-    now = System.monotonic_time(:millisecond)
-    cutoff = now - ttl_ms()
+    cutoff = System.monotonic_time(:millisecond) - ttl
 
-    # Match all entries with timestamps older than cutoff
-    expired =
-      :ets.select(@table, [
-        {{:"$1", :"$2"}, [{:<, :"$2", cutoff}], [:"$1"]}
-      ])
+    # Test and delete in one step: a handler may record an expired key again
+    # while the sweep runs, and that fresh entry must survive.
+    :ets.select_delete(@table, [{{:_, :"$1"}, [{:"=<", :"$1", cutoff}], [true]}])
+  end
 
-    Enum.each(expired, &:ets.delete(@table, &1))
-    length(expired)
+  # ------------------------------------------------------------------
+  # GenServer callbacks
+  # ------------------------------------------------------------------
+
+  @impl true
+  def init(opts) do
+    sweep_every_ms = Keyword.get(opts, :sweep_every_ms, @default_sweep_every_ms)
+    {:ok, _ref} = :timer.send_interval(sweep_every_ms, :sweep)
+    {:ok, nil}
+  end
+
+  @impl true
+  def handle_info(:sweep, state) do
+    sweep_expired()
+    {:noreply, state}
   end
 
   # ------------------------------------------------------------------

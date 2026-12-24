@@ -21,7 +21,7 @@ defmodule Skein.Runtime.Options do
   def strip({:some, value}), do: strip(value)
   def strip(:none), do: nil
 
-  # Structs (DateTime for Instant columns, ...) are scalars on this wire —
+  # Structs (DateTime, ...) are scalars on this wire —
   # Jason has encoders for them; walking their fields would corrupt them.
   def strip(%_{} = struct), do: struct
 

@@ -13,7 +13,7 @@ The Skein runtime (`skein_runtime`) provides the libraries that compiled Skein c
 - **Handler dispatch** -- routing HTTP requests to compiled handler functions
 - **Queue dispatch** -- subscribing to named queues and dispatching messages via `Skein.Runtime.Queue`
 - **Schedule dispatch** -- cron-based scheduling and handler triggering via `Skein.Runtime.Schedule`
-- **Store** -- typed, schema-checked ETS-backed storage with capability enforcement (the Ecto/SQLite path is unwired library code)
+- **Store** -- typed, schema-checked in-memory storage with capability enforcement
 - **Memory** -- scoped KV storage with namespace isolation via `Skein.Runtime.Memory`
 - **LLM client** -- provider-agnostic LLM calls with schema-constrained JSON via `Skein.Runtime.Llm`
 - **HTTP server** -- Bandit + Plug HTTP server for serving Skein handlers
@@ -184,7 +184,7 @@ Features:
 
 ### `Skein.Runtime.Store`
 
-ETS-backed key-value storage that compiled `store.table` effect calls target — the only storage path compiled programs hit today (there is no backend-selection mechanism). Store tables are typed (C5, #255): the capability names the table's record type, the compiler type-checks every operation against it, and writes are schema-checked at runtime.
+In-memory key-value storage that compiled `store.table` effect calls target. It is backed by ETS, and its contents are lost when the program stops. Store tables are typed: the capability names the table's record type, the compiler type-checks every operation against it, and writes are schema-checked at runtime.
 
 **API:**
 
@@ -208,28 +208,6 @@ Every operation:
 2. Performs the ETS operation
 3. Records a trace span with timing and outcome
 4. Returns `{:ok, _}` / `{:error, _}` — including `query`, whose `:ok` payload is the matching-record list
-
-### `Skein.Runtime.StoreEcto`
-
-Ecto-backed storage backend that performs real database operations against SQLite3 (the `ecto_sqlite3` adapter is hardcoded in `Skein.Runtime.Repo`). Uses dynamically-generated Ecto schema modules mapped to Skein type declarations.
-
-**API:** Same as `Skein.Runtime.Store` (get, put, delete, query) with identical capability enforcement and tracing.
-
-**Supporting modules:**
-- `Skein.Runtime.EctoSchema` -- generates Ecto schema modules from Skein type fields and annotations (`@primary`, `@unique`)
-- `Skein.Runtime.MigrationGen` -- generates and executes Ecto migrations to create/modify database tables
-- `Skein.Runtime.Repo` -- Ecto Repo configured for SQLite3 via `ecto_sqlite3`
-
-```elixir
-# Generate schema and migration from Skein type info
-{:ok, schema_mod} = EctoSchema.build_schema("users", user_fields)
-{:ok, migration_mod} = MigrationGen.build_migration("users", user_fields)
-:ok = MigrationGen.run_migration(Skein.Runtime.Repo, migration_mod)
-
-# Register and use
-StoreEcto.register_schema("users", schema_mod)
-StoreEcto.put("users", %{id: "u1", email: "alice@test.com", name: "Alice"}, caps)
-```
 
 ### `Skein.Runtime.Memory`
 
@@ -302,10 +280,6 @@ Every operation:
 **Test backends:**
 - `Skein.Runtime.Llm.TestBackend` -- deterministic responses for testing
 - `Skein.Runtime.Llm.StreamingTestBackend` -- deterministic streaming chunks for testing
-- `Skein.Runtime.Llm.FailingBackend` -- always returns errors (for error-path testing)
-- `Skein.Runtime.Llm.FailingStreamBackend` -- always returns errors during streaming
-- `Skein.Runtime.Llm.InvalidJsonBackend` -- returns invalid JSON (for parse-error testing)
-- `Skein.Runtime.Llm.DynamicStreamBackend` -- configurable chunks via `{module, chunks}` tuple
 
 Custom backends implement the `Skein.Runtime.Llm.Backend` behaviour.
 
@@ -505,13 +479,11 @@ The runtime manages its external dependencies carefully:
 | `jason` | JSON encoding/decoding |
 | `bandit` | HTTP server |
 | `plug` | Web framework |
-| `ecto` | Database abstraction |
-| `ecto_sql` | SQL adapter framework |
-| `ecto_sqlite3` | SQLite3 adapter for local dev |
+| `ecto_sql`, `ecto_sqlite3` | SQLite, for saving the event log |
 
 ## Test Coverage
 
 The runtime has comprehensive test coverage:
-- **Property tests** (StreamData) covering capability host matching, wildcard behavior, URL extraction, store operations (ETS and Ecto), request validation, tool operations, LLM streaming, memory KV operations, queue dispatch, schedule cron parsing, and trace recording
+- **Property tests** (StreamData) covering capability host matching, wildcard behavior, URL extraction, store operations, request validation, tool operations, LLM streaming, memory KV operations, queue dispatch, schedule cron parsing, and trace recording
 - **Stateful property tests** (PropCheck) modeling memory, queue, schedule, and agent lifecycle as abstract state machines with random command sequences
-- **Unit tests** covering agents, HTTP client, capability enforcement, handler dispatch, router, store operations (ETS and Ecto), Ecto schema generation, migration generation, memory, LLM client, Bandit HTTP server, queue dispatch, schedule dispatch, trace recording, and replay engine
+- **Unit tests** covering agents, HTTP client, capability enforcement, handler dispatch, router, store operations, memory, LLM client, Bandit HTTP server, queue dispatch, schedule dispatch, trace recording, and replay engine

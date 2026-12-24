@@ -20,7 +20,6 @@ defmodule Skein.MixProject do
 
   defp deps do
     [
-      {:decimal, "~> 2.3", override: true},
       {:ex_doc, "~> 0.35", only: :dev, runtime: false}
     ]
   end

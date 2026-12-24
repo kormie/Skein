@@ -3,9 +3,30 @@ defmodule Skein.Lsp.CompletionsTest do
 
   alias Skein.Lsp.Completions
 
+  alias GenLSP.Enumerations.CompletionItemKind
   alias GenLSP.Structures.Position
 
+  # The words the parser knows only in certain places, such as `from` in a golden test.
+  @contextual_words Path.expand("../../../../../conformance/freeze/keywords.json", __DIR__)
+                    |> File.read!()
+                    |> Jason.decode!()
+                    |> Map.fetch!("contextual")
+
   describe "complete/3" do
+    test "every keyword it offers is a keyword of the language" do
+      items = Completions.complete(nil, "", %Position{line: 0, character: 0})
+      offered = for item <- items, item.kind == CompletionItemKind.keyword(), do: item.label
+
+      assert offered != []
+      assert offered -- (Skein.Lexer.keywords() ++ @contextual_words) == []
+    end
+
+    test "says that the store keeps its records in memory" do
+      [store] = Completions.complete(nil, "store", %Position{line: 0, character: 5})
+
+      assert store.detail =~ "In-memory"
+    end
+
     test "provides keyword completions" do
       items = Completions.complete(nil, "fn", %Position{line: 0, character: 2})
 

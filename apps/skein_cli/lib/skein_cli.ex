@@ -227,7 +227,7 @@ defmodule Skein.CLI do
     # BEAM crash dumps
     erl_crash.dump
 
-    # local runtime state (SQLite-backed store/event log)
+    # local runtime state (the saved event log)
     *.db
     *.db-shm
     *.db-wal

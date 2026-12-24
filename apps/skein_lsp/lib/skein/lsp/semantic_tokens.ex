@@ -48,6 +48,9 @@ defmodule Skein.Lsp.SemanticTokens do
     default_library: 512
   }
 
+  # Taken from the lexer, so that this list cannot name a word the language lacks.
+  @keywords Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
+
   @doc """
   Encodes the source into a flat list of semantic token data.
 
@@ -76,46 +79,9 @@ defmodule Skein.Lsp.SemanticTokens do
   defp classify_token({:eof, _}), do: []
 
   # Keywords
-  defp classify_token({kw, {line, col}})
-       when kw in [
-              :module,
-              :fn,
-              :let,
-              :match,
-              :type,
-              :enum,
-              :handler,
-              :agent,
-              :tool,
-              :capability,
-              :supervisor,
-              :test,
-              :scenario,
-              :golden,
-              :on,
-              :emit,
-              :transition,
-              :stop,
-              :suspend,
-              :implement,
-              :phase,
-              :pub,
-              :extern,
-              :import,
-              :from,
-              :return
-            ] do
+  defp classify_token({kw, {line, col}}) when kw in @keywords do
     name = Atom.to_string(kw)
     [{line, col, String.length(name), @token_types[:keyword], 0}]
-  end
-
-  # Booleans
-  defp classify_token({:true, {line, col}}) do
-    [{line, col, 4, @token_types[:keyword], 0}]
-  end
-
-  defp classify_token({:false, {line, col}}) do
-    [{line, col, 5, @token_types[:keyword], 0}]
   end
 
   # Identifiers

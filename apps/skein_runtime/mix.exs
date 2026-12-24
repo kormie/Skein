@@ -11,6 +11,8 @@ defmodule SkeinRuntime.MixProject do
       lockfile: "../../mix.lock",
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
+      # Loaded by test_helper.exs, not test files themselves.
+      test_ignore_filters: [&String.starts_with?(&1, "test/support/")],
       deps: deps()
     ]
   end
@@ -27,21 +29,12 @@ defmodule SkeinRuntime.MixProject do
       {:jason, "~> 1.4"},
       {:bandit, "~> 1.6"},
       {:plug, "~> 1.16"},
-      {:plug_crypto, "~> 2.1"},
+      # Named here because the tests read a server's port through it.
       {:thousand_island, "~> 1.3"},
-      {:hpax, "~> 1.0"},
-      {:websock, "~> 0.5"},
-      {:telemetry, "~> 1.3"},
-      {:mime, "~> 2.0"},
-      # Ecto + SQLite for storage backend
+      # SQLite, for saving the event log
       {:ecto, "~> 3.12"},
       {:ecto_sql, "~> 3.12"},
       {:ecto_sqlite3, "~> 0.17"},
-      {:exqlite, "~> 0.24"},
-      {:decimal, "~> 2.3"},
-      {:db_connection, "~> 2.7"},
-      {:elixir_make, "~> 0.9"},
-      {:cc_precompiler, "~> 0.1.9"},
       {:stream_data, "~> 1.1", only: [:test, :dev]},
       {:propcheck, "~> 1.4", only: [:test, :dev]},
       {:req, "~> 0.5"},

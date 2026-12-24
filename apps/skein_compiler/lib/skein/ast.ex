@@ -620,18 +620,6 @@ defmodule Skein.AST do
     defstruct [:expr, :meta]
   end
 
-  defmodule Respond do
-    @moduledoc "A respond expression (json, text, or html)."
-
-    @type t :: %__MODULE__{
-            method: String.t(),
-            args: [Skein.AST.expr()],
-            meta: Skein.AST.meta()
-          }
-
-    defstruct [:method, :args, :meta]
-  end
-
   defmodule Wildcard do
     @moduledoc "A wildcard pattern (`_`) in match expressions."
 

@@ -13,15 +13,15 @@ skein/
 ├── CLAUDE.md                    # This file
 ├── mix.exs                      # Root umbrella project
 ├── .github/
-│   ├── workflows/               # CI (format/compile/tests), binary builds, release tagging + readiness, docs deploy, milestone sync
-│   ├── ISSUE_TEMPLATE/          # Issue forms (bug/feature/chore) — auto-label status/triage
-│   └── milestones.json          # Milestones-as-code (synced by workflows/milestones.yml)
+│   ├── workflows/               # CI (format/compile/tests), binary builds, release tagging + readiness, docs deploy
+│   └── ISSUE_TEMPLATE/          # Issue forms (bug/feature/chore) — auto-label status/triage
 ├── docs/
 │   ├── SKEIN_SPEC.md            # Complete language specification
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
 │   ├── ROADMAP.md               # Canonical prioritized work list
 │   ├── STABILITY.md             # Versioning and stability policy (what's frozen post-1.0)
-│   ├── diagrams/                # Architecture diagrams (mermaid/DOT sources)
+│   ├── design/                  # The original design, and the scenario capability design
+│   ├── history/                 # Old audits and a replaced design; nothing here is current
 │   └── site/                    # Astro + Starlight documentation site
 ├── apps/
 │   ├── skein_compiler/          # Lexer, parser, analyzer, code generator
@@ -61,10 +61,7 @@ skein/
 │   │   │   │       ├── llm/             # Anthropic/OpenAI-compatible/Bedrock backends, response parsing
 │   │   │   │       ├── json_schema.ex   # THE recursive schema validator/decoder (C3) — req.json[T]/llm.json[T]/tool I/O
 │   │   │   │       ├── store.ex         # Storage abstraction (single :skein_store ETS table; schema-checked typed writes, C5)
-│   │   │   │       ├── store_ecto.ex    # Ecto-backed storage implementation (library code, unwired)
-│   │   │   │       ├── ecto_schema.ex   # Dynamic Ecto schema creation
-│   │   │   │       ├── migration_gen.ex # Database migration generation
-│   │   │   │       ├── repo.ex          # Ecto repository (SQLite3)
+│   │   │   │       ├── repo.ex          # Ecto repository for the saved event log (SQLite3)
 │   │   │   │       ├── http.ex          # Outbound HTTP (:httpc wrapper)
 │   │   │   │       ├── router.ex        # HTTP routing (Plug)
 │   │   │   │       ├── server.ex        # Server infrastructure (Bandit); boots SupervisorHost supervisors
@@ -84,9 +81,8 @@ skein/
 │   │   │   │       ├── idempotent.ex    # idempotent(key) TTL tracking
 │   │   │   │       ├── replay.ex        # Event replay
 │   │   │   │       └── stdlib/          # Stdlib runtime modules (String, List, ...)
-│   │   │   ├── skein_runtime/
-│   │   │   │   └── application.ex   # Supervises Queue/Topic/Schedule/Timer/Process
-│   │   │   └── skein_runtime.ex
+│   │   │   └── skein_runtime/
+│   │   │       └── application.ex   # Supervises Queue/Topic/Schedule/Timer/Process
 │   │   └── test/
 │   ├── skein_cli/               # CLI tooling (skein new, build, test, run, trace, ...)
 │   │   ├── lib/
@@ -123,7 +119,7 @@ skein/
 │   └── market_research/         # Multi-file example (agent + service)
 ├── conformance/                 # Executable release gates: dogfood corpus + pins,
 │                                #   frozen-surface vectors (freeze/), writability recordings
-└── .docs-config.json            # Documentation site configuration
+└── scripts/check-release.sh     # The release checks, to run before a version bump is merged
 ```
 
 ## Technology Choices
@@ -136,7 +132,7 @@ skein/
 | IR target | Core Erlang | Standard BEAM compilation target; used by Elixir, LFE, Gleam |
 | Agent runtime | gen_statem (OTP built-in) | OTP's state machine behaviour; direct fit for Skein agents |
 | HTTP server | Bandit + Plug | Modern, pure-Elixir HTTP; Plug for routing |
-| Storage | Ecto + SQLite3 | Elixir data layer; SQLite via ecto_sqlite3 |
+| Storage | ETS for `store` and `memory`; Ecto + SQLite3 for the saved event log | No setup; the event log is the only thing kept on disk |
 | Testing | ExUnit | Standard Elixir; extended with Skein-specific assertions |
 | LSP | GenLSP | Language Server Protocol implementation |
 | CLI | Optimus | Elixir CLI argument parser |
@@ -147,8 +143,6 @@ skein/
 # skein_compiler/mix.exs
 {:jason, "~> 1.4"},           # JSON for structured errors and schema gen
 {:stream_data, "~> 1.1", only: [:test, :dev]},   # Property-based testing
-{:propcheck, "~> 1.4", only: [:test, :dev]},      # Stateful property testing
-{:libgraph, "~> 0.13", only: [:test, :dev]},      # Graph algorithms for testing
 
 # skein_runtime/mix.exs
 {:jason, "~> 1.4"},
@@ -156,9 +150,7 @@ skein/
 {:plug, "~> 1.16"},
 {:ecto, "~> 3.12"},
 {:ecto_sql, "~> 3.12"},
-{:ecto_sqlite3, "~> 0.17"},   # SQLite3 storage backend
-{:exqlite, "~> 0.24"},
-{:decimal, "~> 2.3"},
+{:ecto_sqlite3, "~> 0.17"},   # saves the event log
 {:stream_data, "~> 1.1", only: [:test, :dev]},
 {:propcheck, "~> 1.4", only: [:test, :dev]},
 ```
@@ -425,50 +417,18 @@ Published documentation lives at https://kormie.github.io/Skein/ and is built wi
 - **Agent entry point:** https://kormie.github.io/Skein/llms.txt
 - **Full docs for agents:** https://kormie.github.io/Skein/llms-full.txt
 - **Compact docs for agents:** https://kormie.github.io/Skein/llms-small.txt
-- **Site config:** `.docs-config.json` (source mappings, sections, terminology)
 - **Build:** `cd docs/site && bun install && bunx astro build`
 - **Dev server:** `cd docs/site && bunx astro dev`
 
-## Claude Plugins and Skills
+## Things That Will Trip You Up
 
-The `github-pages-astro` plugin (`.claude/plugins/github-pages-astro/`) provides documentation site tooling:
-
-### Slash Commands
-
-| Command | Description |
-|---------|-------------|
-| `/docs-init` | Scaffold an Astro + Starlight site and generate `.docs-config.json` |
-| `/docs-build` | Build the docs site and validate `llms.txt` output |
-| `/docs-dev` | Start the Astro dev server for live preview |
-| `/docs-sync` | Audit documentation freshness against the codebase |
-
-### Skills (auto-activated)
-
-| Skill | Description |
-|-------|-------------|
-| `docs-site` | Authoring and maintaining Astro + Starlight pages using `.docs-config.json` |
-| `dual-docs` | Writing documentation that serves both human readers and AI agents |
-
-### Hooks
-
-- **Stop:** Runs `docs-freshness-check.sh` (warns about stale docs on session end)
-- **SessionEnd:** Runs `stop-dev-server.sh` (cleans up any running Astro dev server)
-
-### Workflows
-
-| Command | Description |
-|---------|-------------|
-| `/release-readiness [version]` | Dynamic workflow (`.claude/workflows/release-readiness.js`): full pre-release pass — build/test/preflight gates, toolchain e2e, and an adversarially verified sweep of every docs page, spec section, example, and meta-doc. Run before cutting a release tag; pass the intended version (e.g. `1.0.0-rc.1`) to also assert the bump is staged. |
-
-## Session Memory
-
-Accumulated learnings, gotchas, and project state are stored in `.claude/memory/MEMORY.md`. Consult this file at the start of each session for up-to-date context on completed phases, known pitfalls (e.g., `input` is a keyword, `stop()` needs parens, GenServer race conditions in tests), architecture notes, and user preferences.
+Read the list of that name in `CONTRIBUTING.md` before you start.
 
 ## Issue Tracking & Milestones
 
 - GitHub issues are the unit of work; `docs/ROADMAP.md` is the prioritized index, and every active roadmap item links its tracking issue. Keep the two in sync when scope changes.
 - Labels: `type/{bug,feature,chore}`, `area/{compiler,runtime,cli,docs,ci,security}`, `priority/{p0,p1,p2}`, plus `status/triage` (auto-applied by the issue forms; remove after setting priority + milestone).
-- Milestones (after the 2026-06-15 roadmap reset): **v0.1 Alpha**, **v0.2 Beta**, **v1.0.0-rc Release**, **v0.4.0 — Truth & Soundness**, **v0.5.0 — Runtime Contract & Dogfood** (all closed — shipped; v0.4.0 released 2026-07-02 via #328 with Wave A truth reset + Wave B analyzer/codegen soundness B1–B6, source-verified by `docs/audits/2026-07-post-wave-b-sanity-check.md`; v0.5.0 released 2026-07-02 via #330 with Wave C effect-ABI/structured-error/schema/store/EventStore honesty C1–C6 + Wave D continuous dogfood gate — the runtime contract drift is closed). The next active dev gate is **v1.0.0-rc.5 — True release candidate** (Wave F freeze, #332/#320/#334; renamed from v1.0.0-rc.2 because tags rc.2–rc.4 exist from the pre-reset June train; the conditional v0.6.0 canonical-substrate milestone was retired 2026-07-02 when #300 resolved as Alternative B — substrate items live in v1.1), then **v1.0.0 Release** (GA, not imminent). Post-1.0: **v1.1: Hardening & Language**, **v1.2: Interop & Agent Workflows**, **Future: Platform**. v1.0 GA is a sound/honest/deterministic/dogfood-proven core with scenario-scoped capability environments (NOT the superseded `via` design). See `docs/ROADMAP.md`. Defined in `.github/milestones.json` and synced by `.github/workflows/milestones.yml` (renames via `previous_titles`, closing via `state`) — edit the JSON rather than creating milestones by hand.
+- Milestones (after the 2026-06-15 roadmap reset): **v0.1 Alpha**, **v0.2 Beta**, **v1.0.0-rc Release**, **v0.4.0 — Truth & Soundness**, **v0.5.0 — Runtime Contract & Dogfood** (all closed — shipped; v0.4.0 released 2026-07-02 via #328 with Wave A truth reset + Wave B analyzer/codegen soundness B1–B6, source-verified by `docs/history/2026-07-post-wave-b-sanity-check.md`; v0.5.0 released 2026-07-02 via #330 with Wave C effect-ABI/structured-error/schema/store/EventStore honesty C1–C6 + Wave D continuous dogfood gate — the runtime contract drift is closed). The next active dev gate is **v1.0.0-rc.5 — True release candidate** (Wave F freeze, #332/#320/#334; renamed from v1.0.0-rc.2 because tags rc.2–rc.4 exist from the pre-reset June train; the conditional v0.6.0 canonical-substrate milestone was retired 2026-07-02 when #300 resolved as Alternative B — substrate items live in v1.1), then **v1.0.0 Release** (GA, not imminent). Post-1.0: **v1.1: Hardening & Language**, **v1.2: Interop & Agent Workflows**, **Future: Platform**. v1.0 GA is a sound/honest/deterministic/dogfood-proven core with scenario-scoped capability environments (NOT the superseded `via` design). See `docs/ROADMAP.md`.
 - The contributor-facing version of this workflow lives in `CONTRIBUTING.md`.
 
 ## What Not To Do

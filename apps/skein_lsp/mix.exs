@@ -25,12 +25,7 @@ defmodule SkeinLsp.MixProject do
   defp deps do
     [
       {:skein_compiler, in_umbrella: true},
-      {:gen_lsp, "~> 0.11"},
-      {:typed_struct, "~> 0.3.0"},
-      {:nimble_options, "~> 1.1"},
-      {:schematic, "~> 0.2.1"},
-      {:jason, "~> 1.4"},
-      {:telemetry, "~> 1.3"}
+      {:gen_lsp, "~> 0.11"}
     ]
   end
 end

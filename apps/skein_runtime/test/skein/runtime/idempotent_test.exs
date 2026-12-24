@@ -106,5 +106,50 @@ defmodule Skein.Runtime.IdempotentTest do
       assert removed == 0
       assert Idempotent.processed?("fresh-1")
     end
+
+    test "removes nothing when keys never expire" do
+      Application.put_env(:skein_runtime, :idempotent_ttl_ms, :infinity)
+      Idempotent.check!("for-ever")
+
+      assert Idempotent.sweep_expired() == 0
+      assert Idempotent.processed?("for-ever")
+    after
+      Application.delete_env(:skein_runtime, :idempotent_ttl_ms)
+    end
+  end
+
+  describe "periodic sweep" do
+    setup do
+      Application.put_env(:skein_runtime, :idempotent_ttl_ms, 1)
+      on_exit(fn -> Application.delete_env(:skein_runtime, :idempotent_ttl_ms) end)
+    end
+
+    test "the runtime application runs the sweeper" do
+      children = Supervisor.which_children(SkeinRuntime.Supervisor)
+
+      assert Enum.any?(children, fn {id, _pid, _type, _modules} -> id == Idempotent end)
+    end
+
+    test "keys that nobody checks again leave the table" do
+      for n <- 1..100, do: Idempotent.check!("one-off-#{n}")
+
+      start_supervised!({Idempotent, name: nil, sweep_every_ms: 5})
+
+      assert eventually(fn -> :ets.info(:skein_idempotent_keys, :size) == 0 end)
+    end
+  end
+
+  defp eventually(check, attempts \\ 100) do
+    cond do
+      check.() ->
+        true
+
+      attempts == 0 ->
+        false
+
+      true ->
+        Process.sleep(5)
+        eventually(check, attempts - 1)
+    end
   end
 end

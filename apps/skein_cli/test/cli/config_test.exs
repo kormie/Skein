@@ -327,7 +327,7 @@ defmodule Skein.CLI.ConfigTest do
       """)
 
       # Make the applied backend observable: start from a different one
-      Llm.set_backend(Skein.Runtime.Llm.FailingBackend)
+      Llm.set_backend(Skein.Runtime.Llm.StreamingTestBackend)
 
       assert {:ok, results} = Skein.CLI.test_all([project_dir, "--env", "ci"])
       assert results.failed == 0

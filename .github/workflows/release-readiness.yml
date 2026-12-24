@@ -119,7 +119,7 @@ jobs:
       # agreement between the two mix.exs files, a dated CHANGELOG section,
       # and no version-banner drift in README.md / docs.
       - name: Run release preflight
-        run: bash .claude/skills/bump-version/check-release.sh
+        run: bash scripts/check-release.sh
 
       - name: Assert the intended version is staged
         if: inputs.expected_version != ''

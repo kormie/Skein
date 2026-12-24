@@ -24,9 +24,7 @@ defmodule SkeinCompiler.MixProject do
   defp deps do
     [
       {:jason, "~> 1.4"},
-      {:stream_data, "~> 1.1", only: [:test, :dev]},
-      {:propcheck, "~> 1.4", only: [:test, :dev]},
-      {:libgraph, "~> 0.13", override: true, only: [:test, :dev]}
+      {:stream_data, "~> 1.1", only: [:test, :dev]}
     ]
   end
 end

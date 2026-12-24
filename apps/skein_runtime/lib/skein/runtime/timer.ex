@@ -186,18 +186,6 @@ defmodule Skein.Runtime.Timer do
   end
 
   @doc """
-  Returns a list of all active timer refs.
-  """
-  @spec list_timers() :: [String.t()]
-  def list_timers do
-    ensure_started()
-
-    @table
-    |> :ets.tab2list()
-    |> Enum.map(fn {ref, _erlang_ref, _type, _callback, _ms} -> ref end)
-  end
-
-  @doc """
   Resets all timers. Used in tests.
   """
   @spec reset_all() :: :ok

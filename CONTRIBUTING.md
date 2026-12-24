@@ -15,6 +15,43 @@ workflow; for environment setup, building, and running tests, see the
 - Run `mix format` and `mix test` before pushing. CI enforces formatting,
   `--warnings-as-errors` compilation, and the full suite.
 
+## Things that will trip you up
+
+Running things:
+
+- `mix test apps/skein_lsp` from the root runs nothing and exits 0. Name the test folder:
+  `mix test apps/skein_lsp/test/`.
+- Flags for the `mix skein.*` commands go after `--`, or Mix reads them itself:
+  `mix skein.test -- --json my_project`.
+
+Tests:
+
+- Loading a module name for the third time kills every process that still runs the first
+  version. A test file with `async: true` that calls compiled Skein code needs module names
+  that no other file uses.
+- Queues, topics, schedules and timers are one global process each. Call `reset_all/0`
+  before each test as well as after it, because another file may have left something behind.
+- Never pick a random port for a test server. Bind port 0 and read the port back
+  (`Skein.Runtime.TestPorts` in the runtime's `test_helper.exs`).
+- Drive cron tests with `Schedule.tick_at/1` and a cron tied to a past date, so that the real
+  clock cannot fire them too.
+- Compiled Skein modules have no `module_info/1`. Use `:erlang.get_module_info/2`.
+- The programs in section 8 of the spec are copied into `spec_examples_test.exs`. Change both.
+
+Compiler and runtime:
+
+- An ETS table dies with the process that created it. Create named tables with
+  `Skein.Runtime.EtsTables.ensure_table/2`, never with `:ets.new` in a request or a test.
+- `idempotent(key)` skips repeated work by throwing `{:idempotent_skip}`. Code that runs
+  a handler body has to catch it.
+- A string in a Core Erlang pattern must be built with `:cerl.c_binary`. A plain literal
+  crashes the Erlang compiler.
+- A new diagnostic code also goes into section 7 of the spec, `compiler/errors.md` on the docs
+  site and `conformance/freeze/diagnostics.json`. Tests compare the three.
+- `skein new` and `skein mcp` carry copies of `reference/agent-primer.md` and
+  `docs/SKEIN_SPEC.md`, taken when the CLI is compiled. Editing those files changes the CLI.
+- `skein lsp` and `skein mcp` speak their protocol on stdout. Log to stderr.
+
 ## Filing issues
 
 Use the issue forms (bug / feature / chore). New issues get the `status/triage` label
@@ -44,9 +81,6 @@ automatically; a maintainer then sets priority and milestone and removes the tri
 - **v0.1 Alpha Release**, **v0.2 Beta Release**, and **v1.0.0-rc Release** — closed; they gated
   taking the repo public, the post-alpha hardening wave, and tagging v1.0.0-rc.1.
 
-Milestones are defined in [`.github/milestones.json`](.github/milestones.json) and synced by a
-workflow — edit that file rather than creating milestones by hand.
-
 [`docs/ROADMAP.md`](docs/ROADMAP.md) is the canonical prioritized work list; every active
 roadmap item links its tracking issue. If you change an item's scope, update both.
 
@@ -67,9 +101,8 @@ tag step.
 Before merging a bump PR, dispatch the **Release Readiness** workflow (Actions → Release
 Readiness) with the intended version for a full dry run — tests, the release gates, real
 binaries for all targets, a CLI smoke test against the built binary, and the docs build —
-without creating any tag or release. In a Claude Code session, `/release-readiness <version>`
-runs the complementary local pass: the same gates plus an agent audit of every docs page,
-spec section, and example.
+without creating any tag or release. `bash scripts/check-release.sh` runs the release gates
+alone, on your machine.
 
 What a version number is allowed to change — stability classes for every
 public surface, release cadence, and the deprecation policy — is defined in

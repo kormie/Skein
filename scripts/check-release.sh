@@ -12,11 +12,11 @@
 # Run it before merging a bump PR so the post-merge Release run can't fail on
 # something catchable here. Keep this in sync with release.yml's gate logic.
 #
-# Usage: bash .claude/skills/bump-version/check-release.sh
+# Usage: bash scripts/check-release.sh
 # Exit:  0 = ready (or already-released no-op), 1 = problems printed above.
 set -euo pipefail
 
-cd "${CLAUDE_PROJECT_DIR:-.}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 read_version() {
   grep -E '^[[:space:]]*version:[[:space:]]*"' "$1" | head -1 \

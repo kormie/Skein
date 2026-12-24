@@ -165,7 +165,7 @@ type Config {
 | `@one_of([...])` | String | `"enum": [...]` |
 | `@default(v)` | Any | `"default": v` |
 | `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (storage: unique index) |
+| `@unique` | Field | — (a note for readers: the store does not reject duplicates) |
 | `@description(s)` | Field, Type | `"description": s` |
 
 ## JSON Schema Derivation

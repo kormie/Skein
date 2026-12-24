@@ -92,7 +92,7 @@ Most languages treat AI agents as library code running inside a general-purpose 
 
 **Side effects require capabilities.** Every network call, database query, and LLM invocation must be declared upfront. This isn't just for safety — it gives you a complete manifest of what any piece of code can do.
 
-**Types generate schemas.** Define a type once and Skein derives JSON encoders, LLM tool manifests, API contracts, and database migrations automatically. No serialization boilerplate.
+**Types generate schemas.** Define a type once and Skein derives JSON encoders, LLM tool manifests, and API contracts automatically. No serialization boilerplate.
 
 **The entire spec fits in a context window.** The complete language specification is under 128K tokens. An LLM can hold all of Skein in memory and generate valid code reliably.
 
@@ -387,7 +387,7 @@ The compilation pipeline was built in phases — the *pipeline* is complete end-
 | **8d** | **Canonical examples** — 5 working `.skein` programs with integration tests | Complete |
 | **8e** | **Queue & schedule handlers** — event-driven and cron-triggered execution | Complete |
 | **8f** | **LLM streaming** — `llm.stream` with chunked responses and trace spans | Complete |
-| **8b** | **Storage backend** — Ecto/SQLite layer (schema + migration generation); built as library code — typed store tables landed on the ETS store instead (C5, #255) | Complete |
+| **8b** | **Storage backend** — typed store tables, kept in memory (C5, #255) | Complete |
 | **9-10** | **Stdlib, error codes, unified event store** — 11 stdlib modules (101 functions), the structured error/warning registry (aligned with the spec §7 table, including E0028/E0029), single append-only event log (ETS; opt-in SQLite persistence on the ordinary append path, enabled by default under `skein run` — #299) | Complete |
 
 ### Measured agent writability
@@ -431,10 +431,11 @@ See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
 | [Architecture](docs/ARCHITECTURE.md) | Compiler pipeline, runtime design, supervision tree |
 | [Roadmap](docs/ROADMAP.md) | Prioritized work list and current limitations |
 | [Examples](examples/README.md) | Sixteen working programs, from hello-world to a multi-file agent system |
-| [Design Rationale](docs/skein_first_principles.md) | First principles and the "why" behind every decision |
+| [Design Rationale](docs/design/first-principles.md) | The original design, with what was kept, changed and dropped |
+| [History](docs/history/README.md) | Old audits and a replaced design |
 | [Documentation Site](https://kormie.github.io/Skein/) | Published docs with LLM-friendly endpoints |
 
-**For LLMs:** The documentation site publishes machine-readable formats at [`/llms.txt`](https://kormie.github.io/Skein/llms.txt) and [`/llms-full.txt`](https://kormie.github.io/Skein/llms-full.txt). Architecture diagrams are available as DOT (Graphviz) in [`docs/diagrams/`](docs/diagrams/).
+**For LLMs:** The documentation site publishes machine-readable formats at [`/llms.txt`](https://kormie.github.io/Skein/llms.txt) and [`/llms-full.txt`](https://kormie.github.io/Skein/llms-full.txt).
 
 ---
 

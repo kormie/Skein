@@ -20,15 +20,7 @@ defmodule Skein.Runtime.Replay do
   Called by generated golden test functions:
 
       events = Skein.Runtime.Replay.load_trace("path/to/trace.json")
-      # ... assertions using event data ...
-
-  ## Memory Reconstruction
-
-  The replay engine can reconstruct memory state from `:state_change` events:
-
-      state = Skein.Runtime.Replay.rebuild_memory(events, "sessions")
-      # => %{"user_id" => "u-123", "decision" => "approved"}
-
+      Skein.Runtime.Replay.with_replay(events, fn -> run_the_test_body() end)
   """
 
   @doc """
@@ -60,54 +52,6 @@ defmodule Skein.Runtime.Replay do
     end
   end
 
-  @doc """
-  Replays a trace by re-executing each event against the current runtime.
-
-  For each event in the trace, dispatches to the appropriate runtime module
-  and collects results. Returns a list of `{event, result}` tuples.
-
-  This is used to verify that replaying recorded I/O produces the same
-  outcomes as the original execution.
-  """
-  @spec replay(list(map())) :: list({map(), term()})
-  def replay(spans) when is_list(spans) do
-    Enum.map(spans, fn span ->
-      result = replay_span(span)
-      {span, result}
-    end)
-  end
-
-  @doc """
-  Reconstructs memory state for a namespace from a list of events.
-
-  Filters for `state_change` events matching the given namespace, then
-  replays puts and deletes in order to produce the final state.
-
-  Returns a map of `%{key => value}`.
-  """
-  @spec rebuild_memory(list(map()), String.t()) :: %{String.t() => any()}
-  def rebuild_memory(events, namespace) when is_list(events) and is_binary(namespace) do
-    events
-    |> Enum.filter(fn event ->
-      (event["kind"] == "state_change" or Map.get(event, :kind) == :state_change) and
-        (event["namespace"] == namespace or Map.get(event, :namespace) == namespace)
-    end)
-    |> Enum.reduce(%{}, fn event, acc ->
-      operation = event["operation"] || event[:operation]
-      key = event["key"] || event[:key]
-
-      case to_string(operation) do
-        "put" ->
-          value = event["value"] || event[:value]
-          Map.put(acc, key, value)
-
-        "delete" ->
-          Map.delete(acc, key)
-      end
-    end)
-  end
-
-  # Replay individual span types
   # ------------------------------------------------------------------
   # Recorded response injection
   # ------------------------------------------------------------------
@@ -267,73 +211,4 @@ defmodule Skein.Runtime.Replay do
   defp extract_response(:tool, event), do: event["response"]
 
   defp extract_response(_kind, event), do: event
-
-  # Replay individual span types
-  defp replay_span(%{"kind" => "handler"} = span) do
-    %{
-      kind: :handler,
-      method: Map.get(span, "method"),
-      path: Map.get(span, "path"),
-      status: Map.get(span, "status"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "llm"} = span) do
-    %{
-      kind: :llm,
-      model: Map.get(span, "model"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "memory"} = span) do
-    %{
-      kind: :memory,
-      operation: Map.get(span, "operation"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "http"} = span) do
-    %{
-      kind: :http,
-      method: Map.get(span, "method"),
-      url: Map.get(span, "url"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "state_change"} = span) do
-    %{
-      kind: :state_change,
-      namespace: Map.get(span, "namespace"),
-      operation: Map.get(span, "operation"),
-      key: Map.get(span, "key"),
-      value: Map.get(span, "value"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "user_event"} = span) do
-    %{
-      kind: :user_event,
-      event: Map.get(span, "event"),
-      data: Map.get(span, "data"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(%{"kind" => "annotation"} = span) do
-    %{
-      kind: :annotation,
-      key: Map.get(span, "key"),
-      value: Map.get(span, "value"),
-      replayed: true
-    }
-  end
-
-  defp replay_span(span) do
-    %{kind: :unknown, raw: span, replayed: true}
-  end
 end

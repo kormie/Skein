@@ -9,6 +9,24 @@
   handler that crashed after a `?` answered 200 with the body `"badarg"`, and an
   agent that crashed there sat idle instead of going down. All three now fail
   the way they do without `?`. If you wrote tests with `?`, run them again.
+- **Fixed: `idempotent(...)` keys are deleted after they expire.** A key that
+  was never checked again used to stay in memory for as long as the service ran.
+- **Fixed: the editors show only words that Skein has.** The VS Code extension,
+  the language server and the docs site no longer colour or suggest `return`,
+  `import`, `pub` and others. `idempotent` and the `event`, `process`, `timer`,
+  `uuid` and `instant` effects are now coloured. Tests compare the lists with
+  the language's own keyword lists.
+- **Removed: the unused database storage code** (`StoreEcto`, `EctoSchema`,
+  `MigrationGen`). No Skein program could reach it. `store` keeps its records in
+  memory, as it always has, and only the event log is saved to disk. The docs now
+  say so, and that `@unique` does not reject duplicates.
+- **Removed: runtime functions that only tests called**: `EventStore.since/1`,
+  `Process.list_children/0`, `Timer.list_timers/0`, `TestPolicy.gatable_effects/0`,
+  `Replay.rebuild_memory/2` and `Replay.replay/1`. Packages that nothing used are
+  no longer dependencies.
+- Old audits and a replaced design moved to `docs/history`. The original design is
+  now `docs/design/first-principles.md` and starts with a table of what was kept,
+  changed and dropped.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

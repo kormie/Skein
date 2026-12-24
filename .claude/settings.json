@@ -21,51 +21,19 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash $CLAUDE_PROJECT_DIR/.claude/plugins/github-pages-astro/hooks/docs-freshness-check.sh",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash $CLAUDE_PROJECT_DIR/.claude/plugins/github-pages-astro/hooks/stop-dev-server.sh",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   },
   "permissions": {
     "allow": [
-      "Bash(mix *)",
-      "Bash(elixir *)",
-      "Bash(erl *)",
-      "Bash(cd *)",
-      "Bash(cat *)",
-      "Bash(ls *)",
-      "Bash(mkdir *)",
-      "Bash(rm *)",
-      "Bash(git *)",
-      "Bash(mise *)",
-      "Bash(chmod *)",
-      "Bash(PATH=* mix *)",
-      "Bash(PATH=* elixir *)",
-      "Bash(bun *)",
-      "Bash(bunx *)",
-      "Bash(pkill *)",
-      "Read(*)",
-      "Glob(*)",
-      "Grep(*)"
+      "Bash(mix deps.get)",
+      "Bash(mix compile *)",
+      "Bash(mix format *)",
+      "Bash(mix test *)",
+      "Bash(mix skein.compile *)",
+      "Bash(mix skein.build *)",
+      "Bash(mix skein.test *)",
+      "Bash(bun install)",
+      "Bash(bunx astro build)"
     ]
   }
 }

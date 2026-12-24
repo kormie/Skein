@@ -1,8 +1,11 @@
 # Design: Capability-Bound Implementations (the override plane)
 
+> **Written 15 June 2026.**
+> Kept for the record; describes the plan at that time, which was replaced before it was built.
+
 > **⚠️ SUPERSEDED (2026-06-15 roadmap reset).** This `via &stub` / `via Module` design is **not**
 > the 1.0 surface. It is replaced by **scenario-scoped capability environments** —
-> see [`scenario-capability-environments.md`](./scenario-capability-environments.md). `via` and
+> see [`scenario-capability-environments.md`](../design/scenario-capability-environments.md). `via` and
 > `via Module` are explicitly **out of 1.0** (reconsider in 1.1). This file is retained for the
 > freeze trail and for the parts that carry forward unchanged: the per-namespace effect provider
 > contracts (§5), the test-purity rule (§8), and the `bound → replay → live` resolution ladder

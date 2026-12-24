@@ -263,7 +263,7 @@
         },
         {
           "comment": "Effect operations: llm.chat, memory.put, store.get, tool.call, etc.",
-          "match": "\\b(llm|memory|store|http|topic|queue|trace|config|secret|stream|task|tool)\\s*\\.\\s*([a-z][a-z0-9_]*)\\s*(?=[\\(\\[])",
+          "match": "\\b(event|http|instant|llm|memory|process|queue|store|timer|tool|topic|trace|uuid)\\s*\\.\\s*([a-z][a-z0-9_]*)\\s*(?=[\\(\\[])",
           "captures": {
             "1": { "name": "support.class.effect.skein" },
             "2": { "name": "support.function.effect.skein" }
@@ -297,11 +297,11 @@
       "patterns": [
         {
           "name": "keyword.control.skein",
-          "match": "\\b(match|emit|transition|return|stop|suspend|resume|replay|given|expect|assert)\\b"
+          "match": "\\b(match|emit|transition|stop|suspend|idempotent|given|expect|assert)\\b"
         },
         {
           "name": "keyword.declaration.skein",
-          "match": "\\b(module|fn|let|type|enum|handler|agent|tool|capability|supervisor|test|scenario|golden|implement|input|output|errors|policy|description|state|phase|strategy|child|pub|extern|import|from)\\b"
+          "match": "\\b(module|fn|let|type|enum|handler|agent|tool|capability|supervisor|test|scenario|golden|implement|input|output|errors|description|state|phase|strategy|child|from)\\b"
         },
         {
           "name": "keyword.other.http-method.skein",

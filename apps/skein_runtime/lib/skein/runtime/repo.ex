@@ -1,12 +1,9 @@
 defmodule Skein.Runtime.Repo do
   @moduledoc """
-  Ecto Repo for Skein's storage backend.
+  The SQLite connection that the event log is saved through.
 
-  Uses SQLite for local development. Production deployments can configure
-  Postgres by setting `:skein_runtime, Skein.Runtime.Repo` in config.
-
-  The Repo is started as part of the runtime supervision tree when
-  Ecto-backed storage is enabled.
+  `Skein.Runtime.EventStore.Persistence` starts it when saving is turned on.
+  Nothing else uses it: `store.*` and `memory.*` data live in memory only.
   """
 
   use Ecto.Repo,

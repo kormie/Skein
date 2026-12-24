@@ -15,7 +15,6 @@ Skein is a programming language that compiles to BEAM bytecode and runs on the E
 skein/
 ├── mix.exs                      # Root umbrella project
 ├── CLAUDE.md                    # Agent instructions
-├── .docs-config.json            # Documentation site config
 ├── docs/
 │   ├── SKEIN_SPEC.md            # Complete language specification
 │   ├── ARCHITECTURE.md          # Compiler and runtime architecture
@@ -41,7 +40,7 @@ skein/
 | IR target | Core Erlang |
 | Agent runtime | OTP's `:gen_statem` (used directly) |
 | HTTP server | Bandit + Plug |
-| Storage | Ecto + SQLite3 |
+| Storage | In memory (ETS); the event log is saved to SQLite |
 | Language server | GenLSP |
 | Testing | ExUnit + StreamData + PropCheck |
 
@@ -86,11 +85,8 @@ Source (.skein) → Lexer → Parser → Analyzer → CodeGen → BEAM bytecode
 | `Skein.Runtime.Http` | `apps/skein_runtime/lib/skein/runtime/http.ex` | HTTP client with capability enforcement |
 | `Skein.Runtime.Capability` | `apps/skein_runtime/lib/skein/runtime/capability.ex` | Runtime capability validation |
 | `Skein.Runtime.Handler` | `apps/skein_runtime/lib/skein/runtime/handler.ex` | HTTP request dispatch |
-| `Skein.Runtime.Store` | `apps/skein_runtime/lib/skein/runtime/store.ex` | ETS-backed storage (default) |
-| `Skein.Runtime.StoreEcto` | `apps/skein_runtime/lib/skein/runtime/store_ecto.ex` | Ecto/SQLite-backed storage |
-| `Skein.Runtime.EctoSchema` | `apps/skein_runtime/lib/skein/runtime/ecto_schema.ex` | Dynamic Ecto schema generation |
-| `Skein.Runtime.MigrationGen` | `apps/skein_runtime/lib/skein/runtime/migration_gen.ex` | Ecto migration generation |
-| `Skein.Runtime.Repo` | `apps/skein_runtime/lib/skein/runtime/repo.ex` | Ecto Repo (SQLite3) |
+| `Skein.Runtime.Store` | `apps/skein_runtime/lib/skein/runtime/store.ex` | In-memory storage |
+| `Skein.Runtime.Repo` | `apps/skein_runtime/lib/skein/runtime/repo.ex` | SQLite connection for the saved event log |
 | `Skein.Runtime.Memory` | `apps/skein_runtime/lib/skein/runtime/memory.ex` | Scoped KV memory |
 | `Skein.Runtime.Llm` | `apps/skein_runtime/lib/skein/runtime/llm.ex` | LLM client with schema-constrained JSON |
 | `Skein.Runtime.Server` | `apps/skein_runtime/lib/skein/runtime/server.ex` | HTTP server |
@@ -138,7 +134,7 @@ All phases complete — MVP reached. The full compilation pipeline supports:
 - Type checking with inference, JSON schema derivation, constraint annotations
 - Capability-based security with compile-time and runtime enforcement
 - HTTP/queue/schedule handlers with route matching and path parameters
-- ETS-backed store operations with capability gating and typed tables (C5, #255) — `capability store.table("users", User)` names the record type, operations are type-checked, writes are schema-checked at runtime (the Ecto/SQLite path remains unwired library code)
+- ETS-backed store operations with capability gating and typed tables (C5, #255) — `capability store.table("users", User)` names the record type, operations are type-checked, writes are schema-checked at runtime
 - Agent state machines with phase transitions, compile-time transition validation
 - Scoped KV memory with namespace isolation
 - LLM client with pluggable backends, schema-validated JSON decoding for `llm.json[T]` (responses are recursively validated against the derived schema — C3, #298; violations are `Err(LlmError.InvalidSchema(violations))`), and streaming

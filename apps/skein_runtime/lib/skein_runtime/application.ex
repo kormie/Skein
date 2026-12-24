@@ -18,7 +18,9 @@ defmodule SkeinRuntime.Application do
       Skein.Runtime.Queue,
       Skein.Runtime.Topic,
       Skein.Runtime.Schedule,
-      Skein.Runtime.Timer
+      Skein.Runtime.Timer,
+      # Deletes expired idempotent(key) records.
+      Skein.Runtime.Idempotent
     ]
 
     opts = [strategy: :one_for_one, name: SkeinRuntime.Supervisor]

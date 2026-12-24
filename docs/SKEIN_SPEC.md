@@ -569,7 +569,7 @@ spec change.
 | `@one_of([...])` | String | `"enum": [...]` |
 | `@default(v)` | Any | `"default": v` |
 | `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (storage: unique index) |
+| `@unique` | Field | — (a note to readers: the store does not reject duplicates) |
 | `@description(s)` | Field, Type | `"description": s` |
 
 ### 4.3 Type Checking Rules

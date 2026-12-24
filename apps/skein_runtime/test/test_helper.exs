@@ -35,4 +35,6 @@ defmodule Skein.Runtime.TestPorts do
   end
 end
 
+Code.require_file("support/llm_backends.ex", __DIR__)
+
 ExUnit.start()

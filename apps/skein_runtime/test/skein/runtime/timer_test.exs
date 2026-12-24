@@ -7,8 +7,7 @@ defmodule Skein.Runtime.TimerTest do
 
   setup do
     # Reset BEFORE each test as well as after: the Timer registry is
-    # app-global and other suites can leave timers behind. The
-    # list_timers/0 emptiness test depends on this pre-test reset (#338).
+    # app-global and other suites can leave timers behind.
     Timer.reset_all()
 
     on_exit(fn ->
@@ -292,32 +291,6 @@ defmodule Skein.Runtime.TimerTest do
     test "cancelling a nonexistent ref returns :ok" do
       assert {:ok, "nonexistent-ref"} =
                Timer.cancel(nil, "nonexistent-ref", [%{kind: "timer", params: []}])
-    end
-  end
-
-  describe "list_timers/0" do
-    test "returns empty list when no timers" do
-      assert Timer.list_timers() == []
-    end
-
-    test "returns refs of active timers" do
-      {:ok, ref1} = timer_after(5000, fn -> :ok end, [%{kind: "timer", params: []}])
-      {:ok, ref2} = timer_after(5000, fn -> :ok end, [%{kind: "timer", params: []}])
-
-      timers = Timer.list_timers()
-      assert ref1 in timers
-      assert ref2 in timers
-    end
-
-    test "does not include cancelled timers" do
-      {:ok, ref1} = timer_after(5000, fn -> :ok end, [%{kind: "timer", params: []}])
-      {:ok, ref2} = timer_after(5000, fn -> :ok end, [%{kind: "timer", params: []}])
-
-      Timer.cancel(nil, ref1, [%{kind: "timer", params: []}])
-
-      timers = Timer.list_timers()
-      refute ref1 in timers
-      assert ref2 in timers
     end
   end
 

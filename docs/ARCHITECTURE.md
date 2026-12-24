@@ -12,7 +12,6 @@
 │  Side outputs:                                                   │
 │    ├── JSON Schema files (from types)                            │
 │    ├── Tool manifests (from tool declarations)                   │
-│    ├── Migration files (from store.table types)                  │
 │    └── Structured errors (JSON)                                  │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -150,7 +149,6 @@ defmodule Skein.AST do
   defmodule FnRef,        do: defstruct [:name, :meta]                 # &function_name
   defmodule Transition,   do: defstruct [:phase, :meta]
   defmodule Emit,         do: defstruct [:event_name, :fields, :meta]
-  defmodule Respond,      do: defstruct [:status, :body, :meta]
 end
 ```
 
@@ -504,7 +502,7 @@ Codegen emits calls like `Skein.Runtime.Store.get("games", id, capabilities)` �
 2. Wrapped in a trace span (timing, metadata, outcome)
 3. Returned as `{:ok, result}` or a structured error — a `get` miss is `{:error, :not_found}` (`Err(StoreError.NotFound)`)
 
-An Ecto/SQLite typed-table path (`Skein.Runtime.StoreEcto`, `EctoSchema`, `MigrationGen`, `Repo`) exists in the runtime as library code with no production callers — C5 deliberately landed the typed contract on the ETS store that compiled programs actually use, not on the Ecto path.
+The store is in memory only: its contents are lost when the node stops. The event log is the only thing the runtime saves to disk (section 2.3).
 
 ### 2.7 Memory (`Skein.Runtime.Memory`)
 
@@ -585,7 +583,7 @@ Skein.Runtime.Llm.stream(model, system, input, on_chunk_fn, capabilities)
 #=> {:ok, "assembled response text"}
 ```
 
-The backend behaviour defines an optional `stream/3` callback returning `{:ok, [chunks]}`. For testing, pluggable backends (`StreamingTestBackend`, `DynamicStreamBackend`) return deterministic chunk sequences.
+The backend behaviour defines an optional `stream/3` callback returning `{:ok, [chunks]}`. For testing, `StreamingTestBackend` returns a fixed sequence of chunks.
 
 ### 2.12 Replay Engine (`Skein.Runtime.Replay`)
 
@@ -611,24 +609,12 @@ defmodule Skein.Runtime.Replay do
   @spec next_response(atom(), map()) ::
           {:ok, term()} | {:mismatch, String.t()} | :exhausted | :no_replay
   def next_response(kind, expected)
-
-  # Replay events, returning {event, result} tuples
-  @spec replay(list(map())) :: list({map(), term()})
-  def replay(spans)
-
-  # Reconstruct memory state for a namespace from events
-  @spec rebuild_memory(list(map()), String.t()) :: %{String.t() => any()}
-  def rebuild_memory(events, namespace)
 end
 ```
 
-Supported event kinds: `handler`, `llm`, `memory`, `http`, `state_change`, `user_event`, `annotation`. Unknown kinds are passed through gracefully.
-
-Used by compiled golden test functions:
+A compiled golden test calls two of these:
 1. `load_trace/1` reads and parses the JSON event stream file
-2. Test body runs assertions against the loaded event data
-3. `replay/1` re-dispatches events and collects results
-4. `rebuild_memory/2` reconstructs memory state at any point from `:state_change` events
+2. `with_replay/2` runs the test body, which gets its model, HTTP and tool results from that recording
 
 **Effect interception.** Inside `with_replay/2`, the effect runtimes consult the replay context before touching the outside world:
 
@@ -647,11 +633,14 @@ SkeinRuntime.Application (Application)
 └── SkeinRuntime.Supervisor (Supervisor, one_for_one)
     ├── Skein.Runtime.EtsTables (GenServer — owns ALL named runtime ETS
     │     tables: memory, store, event store, timers, tool registry, ...)
+    ├── Skein.Runtime.EventStore.Persistence (GenServer: saves the event log
+    │     to SQLite when saving is turned on)
     ├── Skein.Runtime.Process (DynamicSupervisor — process.spawn tasks)
     ├── Skein.Runtime.Queue (GenServer — queue dispatch)
     ├── Skein.Runtime.Topic (GenServer — pub/sub fan-out)
     ├── Skein.Runtime.Schedule (GenServer — cron dispatch)
-    └── Skein.Runtime.Timer (GenServer — timers)
+    ├── Skein.Runtime.Timer (GenServer — timers)
+    └── Skein.Runtime.Idempotent (GenServer: deletes expired keys)
 ```
 
 `EtsTables` starts first so sibling processes (and everything after app

@@ -212,15 +212,6 @@ defmodule Skein.Runtime.EventStore do
   end
 
   @doc """
-  Returns events with timestamps >= the given monotonic timestamp, newest first.
-  """
-  @spec since(integer()) :: [map()]
-  def since(timestamp) when is_integer(timestamp) do
-    all()
-    |> Enum.filter(&(&1.timestamp >= timestamp))
-  end
-
-  @doc """
   Returns all events in chronological order (oldest first).
 
   This is the format used for golden test snapshots and event export.

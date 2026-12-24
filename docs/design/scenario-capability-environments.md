@@ -1,14 +1,14 @@
 # Design: Scenario-Scoped Capability Environments
 
 **Status:** Accepted direction for 1.0 (2026-06-15 roadmap reset)
-**Supersedes:** `docs/design/capability-bound-implementations.md` (the `via &stub` / `via Module`
+**Supersedes:** `docs/history/capability-bound-implementations.md` (the `via &stub` / `via Module`
 "capability-bound implementations" plane) — that design is **not** the 1.0 surface.
 **Tracking:** the "Scenario capability environments" epic and its work packages (see `docs/ROADMAP.md`,
 Wave 2).
 
 ## 1. Why this replaces `via`
 
-The prior draft (`capability-bound-implementations.md`) unified effect overrides with capability
+The prior draft (`docs/history/capability-bound-implementations.md`) unified effect overrides with capability
 declarations via a flat `scenario { capability X via &stub }` list, plus a `via Module` form for
 stateful behaviour stubs (§12). The reset rejects that surface for 1.0 because:
 

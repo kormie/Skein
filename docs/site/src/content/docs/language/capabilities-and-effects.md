@@ -5,7 +5,7 @@ description: How Skein enforces capability-based security for side effects like 
 
 ## Overview
 
-Skein uses a **capability system** to control side effects. Any function that performs I/O -- HTTP requests, database access, file operations -- must be authorized by a capability declaration at the module level. This is checked at both compile time and runtime.
+Skein uses a **capability system** to control side effects. Any function that performs I/O -- HTTP requests, stored records, model calls -- must be authorized by a capability declaration at the module level. This is checked at both compile time and runtime.
 
 This design ensures:
 - **Visibility:** You can see exactly what a module can do by reading its capability declarations
@@ -40,7 +40,7 @@ capability <namespace>.<kind>(<params>)
 |------------|---------|------------|
 | `http.out` | Outbound HTTP requests | Host allowlist (optional) |
 | `http.in` | Inbound HTTP handlers | Route prefix (optional) |
-| `store.table` | Database table access | Table name, record type (a declared `type` with one `@primary` field) |
+| `store.table` | Access to one table of records kept in memory | Table name, record type (a declared `type` with one `@primary` field) |
 | `memory.kv` | Scoped KV memory | Namespace name |
 | `model` | LLM model access | Provider, model identifier |
 | `tool.use` | Tool execution | Tool name |
