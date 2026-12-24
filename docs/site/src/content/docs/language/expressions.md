@@ -243,10 +243,12 @@ describe("widget", count: 3)         -- positional first, then named
 ```
 
 Named arguments work for calls to functions in the same module or agent, for
-calls from an agent to the functions of its module, and for effect calls with documented signatures (`llm.chat(model:, system:, input:)`,
+calls from an agent to the functions of its module, and for effect calls with
+documented signatures (`llm.chat(model:, system:, input:)`,
 `memory.put(key:, value:)`, `http.post(url:, json:)`, and so on). In a pipe the
 value on the left is the first argument, and the others can have names:
-`"widget" |> describe(count: 3)`.
+`"widget" |> describe(count: 3)`. To unwrap the result of a pipe, put the pipe in
+parentheses: `(url |> http.get())!`.
 
 The analyzer resolves names against the callee's declared parameter names and
 rewrites the call into positional order at compile time, so there is no runtime
