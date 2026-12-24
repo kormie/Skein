@@ -94,8 +94,8 @@ defmodule Skein.CLI.Main do
 
   defp dispatch_command(["test" | rest]) do
     {json?, rest} = take_json_flag(rest)
-    # The result is what this prints. A warning, or the crash of an agent, is next to it,
-    # and that an agent waits for a person is no news in a test.
+    # Standard output is for the result. Warnings and crash reports go next to it. The line
+    # that an agent waits for a person is left out, because in a test nobody has to act on it.
     log_to_stderr()
     Logger.configure(level: :warning)
     result = Skein.CLI.test_all(rest)

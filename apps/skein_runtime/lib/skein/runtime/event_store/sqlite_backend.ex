@@ -148,22 +148,30 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   The id of the newest run that `what` names, or `nil`. Reads the file as
   `read_recent/2` does.
 
-  `what` is the id of the run or of an agent in it, or what started it, as the trace
-  shows it: the path of the request, the name of the queue, topic or task, the cron
-  expression, or the name of the agent.
+  `what` is the id of the run, or of an agent or task in it, or a name that the trace
+  shows: the path of the request, also with its method (`POST /notes`), the queue, the
+  topic, the cron expression, the agent, or the task of a timer or of `process.spawn`.
+
+  With `to_replay: true`, only a run that `newest_run/1` could return.
   """
-  @spec find_run(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
-  def find_run(db_path, what) when is_binary(db_path) and is_binary(what) do
+  @spec find_run(String.t(), String.t(), keyword()) ::
+          {:ok, String.t() | nil} | {:error, String.t()}
+  def find_run(db_path, what, opts \\ []) when is_binary(db_path) and is_binary(what) do
+    in_a_run = if opts[:to_replay], do: "IN (#{replayable_runs()})", else: "IS NOT NULL"
+
     # A resume that was refused is an event of the request that tried it, and has the id
     # of an agent that is part of another run.
     sql = """
     SELECT data ->> 'run' FROM #{@table_name}
-    WHERE data ->> 'run' IS NOT NULL
+    WHERE data ->> 'run' #{in_a_run}
       AND NOT (kind = 'agent' AND data ->> 'method' = 'resume' AND data ->> 'outcome' IS 'error')
       AND (?1 IN (data ->> 'run', data ->> 'instance_id')
-           OR kind = 'handler' AND data ->> 'path' = ?1
+           OR kind = 'handler' AND ?1 IN (
+             data ->> 'path',
+             data ->> 'method' || ' ' || (data ->> 'path'),
+             upper(data ->> 'method') || ' ' || (data ->> 'path'))
            OR kind = 'schedule' AND data ->> 'cron' = ?1
-           OR kind = 'timer' AND data ->> 'task' = ?1
+           OR kind IN ('timer', 'process') AND data ->> 'task' = ?1
            OR kind = 'agent' AND data ->> 'agent' = ?1
            OR kind IN ('queue', 'topic') AND data ->> 'method' IS NULL
               AND data ->> kind = ?1)
@@ -179,21 +187,22 @@ defmodule Skein.Runtime.EventStore.SqliteBackend do
   """
   @spec newest_run(String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
   def newest_run(db_path) when is_binary(db_path) do
-    # The rule of `Skein.Runtime.Replay.recording/1`. A test keeps them the same.
-    sql = """
+    sql = "#{replayable_runs()} ORDER BY rowid DESC LIMIT 1"
+    with {:ok, rows} <- read_only_query(db_path, sql, []), do: {:ok, first_value(rows)}
+  end
+
+  # The rule of `Skein.Runtime.Replay.recording/1`. A test keeps them the same.
+  defp replayable_runs do
+    """
     SELECT data ->> 'run' FROM #{@table_name}
     WHERE data ->> 'run' IS NOT NULL
       AND (kind IN ('http', 'llm', 'uuid', 'instant')
            OR kind = 'tool' AND data ->> 'method' = 'call'
-           OR kind = 'process' AND data ->> 'method' = 'spawn'
-              AND data ->> 'instance_id' IS NOT NULL
+           OR kind = 'process' AND data ->> 'instance_id' IS NOT NULL
            OR kind = 'agent' AND NOT (data ->> 'method' = 'resume'
                                       AND data ->> 'outcome' IS 'error'))
       AND data ->> 'in_tool' IS NULL AND data ->> 'not_sent' IS NULL
-    ORDER BY rowid DESC LIMIT 1
     """
-
-    with {:ok, rows} <- read_only_query(db_path, sql, []), do: {:ok, first_value(rows)}
   end
 
   defp first_value([[value]]), do: value

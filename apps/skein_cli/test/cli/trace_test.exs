@@ -247,6 +247,7 @@ defmodule Skein.CLI.TraceTest do
         {%{kind: :process, method: :spawn, task: "sync", pool: "background"}, "sync"},
         {%{kind: :user_event, event: "user.login", data: %{}}, "user.login"},
         {%{kind: :annotation, key: "user", value: "Bob"}, "user"},
+        {%{kind: :idempotent, method: :skip, key: "n-1"}, "n-1"},
         {%{kind: :supervisor, event: :child_started, supervisor: "Main", child: "Poller"},
          "Poller"}
       ]
@@ -366,6 +367,7 @@ defmodule Skein.CLI.TraceTest do
         {"by-topic", [%{kind: :topic, topic: "alerts", outcome: :ok}]},
         {"by-cron", [%{kind: :schedule, cron: "0 9 * * *", outcome: :ok}]},
         {"by-timer", [%{kind: :timer, event: :fire, task: "remind", outcome: :ok}]},
+        {"by-task", [%{kind: :process, method: :spawn, task: "sync", instance_id: "t1"}]},
         {"sender", [publish.(:queue), publish.(:topic), request("/orders")]}
       ])
 
@@ -373,7 +375,25 @@ defmodule Skein.CLI.TraceTest do
             {"orders", "by-queue"},
             {"alerts", "by-topic"},
             {"0 9 * * *", "by-cron"},
-            {"remind", "by-timer"}
+            {"remind", "by-timer"},
+            {"sync", "by-task"}
+          ] do
+        result = CLI.trace([tmp, "--run", what])
+        assert %{data: %{spans: [%{run: ^run}]}} = Json.trace(result)
+      end
+    end
+
+    test "knows a request by its method too", %{tmp_dir: tmp} do
+      service_ran(tmp, [
+        {"r1", [%{request("/notes") | method: :post}]},
+        {"r2", [request("/notes")]}
+      ])
+
+      for {what, run} <- [
+            {"/notes", "r2"},
+            {"POST /notes", "r1"},
+            {"post /notes", "r1"},
+            {"GET /notes", "r2"}
           ] do
         result = CLI.trace([tmp, "--run", what])
         assert %{data: %{spans: [%{run: ^run}]}} = Json.trace(result)
@@ -436,6 +456,39 @@ defmodule Skein.CLI.TraceTest do
       end
     end
 
+    test "passes over newer runs of that name without anything to replay",
+         %{tmp_dir: tmp, golden: file} do
+      service_ran(tmp, [
+        {"r1", [http_span("/1"), %{request("/notes") | method: :post}]},
+        {"r2", [%{kind: :store, method: :query, table: "notes"}, request("/notes")]}
+      ])
+
+      assert {:ok, _} = CLI.trace([tmp, "--golden", file, "--run", "/notes"])
+      assert [%{"url" => "/1"}] = recorded(file)
+    end
+
+    test "writes where the test of the project reads", %{tmp_dir: tmp} do
+      service_ran(tmp, [{"r1", [http_span("/1"), request("/a")]}])
+      on_exit(fn -> File.rm_rf!("traces") end)
+
+      # Started somewhere else.
+      assert {:ok, result} = CLI.trace([tmp, "--golden", "traces/run.json"])
+      assert [%{"url" => "/1"}] = recorded(Path.join(tmp, "traces/run.json"))
+      refute File.exists?("traces/run.json")
+
+      shown = Path.relative_to_cwd(Path.join(tmp, "traces/run.json"))
+      assert result.golden == shown
+      assert Render.trace(result) =~ "Saved this run to #{shown}. "
+
+      # In the project, as the docs do it.
+      File.cd!(tmp, fn ->
+        assert {:ok, %{golden: "traces/again.json"}} =
+                 CLI.trace(["--golden", "traces/again.json"])
+
+        assert [%{"url" => "/1"}] = recorded("traces/again.json")
+      end)
+    end
+
     test "saves all events of a long run", %{tmp_dir: tmp, golden: file} do
       calls = for i <- 1..30, do: http_span("/#{i}")
       service_ran(tmp, [{"r1", calls ++ [request("/a")]}])
@@ -470,7 +523,7 @@ defmodule Skein.CLI.TraceTest do
       assert message =~ "There is no run to save"
 
       assert {:error, message} = CLI.trace([tmp, "--golden", file, "--run", "/a"])
-      assert message =~ "nothing that a golden test could replay"
+      assert message =~ "A golden test could replay nothing of '/a'"
       refute File.exists?(file)
     end
 

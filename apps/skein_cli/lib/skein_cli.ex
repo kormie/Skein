@@ -1025,11 +1025,12 @@ defmodule Skein.CLI do
   Options:
   - `--last <n>` — Number of events to return (default: 10)
   - `--kind <kind>` — Only events of this kind (e.g., "http", "llm", "tool")
-  - `--run <what>` — Only the newest run that this names: the path of a request, the
-    name of a queue, topic, task or agent, a cron expression, or the id of an agent
-    or run. `--last` counts the events that are left
+  - `--run <what>` — Only the newest run that this names: the path of a request, also
+    with its method (`POST /notes`), the name of a queue, topic, task or agent, a cron
+    expression, or the id of an agent or run. `--last` counts the events that are left
   - `--golden <file>` — Save a whole run to this file, for a golden test. It is the
-    newest run that did something a test can replay, or the one of `--run`
+    newest run that did something a test can replay, of those that `--run` names. A
+    relative path is one in the project's directory, as in the test
 
   Each span is the recorded event plus `:target`, what was called (a URL, a route,
   a model, a table), and `:time`, the time of day in UTC, where the event has them.
@@ -1047,7 +1048,9 @@ defmodule Skein.CLI do
       db_path = events_db_path(Path.expand(project_dir))
 
       if File.regular?(db_path) do
-        if opts[:golden], do: save_golden(db_path, opts), else: read_trace(db_path, opts)
+        if opts[:golden],
+          do: save_golden(db_path, project_dir, opts),
+          else: read_trace(db_path, opts)
       else
         {:error,
          "No recorded events: there is no #{db_path}. If the project is somewhere else, " <>
@@ -1073,15 +1076,15 @@ defmodule Skein.CLI do
     end
   end
 
-  defp save_golden(db_path, opts) do
-    file = opts[:golden]
+  defp save_golden(db_path, project_dir, opts) do
+    file = golden_file(opts[:golden], project_dir)
 
     with {:ok, run} when run != nil <- golden_run(db_path, opts[:run]),
          filters = [limit: :infinity, run: run],
          {:ok, newest_first} <- read_db(db_path, &SqliteBackend.read_recent(&1, filters)),
          events = Enum.reverse(newest_first),
          :ok <- check_finished(events, run),
-         {:ok, recording} <- record(events, run),
+         recording = Replay.recording(events),
          :ok <- write_golden(file, Replay.to_json(recording)) do
       {:ok, spans(newest_first) |> Map.merge(%{golden: file, saved: length(recording)})}
     else
@@ -1095,16 +1098,32 @@ defmodule Skein.CLI do
     end
   end
 
+  # `skein test` looks for it in the project, wherever it is started.
+  defp golden_file(file, project_dir) do
+    if Path.type(file) == :absolute,
+      do: file,
+      else: file |> Path.expand(project_dir) |> Path.relative_to_cwd()
+  end
+
   defp golden_run(db_path, nil), do: read_db(db_path, &SqliteBackend.newest_run/1)
-  defp golden_run(db_path, what), do: find_run(db_path, what)
+
+  defp golden_run(db_path, what) do
+    with {:ok, nil} <- read_db(db_path, &SqliteBackend.find_run(&1, what, to_replay: true)),
+         {:ok, _run} <- find_run(db_path, what) do
+      {:error,
+       "A golden test could replay nothing of '#{what}': it did not call a model, a tool or " <>
+         "another service, and started no agent or task."}
+    end
+  end
 
   defp find_run(_db_path, nil), do: {:ok, nil}
 
   defp find_run(db_path, what) do
     with {:ok, nil} <- read_db(db_path, &SqliteBackend.find_run(&1, what)) do
       {:error,
-       "No run is called '#{what}'. Give the path of a request as 'skein trace' shows it, the " <>
-         "name of a queue, topic, task or agent, or the id of an agent."}
+       "No run is called '#{what}'. Give the path of a request as 'skein trace' shows it, such " <>
+         "as '/notes' or 'POST /notes', the name of a queue, topic, task or agent, or the id " <>
+         "of an agent."}
     end
   end
 
@@ -1118,18 +1137,6 @@ defmodule Skein.CLI do
         {:error,
          "The run #{run} has not ended: #{Enum.join(parts, " and ")} was still at work when the " <>
            "last event was written. Wait for it, or choose another run with --run."}
-    end
-  end
-
-  defp record(events, run) do
-    case Replay.recording(events) do
-      [] ->
-        {:error,
-         "The run #{run} has nothing that a golden test could replay: it did not call a " <>
-           "model, a tool or another service, and started no agent or task."}
-
-      recording ->
-        {:ok, recording}
     end
   end
 
