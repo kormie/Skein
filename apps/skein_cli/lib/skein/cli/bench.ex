@@ -1,7 +1,6 @@
 defmodule Skein.CLI.Bench do
   @moduledoc """
-  Agent-writability benchmark (#320): measure the P6 pitch instead of
-  asserting it.
+  Measures how well a model writes Skein.
 
   For each task in the fixed suite (`Skein.CLI.Bench.Tasks`), the harness
   runs a generate-compile-fix loop:
@@ -14,10 +13,9 @@ defmodule Skein.CLI.Bench do
   4. feed the remaining structured diagnostics (JSON, exactly what agents
      consume) back to the generator, and iterate to green or a cap.
 
-  The report carries the P6 metrics: first-try compile rate, mean
-  iterations-to-green, how much work the machine-applicable fixes did,
-  and which diagnostics failed to converge (those are P6 bugs — file
-  them).
+  The report says how many programs compiled at the first try, how many rounds
+  the others took, how much the machine-applicable fixes did, and which
+  diagnostics were still there at the end. Those are bugs of the diagnostics.
 
   Some fixes change what the program is allowed to do and not its code
   (`fix_changes: :rules`). The generator writes a new program, so it is the
@@ -26,12 +24,10 @@ defmodule Skein.CLI.Bench do
   a second number next to the tasks that are green: those that got there with no
   automatic change to the rules.
 
-  Replay mode (`run_replay/2`, the default of `main/1`) is deterministic
-  and headless: it re-runs the recorded generations through the *current*
-  compiler, so release-readiness re-measures RC quality without LLM
-  calls, and a recorded solution that stops compiling is a caught
-  regression. Live runs (`--live`) need `ANTHROPIC_API_KEY` and refresh
-  the recordings.
+  By default the answers of the model come from a recording (`run_replay/2`), and
+  only the compiler really runs. So a release check needs no model, and it
+  notices a recorded program that no longer compiles. Live runs (`--live`) need
+  `ANTHROPIC_API_KEY` and write a new recording.
   """
 
   alias Skein.CLI.AgentsMd

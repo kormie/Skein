@@ -2,14 +2,14 @@ defmodule Skein.CLI.Config do
   @moduledoc """
   skein.toml parsing and environment profile resolution.
 
-  Skein source never changes between environments — `capability
-  model("anthropic", "claude-opus-4-8")` is the code's contract whether
-  traffic goes to Anthropic or a local model server. The `[llm]` section
+  Skein source never changes between environments: `capability
+  model("anthropic", "claude-opus-4-8")` stays as it is, whether
+  the calls go to Anthropic or to a local model server. The `[llm]` section
   of skein.toml (and per-environment `[env.<name>.llm]` overrides,
   selected via `SKEIN_ENV` or `--env`) decides which backend serves the
-  calls (issue #107):
+  calls:
 
-      [llm]                      # default: production
+      [llm]                      # if no environment is chosen
       backend = "anthropic"
 
       [env.dev.llm]
@@ -27,12 +27,9 @@ defmodule Skein.CLI.Config do
   (dotted), `key = "string"` / `key = 123` pairs, inline string tables,
   comments, and blank lines.
 
-  Anything outside that subset is tolerated, not fatal: unknown keys with
-  unparseable values (floats, arrays, dates, multi-line forms) and unknown
-  table forms are skipped, so a skein.toml written for a future Skein
-  version still parses on 1.0. Parse errors are reported only for the
-  known `[llm]` profile keys, where a bad value means a misconfigured
-  backend rather than a key from the future.
+  Anything else (floats, arrays, dates, values of several lines, other table
+  forms) is skipped, so that a skein.toml written for a newer version of Skein
+  can still be read. Only a bad value of a known `[llm]` key is an error.
   """
 
   @llm_profile_keys ~w(backend base_url api_key_env model_map region)
@@ -76,7 +73,7 @@ defmodule Skein.CLI.Config do
               {:halt, {:error, "Cannot parse skein.toml line #{number}: #{trimmed}"}}
 
             true ->
-              # Unknown key or value form from a future version — ignored
+              # Unknown key or value form: skip it
               {:cont, {acc, table_path}}
           end
       end
@@ -172,7 +169,7 @@ defmodule Skein.CLI.Config do
     end
   end
 
-  # Amazon Bedrock (issue #173). Credentials resolve at call time from the
+  # Amazon Bedrock. Credentials resolve at call time from the
   # standard AWS env vars; only region and the model mapping live here.
   defp activate(%{"backend" => "bedrock"} = profile) do
     case bedrock_region(profile) do

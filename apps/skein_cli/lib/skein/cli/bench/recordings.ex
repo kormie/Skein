@@ -1,13 +1,7 @@
 defmodule Skein.CLI.Bench.Recordings do
   @moduledoc """
-  Persistence for benchmark generation recordings (#320).
-
-  A live benchmark run records every raw generator response, keyed by task
-  id, in iteration order. Replay mode plays the recorded responses back
-  through the same compile-fix loop — no LLM calls, fully deterministic —
-  so CI and release-readiness re-measure the recorded run against the
-  *current* compiler: if a recorded solution stops compiling, the language
-  moved under it.
+  Saves the answers of the model in a live run of `Skein.CLI.Bench`, and plays
+  them back. They are kept by task id, in the order they came.
   """
 
   @type t :: %{

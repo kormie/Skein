@@ -200,7 +200,7 @@ defmodule Skein.CLI.Main do
   end
 
   # ------------------------------------------------------------------
-  # Output: plain (default) vs --json (#284)
+  # Output: text, or JSON with --json
   # ------------------------------------------------------------------
 
   defp log_to_stderr do
@@ -212,10 +212,8 @@ defmodule Skein.CLI.Main do
     })
   end
 
-  # `--json` is presentation only: it never reaches the Skein.CLI command
-  # functions (which return structured results regardless), so the same result
-  # renders as either plain text or a versioned JSON envelope. The flag may
-  # appear anywhere in the command's argument list.
+  # The commands themselves do not know about `--json`. It only changes how their result
+  # is printed.
   defp take_json_flag(args) do
     {json_flags, rest} = Enum.split_with(args, &(&1 == "--json"))
     {json_flags != [], rest}
@@ -304,8 +302,6 @@ defmodule Skein.CLI.Main do
   end
 
   defp render_trace({:ok, result}) do
-    # Plain, byte-stable rendering through the pure framework-neutral
-    # renderer (#284). MCP/LSP/non-TTY output never routes through a TUI.
     IO.write(Skein.CLI.Render.trace(result))
     System.halt(0)
   end
@@ -318,8 +314,7 @@ defmodule Skein.CLI.Main do
   defp print_usage, do: IO.puts(usage_text())
 
   @doc """
-  The skein help text. Public so the completion drift test can assert
-  every listed subcommand appears in the generated completion script.
+  The text of `skein help`. Public because a test compares it with the shell completions.
   """
   @spec usage_text() :: String.t()
   def usage_text, do: Usage.overview(version())
