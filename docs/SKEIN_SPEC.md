@@ -982,7 +982,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String` or `List`: read the field that is needed, as in `result.id`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. A letter in a signature of §5 is one type in the whole call, see there.
-10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
+10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. A `String` in it fits where the map has an `Email` or a `Url`, and the other way round. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
@@ -1077,9 +1077,14 @@ List.reduce(xs, 0, &longer)   -- longer takes an Int and an element of xs, and g
 
 - A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
   `Json` that comes out of a list, a map or an `Option`: a program has no way to check it there.
+- A `String`, an `Email` and a `Url` are texts, and fit each other here: `String.trim(user.email)`
+  and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for two of them, it is a
+  `String`. So `Option.unwrap(user.second_email, "none")` is one, and no `Email`.
 - A list with a `Json` in it is a `List[Json]`, and takes values of every type.
-- `Map.put` and `Map.merge` on a map literal give a map literal, which can hold values of several
-  types (§4.3 rule 10). On a `Map[K, V]` they take only a `K` and a `V`.
+- What `Map.put`, `Map.merge`, `Map.delete` and `Map.filter` make of a map literal can hold values
+  of several types too (§4.3 rule 10), also if the program computes a name:
+  `{ a: 1 } |> Map.put(key, "x")`. In a `Map[K, V]`, `Map.put` and `Map.merge` take only a `K` and
+  a `V`.
 - `_` is a type that is not known. The pairs that `List.zip` and `Map.entries` give are lists. If
   both halves have the same type, that is the type of what is in them.
 
@@ -1348,7 +1353,8 @@ the same types, `@primary` on the same one, and the same `@min`, `@max` and `@on
 **A filter** names fields of the record, each with the value that it has to have, and the answer
 of `query` has the records that fit all of them: `store.games.query({ level: 3, won: true })`.
 `{}` gives every record. For an `Option` field the value is the one inside, as in a record
-literal (§3.11). A name that is no field of the record, and a value of another type, are `E0020`.
+literal (§3.11). A `String`, an `Email` and a `Url` do for each other. A name that is no field of
+the record, and a value of another type, are `E0020`.
 
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`

@@ -8,9 +8,13 @@ defmodule Skein.Analyzer.Library do
   wrong if `shout` takes a `String`, and so is `List.concat([1], ["a"])`.
 
   An argument whose type is not known says nothing about its letters, and fits.
+
+  A `String`, an `Email` and a `Url` are texts, and go together:
+  `List.contains(user.emails, "a@b.c")`. A letter that stands for two of them is a `String`.
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Arguments
   alias Skein.AST
 
   @type signature :: %{params: [Analyzer.skein_type()], return_type: Analyzer.skein_type()}
@@ -160,11 +164,11 @@ defmodule Skein.Analyzer.Library do
           {[Analyzer.skein_type()], Analyzer.skein_type()}
   def call(module, name, args, arg_types) do
     %{params: params, return_type: return_type} = @signatures[module][name]
-    literal = arg_types |> List.first() |> literal_fields()
+    first = List.first(arg_types)
 
-    # A map literal can hold values of several types, and one that is built on it as well.
+    # A map literal can hold values of several types, and a map that is built on one as well.
     params =
-      if literal && {module, name} in [{"Map", "put"}, {"Map", "merge"}],
+      if literal?(first) and {module, name} in [{"Map", "put"}, {"Map", "merge"}],
         do: open_values(params),
         else: params
 
@@ -177,12 +181,27 @@ defmodule Skein.Analyzer.Library do
     letters = Map.drop(letters, Map.get(letters, :clash, []))
 
     returned =
-      literal_result(name, literal, args, arg_types, letters) ||
+      ((module == "Map" and literal?(first)) && built(name, args, arg_types, letters)) ||
         pairs(module, name, letters) ||
         return_type |> put_letters(letters, :dynamic) |> Analyzer.taken_out()
 
     {expected, returned}
   end
+
+  @doc "Whether an argument of the type `given` fits where a function of the library has `expected`."
+  @spec fits?(Analyzer.skein_type(), Analyzer.skein_type()) :: boolean()
+  def fits?(given, expected), do: Arguments.fits?(texts(given), texts(expected))
+
+  @doc "A type with a `String` in the place of each `Email` and `Url`."
+  @spec texts(Analyzer.skein_type()) :: Analyzer.skein_type()
+  def texts(type) when type in [:email, :url], do: :string
+  def texts(types) when is_list(types), do: Enum.map(types, &texts/1)
+  def texts(%{} = fields), do: Map.new(fields, fn {name, type} -> {name, texts(type)} end)
+
+  def texts(type) when is_tuple(type),
+    do: type |> Tuple.to_list() |> texts() |> List.to_tuple()
+
+  def texts(type), do: type
 
   # ------------------------------------------------------------------
   # Which type a letter stands for
@@ -191,14 +210,14 @@ defmodule Skein.Analyzer.Library do
   defp bind({:var, letter}, actual, letters) do
     first = Map.get(letters, letter, :unknown)
 
-    case common(first, actual) do
+    case in_common(first, actual) do
       nil -> Map.update(letters, :clash, [letter], &[letter | &1])
       type -> Map.put(letters, letter, type)
     end
   end
 
-  defp bind({:map, _, _} = param, {:map, _, {:fields, _}} = literal, letters),
-    do: bind(param, {:map, key_type(literal), value_type(literal)}, letters)
+  defp bind({:map, key, value}, {:map, _, _} = map, letters),
+    do: bind(value, value_type(map), bind(key, key_type(map), letters))
 
   # What a function takes is checked, but does not say what a letter is. What it gives does,
   # also if a value of any type came before: `List.reduce(xs, memory.get("n")!, &add)`.
@@ -218,7 +237,7 @@ defmodule Skein.Analyzer.Library do
   defp bind(param, actual, letters) when is_tuple(param) do
     if open?(actual) do
       [_kind | parts] = Tuple.to_list(param)
-      Enum.reduce(parts, letters, &bind(&1, actual, &2))
+      Enum.reduce(parts, letters, &bind(&1, :dynamic, &2))
     else
       letters
     end
@@ -228,7 +247,7 @@ defmodule Skein.Analyzer.Library do
 
   defp open?(type) when type in [:unknown, :dynamic], do: true
   defp open?({:widened, _, _}), do: true
-  defp open?({:fields, _}), do: true
+  defp open?({:fields, _} = type), do: not Arguments.whole_output?(type)
   defp open?(_type), do: false
 
   # The type that an argument has to have. A letter that is not known stays a letter, and
@@ -277,35 +296,55 @@ defmodule Skein.Analyzer.Library do
   defp open_value(param), do: param
 
   # What `{ ... }` holds stays known by its name, because that decides how it is written as
-  # JSON, and whether it is the input of a tool.
-  defp literal_result("put", %{} = fields, [_, key, _], [_, _, value], letters) do
-    case key do
-      %AST.StringLit{segments: [{:literal, name}]} -> literal(Map.put(fields, name, value))
-      _ -> {:map, letters["K"] || :dynamic, values_type([value | Map.values(fields)])}
+  # JSON, and whether it is the input of a tool. That ends with a name that is not known.
+  # From there on only the types of the values are.
+  defp built("put", [_, key, _], [map, _, value], letters) do
+    case {literal_fields(map), key} do
+      {%{} = fields, %AST.StringLit{segments: [{:literal, name}]}} ->
+        literal(Map.put(fields, name, value))
+
+      _ ->
+        some_names([value | value_types(map)], letters)
     end
   end
 
-  defp literal_result("merge", %{} = fields, _args, [_, other], letters) do
-    case literal_fields(other) do
-      %{} = over ->
-        literal(Map.merge(fields, over))
-
-      nil ->
-        {:map, letters["K"] || :dynamic, values_type([value_type(other) | Map.values(fields)])}
+  defp built("merge", _args, [map, other], letters) do
+    case {literal_fields(map), literal_fields(other)} do
+      {%{} = fields, %{} = over} -> literal(Map.merge(fields, over, &overwritten/3))
+      _ -> some_names(value_types(map) ++ value_types(other), letters)
     end
   end
 
-  defp literal_result("delete", %{} = fields, [_, key], _types, _letters) do
-    case key do
-      %AST.StringLit{segments: [{:literal, name}]} -> literal(Map.delete(fields, name))
-      _ -> literal(fields)
+  defp built("delete", [_, key], [map, _], letters) do
+    case {literal_fields(map), key} do
+      {%{} = fields, %AST.StringLit{segments: [{:literal, name}]}} ->
+        literal(Map.delete(fields, name))
+
+      _ ->
+        some_names(value_types(map), letters)
     end
   end
 
-  defp literal_result("filter", %{} = fields, _args, _types, _letters), do: literal(fields)
-  defp literal_result(_name, _literal, _args, _types, _letters), do: nil
+  defp built("filter", _args, [map, _], letters), do: some_names(value_types(map), letters)
+  defp built(_name, _args, _arg_types, _letters), do: nil
 
   defp literal(fields), do: {:map, :string, {:fields, fields}}
+
+  defp some_names(types, letters),
+    do: {:map, letters["K"] || :dynamic, {:values, Enum.uniq(types)}}
+
+  # A field that may not be there leaves the one that it would take the place of
+  defp overwritten(_name, a, b) do
+    case alternatives(b) do
+      [:absent | _] = types -> either(alternatives(a), List.delete(types, :absent))
+      _ -> b
+    end
+  end
+
+  @doc "Whether a type is a map literal, or a map that is built on one."
+  @spec literal?(Analyzer.skein_type() | nil) :: boolean()
+  def literal?({:map, _key, {kind, _}}) when kind in [:fields, :values], do: true
+  def literal?(_type), do: false
 
   @doc "The fields of a map literal, or nil for any other type."
   @spec literal_fields(Analyzer.skein_type() | nil) ::
@@ -313,21 +352,72 @@ defmodule Skein.Analyzer.Library do
   def literal_fields({:map, _key, {:fields, %{} = fields}}), do: fields
   def literal_fields(_type), do: nil
 
-  @doc "The type of the keys of a map literal. `{}` has none, so any type is right."
+  @doc "The type of the keys of a map. `{}` has none, so any type is right."
   @spec key_type(Analyzer.skein_type()) :: Analyzer.skein_type()
   def key_type({:map, _key, {:fields, fields}}) when fields == %{}, do: :unknown
   def key_type({:map, _key, {:fields, _fields}}), do: :string
+  def key_type({:map, key, _value}), do: key
 
   @doc """
   The type of the values of a map. For a literal with values of several types that is
   `Json`, and for `{}` it is not known.
   """
   @spec value_type(Analyzer.skein_type()) :: Analyzer.skein_type()
-  def value_type({:map, _key, {:fields, fields}}), do: fields |> Map.values() |> values_type()
-  def value_type({:map, _key, value}), do: value
-  def value_type(_type), do: :dynamic
+  def value_type(type),
+    do: type |> value_types() |> Enum.reduce(:unknown, &(in_common(&1, &2) || :json))
 
-  defp values_type(types), do: Enum.reduce(types, :unknown, &(common(&1, &2) || :json))
+  @doc "The types of the values of a map. A literal can have several."
+  @spec value_types(Analyzer.skein_type()) :: [Analyzer.skein_type()]
+  def value_types({:map, _key, {:values, types}}), do: types
+
+  def value_types({:map, _key, {:fields, %{} = fields}}),
+    do: for({_name, type} <- fields, one <- alternatives(type), one != :absent, do: one)
+
+  def value_types({:map, _key, value}), do: [value]
+  def value_types(_type), do: [:dynamic]
+
+  # ------------------------------------------------------------------
+  # A map literal that is one of several
+  # ------------------------------------------------------------------
+
+  @doc """
+  What a field of a map literal can be. That is one type, unless the literal is one of
+  several, as in the arms of a `match`. Then it can be of several types, and `:absent`.
+  """
+  @spec alternatives(Analyzer.skein_type() | {:either, [Analyzer.skein_type() | :absent]}) ::
+          [Analyzer.skein_type() | :absent]
+  def alternatives({:either, types}), do: types
+  def alternatives(type), do: [type]
+
+  @doc "The one type of a field of a map literal, where a program reads it or writes it as JSON."
+  @spec field_type(Analyzer.skein_type() | {:either, [Analyzer.skein_type() | :absent]}) ::
+          Analyzer.skein_type()
+  def field_type(type) do
+    type
+    |> alternatives()
+    |> List.delete(:absent)
+    |> Enum.reduce(:unknown, &(in_common(&2, &1) || :dynamic))
+  end
+
+  @doc "The fields of a map literal that is one of two."
+  @spec merge_fields(map(), map()) :: map()
+  def merge_fields(a, b) do
+    for name <- Map.keys(Map.merge(a, b)), into: %{} do
+      {name,
+       either(
+         a |> Map.get(name, :absent) |> alternatives(),
+         b |> Map.get(name, :absent) |> alternatives()
+       )}
+    end
+  end
+
+  # `:absent` comes first, see `overwritten/3`
+  defp either(some, others) do
+    case (some ++ others) |> Enum.uniq() |> Enum.sort_by(&(&1 != :absent)) do
+      [type] -> type
+      types -> {:either, types}
+    end
+  end
 
   # ------------------------------------------------------------------
   # The type that two types have in common
@@ -347,16 +437,21 @@ defmodule Skein.Analyzer.Library do
 
   def common(a, b) do
     cond do
-      open?(a) or open?(b) -> :dynamic
+      open?(a) or open?(b) or Arguments.whole_output?(a) or Arguments.whole_output?(b) -> :dynamic
       a == :json or b == :json -> :json
-      literal_fields(a) -> common_map(a, b)
-      literal_fields(b) -> common_map(b, a)
+      literal?(a) and literal?(b) -> common_literal(a, b)
+      literal?(a) -> if Analyzer.types_compatible?(a, b), do: b
+      literal?(b) -> if Analyzer.types_compatible?(b, a), do: a
       true -> common_parts(a, b)
     end
   end
 
-  defp common_map(literal, other) do
-    if Analyzer.types_compatible?(literal, other), do: other
+  # The same, where a String and an Email or a Url go together
+  defp in_common(a, b), do: common(a, b) || common(texts(a), texts(b))
+
+  defp common_literal(a, b) do
+    if key = common(key_type(a), key_type(b)),
+      do: {:map, key, {:values, Enum.uniq(value_types(a) ++ value_types(b))}}
   end
 
   defp common_parts(a, b) when is_tuple(a) and is_tuple(b) and tuple_size(a) == tuple_size(b) do
@@ -371,8 +466,4 @@ defmodule Skein.Analyzer.Library do
   end
 
   defp common_parts(_a, _b), do: nil
-
-  @doc "The fields of a map literal that is one of two. A field with two types has none."
-  @spec merge_fields(map(), map()) :: map()
-  def merge_fields(a, b), do: Map.merge(a, b, fn _name, a, b -> common(a, b) || :dynamic end)
 end

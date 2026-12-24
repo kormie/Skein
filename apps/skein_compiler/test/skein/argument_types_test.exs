@@ -48,7 +48,7 @@ defmodule Skein.ArgumentTypesTest do
       capability memory.kv("ns")
       capability timer("t")
       capability event.log("e")
-      capability model("anthropic", "claude-sonnet-4-20250514")
+      capability model("anthropic", "a-model")
       capability store.table("orders", Order)
       enum Stage { Packed Sent }
       type Order {
@@ -116,7 +116,7 @@ defmodule Skein.ArgumentTypesTest do
       for {value, type} <- @values, kind <- ["text", "html"] do
         found = errors(~s|respond.#{kind}(200, #{value})|)
 
-        # No function makes a String of an Email or a Url, and the text of one is right
+        # An Email and a Url are texts
         if type in ["String", "Email", "Url"] do
           assert {value, found} == {value, []}
         else
@@ -139,7 +139,14 @@ defmodule Skein.ArgumentTypesTest do
         assert {value, errors("respond.json(200, #{value})")} == {value, []}
       end
 
-      for value <- ["&total", "[&total]", "{ total: &total }", "Ok(&total)"] do
+      for value <- [
+            "&total",
+            "[&total]",
+            "{ total: &total }",
+            "Ok(&total)",
+            "Map.put({ a: 1 }, req.body, &total)",
+            "match order.quantity { 1 -> { a: 1 } _ -> { a: &total } }"
+          ] do
         error = refused!("respond.json(200, #{value})")
         assert error.message =~ "The body of 'respond.json' is Json, got "
         assert error.fix_hint =~ "A function is not data"
@@ -222,7 +229,7 @@ defmodule Skein.ArgumentTypesTest do
     end
 
     test "what goes out as JSON has no function in it" do
-      model = ~s|"claude-sonnet-4-20250514"|
+      model = ~s|"a-model"|
 
       for {call, argument} <- [
             {~s|http.post("http://a.example/", VALUE)!|, "json"},
@@ -275,9 +282,19 @@ defmodule Skein.ArgumentTypesTest do
 
     test "is an object, and no number, text or list" do
       for tool <- ["Shop.Buy", "Bank.Pay"] do
-        for use <- ["double(r)", "sum(r)", "respond.text(200, r)", "respond.json(r, 1)"] do
+        for use <- [
+              "double(r)",
+              "sum(r)",
+              "respond.text(200, r)",
+              "respond.json(r, 1)",
+              "String.length(r)",
+              "List.length(r)",
+              "Int.max(r, 3)",
+              "Int.to_string(r)",
+              "List.map([r], &double)"
+            ] do
           assert [%{code: "E0020", message: message, fix_hint: hint}] = tool_errors(use, tool)
-          assert message =~ ~r/(expects|is an?) .*, got the output of a tool/
+          assert message =~ "the output of a tool"
           assert hint =~ "Read the field that is needed, as in result.id"
         end
 
@@ -285,6 +302,10 @@ defmodule Skein.ArgumentTypesTest do
               "double(r.total)",
               "total(r)",
               "keys(r)",
+              "Int.max(r.total, 3)",
+              "Map.size(r)",
+              "List.map([r], &total)",
+              "List.contains([r], r)",
               "respond.json(200, r)",
               "respond.json(200, [r])",
               "respond.json(r.total, r.total)"
@@ -305,6 +326,12 @@ defmodule Skein.ArgumentTypesTest do
             "{ email: order.email }",
             "{ note: \"x\" }",
             "{ note: order.note }",
+            "{ note: order.email }",
+            "{ email: order.page }",
+            "{ quantity: match req.body { \"a\" -> 1 _ -> 2 } }",
+            "match req.body { \"a\" -> { quantity: 1 } _ -> { note: \"a\" } }",
+            "Map.put({ quantity: 1 }, req.body, 2)",
+            "Map.delete({ quantity: 1, extra: 2 }, req.body)",
             "order",
             ~s|memory.get("filter")!|,
             ~s|{ quantity: memory.get("n")! }|
@@ -323,6 +350,10 @@ defmodule Skein.ArgumentTypesTest do
              "Field 'id' in the filter of store.orders.query expects Uuid, got String"},
             {"{ note: 1 }",
              "Field 'note' in the filter of store.orders.query expects String, got Int"},
+            {"match req.body { \"a\" -> { quantity: 1 } _ -> { quantity: \"1\" } }",
+             "Field 'quantity' in the filter of store.orders.query expects Int, got String"},
+            {"match req.body { \"a\" -> { quantity: 1 } _ -> { quantty: 1 } }",
+             "Unknown field 'quantty' in the filter of store.orders.query"},
             {"5", "The filter of store.orders.query is a map, got Int"},
             {"order.id", "The filter of store.orders.query is a map, got Uuid"}
           ] do

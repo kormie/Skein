@@ -3,11 +3,12 @@ defmodule Skein.Analyzer.Arguments do
   Checks what a program hands to `respond`, `idempotent`, `assert` and the filter of a query
   (E0020). These have no signature that `Skein.Analyzer` could compare a call with.
 
-  An `Email` or a `Url` does where a text is needed: it is one, and no function makes a
-  `String` of it. A `Json`, and a value whose type is not known, goes through.
+  An `Email` or a `Url` does where a `String` is needed, because it is a text. In a filter the
+  three do for each other. A `Json`, and a value whose type is not known, goes through.
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Library
   alias Skein.Analyzer.Requests
   alias Skein.Analyzer.ToolInputs
   alias Skein.AST
@@ -24,19 +25,38 @@ defmodule Skein.Analyzer.Arguments do
   @spec fits?(Analyzer.skein_type(), Analyzer.skein_type()) :: boolean()
   def fits?(given, :json), do: data?(given)
   def fits?(:string, {:user_type, "ToolName"}), do: true
-  def fits?({:fields, _} = output, expected) when is_atom(expected), do: open?(output, expected)
 
-  def fits?({:fields, _} = output, {kind, _} = expected) when kind in [:list, :set, :enum],
-    do: open?(output, expected)
+  def fits?({:fields, _} = type, expected),
+    do: not whole_output?(type) or object?(expected)
+
+  def fits?({kind, given}, {kind, expected}) when kind in [:list, :set, :option],
+    do: fits?(given, expected)
+
+  # A function gets what the call hands to it, and gives what the call needs
+  def fits?({:fn, takes, gives}, {:fn, gets, needs}) when length(takes) == length(gets) do
+    Enum.all?(Enum.zip(gets, takes), fn {got, taken} -> fits?(got, taken) end) and
+      fits?(gives, needs)
+  end
 
   def fits?(given, expected), do: Analyzer.types_compatible?(given, expected)
 
-  # What a field holds is not known if the tool is in another file
-  defp open?({:fields, {:tool, _name, [_field | _]}}, _expected), do: true
-  defp open?(_output, expected), do: expected in [:unknown, :dynamic]
+  @doc """
+  Whether a type is the whole output of a tool. What one of its fields holds is not known if
+  the tool is in another file, so that is not an object for sure.
+  """
+  @spec whole_output?(Analyzer.skein_type()) :: boolean()
+  def whole_output?({:fields, {:tool, _name, [_field | _]}}), do: false
+  def whole_output?({:fields, _}), do: true
+  def whole_output?(_type), do: false
+
+  defp object?({:user_type, name}), do: name != "ToolName"
+  defp object?({kind, _, _}) when kind in [:map, :widened], do: true
+  defp object?({kind, _}) when kind in [:fields, :var], do: true
+  defp object?(expected), do: expected in [:unknown, :dynamic]
 
   defp data?({:fn, _params, _return}), do: false
-  defp data?(%{} = fields), do: fields |> Map.values() |> Enum.all?(&data?/1)
+  defp data?(%{} = fields), do: fields |> Map.values() |> data?()
+  defp data?(types) when is_list(types), do: Enum.all?(types, &data?/1)
   defp data?(type) when is_tuple(type), do: type |> Tuple.to_list() |> Enum.all?(&data?/1)
   defp data?(_type), do: true
 
@@ -121,8 +141,11 @@ defmodule Skein.Analyzer.Arguments do
       {_kind, given} ->
         declared = Map.new(record.fields, &{&1.name, Analyzer.resolve_type(&1.type, env.types)})
 
-        for {name, type} <- Enum.sort(given),
+        for {name, one_of} <- Enum.sort(given),
+            type <- Library.alternatives(one_of),
+            type != :absent,
             error <- in_filter(query, name, type, declared[name], record, filter, meta, env),
+            uniq: true,
             do: error
 
       nil ->
@@ -148,7 +171,7 @@ defmodule Skein.Analyzer.Arguments do
     given = value_in(given)
     expected = value_in(expected)
 
-    if allowed?(given, expected) or (expected in [:email, :url] and text?(given)) do
+    if allowed?(Library.texts(given), Library.texts(expected)) do
       []
     else
       type = Analyzer.format_type(expected)
@@ -161,7 +184,7 @@ defmodule Skein.Analyzer.Arguments do
   defp value_in({:option, type}), do: type
   defp value_in(type), do: type
 
-  defp text?(type), do: type in [:email, :url] or allowed?(type, :string)
+  defp text?(type), do: allowed?(Library.texts(type), :string)
 
   # A `Json` can turn out to be anything
   defp allowed?(:json, _expected), do: true

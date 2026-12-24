@@ -148,7 +148,7 @@ store.users.delete(id)
 store.users.query(filter)
 ```
 
-A filter names fields of the record, each with the value that it has to have: `store.users.query({ role: "admin", active: true })`. `{}` gives every record. For an `Option` field, write the value itself, as in a record literal. A name that is no field of the record, and a value of another type, are errors (E0020).
+A filter names fields of the record, each with the value that it has to have: `store.users.query({ role: "admin", active: true })`. `{}` gives every record. For an `Option` field, write the value itself, as in a record literal. A `String` will do for an `Email` or a `Url`, and the other way round. A name that is no field of the record, and a value of another type, are errors (E0020).
 
 ### Memory Effects
 

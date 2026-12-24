@@ -256,6 +256,35 @@ defmodule Skein.LibraryTypesTest do
       assert error.fix_hint =~ "The value of 'b' is of type String, and has to be Int"
     end
 
+    test "a map that is built on a literal can hold values of several types too" do
+      for built <- [
+            ~s|{ a: 1 } \|> Map.put(k, "x") \|> Map.put("b", true)|,
+            ~s|{ a: 1 } \|> Map.put(k, 1) \|> Map.put(k, "x") \|> Map.put("b", true)|,
+            ~s|{ a: "x" } \|> Map.merge(m) \|> Map.put("b", true)|,
+            ~s|{ a: "x" } \|> Map.merge(m) \|> Map.merge({ b: true })|,
+            ~s|{ a: "x" } \|> Map.delete(k) \|> Map.put("b", true)|,
+            ~s|{ a: "x" } \|> Map.filter(&known) \|> Map.put("b", true)|,
+            ~s|{ a: 1, b: "x" } \|> Map.delete("b") \|> Map.put("a", true)|
+          ] do
+        body = fn return ->
+          "fn known(k: String, v: String) -> Bool { true } " <>
+            "fn f(k: String, m: Map[String, Int]) -> #{return} { #{built} }"
+        end
+
+        assert {built, errors(body.("Map[String, Json]"))} == {built, []}
+        assert {built, errors(body.("Json"))} == {built, []}
+        assert refused!(body.("Map[String, Int]")).message =~ "got Map[String, "
+      end
+
+      # One type for all of the values is a Map[K, V]
+      ok = "fn f(k: String) -> Map[String, Int] { { a: 1 } |> Map.put(k, 2) |> Map.delete(k) }"
+      assert errors(ok) == []
+      refused!("fn f(k: String) -> Map[String, Int] { Map.put({ a: 1 }, k, \"x\") }")
+      # Its keys are of one type, and a map that is no literal has values of one type
+      refused!("fn f(k: String) -> Json { { a: 1 } |> Map.put(k, 1) |> Map.put(2, 1) }")
+      refused!("fn f(m: Map[String, Int]) -> Json { Map.put(m, \"a\", \"x\") }")
+    end
+
     test "the arms of a match with a literal and a map do not hide a type" do
       assert [%{code: "E0037"}] =
                errors("""
@@ -276,6 +305,57 @@ defmodule Skein.LibraryTypesTest do
       refused!("fn f(m: Map[String, String]) -> List[List[Int]] { Map.entries(m) }")
       refused!("fn f(m: Map[String, Int]) -> List[Int] { Map.entries(m) }")
       refused!("fn f(xs: List[Int]) -> List[Int] { List.zip(xs, xs) }")
+    end
+  end
+
+  describe "a String, an Email and a Url are texts" do
+    @user """
+      type User { email: Email, page: Url, name: String, all: List[Email], alt: Option[Email] }
+      fn known(e: Email) -> Bool { true }
+      fn named(s: String) -> Bool { true }
+    """
+
+    test "and go together in a call" do
+      for {return, call} <- [
+            {"Bool", ~s|List.contains(u.all, "a@b.c")|},
+            {"Bool", "List.contains(u.all, u.name)"},
+            {"Bool", "List.contains([u.name], u.email)"},
+            {"Bool", ~s|Set.contains(Set.from(u.all), "a@b.c")|},
+            {"Bool", ~s|Map.has(Map.put({}, u.email, 1), "a@b.c")|},
+            {"Bool", "String.contains(u.email, u.page)"},
+            {"Option[Int]", ~s|Map.get(scores, "a@b.c")|},
+            {"Map[Email, Int]", "Map.put(scores, u.email, 1)"},
+            {"List[Email]", "List.filter(u.all, &named)"},
+            {"List[String]", "List.filter([u.name], &known)"},
+            {"List[Email]", "List.concat(u.all, [u.email])"},
+            # What holds two of them holds Strings
+            {"String", ~s|Option.unwrap(u.alt, "none")|},
+            {"List[String]", "List.concat(u.all, [u.name])"},
+            {"List[String]", ~s|List.concat(["a"], u.all)|},
+            {"Map[String, Int]", ~s|Map.put(scores, "a", 1)|},
+            {"String", "String.trim(u.email)"},
+            # A map literal has Strings too, where a map of texts is needed
+            {"Map[String, Email]", ~s|{ a: "a@b.c", b: u.email }|}
+          ] do
+        body = "#{@user} fn f(u: User, scores: Map[Email, Int]) -> #{return} { #{call} }"
+        assert {call, errors(body)} == {call, []}
+      end
+    end
+
+    test "but the text of a String is not checked, so it does not become an Email" do
+      for {return, call} <- [
+            {"Email", ~s|Option.unwrap(u.alt, "none")|},
+            {"List[Email]", ~s|List.concat(u.all, ["none"])|},
+            {"Email", "String.trim(u.email)"},
+            {"List[Email]", "[u.name]"}
+          ],
+          do: refused!("#{@user} fn f(u: User) -> #{return} { #{call} }")
+    end
+
+    test "and nothing else is one" do
+      refused!("#{@user} fn f(u: User) -> Bool { List.contains(u.all, 1) }")
+      refused!("fn f(id: Uuid) -> Bool { List.contains([id], \"a\") }")
+      refused!("fn f(id: Uuid) -> Int { String.length(id) }")
     end
   end
 
@@ -306,6 +386,24 @@ defmodule Skein.LibraryTypesTest do
       """
 
       assert errors(memory) == []
+
+      # What the function gives is known all the same
+      error =
+        refused!("""
+        capability memory.kv("x")
+        fn f() -> String { List.reduce([1], memory.get("k")!, &add) }
+        """)
+
+      assert error.message =~ "expected String, got Int"
+    end
+
+    test "the error for a map with values of any type calls them Json" do
+      error = refused!("fn f() -> Json { Map.put({ a: 1 }, 5, 1) }")
+      assert error.message =~ "expected String, got Int"
+
+      error = refused!("fn f() -> Json { Map.merge({ a: 1 }, 5) }")
+      assert error.message =~ "expected Map[String, Json], got Int"
+      refute error.fix_hint =~ "dynamic"
     end
 
     test "a list with a Json value is a list of Json, in any order" do
@@ -348,6 +446,8 @@ defmodule Skein.LibraryTypesTest do
 
   @letters ~w(T U K V E F)
 
+  @texts [:string, :email, :url]
+
   property "a call is accepted exactly if each letter is one type, and then it never crashes" do
     check all(
             {name, %{params: params, return_type: return}} <- member_of(@calls),
@@ -363,13 +463,13 @@ defmodule Skein.LibraryTypesTest do
             used = put_letters(return, if(last_slip, do: wrong, else: right)),
             values <-
               given |> Enum.reject(&match?({:fn, _, _}, &1)) |> Enum.map(&value/1) |> fixed_list(),
-            max_runs: 400
+            max_runs: 600
           ) do
       source = program(name, given, used)
 
       case Compiler.compile_string(source) do
         {:module, mod} ->
-          assert one_type_each?(params ++ [return], given ++ [used]),
+          assert fits?(params, given, return, used),
                  "accepted, and the types do not fit:\n" <> source
 
           assert is_integer(apply(mod, :run, values)), source
@@ -377,14 +477,16 @@ defmodule Skein.LibraryTypesTest do
         {:error, errors} ->
           assert Enum.all?(errors, &(&1.code == "E0020")), inspect(errors)
 
-          refute one_type_each?(params ++ [return], given ++ [used]),
+          refute fits?(params, given, return, used),
                  "refused, and the types fit:\n#{source}\n#{inspect(Enum.map(errors, & &1.message))}"
       end
     end
   end
 
   defp letters do
-    type = member_of([:int, :string, :bool, {:list, :int}, {:option, :string}])
+    type =
+      member_of(@texts ++ [:int, :bool, {:list, :int}, {:list, :email}, {:option, :string}])
+
     fixed_map(Map.new(@letters, &{&1, type}))
   end
 
@@ -402,24 +504,48 @@ defmodule Skein.LibraryTypesTest do
 
   defp put_letters(type, _letters), do: type
 
-  # Is there one type for each letter that makes `params` into `given`? None of the types
-  # above fits another one, so this asks for the same type.
-  defp one_type_each?(params, given), do: is_map(same(params, given, %{}))
+  # Is there one type for each letter that makes `params` into `given`, and `return` into
+  # `used`? The three texts are one type for this, but not in what comes out: that has the
+  # type that went in, and a String if several did. None of the other types fits another one.
+  defp fits?(params, given, return, used) do
+    found =
+      params
+      |> in_letters(given, :gives)
+      |> Enum.group_by(fn {_side, letter, _type} -> letter end)
 
-  defp same(_param, _given, nil), do: nil
+    letters =
+      Map.new(found, fn {letter, types} ->
+        case Enum.uniq(for {:gives, _, type} <- types, do: type) do
+          [type] -> {letter, type}
+          [type | _] -> {letter, as_string(type)}
+        end
+      end)
 
-  defp same({:var, letter}, given, seen),
-    do: if(Map.get(seen, letter, given) == given, do: Map.put(seen, letter, given))
+    one_type? = fn {_letter, types} ->
+      types |> Enum.uniq_by(fn {_side, _letter, type} -> as_string(type) end) |> length() == 1
+    end
 
-  defp same(:unknown, _given, seen), do: seen
-  defp same(type, type, seen), do: seen
-  defp same([], [], seen), do: seen
-  defp same([a | as], [b | bs], seen), do: same(as, bs, same(a, b, seen))
+    Enum.all?(found, one_type?) and put_letters(return, letters) == used
+  end
 
-  defp same(a, b, seen) when is_tuple(a) and is_tuple(b) and tuple_size(a) == tuple_size(b),
-    do: same(Tuple.to_list(a), Tuple.to_list(b), seen)
+  # Every type that stands where `param` has a letter. What a function takes has to fit, and
+  # does not say what the letter is.
+  defp in_letters({:var, letter}, type, side), do: [{side, letter, type}]
 
-  defp same(_a, _b, _seen), do: nil
+  defp in_letters({:fn, params, return}, {:fn, takes, gives}, _side),
+    do: in_letters(params, takes, :takes) ++ in_letters(return, gives, :gives)
+
+  defp in_letters(params, types, side) when is_list(params),
+    do: params |> Enum.zip(types) |> Enum.flat_map(fn {p, t} -> in_letters(p, t, side) end)
+
+  defp in_letters(param, type, side) when is_tuple(param),
+    do: in_letters(Tuple.to_list(param), Tuple.to_list(type), side)
+
+  defp in_letters(_param, _type, _side), do: []
+
+  defp as_string(type) when type in @texts, do: :string
+  defp as_string({kind, type}), do: {kind, as_string(type)}
+  defp as_string(type), do: type
 
   # A module with `run`, which hands the values and functions to the call and uses all of the
   # result. Each function uses all of what it gets.
@@ -492,6 +618,7 @@ defmodule Skein.LibraryTypesTest do
     do:
       "List.reduce(List.map(Map.keys(x), &#{use_name(k)}), List.reduce(List.map(Map.values(x), &#{use_name(v)}), 0, &add), &add)"
 
+  defp use_all(type) when type in [:email, :url], do: "String.length(x)"
   defp use_all(type) when type in [:uuid, :instant], do: "String.length(\"${x}\")"
   defp use_all(:float), do: "Float.floor(x + 1.0)"
   defp use_all(:duration), do: "Duration.to_seconds(x)"
@@ -499,12 +626,16 @@ defmodule Skein.LibraryTypesTest do
   defp constant_of(:int), do: "7"
   defp constant_of(:string), do: "\"seven\""
   defp constant_of(:bool), do: "true"
+  # A literal is a String, and what Json holds can be an Email
+  defp constant_of(type) when type in [:email, :url],
+    do: "Option.unwrap(Map.get({ a: 1, b: \"b\" }, \"b\"), \"\")"
+
   defp constant_of({:list, t}), do: "[#{constant_of(t)}]"
   defp constant_of({:option, t}), do: "List.first([#{constant_of(t)}])"
   defp constant_of({:result, t, _e}), do: "Ok(#{constant_of(t)})"
 
   defp value(:int), do: integer(0..9)
-  defp value(:string), do: string(:alphanumeric, max_length: 4)
+  defp value(type) when type in @texts, do: string(:alphanumeric, max_length: 4)
   defp value(:bool), do: boolean()
   defp value(:float), do: float(min: -9.0, max: 9.0)
   defp value(:uuid), do: constant("550e8400-e29b-41d4-a716-446655440000")

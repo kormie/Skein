@@ -21,6 +21,10 @@ List.concat([1], ["a"])     -- wrong: a List[Int] and a List[String]
 List.contains([1], "1")     -- wrong: there can be no String in a List[Int]
 ```
 
+A `String`, an `Email` and a `Url` are texts, and fit each other in these functions:
+`String.trim(user.email)` and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for
+two of them, it is a `String`.
+
 A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
 `Json` that comes out of a list, a map or an `Option`. If such a value has another type than the
 function takes, the program crashes when it uses the value.
@@ -152,7 +156,8 @@ as `User { name: "Alice" }`, is not a map: read its fields with a dot.
 
 The values of a map literal can have several types. `{ name: "Alice", age: 30 }` is a
 `Map[String, Json]`, and does not fit a `Map[String, String]`. `Map.put` and `Map.merge` on a map
-literal can add a value of any type too. On a `Map[K, V]` they take only a `K` and a `V`.
+literal can add a value of any type too, and so they can on what `Map.put`, `Map.merge`, `Map.delete`
+and `Map.filter` made of one. On a `Map[K, V]` they take only a `K` and a `V`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

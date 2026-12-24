@@ -66,8 +66,16 @@ defmodule Skein.Analyzer do
           # In {:map, _, {:fields, types}} it is what a map literal holds. Such a
           # map fits a `Map[String, V]` if each of its values is a `V`. The slot
           # of the key is :dynamic if it was taken out of a list or an Option, and
-          # then its fields can be read as if it were a record.
-          | {:fields, %{String.t() => skein_type} | {:tool, String.t(), [String.t()]}}
+          # then its fields can be read as if it were a record. If the literal is
+          # one of several, a field can have several types and be missing
+          # (`Skein.Analyzer.Library.alternatives/1`).
+          | {:fields,
+             %{String.t() => skein_type | {:either, [skein_type | :absent]}}
+             | {:tool, String.t(), [String.t()]}}
+          # In {:map, key, {:values, types}} it is what a map holds that is built on
+          # a map literal, with a name that only the running program knows. It has
+          # values of these types.
+          | {:values, [skein_type]}
 
   # ------------------------------------------------------------------
   # Effect tables. They all come from `Skein.EffectABI`: to change a shape, change the
@@ -2703,16 +2711,18 @@ defmodule Skein.Analyzer do
               if expected_arity == actual_arity do
                 Enum.zip(expected_types, arg_types)
                 |> Enum.flat_map(fn {expected, actual} ->
-                  if not types_compatible?(actual, expected) do
+                  if not Library.fits?(actual, expected) do
+                    needed = expected |> any_as_json() |> format_type()
+
                     [
                       %Error{
                         code: "E0020",
                         severity: :error,
                         message:
-                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{format_type(expected)}, got #{format_type(actual)}",
+                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{needed}, got #{format_type(actual)}",
                         location: location_from_meta(meta, env.file),
                         fix_hint:
-                          "Pass a value of type #{format_type(expected)}"
+                          "Pass a value of type #{needed}"
                           |> mismatch_hint(actual, expected, env),
                         fix_code: nil
                       }
@@ -3019,7 +3029,7 @@ defmodule Skein.Analyzer do
     # A map literal comes last, because it can become a Map[K, V], and not the other way.
     canonical =
       element_types
-      |> Enum.sort_by(&(Library.literal_fields(&1) != nil))
+      |> Enum.sort_by(&Library.literal?/1)
       |> Enum.reduce(:unknown, &(Library.common(&2, &1) || &2))
 
     {fitting, others} = Enum.split_with(element_types, &types_compatible?(&1, canonical))
@@ -3391,8 +3401,13 @@ defmodule Skein.Analyzer do
     if length(takes) != length(gets) do
       {"It is called with #{length(gets)} argument(s), and takes #{length(takes)}", nil, nil}
     else
+      pairs = Enum.zip(gets, takes)
+
+      # In the library a String and an Email go together, so that is the last thing to blame
       wrong =
-        Enum.find(Enum.zip(gets, takes), fn {got, taken} -> not types_compatible?(got, taken) end)
+        Enum.find(pairs, fn {got, taken} -> not Library.fits?(got, taken) end) ||
+          if types_compatible?(gives, needs),
+            do: Enum.find(pairs, fn {got, taken} -> not types_compatible?(got, taken) end)
 
       case wrong do
         {got, taken} ->
@@ -3406,7 +3421,13 @@ defmodule Skein.Analyzer do
   end
 
   defp mismatched_part({:map, _, {:fields, %{} = fields}}, {:map, key, value}) do
-    wrong = Enum.find(Enum.sort(fields), fn {_, type} -> not types_compatible?(type, value) end)
+    types =
+      for {name, one_of} <- Enum.sort(fields),
+          type <- Library.alternatives(one_of),
+          type != :absent,
+          do: {name, type}
+
+    wrong = Enum.find(types, fn {_, type} -> not value_fits?(type, value) end)
 
     with {name, type} <- wrong, true <- types_compatible?(:string, key) do
       {"The value of '#{name}' is of type #{format_type(type)}, and has to be #{format_type(value)}",
@@ -3457,11 +3478,13 @@ defmodule Skein.Analyzer do
         {{:fields, {:tool, name, path ++ [field]}}, subject_errors}
 
       {:fields, fields} ->
-        {fields |> Map.get(field, :dynamic) |> taken_out(), subject_errors}
+        {fields |> Map.get(field, :dynamic) |> Library.field_type() |> taken_out(),
+         subject_errors}
 
       # A map literal that was in a list, see `taken_out/1`
       {:map, :dynamic, {:fields, fields}} ->
-        {fields |> Map.get(field, :dynamic) |> taken_out(), subject_errors}
+        {fields |> Map.get(field, :dynamic) |> Library.field_type() |> taken_out(),
+         subject_errors}
 
       {:user_type, type_name} ->
         case Map.get(env.types, type_name) do
@@ -4009,23 +4032,14 @@ defmodule Skein.Analyzer do
   defp unify_types({:result, a1, b1}, {:result, a2, b2}),
     do: {:result, unify_or_unknown(a1, a2), unify_or_unknown(b1, b2)}
 
-  defp unify_types({:map, _, {:fields, _} = a}, {:map, _, {:fields, _} = b}),
-    do: {:map, :string, unify_types(a, b)}
+  # A map literal can become a Map[K, V], and two of them stay one
+  defp unify_types({:map, _, _} = a, {:map, _, _} = b) do
+    as_literal = if Library.literal?(a) or Library.literal?(b), do: Library.common(a, b)
 
-  defp unify_types({:map, _, {:fields, _}} = literal, {:map, _, _} = map),
-    do: unify_types(map, literal)
-
-  defp unify_types({:map, key, value} = map, {:map, _, {:fields, _}} = literal) do
-    if types_compatible?(literal, map) do
-      map
-    else
-      {:map, unify_or_unknown(key, Library.key_type(literal)),
-       {:widened, value, Library.value_type(literal)}}
-    end
+    as_literal ||
+      {:map, unify_or_unknown(Library.key_type(a), Library.key_type(b)),
+       unify_or_unknown(Library.value_type(a), Library.value_type(b))}
   end
-
-  defp unify_types({:map, k1, v1}, {:map, k2, v2}),
-    do: {:map, unify_or_unknown(k1, k2), unify_or_unknown(v1, v2)}
 
   defp unify_types(_, _), do: :incompatible
 
@@ -4139,25 +4153,25 @@ defmodule Skein.Analyzer do
       types_compatible?(actual_ret, expected_ret)
   end
 
-  # The values of a map literal can have several types. Each of them has to fit.
-  def types_compatible?({:map, _, {:fields, _}}, {:map, _, {:fields, _}}), do: true
+  # The values of a map literal can have several types. Each of them has to fit. A `String`,
+  # an `Email` and a `Url` are texts, and go together there.
+  def types_compatible?({:map, _, _} = map, {:map, _, _} = expected) do
+    value = Library.value_type(expected)
+    fits? = if Library.literal?(map), do: &value_fits?/2, else: &types_compatible?/2
 
-  def types_compatible?({:map, _, {:fields, %{} = fields}} = literal, {:map, key, value}) do
-    types_compatible?(Library.key_type(literal), key) and
-      Enum.all?(fields, fn {_name, type} -> types_compatible?(type, value) end)
+    types_compatible?(Library.key_type(map), Library.key_type(expected)) and
+      Enum.all?(Library.value_types(map), &fits?.(&1, value))
   end
-
-  def types_compatible?({:map, _, _} = map, {:map, _, {:fields, _}} = literal) do
-    types_compatible?(map, {:map, Library.key_type(literal), Library.value_type(literal)})
-  end
-
-  def types_compatible?({:map, k1, v1}, {:map, k2, v2}),
-    do: types_compatible?(k1, k2) and types_compatible?(v1, v2)
 
   # Everything else fits only itself, which the clause for `a, a` has settled. A
   # record is nominal, so a map is not one, and two types with the same fields are
   # different.
   def types_compatible?(_, _), do: false
+
+  defp value_fits?(type, value),
+    do:
+      types_compatible?(type, value) or
+        types_compatible?(Library.texts(type), Library.texts(value))
 
   # Two declared types that must be the same. One that has an error of its own
   # (`:dynamic`) may be any.
@@ -4379,8 +4393,8 @@ defmodule Skein.Analyzer do
   def format_type({:result, ok, err}), do: "Result[#{format_type(ok)}, #{format_type(err)}]"
   def format_type({:list, elem}), do: "List[#{format_type(elem)}]"
 
-  def format_type({:map, _key, {:fields, _}} = literal),
-    do: "Map[String, #{format_type(literal_value_type(literal))}]"
+  def format_type({:map, _, {kind, _}} = literal) when kind in [:fields, :values],
+    do: literal |> without_names() |> format_type()
 
   def format_type({:map, k, v}), do: "Map[#{format_type(k)}, #{format_type(v)}]"
   def format_type({:set, elem}), do: "Set[#{format_type(elem)}]"
@@ -4398,13 +4412,20 @@ defmodule Skein.Analyzer do
   def format_type({:widened, a, b}), do: "#{format_type(a)} | #{format_type(b)}"
   def format_type(other), do: inspect(other)
 
-  # What `{}` holds is not known, and as a type that is Json.
-  defp literal_value_type(literal) do
-    case Library.value_type(literal) do
-      :unknown -> :json
-      type -> type
-    end
+  # A map literal as a program can write its type. What `{}` holds is not known, and as a type
+  # that is Json.
+  defp without_names({:map, key, {kind, _}} = literal) do
+    value = Library.value_type(literal)
+
+    {:map, if(kind == :fields, do: :string, else: key),
+     if(value == :unknown, do: :json, else: value)}
   end
+
+  # The type that an argument needs, with Json where any value will do
+  defp any_as_json(type) when type in [:dynamic, :unknown], do: :json
+
+  defp any_as_json({:map, key, value}), do: {:map, any_as_json(key), any_as_json(value)}
+  defp any_as_json(type), do: type
 
   # A type as a fix can write it. What is not known, or not one type, has no name.
   defp type_template(type), do: type |> nameable() |> format_type()
@@ -4413,8 +4434,8 @@ defmodule Skein.Analyzer do
   defp nameable({:fields, _}), do: {:user_type, "Type"}
   defp nameable({:widened, _, _}), do: {:user_type, "Type"}
 
-  defp nameable({:map, _key, {:fields, _}} = literal),
-    do: {:map, :string, literal |> literal_value_type() |> nameable()}
+  defp nameable({:map, _, {kind, _}} = literal) when kind in [:fields, :values],
+    do: literal |> without_names() |> nameable()
 
   defp nameable({head, inner}), do: {head, nameable(inner)}
   defp nameable({head, first, second}), do: {head, nameable(first), nameable(second)}

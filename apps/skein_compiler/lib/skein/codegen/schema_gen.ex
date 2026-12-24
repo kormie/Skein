@@ -60,6 +60,7 @@ defmodule Skein.CodeGen.SchemaGen do
     runtime finds the schema in the tool registry.
   """
 
+  alias Skein.Analyzer.Library
   alias Skein.AST
   alias Skein.CodeGen.Variant
 
@@ -411,12 +412,18 @@ defmodule Skein.CodeGen.SchemaGen do
     do: %{"x-skein-tool-output" => [name | path]}
 
   defp inferred_schema({:fields, fields}, scope) do
-    properties = Map.new(fields, fn {name, type} -> {name, inferred_schema(type, scope)} end)
+    properties =
+      Map.new(fields, fn {name, type} ->
+        {name, type |> Library.field_type() |> inferred_schema(scope)}
+      end)
+
     %{"type" => "object", "properties" => properties}
   end
 
-  defp inferred_schema({:map, key, value}, scope),
-    do: map_schema(inferred_schema(key, scope), inferred_schema(value, scope))
+  defp inferred_schema({:map, key, _value} = map, scope) do
+    value = Library.value_type(map)
+    map_schema(inferred_schema(key, scope), inferred_schema(value, scope))
+  end
 
   defp inferred_schema({:result, ok, error}, scope) do
     schema = declared_schema({:enum, result_decl()}, scope)
