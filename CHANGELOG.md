@@ -125,6 +125,40 @@
 - **A model call never follows a redirect.** Before, the prompt went to the address that the redirect named. With the Anthropic backend the API key went with it, and AWS sign-in sent its token there. Now the call is `Err(LlmError.ProviderError("307", message))`. If your model server answers with a redirect, set the final address as `base_url`.
 - **Libraries and Erlang/OTP are up to date.** 58 published security problems in the libraries are gone, among them one in the HTTP client where the check of a server's name could be skipped. The standalone binaries will carry Erlang/OTP 28.5.0.6, not 28.1.1.
 - `mix test` after `mise install` now runs in the test environment. Before, `.mise.toml` put every command in the development environment.
+- **Fixed: an enum has one JSON form, and it is the one in the schema.** A
+  variant is read and written by its name in the source: `"InTransit"`, or
+  `{"type": "Shipped", "code": "1Z"}` if any variant of the enum has data. Before,
+  it could be written as `"in_transit"`, and a name that came in did not match its
+  arm. This covers requests, responses, model input and output, tools, `emit`,
+  `event.log`, `trace.annotate` and the memory log. A name that is not a variant
+  is refused, with a list of the names that are.
+- `Result` is written as `{"type": "Ok", "value": ...}` or
+  `{"type": "Err", "error": ...}`, and `Duration` as ISO 8601 text such as
+  `"PT30S"`. An HTTP handler that ends in a value instead of `respond.*` follows
+  the same rules.
+- `req.json[T]` and `llm.json[T]` also accept an enum or a list for `T`.
+- **New: the fields of an HTTP response body can be read directly**, at any depth,
+  as in `r.body.id`. A missing field gives a crash that names it and lists the
+  fields that are there. Header names are in lower case. An `HttpResponse` in a
+  scenario behaves like one from a server.
+- **Fixed: a request body that is a single enum, number, `Duration` or `None`** is
+  sent as JSON. A string is sent as it is.
+- When the compiler does not know the type of a value, as after `memory.get`, a
+  variant is looked up in all loaded modules. If their enums write it
+  differently, the program gets an error that names them. A `Duration` of unknown
+  type is written as a number of seconds.
+- **New: the compiler keeps the type of a value that comes out of a collection, an
+  `Option`, a `Result`, a map literal or a tool.** It reports mistakes there that
+  used to show up only when the program ran: a misspelled field, a missing variant
+  in a `match`, or arms of different types. A program that got away with one of
+  these no longer compiles.
+- **New E0011 errors**: two variants of one enum, or two phases of an agent, that
+  become the same atom (`InReview` and `In_review`), and two data fields with one
+  name in one variant.
+- In a guard that reads a field of a value of unknown type, `&&` and `||` stop as
+  soon as the answer is known.
+- Types that contain each other have one definition each in the JSON Schema.
+- Compiled modules and agents export `__enums__/0`, the JSON Schemas of their enums.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
