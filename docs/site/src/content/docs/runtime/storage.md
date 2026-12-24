@@ -26,7 +26,8 @@ module UserService {
   }
 
   handler http GET "/users/:id" (req) -> {
-    match store.users.get(req.params.id) {
+    let id = Uuid.parse(req.params.id)!
+    match store.users.get(id) {
       Ok(u)         -> respond.json(200, u)
       Err(NotFound) -> respond.json(404, { error: "not found" })
     }

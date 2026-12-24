@@ -61,15 +61,21 @@ A path parameter arrives percent-decoded: a request for `/hello/Ada%20Lovelace` 
 
 ### Request Map
 
-The handler parameter receives a map with:
+The handler parameter receives the request. The compiler knows what is in it, so a field that is not there is an error (E0020):
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `params` | Map | Path parameters extracted from the route |
-| `headers` | Map | Request headers |
-| `body` | String | Raw request body |
-| `method` | Atom | HTTP method (`:get`, `:post`, etc.) |
-| `path` | String | Request path |
+| `params` | One `String` field for each `:name` in the route | Path parameters extracted from the route: `req.params.id` for `/users/:id`. Another name is an error |
+| `headers` | `Map[String, String]` | Request headers. Their names are in lower case: `Map.get(req.headers, "content-type")`. If a client sends a header twice, the last one counts |
+| `body` | `String` | Raw request body. `req.json[T]()` [reads it as a type](#request-body-validation) |
+| `method` | `String` | HTTP method (`"GET"`, `"POST"`, etc.) |
+| `path` | `String` | Request path, without the query |
+
+**There are no query parameters.** What comes after `?` in an address does not reach the handler. Put such a value in the route or in the body.
+
+**A path parameter is a `String`.** Where a function needs another type, read it from the text first, for example with `Uuid.parse(req.params.id)` or `Int.parse(req.params.page)`. Both give a `Result`.
+
+**The type of the request has no name in the language**, so a function cannot have a parameter for it. Pass the parts that the function needs, such as `req.body`.
 
 ### Example
 
@@ -90,7 +96,7 @@ module UserService {
 
 ### Request Body Validation
 
-Use `req.json[T]()` to parse and validate JSON request bodies against a declared type:
+Use `req.json[T]()` to parse and validate JSON request bodies against a declared type. It gives a `Result`: the value, or an `Err` if the body is not JSON or does not fit the type. A `?` after the call takes the value out. If there is none, the handler ends there, and the client gets status 400 with the list of what is wrong:
 
 ```skein
 module OrderService {
@@ -103,10 +109,23 @@ module OrderService {
 
   handler http POST "/orders" (req) -> {
     let order = req.json[CreateOrder]()?
-    respond.json(201, "ok")
+    respond.json(201, { ordered: order.product_id })
   }
 }
 ```
+
+To answer in another way, `match` on the result:
+
+```skein
+handler http POST "/orders" (req) -> {
+  match req.json[CreateOrder]() {
+    Ok(order) -> respond.json(201, { ordered: order.product_id })
+    Err(_)    -> respond.json(422, { error: "That is not an order" })
+  }
+}
+```
+
+The compiler warns about `let order = req.json[CreateOrder]()` if nothing looks at `order` after that (W0001), because the handler then goes on with a body that may be wrong.
 
 ### Size of the Request Body
 
@@ -139,9 +158,14 @@ handler queue "queue-name" (param) -> {
 module OrderWorker {
   capability queue.consume
 
+  type Order {
+    product_id: String
+    quantity: Int @min(1)
+  }
+
   handler queue "order-events" (msg) -> {
-    let data = msg
-    respond.json(200, "processed")
+    let order = msg.json[Order]()?
+    respond.json(200, order.quantity)
   }
 
   handler queue "priority-events" (msg) -> {
@@ -149,6 +173,18 @@ module OrderWorker {
   }
 }
 ```
+
+### What a Message Is
+
+A message is the value that some program published, so the compiler cannot know its type. It lets a handler use `msg`, and every part of it, as any type. If the value is a different one when the program runs, the handler crashes.
+
+`msg.json[T]()` is the way to be sure. It checks the field `body` of the message against `T`, and gives a `Result` like [`req.json[T]()`](#request-body-validation). So publish a map with the data in `body`:
+
+```skein
+queue.publish("order-events", { id: "m-1", body: order })
+```
+
+All of this is the same for a topic.
 
 ### Runtime Behavior
 
@@ -229,13 +265,13 @@ module PubsubNotifications {
 
   -- Email notification: receives every order event
   handler topic "order.events" (msg) -> {
-    let event = msg
+    trace.annotate("email", msg.order_id)
     respond.json(200, "email-sent")
   }
 
   -- Analytics: also receives every order event (fan-out)
   handler topic "order.events" (msg) -> {
-    let event = msg
+    trace.annotate("analytics", msg.order_id)
     respond.json(200, "analytics-recorded")
   }
 }
@@ -355,7 +391,7 @@ This is what a failure does:
 
 | Kind | What happens |
 |------|--------------|
-| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong |
+| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong |
 | Queue, topic | The other handlers of the queue or topic still get the message, and later messages are handled as usual |
 | Schedule | The handler runs again at its next time |
 | A function given to `timer.*` or `process.spawn` | The task ends. `timer.interval` still starts the next one |

@@ -200,8 +200,11 @@ defmodule Skein.DottedCallTest do
     end
 
     test "gets the form that reads a request body" do
-      # Only the parameter of the handler is a request
-      for body <- ["req.json()", "req.json[User](1)", "{ let r = req r.json[User]() }"] do
+      # Only a request has this function
+      for body <- [
+            "{ let r = req.body r.json[User]() }",
+            "{ let req = 1 req.json[User]() }"
+          ] do
         source =
           "module M { capability http.in type User { id: String } " <>
             ~s|handler http GET "/" (req) -> { let _x = #{body} respond.text(200, "") } }|

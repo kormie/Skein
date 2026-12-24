@@ -1,8 +1,10 @@
 defmodule Skein.RequestTypeTest do
   @moduledoc """
-  How the parser reads the parts of a request, and `json`.
+  The runtime gives every HTTP handler the same kind of map, so the compiler knows what is
+  in it. A part that is not there, or that does not fit, is an error and not a crash.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Skein.Compiler
   alias Skein.Error.Edit
@@ -25,6 +27,222 @@ defmodule Skein.RequestTypeTest do
   defp errors(source) do
     {:ok, %{errors: errors}} = Compiler.check_string(source)
     errors
+  end
+
+  defp only_error(body, route \\ "/orders/:id") do
+    assert [error] = errors(handler(body, route)), body
+    assert is_binary(error.fix_hint)
+    error
+  end
+
+  # What the handler answers to a POST, for a body that the compiler accepts
+  defp answer(body, path \\ "/orders/7", headers \\ %{}, sent \\ "{}") do
+    source = String.replace(handler(body), "module M", "module RequestType#{unique()}", [])
+    assert {:module, module} = Compiler.compile_string(source)
+    assert {:ok, status, json, :json} = Handler.dispatch(module, :post, path, headers, sent)
+    {status, Jason.decode!(json)}
+  end
+
+  defp unique, do: System.unique_integer([:positive])
+
+  describe "the parts of a request" do
+    test "have their types" do
+      for {part, type} <- [
+            {"req", "request"},
+            {"req.params", "params"},
+            {"req.params.id", "String"},
+            {"req.headers", "Map[String, String]"},
+            {~s|Map.get(req.headers, "host")|, "Option[String]"},
+            {"req.body", "String"},
+            {"req.path", "String"},
+            {"req.method", "String"}
+          ] do
+        error = only_error("respond.json(200, twice(#{part}))")
+        assert error.code == "E0020"
+
+        assert error.message ==
+                 "Type mismatch in call to 'twice': parameter 'x' expects Int, got #{type}"
+      end
+
+      assert %{code: "E0020", message: message} =
+               only_error("respond.json(200, req.params.id + 1)")
+
+      assert message =~ "requires numeric operands, got String and Int"
+    end
+
+    test "are what the client sent" do
+      body = """
+      let host = match Map.get(req.headers, "host") { Some(host) -> host None -> "" }
+      respond.json(200, [req.params.id, host, req.body, req.path, req.method, shout(req.body)])
+      """
+
+      assert answer(body, "/orders/a%20b", %{"host" => "h"}, "text") ==
+               {200, ["a b", "h", "text", "/orders/a%20b", "POST", "TEXT"]}
+    end
+
+    test "can be compared, also in a guard" do
+      assert answer(~s|respond.json(200, req.method == "POST")|) == {200, true}
+
+      body =
+        ~s|match req { r if r.params.id == "7" -> respond.json(200, 7) _ -> respond.json(404, 0) }|
+
+      assert answer(body) == {200, 7}
+    end
+
+    test "a route without parameters has none" do
+      source =
+        program("""
+        handler http GET "/" (req) -> { respond.json(200, req.params) }
+        handler http GET "/a" (req) -> { respond.json(200, req.path) }
+        """)
+
+      assert errors(source) == []
+    end
+
+    test "a request can be sent back whole" do
+      sent = %{"params" => %{"id" => "7"}, "headers" => %{"a" => "b"}, "method" => "POST"}
+      sent = Map.merge(sent, %{"path" => "/orders/7", "body" => "{}"})
+
+      assert answer("respond.json(200, req)", "/orders/7", %{"a" => "b"}) == {200, sent}
+      assert answer("req", "/orders/7", %{"a" => "b"}) == {200, sent}
+
+      assert answer("respond.json(200, [req.params, req.params])") ==
+               {200, [%{"id" => "7"}, %{"id" => "7"}]}
+    end
+  end
+
+  describe "a part that is not there" do
+    test "is an error with the parts that there are" do
+      for field <- ["nope", "cookies", "Nope"] do
+        error = only_error("respond.json(200, req.#{field})")
+        assert %{code: "E0020", fix_code: nil, edit_kind: nil} = error
+        assert error.message == "A request has no field '#{field}'"
+        assert error.fix_hint == "It has: params, headers, body, method, path"
+      end
+    end
+
+    test "that looks like one that is there has a fix" do
+      for {written, right} <- [
+            {"req.param.id", "req.params.id"},
+            {~s|Map.get(req.header, "host")|, ~s|Map.get(req.headers, "host")|},
+            {"req.Body", "req.body"},
+            {"req.id", "req.params.id"},
+            {"req.params.idd", "req.params.id"},
+            {"req.params.ID", "req.params.id"}
+          ] do
+        source = handler("respond.json(200, #{written})")
+        assert [%{code: "E0020", fix_changes: :code} = error] = errors(source), written
+        assert error.fix_hint =~ "Did you mean '"
+        assert Edit.apply_fix(source, error) == {:ok, handler("respond.json(200, #{right})")}
+        assert errors(handler("respond.json(200, #{right})")) == []
+      end
+    end
+
+    test "is a query: a program cannot see it" do
+      for field <- ["query", "query_params", "query_string", "search"] do
+        error = only_error("respond.json(200, req.#{field})")
+        assert %{code: "E0020", fix_code: nil} = error
+        assert error.message == "A request has no field '#{field}'"
+        assert error.fix_hint =~ "Skein has no query parameters"
+        assert error.fix_hint =~ "in the route"
+      end
+    end
+
+    test "is a parameter of the route: the error lists those that there are" do
+      error = only_error("respond.json(200, req.params.user)", "/a/:id/:name")
+      assert %{code: "E0020", fix_code: nil, edit_kind: nil} = error
+      assert error.message == "The route \"/a/:id/:name\" has no parameter 'user'"
+      assert error.fix_hint == "Its parameters are: id, name"
+
+      error = only_error("respond.json(200, req.params.user)", "/a")
+      assert error.message == "The route \"/a\" has no parameter 'user'"
+
+      assert error.fix_hint ==
+               "It has none. A part of a route that starts with ':' is one, as in \"/a/:user\""
+    end
+
+    test "is a parameter with a name that cannot be read" do
+      assert [error, %{code: "E0010"}] =
+               errors(handler("respond.json(200, req.params.user-id)", "/a/:user-id"))
+
+      assert error.message == "The route \"/a/:user-id\" has no parameter 'user'"
+
+      assert error.fix_hint ==
+               "A program cannot read ':user-id', because a name has only letters, digits " <>
+                 "and '_'. Call it ':user_id' in the route"
+    end
+
+    test "is a header: they are in a map" do
+      error = only_error("respond.json(200, req.headers.host)")
+      assert %{code: "E0020", fix_code: nil} = error
+      assert error.message == "Cannot access field 'host' on type Map[String, String]"
+
+      assert error.fix_hint ==
+               ~s|A map has keys and no fields: Map.get(map, "host") gives an Option|
+    end
+
+    test "is a field of the body: that is a text" do
+      error = only_error("respond.json(200, req.body.quantity)")
+      assert error.message == "Cannot access field 'quantity' on type String"
+      assert error.fix_hint =~ "req.json[T]()"
+    end
+
+    test "is found however the program gets to the request" do
+      for body <- [
+            "let r = req respond.json(200, r.nope)",
+            "let r = req let s = r respond.json(200, s.nope)",
+            "match req { r -> respond.json(200, r.nope) }",
+            "match req.params { p -> respond.json(200, p.nope) }",
+            "let p = req.params respond.json(200, p.nope)",
+            "match List.first([req]) { Some(r) -> respond.json(200, r.nope) None -> respond.json(404, 0) }",
+            ~s|respond.json(200, "${req.nope}")|,
+            ~s|respond.json(200, "${req.params.nope}")|,
+            "respond.json(200, String.length(req.nope))",
+            "respond.json(200, req.nope |> String.length())",
+            "match 1 { n if req.nope == n -> respond.json(200, 1) _ -> respond.json(404, 0) }"
+          ] do
+        assert %{code: "E0020", message: message} = only_error(body)
+        assert message =~ "'nope'"
+      end
+    end
+
+    test "is not a part of something else with the same name" do
+      assert errors(
+               handler(
+                 "let req = Order { product_id: \"p\", quantity: 1 } respond.json(200, req.quantity)"
+               )
+             ) == []
+
+      assert %{message: message} = only_error("let req = 1 respond.json(200, req.body)")
+      assert message == "Cannot access field 'body' on type Int"
+    end
+  end
+
+  describe "a whole request, or all of its parameters," do
+    test "cannot be passed to a function, because no type has its name" do
+      for body <- ["respond.json(200, twice(req))", "respond.json(200, req |> twice())"] do
+        error = only_error(body)
+        assert error.code == "E0020"
+
+        assert error.fix_hint ==
+                 "The type of a request has no name in the language. Pass the parts that are " <>
+                   "needed, such as req.body or req.params.id"
+      end
+
+      error = only_error("respond.json(200, twice(req.params))")
+
+      assert error.fix_hint ==
+               "The parameters of a route are fields. Read the one that is needed, such as req.params.id"
+    end
+
+    test "is not a map" do
+      error = only_error(~s|respond.json(200, Map.get(req.params, "id"))|)
+      assert %{code: "E0020", fix_code: nil} = error
+      assert error.message =~ "Type mismatch in call to 'Map.get'"
+      assert error.fix_hint =~ "req.params.id"
+
+      assert %{code: "E0020"} = only_error(~s|respond.json(200, Map.get(req, "body"))|)
+    end
   end
 
   describe "a parameter whose name is a reserved word" do
@@ -77,6 +295,96 @@ defmodule Skein.RequestTypeTest do
       assert [%{code: "E0001", fix_code: nil} = error] = errors(source)
       assert error.message =~ "'llm.json[Int]' without '()' is not a call"
       assert error.fix_hint =~ "llm.json[Int](model, system, input)"
+    end
+  end
+
+  describe "req.json[T]()" do
+    test "goes with the request to another name" do
+      order = ~s({"product_id": "p", "quantity": 2})
+
+      for body <- [
+            "let r = req respond.json(200, r.json[Order]()!.quantity)",
+            "match req { r -> respond.json(200, r.json[Order]()!.quantity) }"
+          ] do
+        assert answer(body, "/orders/7", %{}, order) == {200, 2}
+        assert {400, _} = answer(body, "/orders/7", %{}, ~s({"product_id": "p", "quantity": -4}))
+      end
+    end
+  end
+
+  test "the parts of a message have any type" do
+    assert errors(program(~s|handler queue "q" (msg) -> { trace.annotate("n", twice(msg.a.b)) }|)) ==
+             []
+  end
+
+  # ------------------------------------------------------------------
+  # Properties
+  # ------------------------------------------------------------------
+
+  # Reserved words are names here too
+  defp parameter_name do
+    one_of([
+      member_of(~w(id a_b userId Id _x x1 json body params) ++ Skein.Lexer.keywords()),
+      map({string(?a..?z, length: 1), string([?a..?z, ?_, ?0..?9], max_length: 4)}, fn {a, b} ->
+        a <> b
+      end)
+    ])
+  end
+
+  property "req.params.<name> compiles for the names in the route, and is the text in the path" do
+    check all(
+            names <- uniq_list_of(parameter_name(), max_length: 4),
+            other <- parameter_name(),
+            values <- list_of(string([?a..?z, ?0..?9, ?\s, ?%, ?ü], min_length: 1), length: 4),
+            max_runs: 60
+          ) do
+      route = "/start" <> Enum.map_join(names, &"/:#{&1}")
+      sent = Enum.zip(names, values)
+
+      path =
+        "/start" <> Enum.map_join(sent, fn {_, value} -> "/" <> URI.encode_www_form(value) end)
+
+      path = String.replace(path, "+", "%20")
+
+      parts = Enum.map_join(names, ", ", &"req.params.#{&1}")
+
+      assert {:module, module} =
+               Compiler.compile_string(handler("respond.json(200, [#{parts}])", route))
+
+      assert {:ok, 200, json, :json} = Handler.dispatch(module, :post, path, %{}, "")
+      assert Jason.decode!(json) == Enum.map(sent, &elem(&1, 1))
+
+      assert errors(handler("respond.json(200, req.params.#{other})", route)) == [] ==
+               other in names
+    end
+  end
+
+  # Each step gives a name to something that it gets from the one before, `v`. The first is
+  # the request.
+  defp step do
+    field = member_of(~w(params headers body method path id type query host nope))
+
+    frequency([
+      {6, map(field, &"v.#{&1}")},
+      {1, constant("v")},
+      {1, constant("match v { x -> x }")},
+      {1, constant("match List.first([v]) { Some(x) -> x None -> v }")},
+      {1, constant(~s|match Map.get({ a: v }, "a") { Some(x) -> x None -> v }|)},
+      {1, constant(~s|match Map.get(v, "id") { Some(x) -> x None -> "" }|)},
+      {1, constant("match v.json[Order]() { Ok(x) -> x Err(_) -> v }")},
+      {1, constant("Result.unwrap(Result.ok(v), v)")}
+    ])
+  end
+
+  property "a program that compiles never reads a part of the request that is not there" do
+    check all(steps <- list_of(step(), max_length: 4), max_runs: 300) do
+      lets = Enum.map_join(["req" | steps], "\n", &"let v = #{&1}")
+      source = handler("#{lets}\nrespond.json(200, v)", "/a/:id/:type")
+
+      with {:module, module} <- Compiler.compile_string(source) do
+        headers = %{"host" => "h"}
+        assert {:ok, 200, _, :json} = Handler.dispatch(module, :post, "/a/1/2", headers, "{}")
+      end
     end
   end
 end
