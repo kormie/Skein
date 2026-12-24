@@ -4,6 +4,7 @@ defmodule Skein.Runtime.TimerTest do
   alias Skein.Runtime.CapabilityStack
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Timer
+  alias Skein.Runtime.Trace
 
   setup do
     # Reset BEFORE each test as well as after: the Timer registry is
@@ -27,6 +28,28 @@ defmodule Skein.Runtime.TimerTest do
     case CapabilityStack.resolve("uuid") do
       {:implement, provider} -> provider.()
       :no_provider -> :no_provider
+    end
+  end
+
+  describe "a time that no timer can wait" do
+    test "is an Err, sets no timer and is an event like any other failed call" do
+      Trace.clear()
+
+      assert {:error, message} = timer_after(-5, "remind", [%{kind: "timer", params: []}])
+
+      assert message ==
+               "timer.after waits from 0 to 1000000000000 milliseconds, and got -5"
+
+      assert [%{kind: :timer, method: :after, delay_ms: -5, outcome: :error}] =
+               Trace.recent_spans(10)
+
+      assert {:error, "timer.interval waits from 1 to" <> _} =
+               Timer.interval(nil, 0, "poll", [%{kind: "timer", params: []}])
+    end
+
+    test "comes after the group, which the module has to declare" do
+      assert {:error, reason} = timer_after("other", -5, "remind", [])
+      refute reason =~ "waits"
     end
   end
 

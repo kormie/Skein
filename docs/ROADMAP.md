@@ -43,6 +43,13 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - `req.json[T]()`, `msg.json[T]()` and `llm.json[T](...)` check JSON against a type. The body of an HTTP
   response cannot be checked that way, and neither can what `memory.get` returns. Such a value fits
   every type when the program compiles.
+- The compiler misses some wrong types, and the program crashes when it uses the value. The whole
+  output of a tool passes for every record type, also one with other fields. A field that only some
+  of the possible values have is accepted. Two arms of a `match` that give lists or maps of
+  different contents are compared only where a function returns them.
+- A function is no data, but the compiler misses one that is mixed with a value of unknown type, or
+  is in the pairs of `List.zip` or `Map.entries`. Nobody can call it on the other side.
+- `"hello {x}"` without the `$` is plain text, and nothing warns.
 - A handler cannot read the query of an address, which is what comes after `?`.
 - There is no remainder operator, no module constant, no way to copy a record with one field
   changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
@@ -83,6 +90,8 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 ### Tooling
 
 - There are binaries for Linux and macOS only.
+- With several mistakes on one line, a fix that an editor can apply may still leave another error
+  there.
 - `skein build` can write `.beam` files, but not an OTP release or a container image.
 - CI tests the model backends against stand-ins, not against the real services.
 - The [benchmark](https://kormie.github.io/Skein/reference/writability-benchmark/), which asks a

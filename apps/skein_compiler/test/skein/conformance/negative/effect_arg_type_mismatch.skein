@@ -4,7 +4,7 @@
 module EffectArgTypeMismatch {
   capability http.out("api.example.com")
 
-  fn fetch() -> Result[String, HttpError] {
+  fn fetch() -> Result[HttpResponse, HttpError] {
     http.get(42)
   }
 }

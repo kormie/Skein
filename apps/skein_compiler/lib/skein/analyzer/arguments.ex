@@ -17,26 +17,36 @@ defmodule Skein.Analyzer.Arguments do
   @doc """
   Whether a value of the type `given` can be handed to a call that needs `expected`.
 
-  This is a little more strict than `Analyzer.types_compatible?/2`. A function is not `Json`,
-  because it has no JSON form (spec §4.4). And the whole output of a tool is an object, so a
-  program that needs one of its fields has to say which. The name of a tool can be a `String`
-  that the program got from somewhere.
+  This is a little more strict than `Analyzer.types_compatible?/2`. Where a
+  function belongs, a value whose type is not known does not fit. It could be a function of
+  another module, which would run with the permissions of that module. The name of a tool can
+  be a `String` that the program got from somewhere.
   """
   @spec fits?(Analyzer.skein_type(), Analyzer.skein_type()) :: boolean()
   def fits?(given, :json), do: data?(given)
   def fits?(:string, {:user_type, "ToolName"}), do: true
-
-  def fits?({:fields, _} = type, expected),
-    do: not whole_output?(type) or object?(expected)
-
-  def fits?({kind, given}, {kind, expected}) when kind in [:list, :set, :option],
-    do: fits?(given, expected)
 
   # A function gets what the call hands to it, and gives what the call needs
   def fits?({:fn, takes, gives}, {:fn, gets, needs}) when length(takes) == length(gets) do
     Enum.all?(Enum.zip(gets, takes), fn {got, taken} -> fits?(got, taken) end) and
       fits?(gives, needs)
   end
+
+  def fits?(_given, {:fn, _, _}), do: false
+
+  # The whole output of a tool is an object. A program that needs one of its fields has to say
+  # which. It is like a record, so it is no map: `Map.has` would not find its fields.
+  def fits?({:fields, _} = type, expected),
+    do: not whole_output?(type) or object?(expected)
+
+  # A place that holds the output of a tool can hold a map literal too, see `Library.common/2`
+  def fits?({:map, _, {:fields, _}}, {:fields, _}), do: true
+
+  # `[]` and `None` hold nothing, so they fit
+  def fits?({kind, :unknown}, {kind, _}) when kind in [:list, :set, :option], do: true
+
+  def fits?({kind, given}, {kind, expected}) when kind in [:list, :set, :option],
+    do: fits?(given, expected)
 
   def fits?(given, expected), do: Analyzer.types_compatible?(given, expected)
 
@@ -50,7 +60,7 @@ defmodule Skein.Analyzer.Arguments do
   def whole_output?(_type), do: false
 
   defp object?({:user_type, name}), do: name != "ToolName"
-  defp object?({kind, _, _}) when kind in [:map, :widened], do: true
+  defp object?({:widened, _, _}), do: true
   defp object?({kind, _}) when kind in [:fields, :var], do: true
   defp object?(expected), do: expected in [:unknown, :dynamic]
 
@@ -142,7 +152,7 @@ defmodule Skein.Analyzer.Arguments do
         message = "The filter of #{query} is a map"
         hint = "Name the fields that have to match, as in { name: value }. {} gives every record"
 
-        if allowed?(type, {:map, :string, :json}),
+        if allowed?(type, {:map, :string, :json}) or whole_output?(type),
           do: [],
           else: [mismatch(message, hint, filter, {:map, :string, :json}, meta, env)]
     end

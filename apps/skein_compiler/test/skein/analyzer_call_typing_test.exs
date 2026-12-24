@@ -143,7 +143,7 @@ defmodule Skein.AnalyzerCallTypingTest do
         module M {
           capability http.out("api.example.com")
 
-          fn fetch() -> Result[String, HttpError] {
+          fn fetch() -> Result[HttpResponse, HttpError] {
             http.get(42)
           }
         }
@@ -559,8 +559,7 @@ defmodule Skein.AnalyzerCallTypingTest do
 
       assert mismatch("#{call}.order.totl") == ["Type 'Order' has no field 'totl'"]
       assert mismatch("#{call}.order.id") == []
-      # Not declared in the output, so nothing is known about it.
-      assert mismatch("#{call}.other") == []
+      assert mismatch("#{call}.other") == ["The output of the tool has no field 'other'"]
     end
   end
 end

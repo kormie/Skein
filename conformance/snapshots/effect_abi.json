@@ -14,7 +14,7 @@
           "type": ":string"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.get(url: String) -> Result[HttpResponse, HttpError]"
@@ -38,7 +38,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.post(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -62,7 +62,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.put(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -86,7 +86,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.patch(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -105,7 +105,7 @@
           "type": ":string"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.delete(url: String) -> Result[HttpResponse, HttpError]"
@@ -126,7 +126,7 @@
         {
           "name": "value",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :dynamic, {:user_type, \"MemoryError\"}}",
@@ -330,7 +330,7 @@
       "return": "{:result, :dynamic, {:user_type, \"ToolError\"}}",
       "scoped": null,
       "spec_lines": [
-        "tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]"
+        "tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]"
       ]
     },
     {
@@ -380,7 +380,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, {:user_type, \"PublishError\"}}",
@@ -404,7 +404,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, {:user_type, \"PublishError\"}}",
@@ -428,7 +428,7 @@
         {
           "name": "value",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": ":dynamic",
@@ -452,7 +452,7 @@
         {
           "name": "data",
           "optional": false,
-          "type": ":dynamic"
+          "type": ":json"
         }
       ],
       "return": "{:result, :string, :dynamic}",

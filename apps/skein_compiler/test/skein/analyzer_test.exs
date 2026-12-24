@@ -1259,7 +1259,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
         }
         """)
@@ -1277,7 +1277,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn send(url: String, body: String) -> String {
-            http.post(url, body)!
+            http.post(url, body)!.body
           }
         }
         """)
@@ -1293,7 +1293,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn update(url: String, body: String) -> String {
-            http.put(url, body)!
+            http.put(url, body)!.body
           }
         }
         """)
@@ -1307,7 +1307,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn remove(url: String) -> String {
-            http.delete(url)!
+            http.delete(url)!.body
           }
         }
         """)
@@ -1321,7 +1321,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
         }
         """)
@@ -1336,7 +1336,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
         }
         """)
@@ -1355,7 +1355,7 @@ defmodule Skein.AnalyzerTest do
                  capability http.out("api.example.com")
 
                  fn fetch(url: String) -> String {
-                   http.get(url)!
+                   http.get(url)!.body
                  }
                }
                """)
@@ -1368,7 +1368,7 @@ defmodule Skein.AnalyzerTest do
                  capability http.out("api.example.com")
 
                  fn send(url: String, body: String) -> String {
-                   http.post(url, body)!
+                   http.post(url, body)!.body
                  }
                }
                """)
@@ -1381,11 +1381,11 @@ defmodule Skein.AnalyzerTest do
                  capability http.out("api.example.com")
 
                  fn fetch(url: String) -> String {
-                   http.get(url)!
+                   http.get(url)!.body
                  }
 
                  fn send(url: String, body: String) -> String {
-                   http.post(url, body)!
+                   http.post(url, body)!.body
                  }
                }
                """)
@@ -1398,7 +1398,7 @@ defmodule Skein.AnalyzerTest do
                  capability http.out
 
                  fn fetch(url: String) -> String {
-                   http.get(url)!
+                   http.get(url)!.body
                  }
                }
                """)
@@ -1894,7 +1894,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
         }
         """)
@@ -2195,7 +2195,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         agent A {
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
 
           on start() -> {
@@ -2228,7 +2228,7 @@ defmodule Skein.AnalyzerTest do
           capability http.out
 
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
 
           on start() -> {
@@ -2637,7 +2637,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn f(args: String) -> String {
-            tool.call(MyTool, args)!
+            tool.call(MyTool, args)!.text
           }
         }
         """)
@@ -2653,7 +2653,7 @@ defmodule Skein.AnalyzerTest do
                  capability tool.use(MyTool)
 
                  fn f(args: String) -> String {
-                   tool.call(MyTool, args)!
+                   tool.call(MyTool, args)!.text
                  }
                }
                """)
@@ -3020,7 +3020,7 @@ defmodule Skein.AnalyzerTest do
                  capability tool.use(MyTool)
 
                  fn f(args: String) -> String {
-                   tool.call(MyTool, args)!
+                   tool.call(MyTool, args)!.text
                  }
                }
                """)
@@ -3033,7 +3033,7 @@ defmodule Skein.AnalyzerTest do
           capability tool.use(MyTool)
 
           fn f(args: String) -> String {
-            tool.call(OtherTool, args)!
+            tool.call(OtherTool, args)!.text
           }
         }
         """)
@@ -3047,7 +3047,7 @@ defmodule Skein.AnalyzerTest do
         analyze_errors("""
         module M {
           fn f(args: String) -> String {
-            tool.call(MyTool, args)!
+            tool.call(MyTool, args)!.text
           }
         }
         """)
@@ -3103,7 +3103,7 @@ defmodule Skein.AnalyzerTest do
                  capability tool.use(Stripe.CreateRefund)
 
                  fn f(args: String) -> String {
-                   tool.call(Stripe.CreateRefund, args)!
+                   tool.call(Stripe.CreateRefund, args)!.text
                  }
                }
                """)
@@ -3116,7 +3116,7 @@ defmodule Skein.AnalyzerTest do
           capability tool.use(Stripe.CreateRefund)
 
           fn f(args: String) -> String {
-            tool.call(Stripe.GetBalance, args)!
+            tool.call(Stripe.GetBalance, args)!.text
           }
         }
         """)
@@ -3131,7 +3131,7 @@ defmodule Skein.AnalyzerTest do
                  capability tool.use(ToolA, ToolB)
 
                  fn f(args: String) -> String {
-                   tool.call(ToolB, args)!
+                   tool.call(ToolB, args)!.text
                  }
                }
                """)
@@ -3146,7 +3146,7 @@ defmodule Skein.AnalyzerTest do
 
                  fn f(args: String) -> String {
                    let a = tool.call(ToolA, args)
-                   tool.call(ToolB, args)!
+                   tool.call(ToolB, args)!.text
                  }
                }
                """)
@@ -3183,7 +3183,7 @@ defmodule Skein.AnalyzerTest do
           capability tool.use(ToolA)
 
           fn f(args: String) -> String {
-            tool.call(ToolB, args)!
+            tool.call(ToolB, args)!.text
           }
         }
         """)
@@ -3996,7 +3996,7 @@ defmodule Skein.AnalyzerTest do
           capability http.out("example.com")
 
           fn fetch(url: String) -> String {
-            http.get(url)!
+            http.get(url)!.body
           }
         }
         """)
@@ -5109,7 +5109,7 @@ defmodule Skein.AnalyzerTest do
 
                  fn fetch(url: String) -> String {
                    trace.annotate("url", url)
-                   http.get(url)!
+                   http.get(url)!.body
                  }
                }
                """)
@@ -5745,7 +5745,7 @@ defmodule Skein.AnalyzerTest do
                  capability tool.use(Stripe.CreateRefund)
 
                  fn f(args: String) -> String {
-                   tool.call(Stripe.CreateRefund, args)!
+                   tool.call(Stripe.CreateRefund, args)!.text
                  }
                }
                """)

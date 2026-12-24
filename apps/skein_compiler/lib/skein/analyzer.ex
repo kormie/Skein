@@ -59,11 +59,11 @@ defmodule Skein.Analyzer do
           | :dynamic
           | :unknown
           | {:widened, skein_type, skein_type}
-          # The output of a tool. It checks like :dynamic, but keeps the type of
-          # each field, which decides how the field is written as JSON. The output
-          # of a tool in another module is known only when the program runs, so
-          # there the tool and the path to the value in its output stand in for
-          # the types.
+          # The output of a tool: an object with the type of each field, which
+          # decides how the field is written as JSON. The output of a tool in
+          # another module is known only when the program runs, so there the tool
+          # and the path to the value in its output stand in for the types. A
+          # value with such a path checks like :dynamic.
           #
           # In {:map, _, {:fields, types}} it is what a map literal holds. Such a
           # map fits a `Map[String, V]` if each of its values is a `V`. The slot
@@ -511,9 +511,8 @@ defmodule Skein.Analyzer do
   # middle, the rest would move to the wrong place.
   @effect_optional_params Skein.EffectABI.effect_optional_params()
 
-  # The parameters of every effect, with their types. A payload is `:dynamic`. The `work`
-  # of a process or a timer is a function without parameters, and `on_chunk` of llm.stream
-  # gets the text of the chunk.
+  # The parameters of every effect, with their types. The `work` of a process or a timer is a
+  # function without parameters, and `on_chunk` of llm.stream gets the text of the chunk.
   @effect_params Skein.EffectABI.effect_params()
 
   defp resolve_named_args(%AST.Call{} = call, env) do
@@ -1137,8 +1136,8 @@ defmodule Skein.Analyzer do
   @doc false
   def taken_out(type) when type in [:json, :unknown], do: :dynamic
   def taken_out({:widened, _, _}), do: :dynamic
-  # `[]`, or `Set.from([])`.
-  def taken_out({kind, :unknown} = empty) when kind in [:list, :set], do: empty
+  # `[]`, `Set.from([])` or `List.first([])`
+  def taken_out({kind, :unknown} = empty) when kind in [:list, :set, :option], do: empty
   def taken_out({:fields, _} = fields), do: fields
   # A map literal: its names can be read as fields now, see `skein_type`.
   def taken_out({:map, _key, {:fields, _} = fields}), do: {:map, :dynamic, fields}
@@ -1235,9 +1234,9 @@ defmodule Skein.Analyzer do
         not Arguments.fits?(actual, expected) do
       %Error{
         code: "E0020",
-        severity: :error,
+        severity: mismatch_severity(actual),
         message:
-          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+          "Type mismatch in call to '#{namespace}.#{method}': argument '#{param_name}' expects #{format_type(expected)}, got #{format_given(actual, expected)}",
         location: location_from_meta(meta, env.file),
         fix_hint:
           "Pass #{a_type(expected)} value for '#{param_name}'"
@@ -1249,6 +1248,15 @@ defmodule Skein.Analyzer do
   end
 
   @tool_name_hint "The name of a tool comes first, as in tool.call(Shop.Buy, { ... })"
+
+  @output_hint "The output of a tool is an object. Read the field that is needed, as in result.id"
+
+  @doc false
+  def output_hint, do: @output_hint
+
+  # A function runs with the permissions of its module. So one that comes from another module
+  # as a value cannot be called.
+  @other_module_hint "If code of another module has to run, make it a tool there and use tool.call"
 
   # The input of a tool that the compiler knows. A name in its place is an error already.
   defp tool_input_errors("tool", "call", [_, %AST.ToolRef{}], _args_results, _meta, _env), do: []
@@ -1845,8 +1853,8 @@ defmodule Skein.Analyzer do
               "Function return type mismatch: expected #{format_type(declared_return)}, got #{format_type(actual_return)}",
             location: location_from_meta(meta, env.file),
             fix_hint: hint,
-            fix_code: "-> #{right_type}",
-            fix_changes: :code
+            fix_code: if(right_type, do: "-> #{right_type}"),
+            fix_changes: if(right_type, do: :code)
           }
         ]
       end
@@ -1863,8 +1871,24 @@ defmodule Skein.Analyzer do
 
   defp return_type_hint(actual, declared, env) do
     usual = "Change the return type or fix the function body"
-    {mismatch_hint(usual, actual, declared, env), type_template(actual)}
+    {return_hint(usual, actual, declared, env), type_to_declare(actual)}
   end
+
+  defp return_hint(usual, {:result, given, _}, {:result, needed, _}, env) do
+    if types_compatible?(given, needed), do: usual, else: return_hint(usual, given, needed, env)
+  end
+
+  defp return_hint(usual, {kind, given}, {kind, needed}, env) when kind in [:list, :set, :option],
+    do: return_hint(usual, given, needed, env)
+
+  defp return_hint(usual, actual, declared, env),
+    do: mismatch_hint(usual, actual, declared, env)
+
+  # A `None` does not say of which type it is, and a function has no type that a program can write
+  defp type_to_declare({:option, :unknown}), do: nil
+
+  defp type_to_declare(type),
+    do: if(Arguments.fits?(type, :json), do: type_template(type))
 
   # ------------------------------------------------------------------
   # What may cross a declared boundary
@@ -1931,7 +1955,7 @@ defmodule Skein.Analyzer do
   defp permissive_type?(:unknown), do: true
   defp permissive_type?(:dynamic), do: true
   defp permissive_type?({:widened, _, _}), do: true
-  defp permissive_type?({:fields, _}), do: true
+  defp permissive_type?({:fields, _} = type), do: not Arguments.whole_output?(type)
   defp permissive_type?(_), do: false
 
   # First `{:widened, a, b}` marker inside an inferred type, if any.
@@ -1978,7 +2002,7 @@ defmodule Skein.Analyzer do
                           output: output,
                           implement: implement,
                           meta: meta
-                        } ->
+                        } = tool ->
       input_vars =
         (input || [])
         |> Enum.map(fn %AST.Field{name: param_name, type: type} ->
@@ -1994,9 +2018,27 @@ defmodule Skein.Analyzer do
 
       {body_type, errors} = infer_type(implement, impl_env)
 
-      errors ++ tool_result_contract_errors(name, body_type, meta, env)
+      # What an `Ok({ ... })` in the block has wrong has been reported there
+      output_errors = if errors == [], do: tool_output_errors(body_type, tool, env), else: []
+
+      errors ++ tool_result_contract_errors(name, body_type, meta, env) ++ output_errors
     end)
   end
+
+  # The value in the `Ok` that the block gives, if a variable or a function made it. The arms
+  # of a match can give several types.
+  defp tool_output_errors({:result, {:widened, a, b}, error}, tool, env) do
+    [a, b]
+    |> Enum.flat_map(&tool_output_errors({:result, &1, error}, tool, env))
+    |> Enum.uniq()
+  end
+
+  defp tool_output_errors({:result, ok, _error}, tool, env) do
+    %AST.ToolDecl{implement: %AST.Block{expressions: expressions}} = tool
+    ToolInputs.check_output(List.last(expressions), ok, tool, env)
+  end
+
+  defp tool_output_errors(_no_result, _tool, _env), do: []
 
   defp tool_result_contract_errors(name, body_type, meta, env) do
     if types_compatible?(body_type, {:result, :unknown, :unknown}) do
@@ -2752,12 +2794,17 @@ defmodule Skein.Analyzer do
                     [
                       %Error{
                         code: "E0020",
-                        severity: :error,
+                        severity: mismatch_severity(actual),
                         message:
-                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{needed}, got #{format_type(actual)}",
+                          "Type mismatch in call to '#{mod_name}.#{fn_name}': expected #{needed}, got #{format_given(actual, expected)}",
                         location: location_from_meta(meta, env.file),
                         fix_hint:
-                          "Pass a value of type #{needed}"
+                          if(holds_output?(expected),
+                            do:
+                              "It goes with the output of a tool, which is an object. Pass a map " <>
+                                "with the same fields, as in { id: 1 }",
+                            else: "Pass a value of type #{needed}"
+                          )
                           |> mismatch_hint(actual, expected, env),
                         fix_code: nil
                       }
@@ -3102,7 +3149,11 @@ defmodule Skein.Analyzer do
       |> Enum.sort_by(&Library.literal?/1)
       |> Enum.reduce(:unknown, &(Library.common(&2, &1) || &2))
 
-    {fitting, others} = Enum.split_with(element_types, &types_compatible?(&1, canonical))
+    {fitting, others} =
+      Enum.split_with(
+        element_types,
+        &(types_compatible?(&1, canonical) or Arguments.fits?(&1, canonical))
+      )
 
     homogeneity_errors =
       for t <- others do
@@ -3113,7 +3164,11 @@ defmodule Skein.Analyzer do
             "List elements must share one type: expected #{format_type(canonical)}, got #{format_type(t)}",
           location: location_from_meta(meta, env.file),
           fix_hint:
-            "Every element of a List[#{format_type(canonical)}] must be a #{format_type(canonical)}",
+            if(holds_output?(canonical),
+              do: @output_hint,
+              else:
+                "Every element of a List[#{format_type(canonical)}] must be a #{format_type(canonical)}"
+            ),
           fix_code: nil
         }
       end
@@ -3162,10 +3217,24 @@ defmodule Skein.Analyzer do
 
   # The fields of an event are ordinary expressions. An emit has no value itself,
   # and `AgentChecks.check_emit_positions/2` rejects one where a value is needed.
-  def infer_type(%AST.Emit{fields: fields} = node, env) do
+  def infer_type(%AST.Emit{event_name: event, fields: fields, meta: meta} = node, env) do
     results = Enum.map(fields, fn {_name, value} -> infer_type(value, env) end)
     note_types(node, Enum.map(results, &elem(&1, 0)))
-    {:unknown, Enum.flat_map(results, &elem(&1, 1))}
+
+    field_errors =
+      for {{name, value}, {type, _errors}} <- Enum.zip(fields, results),
+          not Arguments.fits?(type, :json) do
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "Field '#{name}' of the event '#{event}' expects Json, got #{format_type(type)}",
+          location: location_from_meta(Map.get(value, :meta) || meta, env.file),
+          fix_hint: mismatch_hint("Pass data", type, :json, env)
+        }
+      end
+
+    {:unknown, Enum.flat_map(results, &elem(&1, 1)) ++ field_errors}
   end
 
   # Record literal: TypeName { field: expr, ... }. An unknown field, a missing field
@@ -3279,11 +3348,11 @@ defmodule Skein.Analyzer do
     {:unknown, []}
   end
 
-  # To an operator, a value with known fields is like any other that is not
+  # To an operator, a field of a tool in another file is like any other value that is not
   # checked.
   defp infer_operand(expr, env) do
     case infer_type(expr, env) do
-      {{:fields, _}, errors} -> {:dynamic, errors}
+      {{:fields, {:tool, _, [_ | _]}}, errors} -> {:dynamic, errors}
       result -> result
     end
   end
@@ -3344,23 +3413,38 @@ defmodule Skein.Analyzer do
   defp variable_call_result(name, var_type, args_results, meta, env) do
     args_errors = Enum.flat_map(args_results, &elem(&1, 1))
 
-    if permissive_type?(var_type) do
-      {:unknown, args_errors}
-    else
-      {:unknown,
-       args_errors ++
-         [
-           %Error{
-             code: "E0020",
-             severity: :error,
-             message:
-               "'#{name}' is a #{format_type(var_type)}, not a function — it cannot be called",
-             location: location_from_meta(meta, env.file),
-             fix_hint: "Bind a function value with '&fn_name' before calling it",
-             fix_code: nil
-           }
-         ]}
-    end
+    {message, hint} =
+      if permissive_type?(var_type),
+        do:
+          {"'#{name}' cannot be called: only a function of this module can, and the type of " <>
+             "this value is not known", "Call a function by its name. " <> @other_module_hint},
+        else:
+          {"'#{name}' is #{with_a(var_type)}, not a function — it cannot be called",
+           "Bind a function value with '&fn_name' before calling it"}
+
+    {:unknown,
+     args_errors ++
+       [
+         %Error{
+           code: "E0020",
+           severity: mismatch_severity(var_type),
+           message: message,
+           location: location_from_meta(meta, env.file),
+           fix_hint: hint,
+           fix_code: nil
+         }
+       ]}
+  end
+
+  # A value without a type may be there only because of another error
+  defp mismatch_severity(:unknown), do: :if_alone
+  defp mismatch_severity({:widened, _, _}), do: :if_alone
+  defp mismatch_severity(_type), do: :error
+
+  defp format_given(actual, expected) do
+    if match?({:fn, _, _}, expected) and permissive_type?(actual),
+      do: "a value whose type is not known",
+      else: format_type(actual)
   end
 
   defp unknown_function_error(name, meta, env) do
@@ -3468,6 +3552,10 @@ defmodule Skein.Analyzer do
       expected == {:user_type, "ToolName"} ->
         @tool_name_hint
 
+      match?({:fn, _, _}, expected) and
+          (permissive_type?(actual) or Arguments.whole_output?(actual)) ->
+        "Pass a function of this module, as in &name. #{@other_module_hint}"
+
       expected == :string and is_map_key(@writers, actual) ->
         "#{usual}. #{@writers[actual]}(value) gives its text"
 
@@ -3489,7 +3577,7 @@ defmodule Skein.Analyzer do
         "#{usual}. A text can hold it: \"${value}\""
 
       match?({:fields, _}, actual) ->
-        "#{usual}. The output of a tool is an object. Read the field that is needed, as in result.id"
+        "#{usual}. #{@output_hint}"
 
       actual == :string and is_map_key(@parsers, expected) ->
         "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
@@ -3518,8 +3606,8 @@ defmodule Skein.Analyzer do
 
       case wrong do
         {got, taken} ->
-          {"It is called with a value of type #{format_type(got)}, and takes #{a_type(taken)}",
-           got, taken}
+          {"It is called with #{typed("a value of type ", got)}, and takes #{a_type(taken)}", got,
+           taken}
 
         nil ->
           {"It has to give #{a_type(needs)}, and gives #{a_type(gives)}", gives, needs}
@@ -3537,7 +3625,7 @@ defmodule Skein.Analyzer do
     wrong = Enum.find(types, fn {_, type} -> not value_fits?(type, value) end)
 
     with {name, type} <- wrong, true <- types_compatible?(:string, key) do
-      {"The value of '#{name}' is of type #{format_type(type)}, and has to be #{format_type(value)}",
+      {"The value of '#{name}' is #{typed("of type ", type)}, and has to be #{format_type(value)}",
        type, value}
     else
       _ -> nil
@@ -3545,6 +3633,17 @@ defmodule Skein.Analyzer do
   end
 
   defp mismatched_part(_actual, _expected), do: nil
+
+  # The output of a tool, or a list of them. No program can write that type.
+  defp holds_output?({:fields, _} = type), do: Arguments.whole_output?(type)
+  defp holds_output?({_kind, type}), do: holds_output?(type)
+  defp holds_output?(_type), do: false
+
+  defp typed(_words, {:fields, _} = output), do: format_type(output)
+  defp typed(words, type), do: words <> format_type(type)
+
+  defp with_a({:fields, _}), do: "a tool output"
+  defp with_a(type), do: a_type(type)
 
   @doc false
   def a_type(type) do
@@ -3581,9 +3680,22 @@ defmodule Skein.Analyzer do
     <=: "!Instant.is_after(a, b)"
   }
 
-  defp comparison_hint(op, left, right, env) when is_map_key(@order_of_instants, op) do
-    usual = "'#{op}' compares only Int and Float"
+  defp comparison_hint(op, left, right, env) do
+    order? = is_map_key(@order_of_instants, op)
 
+    usual =
+      if order?,
+        do: "'#{op}' compares only Int and Float",
+        else: "Ensure operands have compatible types"
+
+    cond do
+      match?({:fields, _}, left) or match?({:fields, _}, right) -> "#{usual}. #{@output_hint}"
+      order? -> order_hint(usual, op, left, right, env)
+      true -> equality_hint(usual, left, right, env)
+    end
+  end
+
+  defp order_hint(usual, op, left, right, env) do
     case {left, right} do
       {:instant, :instant} -> "#{usual}. For two instants write #{@order_of_instants[op]}"
       {:duration, :duration} -> "#{usual}. Duration.to_seconds(value) gives an Int"
@@ -3595,8 +3707,7 @@ defmodule Skein.Analyzer do
   end
 
   # A text and a value of another type are equal if the value has that text.
-  defp comparison_hint(_op, left, right, env) do
-    usual = "Ensure operands have compatible types"
+  defp equality_hint(usual, left, right, env) do
     other = if left == :string, do: right, else: left
 
     if :string in [left, right] do
@@ -3642,13 +3753,13 @@ defmodule Skein.Analyzer do
         {{:fields, {:tool, name, path ++ [field]}}, subject_errors}
 
       {:fields, fields} ->
-        {fields |> Map.get(field, :dynamic) |> Library.field_type() |> taken_out(),
-         subject_errors}
+        {type, errors} = known_field(fields, field, "output of the tool", meta, env)
+        {type, subject_errors ++ errors}
 
       # A map literal that was in a list, see `taken_out/1`
       {:map, :dynamic, {:fields, fields}} ->
-        {fields |> Map.get(field, :dynamic) |> Library.field_type() |> taken_out(),
-         subject_errors}
+        {type, errors} = known_field(fields, field, "map", meta, env)
+        {type, subject_errors ++ errors}
 
       {:user_type, type_name} ->
         case Map.get(env.types, type_name) do
@@ -3693,6 +3804,32 @@ defmodule Skein.Analyzer do
               }
             ]
         }
+    end
+  end
+
+  # If the value is one of several, a field that only some of them have is no error. The type
+  # after an error is open, so that a fn which returns the field does not get a second one.
+  defp known_field(fields, field, value, meta, env) do
+    names = fields |> Map.keys() |> Enum.sort()
+
+    case fields do
+      %{^field => type} ->
+        {type |> Library.field_type() |> taken_out(), []}
+
+      _ ->
+        error = %Error{
+          code: "E0020",
+          severity: :error,
+          message: "The #{value} has no field '#{field}'",
+          location: location_from_meta(meta, env.file),
+          fix_hint:
+            if(names == [],
+              do: "It has no fields",
+              else: "Available fields: #{Enum.join(names, ", ")}"
+            )
+        }
+
+        {:dynamic, [with_similar(error, field, names)]}
     end
   end
 
@@ -4375,8 +4512,8 @@ defmodule Skein.Analyzer do
   defp unify_types(t, t), do: t
   defp unify_types(:unknown, t), do: t
   defp unify_types(t, :unknown), do: t
-  defp unify_types(:dynamic, t), do: t
-  defp unify_types(t, :dynamic), do: t
+  defp unify_types(:dynamic, t), do: known_part(t)
+  defp unify_types(t, :dynamic), do: known_part(t)
 
   defp unify_types({:fields, %{} = a}, {:fields, %{} = b}),
     do: {:fields, Library.merge_fields(a, b)}
@@ -4385,8 +4522,9 @@ defmodule Skein.Analyzer do
   defp unify_types({:map, _, {:fields, _} = a}, {:fields, _} = b), do: unify_types(a, b)
   defp unify_types({:fields, {:tool, _, _}}, {:fields, _}), do: :dynamic
   defp unify_types({:fields, _}, {:fields, {:tool, _, _}}), do: :dynamic
-  defp unify_types({:fields, _}, t), do: t
-  defp unify_types(t, {:fields, _}), do: t
+
+  defp unify_types({:fields, _} = output, t), do: unify_with_output(t, output)
+  defp unify_types(t, {:fields, _} = output), do: unify_with_output(t, output)
   defp unify_types({:widened, _, _} = widened, _), do: widened
   defp unify_types(_, {:widened, _, _} = widened), do: widened
   defp unify_types({:list, a}, {:list, b}), do: {:list, unify_or_unknown(a, b)}
@@ -4406,6 +4544,17 @@ defmodule Skein.Analyzer do
   end
 
   defp unify_types(_, _), do: :incompatible
+
+  defp unify_with_output(type, output) do
+    if Arguments.whole_output?(output) and not types_compatible?(output, type),
+      do: :incompatible,
+      else: known_part(type)
+  end
+
+  # What is known about a value that is a `type`, or came from outside and can be anything.
+  # To take it for a `type` is right, because the running program checks data where it
+  # counts. But it does not check where a function comes from.
+  defp known_part(type), do: if(Arguments.fits?(type, :json), do: type, else: :dynamic)
 
   defp unify_or_unknown(a, b) do
     case unify_types(a, b) do
@@ -4448,7 +4597,7 @@ defmodule Skein.Analyzer do
               code: "E0020",
               severity: :error,
               message:
-                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, Instant, Email, and Url",
+                "Cannot interpolate #{interpolated(segment_type)} — ${...} renders String, Int, Float, Bool, Uuid, Instant, Email, and Url",
               location: location_from_meta(Map.get(expr, :meta), env.file),
               fix_hint: interpolation_fix_hint(segment_type),
               fix_code: nil
@@ -4459,6 +4608,9 @@ defmodule Skein.Analyzer do
     segment_errors ++ type_errors
   end
 
+  defp interpolated({:fields, _} = output), do: format_type(output)
+  defp interpolated(type), do: "a #{format_type(type)} value"
+
   defp interpolation_fix_hint({:option, _}),
     do: "Match on the Option (Some/None) and interpolate the inner value"
 
@@ -4467,6 +4619,9 @@ defmodule Skein.Analyzer do
 
   defp interpolation_fix_hint(:duration),
     do: "A Duration's runtime value is a bare number — use Duration.to_string(value)"
+
+  defp interpolation_fix_hint({:fields, _}),
+    do: "The output of a tool is an object. Show the field that is needed, as in ${result.id}"
 
   defp interpolation_fix_hint(_) do
     "Convert the value to a scalar first, or match on it and interpolate a field"
@@ -4491,11 +4646,12 @@ defmodule Skein.Analyzer do
   # A letter of a signature that nothing says the type of, see `Skein.Analyzer.Library`
   def types_compatible?({:var, _}, _), do: true
   def types_compatible?(_, {:var, _}), do: true
-  def types_compatible?({:fields, _}, _), do: true
-  def types_compatible?(_, {:fields, _}), do: true
-  # Everything in Skein is a JSON value, so any type fits Json. The other way round
-  # needs a decode (req.json[T] or llm.json[T]).
-  def types_compatible?(_, :json), do: true
+  # No declared type is the output of a tool, so one that comes second is another value
+  def types_compatible?({:fields, _} = output, type), do: Arguments.fits?(output, type)
+  def types_compatible?(type, {:fields, _} = output), do: Arguments.fits?(output, type)
+  # Every value but a function has a JSON form, so any other type fits Json. The other way
+  # round needs a decode (req.json[T] or llm.json[T]).
+  def types_compatible?(type, :json), do: Arguments.fits?(type, :json)
   def types_compatible?(a, a), do: true
 
   def types_compatible?({:list, a}, {:list, b}), do: types_compatible?(a, b)
@@ -4753,6 +4909,7 @@ defmodule Skein.Analyzer do
   def format_type(:duration), do: "Duration"
   def format_type(:email), do: "Email"
   def format_type(:url), do: "Url"
+  def format_type({:option, :unknown}), do: "None"
   def format_type({:option, inner}), do: "Option[#{format_type(inner)}]"
   def format_type({:result, ok, err}), do: "Result[#{format_type(ok)}, #{format_type(err)}]"
   def format_type({:list, elem}), do: "List[#{format_type(elem)}]"
@@ -4795,7 +4952,10 @@ defmodule Skein.Analyzer do
   defp type_template(type), do: type |> nameable() |> format_type()
 
   defp nameable(type) when type in [:unknown, :dynamic], do: {:user_type, "Type"}
-  defp nameable({:fields, _}), do: {:user_type, "Type"}
+
+  defp nameable({:fields, _} = type),
+    do: if(Arguments.whole_output?(type), do: :json, else: {:user_type, "Type"})
+
   defp nameable({:widened, _, _}), do: {:user_type, "Type"}
 
   defp nameable({:map, _, {kind, _}} = literal) when kind in [:fields, :values],

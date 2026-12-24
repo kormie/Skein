@@ -61,7 +61,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [%{name: "url", type: :string, optional: false}],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :get},
       dispatch: :generic,
       spec_lines: ["http.get(url: String) -> Result[HttpResponse, HttpError]"]
@@ -76,7 +76,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :post},
       dispatch: :generic,
       spec_lines: ["http.post(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -91,7 +91,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :put},
       dispatch: :generic,
       spec_lines: ["http.put(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -106,7 +106,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :patch},
       dispatch: :generic,
       spec_lines: ["http.patch(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -118,7 +118,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [%{name: "url", type: :string, optional: false}],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :delete},
       dispatch: :generic,
       spec_lines: ["http.delete(url: String) -> Result[HttpResponse, HttpError]"]
@@ -132,7 +132,7 @@ defmodule Skein.EffectABI do
       scoped: :namespace,
       params: [
         %{name: "key", type: :string, optional: false},
-        %{name: "value", type: :dynamic, optional: false}
+        %{name: "value", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :dynamic, {:user_type, "MemoryError"}},
@@ -264,7 +264,7 @@ defmodule Skein.EffectABI do
       return: {:result, :dynamic, {:user_type, "ToolError"}},
       runtime: {:"Elixir.Skein.Runtime.Tool", :call},
       dispatch: :special,
-      spec_lines: ["tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]"]
+      spec_lines: ["tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]"]
     },
     %{
       ns: "tool",
@@ -299,7 +299,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, {:user_type, "PublishError"}},
@@ -314,7 +314,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, {:user_type, "PublishError"}},
@@ -331,7 +331,7 @@ defmodule Skein.EffectABI do
       scoped: nil,
       params: [
         %{name: "key", type: :string, optional: false},
-        %{name: "value", type: :dynamic, optional: false}
+        %{name: "value", type: :json, optional: false}
       ],
       named_args: true,
       return: :dynamic,
@@ -346,7 +346,7 @@ defmodule Skein.EffectABI do
       scoped: :label,
       params: [
         %{name: "name", type: :string, optional: false},
-        %{name: "data", type: :dynamic, optional: false}
+        %{name: "data", type: :json, optional: false}
       ],
       named_args: true,
       return: {:result, :string, :dynamic},

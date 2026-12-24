@@ -17,6 +17,9 @@ defmodule Skein.Runtime.Timer do
 
   @table :skein_runtime_timers
 
+  # About 31 years. The BEAM has a limit too, and refuses a longer time with a crash.
+  @longest_ms 1_000_000_000_000
+
   @doc """
   Starts the process.
   """
@@ -35,13 +38,13 @@ defmodule Skein.Runtime.Timer do
   if the declaration names none (spec §3.2).
 
   Returns `{:ok, timer_ref}`, which is what `cancel/3` needs, or `{:error, reason}` if the
-  group is not declared.
+  group is not declared or no timer can wait so long.
   """
   # `after` is a reserved word of Elixir, so the name is written with `unquote`.
   def unquote(:after)(group, delay_ms, callback, capabilities)
 
   def unquote(:after)(group, delay_ms, callback, capabilities)
-      when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and delay_ms >= 0 and
+      when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and
              (is_function(callback, 0) or is_binary(callback) or
                 (is_tuple(callback) and elem(callback, 0) == :named_work)) do
     case Capability.check_scoped("timer", group, capabilities) do
@@ -50,16 +53,7 @@ defmodule Skein.Runtime.Timer do
 
         Trace.with_span(
           %{kind: :timer, method: :after, delay_ms: delay_ms, group: group},
-          fn ->
-            timer_ref = generate_ref()
-            fire = normalize_callback(callback)
-
-            erlang_ref =
-              :erlang.send_after(delay_ms, __MODULE__, {:fire, timer_ref, :once, fire})
-
-            :ets.insert(@table, {timer_ref, erlang_ref, :once, fire, delay_ms})
-            {:ok, timer_ref}
-          end
+          fn -> set(:after, 0, delay_ms, :once, callback) end
         )
 
       {:error, _reason} = error ->
@@ -71,7 +65,7 @@ defmodule Skein.Runtime.Timer do
   Runs `timer.after(delay, "task", &some_fn)` of a Skein program.
   """
   def unquote(:after)(group, delay_ms, task, work, capabilities)
-      when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and delay_ms >= 0 and
+      when (is_binary(group) or is_nil(group)) and is_integer(delay_ms) and
              is_binary(task) and is_function(work, 0) do
     # `work` runs in another process, so it takes the memory, the stand-ins and the test
     # policy of this one with it.
@@ -90,7 +84,7 @@ defmodule Skein.Runtime.Timer do
   @spec interval(String.t() | nil, integer(), function() | String.t(), list()) ::
           {:ok, String.t()} | {:error, String.t()}
   def interval(group, interval_ms, callback, capabilities)
-      when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and interval_ms > 0 and
+      when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and
              (is_function(callback, 0) or is_binary(callback) or
                 (is_tuple(callback) and elem(callback, 0) == :named_work)) do
     case Capability.check_scoped("timer", group, capabilities) do
@@ -99,20 +93,7 @@ defmodule Skein.Runtime.Timer do
 
         Trace.with_span(
           %{kind: :timer, method: :interval, interval_ms: interval_ms, group: group},
-          fn ->
-            timer_ref = generate_ref()
-            fire = normalize_callback(callback)
-
-            erlang_ref =
-              :erlang.send_after(
-                interval_ms,
-                __MODULE__,
-                {:fire, timer_ref, :recurring, fire}
-              )
-
-            :ets.insert(@table, {timer_ref, erlang_ref, :recurring, fire, interval_ms})
-            {:ok, timer_ref}
-          end
+          fn -> set(:interval, 1, interval_ms, :recurring, callback) end
         )
 
       {:error, _reason} = error ->
@@ -126,7 +107,7 @@ defmodule Skein.Runtime.Timer do
   @spec interval(String.t() | nil, integer(), String.t(), (-> any()), list()) ::
           {:ok, String.t()} | {:error, String.t()}
   def interval(group, interval_ms, task, work, capabilities)
-      when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and interval_ms > 0 and
+      when (is_binary(group) or is_nil(group)) and is_integer(interval_ms) and
              is_binary(task) and is_function(work, 0) do
     # As in `after/5`.
     bound = SpawnContext.bind(Memory.bind(work))
@@ -226,6 +207,19 @@ defmodule Skein.Runtime.Timer do
   # ------------------------------------------------------------------
   # Internal
   # ------------------------------------------------------------------
+
+  # A program can work the time out, so a wrong one is an `Err` and no crash
+  defp set(_method, least, ms, type, callback) when ms >= least and ms <= @longest_ms do
+    timer_ref = generate_ref()
+    fire = normalize_callback(callback)
+    erlang_ref = :erlang.send_after(ms, __MODULE__, {:fire, timer_ref, type, fire})
+    :ets.insert(@table, {timer_ref, erlang_ref, type, fire, ms})
+    {:ok, timer_ref}
+  end
+
+  defp set(method, least, ms, _type, _callback) do
+    {:error, "timer.#{method} waits from #{least} to #{@longest_ms} milliseconds, and got #{ms}"}
+  end
 
   defp normalize_callback(task) when is_binary(task), do: {:task, task}
   defp normalize_callback({:named_work, _task, _work} = callback), do: callback
