@@ -23,7 +23,7 @@ module UserService {
   capability http.out("api.example.com")
   capability http.out("auth.example.com")
 
-  fn fetch_user(id: String) -> Result[String, HttpError] {
+  fn fetch_user(id: String) -> Result[HttpResponse, HttpError] {
     http.get("https://api.example.com/users/${id}")
   }
 }
@@ -71,7 +71,7 @@ A capability without parameters acts as a wildcard:
 module OpenClient {
   capability http.out  -- allows HTTP to any host
 
-  fn fetch(url: String) -> Result[String, HttpError] {
+  fn fetch(url: String) -> Result[HttpResponse, HttpError] {
     http.get(url)
   }
 }
@@ -360,6 +360,7 @@ module TimerService {
 
 - `timer.after(delay_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
 - `timer.interval(interval_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
+- A delay below 0, an interval below 1 and a time above 10^12 milliseconds are an `Err`
 - `timer.cancel(timer_ref)` returns `Result[String, String]` -- idempotent; `Ok` carries the ref back, `Err` is a scope-label denial
 
 All three require a `capability timer(...)` declaration.
@@ -409,7 +410,7 @@ The analyzer recognizes this pattern and checks it against declared capabilities
 - `{:ok, response}` on success — an `HttpResponse` record with `status`, `body`, and `headers`
 - `{:error, <HttpError variant>}` on failure — `Timeout`, `ConnectionFailed`, `Status(code, body)` for non-2xx responses, `InvalidRequest(reason)`, or `Denied(reason)` for a call or a redirect that is not allowed, and for an https call on a computer without a list of certificate authorities; at runtime each is a tuple with its name in snake_case (e.g. `{:status, 404, body}`), which is what the arm `Err(HttpError.Status(code, body))` matches
 
-The `body` of a response is what the server sent. A JSON object or list is parsed, and anything else is the text as it was sent. Read the fields of an object directly, at any depth:
+The compiler knows that `status` is an `Int` and `headers` a `Map[String, String]`. The `body` is what the server sent, and has no type. A JSON object or list is parsed, and anything else is the text as it was sent. Read the fields of an object directly, at any depth:
 
 ```skein
 module Prices {
@@ -476,7 +477,7 @@ It does not matter where in an expression the call is. `let` bindings, `match` a
 
 ```skein
 module BadService {
-  fn fetch(url: String) -> Result[String, HttpError] {
+  fn fetch(url: String) -> Result[HttpResponse, HttpError] {
     http.get(url)  -- ERROR: E0012
   }
 }
@@ -538,7 +539,7 @@ When compiled code calls `http.get(url)`, the code generator emits a call to `Sk
 module Service {
   capability http.out("api.allowed.com")
 
-  fn fetch(url: String) -> Result[String, HttpError] {
+  fn fetch(url: String) -> Result[HttpResponse, HttpError] {
     http.get(url)
   }
 }

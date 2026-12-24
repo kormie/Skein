@@ -419,6 +419,14 @@ defmodule Skein.LibraryTypesTest do
       refused!("fn f(m: Map[String, Int]) -> List[Map[String, Int]] { [m, { a: 1, b: \"x\" }] }")
     end
 
+    test "what an empty list gives is None, so the other argument says what comes out" do
+      for value <- ["List.first([])", ~s|Map.get({}, "a")|, "List.find([], &big)"] do
+        assert errors("fn f() -> String { Option.unwrap(#{value}, \"\") }") == []
+        assert errors("fn f() -> Option[Int] { #{value} }") == []
+        assert refused!("fn f() -> Int { Option.unwrap(#{value}, \"\") }").message =~ "got String"
+      end
+    end
+
     test "an empty list fits everywhere" do
       assert errors("fn f() -> List[Int] { List.concat([], [1]) }") == []
       assert errors("fn f() -> List[String] { List.map([], &shout) }") == []

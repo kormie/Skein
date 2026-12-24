@@ -871,7 +871,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectGet {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -887,7 +887,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectPost {
           capability http.out("api.example.com")
 
-          fn send(url: String, body: String) -> Result[String, HttpError] {
+          fn send(url: String, body: String) -> Result[HttpResponse, HttpError] {
             http.post(url, body)
           }
         }
@@ -903,7 +903,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectBlock {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -921,7 +921,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectAllow {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -946,7 +946,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectTrace {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -971,7 +971,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectLet {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             let result = http.get(url)
             result
           }
@@ -2528,7 +2528,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallSimple {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -2579,7 +2579,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallTrace {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -2896,7 +2896,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      on_exit(fn -> Skein.Runtime.Queue.reset_all() end)
+      on_exit(fn -> Skein.TestPrograms.reset(Skein.Runtime.Queue) end)
       test_pid = self()
 
       Skein.Runtime.Queue.subscribe_fn("codegen-jobs", fn msg ->
@@ -2926,7 +2926,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         }
         """)
 
-      on_exit(fn -> Skein.Runtime.Queue.reset_all() end)
+      on_exit(fn -> Skein.TestPrograms.reset(Skein.Runtime.Queue) end)
 
       assert mod.pub_queue() == true
       assert mod.pub_topic() == true
@@ -3008,7 +3008,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallIdent {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -3044,7 +3044,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolCallDotted {
           capability tool.use(Stripe.CreateRefund)
 
-          fn refund(data: String) -> Result[String, ToolError] {
+          fn refund(data: String) -> Result[Json, ToolError] {
             tool.call(Stripe.CreateRefund, data)
           }
         }
@@ -3062,7 +3062,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module ToolTraceIdent {
           capability tool.use(MyTool)
 
-          fn invoke(data: String) -> Result[String, ToolError] {
+          fn invoke(data: String) -> Result[Json, ToolError] {
             tool.call(MyTool, data)
           }
         }
@@ -3657,7 +3657,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module TraceAnnotateMixed {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             trace.annotate("url", url)
             http.get(url)
           }

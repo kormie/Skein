@@ -1034,10 +1034,10 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` passes the left expression as the first argument to the right function call. A `!` or `?` after that call applies to the result of the pipe, so `body |> parse()! |> save()!` is `save(parse(body)!)!`. The right side is a call and nothing else (`E0001`). To go on with an operator, put the pipe in parentheses: `(x |> f()) + 1`. The same goes for a field, except after a `!` or `?`: `(x |> f()).name`, but `x |> f()!.name`.
-9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String` or `List`: read the field that is needed, as in `result.id`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. A letter in a signature of §5 is one type in the whole call, see there.
+9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. The whole output of a tool is an object, so it is no `Int`, `String`, `List` or `Map`: read the field that is needed, as in `result.id`. That is so for what a function returns, for an operator and for `${...}` too. If the tool is in the same file, a field that its `output` block does not have is an `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time. Only a function of this module can be called or handed over. A value whose type is not known, such as a message, is no function (`E0020`): it could come from another module, and would run with the permissions of that module. To run code of another module, call a tool of it (§6.5). A letter in a signature of §5 is one type in the whole call, see there.
 10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. Its values may have several types, and then it is a `Map[String, Json]`: `{ a: 1, b: "x" }` does not fit a `Map[String, Int]`. A `String` in it fits where the map has an `Email` or a `Url`, and the other way round. `{}` fits every `Map`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
-12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
+12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11). If a variable or a function makes the value in the `Ok`, its type is compared with the `output` block by the rules for the input of a call (§6.5): a record may have more fields, for example.
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
 14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum or a tool used as a value (`"Shop.Price"` is the text that a variable can hold for `tool.call`), an effect or a stdlib function without its call (`uuid.new`, `&http.get`: to pass one on, call it in a fn and pass `&name`; `&String.upcase` and `&tool.call` are no names of a fn, so they are `E0001`), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
@@ -1117,8 +1117,12 @@ Such a value is written by looking at the value itself:
 - A `Duration` is a number of seconds inside a program, and nothing tells it from
   an `Int`. It is written as that number.
 - The keys of a `Map` are written as they are in the program (`in_transit`).
-- A function is the one value that has no JSON form. The compiler reports one in
-  `respond.json`, `http.*` and `llm.*` (`E0020`).
+- A function is the one value that has no JSON form, so it is no `Json` and no data.
+  It is an `E0020` where a `Json` is declared, in a field of `emit`, and in
+  `respond.json`, `http.*`, `llm.*`, `memory.put`, `topic.publish`, `queue.publish`,
+  `event.log` and `trace.annotate`. The compiler misses a function that is mixed with a
+  value of unknown type, as in the arms of a `match`, and one in the pairs of `List.zip`
+  or `Map.entries`. Whoever gets such a value cannot call it (§4.3 rule 9).
 
 So give such a value a type before it leaves: put it in a record field, or return
 it from a function, that declares the type.
@@ -1138,6 +1142,7 @@ List.reduce(xs, 0, &longer)   -- longer takes an Int and an element of xs, and g
 
 - A value whose type is not known, such as what `memory.get` gives, fits every letter. So does a
   `Json` that comes out of a list, a map or an `Option`: a program has no way to check it there.
+  Neither fits where a function belongs (§4.3 rule 9).
 - A `String`, an `Email` and a `Url` are texts, and fit each other here: `String.trim(user.email)`
   and `List.contains(user.emails, "a@b.c")` are right. If a letter stands for two of them, it is a
   `String`. So `Option.unwrap(user.second_email, "none")` is one, and no `Email`.
@@ -1362,12 +1367,13 @@ position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is no
 wildcard. Once a `Json` value is taken out of a `List`, `Map` or `Option` it is no longer checked,
 since a program has no way to decode it there.
 
-A string in a request is sent as it is, and any other value as §4.4 says. In a response, `body` is
+A string in a request is sent as it is, and any other value as §4.4 says. A response is an
+`HttpResponse`, so `r.status` is an `Int`, and `r.status_code` is an error (`E0020`). Its `body` is
 whatever the server sent: a JSON object or list is parsed, and anything else is the text as it was
-sent. The compiler does not know its type, so a program can read its fields directly, at any depth,
-as in `r.body.id`. Reading a field that is not there crashes with a message that names the field
-and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an `Option`
-instead. The names in `headers` are in lower case.
+sent. The compiler does not know the type of the body, so a program can read its fields directly, at
+any depth, as in `r.body.id`. Reading a field that is not there crashes with a message that names
+the field and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an
+`Option` instead. The names in `headers` are in lower case.
 
 The response of a scenario provider takes the same path as one from a server. Its body is written
 as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299
@@ -1510,7 +1516,7 @@ deterministic offline.
 
 ```
 -- Requires: capability tool.use(ToolNames)
-tool.call(name: ToolName, args: Map) -> Result[Map, ToolError]
+tool.call(name: ToolName, args: Map) -> Result[<output>, ToolError]
 tool.list() -> Result[List[ToolInfo], ToolError]
 tool.schema(name: ToolName) -> Result[Map, ToolError]
 
@@ -1521,6 +1527,8 @@ enum ToolError {
   Denied(reason: String)
 }
 ```
+
+**What a call gives** (`<output>`) is an object with the fields of the `output` block. Read them, as in `result.id`. Like a record it is no `Map`, so `Map.get(result, "id")` is an `E0020`. It fits a `Json`, and a record type. The compiler does not compare the fields of the two, so give the type only fields that the output has. If the call fails, a map literal with the fields that you read can take its place: `Result.unwrap(tool.call(Shop.Buy, order), { total: 0 }).total`.
 
 **The input of a call** has the fields that the `input` block of the tool declares. The compiler checks that if it knows the tool: `skein build`, `skein test` and `skein run` know the tools of all files of the project, and `skein compile` and the editor know those of the file. The rules are those of a record (§3.11): a field that the tool does not have, a missing field that is not an `Option`, and a value of the wrong type are `E0020`. Four things are different, because the input is data for another module:
 
@@ -1535,7 +1543,7 @@ The compiler does not check a `Json`, what `memory.get` gives, or another value 
 
 **Input validation:** When the program runs, `tool.call` checks every input against the `input` block before the tool runs. That finds the rest: what the compiler could not know, and what no type says, such as a number below its `@min`. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. A field that the tool does not declare is no error then, and the tool does not get it (§4.4).
 
-**Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
+**Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has compared the types that it knows (§4.3 rule 12), so this finds the rest, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
 
 Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. The output part is JSON Schema, `"output_schema"`. A part that is missing is not checked.
 
@@ -1715,7 +1723,9 @@ timer.cancel(ref: String) -> Result[String, String]
 
 `timer.cancel` is idempotent: cancelling an unknown or already-fired ref
 still succeeds, and `Ok` carries the ref back. `Err` is a scope-label
-denial, exactly as for `timer.after`/`timer.interval`.
+denial, exactly as for `timer.after`/`timer.interval`. These two also give
+an `Err` for a time that no timer can wait: `delay_ms` is 0 or more,
+`every_ms` is 1 or more, and both are at most 10^12, about 31 years.
 
 The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler puts it into each call and it appears on the trace span.
@@ -1823,7 +1833,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name, the name of a tool, a variant without its data, or an effect or a stdlib function without its call used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of a value that is no Bool (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value (§3.11), an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name, the name of a tool, a variant without its data, or an effect or a stdlib function without its call used as a value, calling a value that is no function of the module, a function used as data (§4.4), `x.name(...)` where `x` has no functions of its own, a field that a record, the output of a tool, a request (§3.6) or its `params` does not have, a tool input without the fields of the tool (§6.5), a wrong field or value in the filter of a query (§6.2), an `assert` of a value that is no Bool (§3.10), a status that HTTP does not have (§3.6), a `T` in `json[T]` with a `Map` whose keys JSON cannot have (§4.4), and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` (§4.3 rule 4) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

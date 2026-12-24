@@ -124,7 +124,7 @@ defmodule Skein.Integration.ToolTest do
         module ToolCaller {
           capability tool.use(Greet)
 
-          fn invoke(name: String) -> Result[String, ToolError] {
+          fn invoke(name: String) -> Result[Json, ToolError] {
             tool.call(Greet, name)
           }
         }
@@ -139,7 +139,7 @@ defmodule Skein.Integration.ToolTest do
         module ToolCaller2 {
           capability tool.use(Missing)
 
-          fn invoke() -> Result[String, ToolError] {
+          fn invoke() -> Result[Json, ToolError] {
             tool.call(Missing, "data")
           }
         }
@@ -159,7 +159,7 @@ defmodule Skein.Integration.ToolTest do
         module ToolCalcBind {
           capability tool.use(Calc)
 
-          fn double(n: Int) -> Result[String, ToolError] {
+          fn double(n: Int) -> Result[Json, ToolError] {
             let result = tool.call(Calc, n)
             result
           }
@@ -228,7 +228,7 @@ defmodule Skein.Integration.ToolTest do
         module ToolTraced {
           capability tool.use(TracedTool)
 
-          fn invoke() -> Result[String, ToolError] {
+          fn invoke() -> Result[Json, ToolError] {
             tool.call(TracedTool, "input")
           }
         }
@@ -565,7 +565,7 @@ defmodule Skein.Integration.ToolTest do
         module StrictToolCaller {
           capability tool.use(Strict.Echo)
 
-          fn bad_call() -> Result[String, ToolError] {
+          fn bad_call() -> Result[Json, ToolError] {
             tool.call(Strict.Echo, { message: 42 })
           }
         }
@@ -595,7 +595,7 @@ defmodule Skein.Integration.ToolTest do
         module FailingToolCaller {
           capability tool.use(Failing.Always)
 
-          fn call_it() -> Result[String, ToolError] {
+          fn call_it() -> Result[Json, ToolError] {
             tool.call(Failing.Always, { reason: "nope" })
           }
         }
@@ -761,7 +761,7 @@ defmodule Skein.Integration.ToolTest do
         module ToolCallerIdent {
           capability tool.use(Greet)
 
-          fn invoke(name: String) -> Result[String, ToolError] {
+          fn invoke(name: String) -> Result[Json, ToolError] {
             tool.call(Greet, name)
           }
         }
@@ -780,7 +780,7 @@ defmodule Skein.Integration.ToolTest do
         module DottedToolCaller {
           capability tool.use(Stripe.Refund)
 
-          fn refund(data: String) -> Result[String, ToolError] {
+          fn refund(data: String) -> Result[Json, ToolError] {
             tool.call(Stripe.Refund, data)
           }
         }
@@ -824,7 +824,7 @@ defmodule Skein.Integration.ToolTest do
             implement { Ok({ result: "computed" }) }
           }
 
-          fn invoke(x: String) -> Result[String, ToolError] {
+          fn invoke(x: String) -> Result[Json, ToolError] {
             tool.call(HelperTool, x)
           }
 
@@ -850,7 +850,7 @@ defmodule Skein.Integration.ToolTest do
         module TracedIdentService {
           capability tool.use(TracedIdent)
 
-          fn invoke() -> Result[String, ToolError] {
+          fn invoke() -> Result[Json, ToolError] {
             tool.call(TracedIdent, "input")
           }
         }

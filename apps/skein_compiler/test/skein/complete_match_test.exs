@@ -408,6 +408,47 @@ defmodule Skein.CompleteMatchTest do
     end
   end
 
+  test "in its own arm, None is an Option of whatever is needed" do
+    {:module, module} =
+      Skein.Compiler.compile_string("""
+      module NoneInItsArm {
+        fn length(names: List[String]) -> Option[Int] {
+          match List.first(names) { Some(s) -> List.first([String.length(s)]) None -> None }
+        }
+        fn nested(r: Result[Option[String], String]) -> Option[Option[Int]] {
+          match r { Ok(None) -> List.first([None]) Ok(_) -> List.first([List.first([1])]) Err(_) -> List.first([]) }
+        }
+        fn same(name: Option[String]) -> Option[String] { match name { Some(_) -> name None -> None } }
+      }
+      """)
+
+    assert {module.length(["ann"]), module.length([])} == {{:some, 3}, :none}
+    assert {module.nested({:ok, :none}), module.nested({:error, "x"})} == {{:some, :none}, :none}
+    assert module.same(:none) == :none
+
+    # It is still an Option, and an enum is still the enum
+    for {type, result, arms} <- [
+          {"Option[Int]", "Int", "Some(n) -> n None -> None"},
+          {"E", "Other", "A(_) -> Other.A B -> B _ -> Other.B"}
+        ] do
+      source =
+        "module M { enum E { A(x: Int) B C } enum Other { A B } " <>
+          "fn f(v: #{type}) -> #{result} { match v { #{arms} } } }"
+
+      assert ["E0020" | _] = for(error <- diagnostics(source), do: error.code)
+    end
+
+    # The messages say `None`, and there is no type to propose
+    [arms, returned] =
+      diagnostics(
+        "module M { fn f(o: Option[String]) -> String { match o { None -> None Some(x) -> x } } }"
+      )
+
+    assert arms.message == "Match arm type mismatch: expected None, got String"
+    assert returned.message == "Function return type mismatch: expected String, got None"
+    assert {returned.fix_code, returned.fix_changes} == {nil, nil}
+  end
+
   # The compiler does not know what a memory holds, see rule 4 in section 4.3 of the
   # specification.
   test "a value that is not of the type it is passed on as has no arm, and the program crashes" do
