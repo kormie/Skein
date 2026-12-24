@@ -100,6 +100,10 @@ jobs:
       - name: List build artifacts
         run: ls -lah burrito_out/
 
+      # The only one of the four that can run here.
+      - name: Try the Linux x86_64 binary
+        run: bash scripts/try-binary.sh burrito_out/skein_linux
+
       - name: Upload Linux x86_64 binary
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7

@@ -78,7 +78,7 @@ defmodule Skein.MixProject do
           eini: :load,
           iso8601: :load
         ],
-        steps: [:assemble, &Burrito.wrap/1],
+        steps: [&remove_last_release/1, :assemble, &Burrito.wrap/1],
         burrito: [
           targets: [
             linux: [os: :linux, cpu: :x86_64],
@@ -89,6 +89,16 @@ defmodule Skein.MixProject do
         ]
       ]
     ]
+  end
+
+  # `mix release` copies over the last release and removes nothing, so after an update
+  # both versions of a library are in there. Burrito compiles the C code of a library
+  # again for the target, but only in the first folder with that name. When that is the
+  # old version, the new one keeps the file for the machine that built it, and the
+  # binary cannot load it.
+  defp remove_last_release(release) do
+    File.rm_rf!(release.path)
+    release
   end
 
   # The aliases use Skein.CLI.Main.dispatch/1, as the standalone binary does, so

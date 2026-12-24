@@ -211,4 +211,4 @@ The tests of Skein itself are in `apps/*/test`. Two kinds are worth knowing befo
 
 **The MCP server** (`skein mcp`) has three tools for an AI agent that writes Skein: look up a section of the specification, search it, and compile a file or a project.
 
-**The binary.** `mix release` uses Burrito to make one file that has the Erlang VM in it, for Linux and macOS on x86_64 and arm64. A GitHub workflow builds it for each version tag.
+**The binary.** `mix release` uses Burrito to make one file that has the Erlang VM in it, for Linux and macOS on x86_64 and arm64. A GitHub workflow builds it for each version tag, and sends requests to the one for Linux on x86_64.

@@ -39,7 +39,7 @@ BURRITO_TARGET=linux MIX_ENV=prod mix release skein
 MIX_ENV=prod mix release skein
 ```
 
-Binaries are written to `burrito_out/`, such as `burrito_out/skein_linux`. Copy yours to a folder on your `PATH` and name it `skein`.
+Binaries are written to `burrito_out/`, such as `burrito_out/skein_linux`. To check yours, run `bash scripts/try-binary.sh burrito_out/skein_linux`: it does the steps of "Try it" in the README. Then copy the binary to a folder on your `PATH` and name it `skein`.
 
 A binary unpacks itself when it runs for the first time, once for each version number. The number on `main` stays the same between releases, so run `skein maintenance uninstall` after you build again. Otherwise the old code keeps running.
 
