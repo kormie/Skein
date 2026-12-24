@@ -148,7 +148,6 @@ defmodule Skein.SuggestedFixTest do
             {"http.get(x)", "host", ~s|capability http.out("host")|},
             {~S|http.get("https://${x}/")|, "host", ~s|capability http.out("host")|},
             {~S|http.get("https://a.example${x}")|, "host", ~s|capability http.out("host")|},
-            {~S|http.get("/v1/refunds")|, "host", ~s|capability http.out("host")|},
             {~S|llm.chat(model: x, system: "s", input: x)|, "model",
              ~s|capability model("model")|},
             {"topic.publish(x, x)", "topic", ~s|capability topic.publish("topic")|},

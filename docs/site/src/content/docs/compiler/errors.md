@@ -172,7 +172,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0012 | error | Missing capability for effect call |
-| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers |
+| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers, or a URL has no host that can be requested |
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
@@ -204,7 +204,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, an `assert` of a value that is no Bool, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name, the name of a tool, a variant without its data, or an effect or a stdlib function without its call used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, an `assert` of a value that is no Bool, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |

@@ -582,12 +582,13 @@ defmodule Skein.Analyzer do
   defp enrich_errors(errors, _env), do: errors
 
   # An error with the severity `:if_alone` may be there only because of another one. It
-  # counts if there is no other, and then it is an error like any other.
+  # counts if there is no other, and then it is an error like any other. A capability
+  # may seem unused (W0002) because of an error in the effect that needs it.
   defp settle_doubtful(errors) do
     {doubtful, certain} = Enum.split_with(errors, &(&1.severity == :if_alone))
 
     if Enum.any?(certain, &(&1.severity == :error)),
-      do: certain,
+      do: Enum.reject(certain, &(&1.code == "W0002")),
       else: certain ++ Enum.map(doubtful, &%{&1 | severity: :error})
   end
 
@@ -2349,7 +2350,7 @@ defmodule Skein.Analyzer do
     {:string, errors}
   end
 
-  def infer_type(%AST.Identifier{name: name, meta: meta}, env) do
+  def infer_type(%AST.Identifier{name: name, meta: meta} = node, env) do
     cond do
       Map.has_key?(env.variables, name) ->
         {Map.get(env.variables, name), []}
@@ -2400,7 +2401,8 @@ defmodule Skein.Analyzer do
                  }
                ]}
             else
-              {:unknown, [unknown_constructor_error(name, meta, meta, env)]}
+              {:unknown,
+               [no_value_error(node, env) || unknown_constructor_error(name, meta, meta, env)]}
             end
         end
 
@@ -2455,6 +2457,9 @@ defmodule Skein.Analyzer do
              fix_changes: :code
            }
          ]}
+
+      error = no_value_error(node, env) ->
+        {:unknown, [error]}
 
       true ->
         suggestion = suggest_identifier(name, env)
@@ -3030,15 +3035,16 @@ defmodule Skein.Analyzer do
                effect_type_errors(mod_name, fn_name, type_param, meta, env) ++
                effect_call_type_errors(mod_name, fn_name, args_results, meta, env)}
 
-          effect_namespace?(mod_name) ->
-            {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
-
-          # req.json[T]() and msg.json[T](), on what the handler got.
+          # req.json[T]() and msg.json[T](), on what the handler got. The message can have
+          # the name of an effect that has no `json`, such as `event`.
           fn_name == "json" and Requests.json?(mod_name, env) ->
             {{:result, json_type(type_param, env), {:user_type, "JsonError"}},
              args_errors ++
                missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
                json_argument_errors(mod_name, args, meta, env)}
+
+          effect_namespace?(mod_name) ->
+            {:unknown, args_errors ++ [unknown_effect_method_error(mod_name, fn_name, meta, env)]}
 
           # Tool error construction (ErrName.from(cause)): the runtime shape is
           # {:err_atom, cause} and there is no type for tool error variants, so
@@ -3178,6 +3184,32 @@ defmodule Skein.Analyzer do
     end
   end
 
+  # `input |> tool.call(Shop.Price)`: a pipe fills the first place, which is that of the
+  # tool.
+  def infer_type(
+        %AST.Pipe{left: left, right: %AST.Call{target: target, args: [%AST.ToolRef{} = tool | _]}} =
+          pipe,
+        env
+      ) do
+    {_type, errors} = infer_type(left, env)
+    %AST.FieldAccess{field: method} = target
+
+    call =
+      if method == "call", do: "tool.call(#{tool.name}, input)", else: "tool.schema(#{tool.name})"
+
+    error = %Error{
+      code: "E0020",
+      severity: :error,
+      message: "The name of the tool goes first, and a pipe puts another value there",
+      location: location_from_meta(pipe.right.meta, env.file),
+      fix_hint: "Write the call without the pipe: #{call}",
+      fix_code: call,
+      fix_changes: :code
+    }
+
+    {:dynamic, errors ++ [error]}
+  end
+
   # Pipe expression: the piped value becomes the first argument of the
   # right-hand call (spec section 4 rule 8), so check the desugared call.
   def infer_type(%AST.Pipe{left: left, right: %AST.Call{args: args} = call}, env) do
@@ -3191,7 +3223,7 @@ defmodule Skein.Analyzer do
           subject: %AST.Identifier{name: enum_name},
           field: <<c, _::binary>> = variant_name,
           meta: meta
-        },
+        } = node,
         env
       )
       when c in ?A..?Z do
@@ -3215,6 +3247,9 @@ defmodule Skein.Analyzer do
             {{:enum, enum_name},
              [variant_needs_data_error(enum_name, variant_name, fields, meta, env)]}
         end
+
+      error = no_value_error(node, env) ->
+        {:unknown, [error]}
 
       true ->
         case infer_type(%AST.Identifier{name: enum_name, meta: meta}, env) do
@@ -3245,13 +3280,17 @@ defmodule Skein.Analyzer do
   end
 
   def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
-    {subject_type, _errors} = subject_result = infer_type(subject, env)
-    note_types(node, [subject_type])
-    infer_field_access_type(subject_result, field, meta, env)
+    if error = no_value_error(node, env) do
+      {:unknown, [error]}
+    else
+      {subject_type, _errors} = subject_result = infer_type(subject, env)
+      note_types(node, [subject_type])
+      infer_field_access_type(subject_result, field, meta, env)
+    end
   end
 
   # `&name` has the type of the fn, so a function that takes it can check the shape.
-  def infer_type(%AST.FnRef{name: name, meta: meta}, env) do
+  def infer_type(%AST.FnRef{name: name, meta: meta} = node, env) do
     case Map.fetch(env.functions, name) do
       {:ok, fn_info} ->
         param_types =
@@ -3264,15 +3303,17 @@ defmodule Skein.Analyzer do
       :error ->
         {:unknown,
          [
-           %Error{
-             code: "E0010",
-             severity: :error,
-             message: "Unknown function '&#{name}' — no fn '#{name}' is declared in this module",
-             location: location_from_meta(meta, env.file),
-             fix_hint: fn_suggestion_hint(env),
-             fix_code: "&#{closest_name(name, Map.keys(env.functions))}",
-             fix_changes: :code
-           }
+           no_value_error(node, env) ||
+             %Error{
+               code: "E0010",
+               severity: :error,
+               message:
+                 "Unknown function '&#{name}' — no fn '#{name}' is declared in this module",
+               location: location_from_meta(meta, env.file),
+               fix_hint: fn_suggestion_hint(env),
+               fix_code: "&#{closest_name(name, Map.keys(env.functions))}",
+               fix_changes: :code
+             }
          ]}
     end
   end
@@ -3989,6 +4030,95 @@ defmodule Skein.Analyzer do
       fix_changes: :code
     }
   end
+
+  # The error for a name that stands for no value, or nil: a tool, and an effect or a
+  # function of the standard library without its call.
+  defp no_value_error(node, env) do
+    name = written_name(node)
+    [head | path] = String.split(name, ".")
+
+    cond do
+      is_map_key(env.variables, head) or is_map_key(env.functions, head) ->
+        nil
+
+      tool_name?(name, env) ->
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "'#{name}' is the name of a tool, and not a value",
+          location: location_from_meta(node.meta, env.file),
+          fix_hint:
+            "Write it as the first argument of a call: tool.call(#{name}, input). A variable " <>
+              "can hold the name as a text: \"#{name}\""
+        }
+
+      call = call_instead(head, path) ->
+        kind =
+          if is_map_key(@effect_methods, head) or head == "store",
+            do: "an effect",
+            else: "a built-in function"
+
+        # What `respond` gives leaves only a handler
+        pass_on =
+          if head != "respond",
+            do: ". To pass it on, call it in a fn of this module and pass that fn: &name"
+
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "'#{name}' is #{kind}, and #{kind} can only be called",
+          location: location_from_meta(node.meta, env.file),
+          fix_hint: "Write the call with its parentheses: #{call}#{pass_on}",
+          fix_code: call,
+          fix_changes: :code
+        }
+
+      true ->
+        nil
+    end
+  end
+
+  # As it is in the program: `store.users.get`, and `http.get` for `&http.get` too
+  defp written_name(%AST.FieldAccess{subject: subject, field: field}),
+    do: "#{written_name(subject)}.#{field}"
+
+  defp written_name(%{name: name}) when is_binary(name), do: name
+  defp written_name(_expression), do: ""
+
+  defp tool_name?(name, env) do
+    is_map_key(env.tool_outputs, name) or
+      Enum.any?(env.capabilities, fn %AST.Capability{kind: kind, params: params} ->
+        kind == "tool.use" and Enum.any?(params, &(extract_tool_name_from_param(&1) == name))
+      end)
+  end
+
+  # What a program writes for an effect, or for a function of the standard library, that
+  # it named and did not call. nil for any other name.
+  defp call_instead("store", path) do
+    method = if List.last(path) in @store_methods, do: List.last(path), else: "get"
+    "store.#{List.first(path) || "table_name"}.#{method}(...)"
+  end
+
+  defp call_instead("respond", path) do
+    method = if List.last(path) in @respond_functions, do: List.last(path), else: "json"
+    "respond.#{method}(status, body)"
+  end
+
+  defp call_instead(namespace, path) when is_map_key(@effect_methods, namespace) do
+    methods = @effect_methods[namespace]
+    method = if List.first(path) in methods, do: List.first(path), else: hd(methods)
+    params = for %{optional: false, name: name} <- @effect_params[{namespace, method}], do: name
+
+    type = if {namespace, method} == {"llm", "json"}, do: "[T]"
+    "#{namespace}.#{method}#{type}(#{Enum.join(params, ", ")})"
+  end
+
+  defp call_instead(module, [function]) do
+    if info = @stdlib_registry[module][function],
+      do: call_skeleton("#{module}.#{function}", length(info.params))
+  end
+
+  defp call_instead(_module, _path), do: nil
 
   # People write `Some(x)` or `None` to fill an Option. Skein has no such constructors,
   # so say what to write instead, and suggest no other variant.

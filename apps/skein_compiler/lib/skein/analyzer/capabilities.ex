@@ -447,10 +447,9 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp check_effect(effect, env) do
-    case check_kind_declared(effect, env) do
-      [] -> check_target(effect, env)
-      errors -> errors
-    end
+    with [] <- impossible_host_errors(effect, env),
+         [] <- check_kind_declared(effect, env),
+         do: check_target(effect, env)
   end
 
   defp check_kind_declared(%{capability: capability} = effect, env) do
@@ -507,7 +506,6 @@ defmodule Skein.Analyzer.Capabilities do
     case {allowed_targets(capability, env), Effects.written_target(effect)} do
       {:any, _target} -> []
       {_allowed, :unknown} -> []
-      {allowed, :no_host} -> [no_host_error(effect, allowed, env)]
       {allowed, {:written, target}} -> undeclared_target_errors(effect, target, allowed, env)
     end
   end
@@ -537,16 +535,49 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
-  defp no_host_error(effect, allowed, env) do
+  # No declaration can name the host of this URL (E0048), and the runtime refuses it. So
+  # the mistake is in the URL, and not in what the program declares.
+  defp impossible_host_errors(%{capability: "http.out"} = effect, env) do
+    case Effects.written_target(effect) do
+      :no_host ->
+        [
+          impossible_host_error(
+            effect,
+            "has no host",
+            "Write the whole URL, starting with https:// and the host",
+            env
+          )
+        ]
+
+      {:written, host} ->
+        if host?(host),
+          do: [],
+          else: [
+            impossible_host_error(
+              effect,
+              "has the host '#{host}', which cannot be requested",
+              "A host has the letters a to z, digits, '-', '_' and dots. Write an international " <>
+                "name in its xn-- form, like \"xn--bcher-kva.example\", and no % escapes",
+              env
+            )
+          ]
+
+      :unknown ->
+        []
+    end
+  end
+
+  defp impossible_host_errors(_effect, _env), do: []
+
+  defp impossible_host_error(effect, what, hint, env) do
     %Error{
       code: "E0013",
       severity: :error,
       message:
-        "'#{effect.name}' is called with a URL that has no host, so no 'http.out' " <>
-          "capability can allow it. Declared: #{list_targets(allowed)}.",
+        "'#{effect.name}' is called with a URL that #{what}, so no 'http.out' capability can " <>
+          "allow it",
       location: target_location(effect, env),
-      fix_hint: "Write the whole URL, starting with https:// and the host",
-      fix_code: nil
+      fix_hint: hint
     }
   end
 

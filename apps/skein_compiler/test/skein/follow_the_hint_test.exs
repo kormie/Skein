@@ -5,6 +5,7 @@ defmodule Skein.FollowTheHintTest do
   says. That program has to compile.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Skein.Error.Edit
 
@@ -208,6 +209,215 @@ defmodule Skein.FollowTheHintTest do
       error = repaired_by(source, "Write ':' here", right)
       assert %{code: "E0001", fix_code: ":", edit_kind: :replace} = error
       assert error.message == "Expected ':', got '='"
+    end
+  end
+
+  describe "an effect that is not called" do
+    test "gets its parentheses" do
+      source = """
+      module Ids {
+        capability uuid
+        capability instant
+        fn next() -> Uuid { uuid.new }
+        fn now() -> Instant { instant.now() }
+      }
+      """
+
+      error = repaired_by(source, "uuid.new", "uuid.new()", "uuid.new()")
+      assert error.message == "'uuid.new' is an effect, and an effect can only be called"
+      assert %{code: "E0020", fix_code: "uuid.new()", fix_changes: :code} = error
+    end
+
+    test "is called in a fn, which can be passed on" do
+      for value <- ["http.get", "&http.get", "http", "&http"] do
+        source = """
+        module Pages {
+          capability http.out("example.com")
+          fn load(urls: List[String]) -> List[Result[HttpResponse, HttpError]] {
+            List.map(urls, #{value})
+          }
+        }
+        """
+
+        right = """
+        module Pages {
+          capability http.out("example.com")
+          fn load(urls: List[String]) -> List[Result[HttpResponse, HttpError]] {
+            List.map(urls, &get)
+          }
+          fn get(url: String) -> Result[HttpResponse, HttpError] { http.get(url) }
+        }
+        """
+
+        assert %{fix_code: "http.get(url)"} =
+                 repaired_by(source, "call it in a fn of this module and pass that fn", right)
+      end
+    end
+
+    test "is a store too, and a function of the standard library cannot be passed on either" do
+      for {value, call} <- [
+            {"store.users", "store.users.get(...)"},
+            {"store.users.put", "store.users.put(...)"},
+            {"store", "store.table_name.get(...)"},
+            {"llm.json", "llm.json[T](model, system, input)"},
+            {"String.upcase", "String.upcase(arg1)"}
+          ] do
+        source = "module M {\n  fn f() -> Int {\n    let _a = #{value}\n    1\n  }\n}"
+        assert [%{code: "E0020", fix_code: ^call, message: message}] = errors(source)
+        assert message =~ "'#{value}' is a"
+        assert message =~ "can only be called"
+      end
+    end
+
+    test "does not make a value of the same name wrong" do
+      source = """
+      module M {
+        type Job { new: String }
+        capability queue.consume("jobs")
+        handler queue "jobs" (queue) -> { trace.annotate("job", queue.new) }
+        fn f(uuid: Job, store: Job) -> String { "${uuid.new}${store.new}" }
+        fn http() -> Int { 1 }
+        fn g() -> Int { let h = &http
+          h() }
+      }
+      """
+
+      assert errors(source) == []
+    end
+
+    test "does not make its capability look unused" do
+      for value <- ["http.get", "http.gett(\"https://a.example/\")"] do
+        source =
+          "module M {\n  capability http.out\n  fn f() -> Int {\n    let _a = #{value}\n    1\n  }\n}"
+
+        assert {:ok, %{errors: [_one], warnings: []}} = Skein.Compiler.check_string(source)
+      end
+    end
+  end
+
+  test "a message can have the name of an effect" do
+    for name <- ["event", "queue", "http", "message"] do
+      source = """
+      module Orders {
+        capability queue.consume("orders")
+        type Order { id: String }
+        handler queue "orders" (#{name}) -> {
+          let order = #{name}.json[Order]()?
+          trace.annotate("order", order.id)
+        }
+      }
+      """
+
+      assert errors(source) == [], name
+    end
+  end
+
+  describe "the name of a tool" do
+    @shop """
+    module Shop {
+      capability tool.use(Shop.Price)
+      tool Shop.Price {
+        description: "The price of an item"
+        input { item: String }
+        output { cents: Int }
+        implement { Ok({ cents: 5 }) }
+      }
+      fn price(item: String) -> Json { CALL }
+    }
+    """
+
+    test "goes before the input, so a pipe is no place for it" do
+      right = String.replace(@shop, "CALL", "tool.call(Shop.Price, { item: item })!")
+      schema = String.replace(@shop, "{ CALL }", "{ item |> tool.schema(Shop.Price)! }")
+
+      for wrong <- [
+            "{ item: item } |> tool.call(Shop.Price)!",
+            "{ item: item } |> tool.call(Shop.Price)"
+          ] do
+        source = String.replace(@shop, "CALL", wrong)
+        error = repaired_by(source, "without the pipe: tool.call(Shop.Price, input)", right)
+        assert %{code: "E0020", fix_code: "tool.call(Shop.Price, input)"} = error
+      end
+
+      assert [%{code: "E0020", fix_code: "tool.schema(Shop.Price)"}] = errors(schema)
+    end
+
+    test "is no value, and a text in a variable" do
+      source =
+        String.replace(@shop, "CALL", "let t = Shop.Price\n    tool.call(t, { item: item })!")
+
+      error = repaired_by(source, "= Shop.Price", ~s|as a text: "Shop.Price"|, ~s|= "Shop.Price"|)
+      assert error.message == "'Shop.Price' is the name of a tool, and not a value"
+
+      # In the wrong place of a call, for a name without a dot, and without the capability
+      swapped = String.replace(@shop, "CALL", "tool.call({ item: item }, Shop.Price)!")
+
+      assert %{code: "E0020"} =
+               repaired_by(
+                 swapped,
+                 "{ item: item }, Shop.Price",
+                 "first argument of a call: tool.call(Shop.Price, input)",
+                 "Shop.Price, { item: item }"
+               )
+
+      short = String.replace(source, "Shop.Price", "Price")
+      assert [%{message: "'Price' is the name of a tool, and not a value"}] = errors(short)
+
+      undeclared = String.replace(source, "capability tool.use(Shop.Price)", "")
+
+      assert "'Shop.Price' is the name of a tool, and not a value" in Enum.map(
+               errors(undeclared),
+               & &1.message
+             )
+    end
+  end
+
+  describe "a host that no capability can name" do
+    @books """
+    module Books {
+      CAPABILITY
+      fn list() -> Result[HttpResponse, HttpError] {
+        http.get("https://HOST/new")
+      }
+    }
+    """
+
+    defp books(capability, host),
+      do: @books |> String.replace("CAPABILITY", capability) |> String.replace("HOST", host)
+
+    test "is a mistake in the URL, whatever the program declares" do
+      declared = ~s|capability http.out("xn--bcher-kva.example")|
+
+      for capability <- [declared, "capability http.out", ""],
+          host <- ["bücher", "b%C3%BCcher"] do
+        source = books(capability, host <> ".example")
+        assert [%{code: "E0013", fix_code: nil, fix_changes: nil} = error] = errors(source)
+        assert error.message =~ "has the host '#{host}.example', which cannot be requested"
+        assert error.fix_hint =~ "xn-- form"
+      end
+
+      repaired_by(
+        books(declared, "bücher.example"),
+        "bücher",
+        "xn--bcher-kva.example",
+        "xn--bcher-kva"
+      )
+    end
+
+    property "is never in a capability that the compiler proposes" do
+      part = string([?a..?z, ?0..?9, ?-, ?_, ?., ?%, ?*, ?ü, ?:, ?@, ?!], min_length: 1)
+
+      check all(
+              host <- one_of([part, constant("[::1]"), map(part, &"a.example#{&1}")]),
+              capability <- member_of(["", ~s|capability http.out("b.example")|])
+            ) do
+        source = books(capability, host)
+
+        for %{fix_code: "capability " <> _} = error <- errors(source) do
+          assert {:ok, fixed} = Edit.apply_fix(source, error, allow: :rules)
+          assert errors(fixed) == [], fixed
+        end
+      end
     end
   end
 end
