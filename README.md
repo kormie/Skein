@@ -129,7 +129,7 @@ The two `capability` lines are all that this module may do: take HTTP requests a
 
 | You write down | The compiler refuses | The runtime |
 |---|---|---|
-| Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | refuses a `resume` without an arrow |
+| Which step may follow which: `Review -> [Refund, Denied]` | a step without an arrow, except the first one | checks every step again, also the one of a `resume` |
 | What the code may touch: `capability http.out("api.stripe.com")`, a table, a model, a tool | anything you did not declare, if the call itself names it | checks every call again, and every redirect |
 | Types, also those of requests, model answers and tool inputs | code where the types don't fit | checks the data against the JSON Schema made from the type |
 | In a test, what stands in for the network, a model or the clock | a plain `test` that reaches any of them | in a `scenario`, blocks HTTP and real models that have no stand-in, and replaces the clock |
@@ -148,6 +148,7 @@ A note for language people: what Skein calls a capability is a declared permissi
 - **A crash forgets.** Agents, tables and queues live in memory on one machine. Nothing starts a refund agent again after a crash, and a restart loses the refunds that wait for a yes. Only the event log is saved, with prompts as plain text.
 - **Nothing is exactly once.** A crash halfway through a payment is still your problem.
 - **A model can't pick tools by itself.** Your code asks the model, then your code calls the tool.
+- **It can't log in to most services.** A program can't read a key from the environment or set a header on a request. So the real Stripe is out of reach.
 - **It isn't a sandbox,** and as far as I know nobody runs it for real.
 
 The [roadmap](docs/ROADMAP.md) lists more, and there will be others.

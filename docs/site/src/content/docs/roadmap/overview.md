@@ -65,7 +65,10 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 - `llm.stream` waits for the whole answer before it hands on the pieces, so a program cannot show
   a text while the model writes it.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
-  topics or timers, and no test controls the order of messages.
+  topics or timers, and no test controls the order of messages. No test waits for the work of a
+  timer or fails with it. A function that calls itself for ever in a test hangs `skein test`.
+- A program cannot set a header on a request, and cannot read a secret from the environment. A user
+  and a password in the URL are sent as basic authentication, and that is all there is.
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
@@ -76,7 +79,8 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
   slowly is started again without end, and each try can be a paid model call.
 - Queue handlers run one after the other, whatever the queue, so a slow one holds up all of them.
   The same goes for topics, and for schedules.
-- Nothing limits how many agents run at once.
+- Nothing limits how many agents run at once. What an agent kept in its `memory` stays there after the
+  agent has ended, so a service that runs for months needs more and more of it.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
 ### Tooling
