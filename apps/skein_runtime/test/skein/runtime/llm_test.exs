@@ -31,6 +31,21 @@ defmodule Skein.Runtime.LlmTest do
                Llm.chat("claude-sonnet-4-5", "system", "input", @no_capabilities)
     end
 
+    # Somebody who copies a name from the message must not get the same message again.
+    test "names the models that a call can use, without their providers" do
+      capabilities = @valid_capabilities ++ [%{kind: "model", params: ["small-model"]}]
+
+      assert {:error, {:denied, reason}} =
+               Llm.chat("anthropic/claude-sonnet-4-5", "system", "input", capabilities)
+
+      assert reason ==
+               "Model 'anthropic/claude-sonnet-4-5' not declared in capabilities. " <>
+                 "Declared models: claude-sonnet-4-5, small-model"
+
+      for model <- ["claude-sonnet-4-5", "small-model"],
+          do: assert({:ok, _} = Llm.chat(model, "system", "input", capabilities))
+    end
+
     test "records a trace span with model metadata" do
       Llm.chat("claude-sonnet-4-5", "system", "Hello", @valid_capabilities)
 
