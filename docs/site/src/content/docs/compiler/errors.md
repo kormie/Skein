@@ -13,7 +13,7 @@ This is a core feature of the language -- when an AI agent generates Skein code 
 
 ```elixir
 %Skein.Error{
-  code: "E0001",                   # Stable error code
+  code: "E0001",                   # The error code
   severity: :error,                # :error or :warning
   message: "Unexpected token '}'", # Human-readable description
   location: %{                     # Where in the source
@@ -34,7 +34,7 @@ This is a core feature of the language -- when an AI agent generates Skein code 
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `code` | String | Stable identifier for the error category (e.g., `"E0001"`) |
+| `code` | String | Identifies the kind of error (e.g., `"E0001"`) |
 | `severity` | Atom | `:error` (compilation fails) or `:warning` (compilation proceeds) |
 | `message` | String | Human-readable description of the problem |
 | `location` | Map | Source file, line number, column number |
