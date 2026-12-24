@@ -219,12 +219,20 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     with_service(tmp, tmp, http_port, String.split(run), fn ->
       assert {202, answer} = post(http_port, path, body)
       %{"id" => id} = Jason.decode!(answer)
-      assert {202, _} = post(http_port, String.replace(approve, "ID", id), "")
 
-      assert {trace, 0} = skein(tmp, tmp, ["trace"])
+      # The agent works by itself. Unlike a person, a test can be faster than it is.
+      approve = String.replace(approve, "ID", id)
+      eventually(fn -> assert {202, _} = post(http_port, approve, "") end)
+
+      trace =
+        eventually(fn ->
+          assert {trace, 0} = skein(tmp, tmp, ["trace"])
+          assert trace =~ "[user_event] RefundIssued"
+          trace
+        end)
+
       assert trace =~ "[llm] chat claude-opus-4-8 ok"
       assert trace =~ "[agent] resume RefundAgent ok"
-      assert trace =~ "[user_event] RefundIssued"
     end)
   end
 
@@ -251,6 +259,16 @@ defmodule Skein.CLI.FirstTenMinutesTest do
         end
       end
     end
+  end
+
+  # Tries `fun` again until its assertions hold, for ten seconds at most.
+  defp eventually(fun, attempts \\ 100) do
+    fun.()
+  rescue
+    error in ExUnit.AssertionError ->
+      if attempts == 0, do: reraise(error, __STACKTRACE__)
+      Process.sleep(100)
+      eventually(fun, attempts - 1)
   end
 
   defp read(path), do: File.read!(Path.join(@repository, path))
