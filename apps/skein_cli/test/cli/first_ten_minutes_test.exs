@@ -360,7 +360,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     module = fn golden -> String.replace(example, ~r/}\n\z/, golden <> "}\n") end
     File.write!(Path.join(tmp, "refund_agent.skein"), module.(golden))
 
-    assert {"Tests: 1 passed, 0 failed (1 total)\n", 0} =
+    # The other one is the scenario of the example.
+    assert {"Tests: 2 passed, 0 failed (2 total)\n", 0} =
              skein(tmp, tmp, ~w(test refund_agent.skein))
 
     # Before the approval, the story was another one.
@@ -369,6 +370,32 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     assert {output, 1} = skein(tmp, tmp, ~w(test refund_agent.skein))
     assert output =~ "RefundAgent was resumed and went from Review to Refund"
     assert received() == []
+  end
+
+  # A test goes on after a crash of the program, so the log is where a person sees it.
+  test "skein test shows the crash of an agent and of a task", %{tmp_dir: tmp} do
+    File.write!(Path.join(tmp, "crash.skein"), """
+    module Crash {
+      capability process.spawn
+      capability memory.kv
+      fn read() -> String { memory.get("nothing")! }
+      agent Reader {
+        enum Phase { Read -> [] }
+        on start() -> { transition(Phase.Read) }
+        on phase(Phase.Read) -> { read() stop() }
+      }
+      agent Lazy { on start() -> { let _ = 1 } }
+      scenario "a task" { expect { assert Result.is_ok(process.spawn("read", &read)) } }
+      scenario "an agent" { expect { assert Result.is_ok(Reader.start()) } }
+      scenario "an agent that does nothing" { expect { assert Result.is_ok(Lazy.start()) } }
+    }
+    """)
+
+    assert {output, 0} = skein(tmp, tmp, ~w(test crash.skein))
+    assert output =~ "Tests: 3 passed, 0 failed (3 total)"
+    assert output =~ ~r/\[error\] Task #PID\S+ started from Skein.Runtime.Process terminating/
+    assert output =~ ~r/\[error\] :gen_statem #PID\S+ terminating/
+    assert output =~ ~r/\[warning\] Agent Lazy \(\w+\) does nothing more/
   end
 
   defp docs(page) do

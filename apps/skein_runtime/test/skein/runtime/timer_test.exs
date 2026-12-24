@@ -116,18 +116,15 @@ defmodule Skein.Runtime.TimerTest do
       parent = self()
       caps = [%{kind: "timer", params: []}]
 
-      ref =
-        TestPolicy.with_policy([], fn ->
-          work = fn ->
-            send(parent, {:blocked, TestPolicy.block_live?("http.out", "api.stripe.com")})
-          end
+      TestPolicy.with_policy([], fn ->
+        work = fn ->
+          send(parent, {:blocked, TestPolicy.block_live?("http.out", "api.stripe.com")})
+        end
 
-          assert {:ok, ref} = Timer.interval(nil, 10, "poll", work, caps)
-          ref
-        end)
-
-      assert_receive {:blocked, true}, 1000
-      Timer.cancel(nil, ref, caps)
+        assert {:ok, ref} = Timer.interval(nil, 10, "poll", work, caps)
+        assert_receive {:blocked, true}, 1000
+        Timer.cancel(nil, ref, caps)
+      end)
     end
   end
 

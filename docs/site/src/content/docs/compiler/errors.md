@@ -203,7 +203,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, `respond` and fn-typed-variable calls, a pattern of another type or shape than the value, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name, an enum name or a variant without its data used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, an `assert` of a value that is no Bool, a field that a record, a [request](/Skein/language/handlers/#request-map) or its `params` does not have, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match on a `Bool`: no arm takes `true`, or none takes `false` |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -250,7 +250,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+| E0053 | error | A Bool or a `Result` in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert`, or a call without `!` |
 
 ### Compiler Errors
 
@@ -262,7 +262,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| W0001 | warning | Unused binding, in a function, a handler or a test, a call of `json` there whose result nothing looks at, or a value in `given` that is not used and has no effect of its own |
+| W0001 | warning | Unused binding, in a function, a handler or a test, a call of `json` in a function or a handler whose result nothing looks at, or a value in `given` that is not used and is a `Result` or has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0009 | warning | A `match` arm that never runs, because an arm above it takes all its values: it is below `_` or a plain name, the second for one literal, or for a variant below an arm that takes all its data |

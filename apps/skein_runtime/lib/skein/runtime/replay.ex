@@ -57,7 +57,11 @@ defmodule Skein.Runtime.Replay do
     "process" => ~w(method task instance_id error outcome)
   }
 
-  # Of these, the ones that need not be text.
+  # The other events of the log, which a test does not compare.
+  @not_compared ~w(handler queue topic schedule timer store memory state_change idempotent) ++
+                  ~w(annotation user_event supervisor)
+
+  # Of the fields, the ones that need not be text.
   @any_json ~w(request_body status response_body response_headers input response error value)
 
   # A difference is reported in this order: first another call, then the same call
@@ -102,11 +106,33 @@ defmodule Skein.Runtime.Replay do
     end
   end
 
-  # A person can write a recording.
-  defp mistake({%{"kind" => kind} = event, position}) when is_binary(kind) do
-    text = Map.get(@fields, kind, []) -- @any_json
-    field = Enum.find(["by" | text], &(event[&1] != nil and not is_binary(event[&1])))
-    if field, do: "the '#{field}' of event #{position} is not text"
+  # A person can write a recording. What is not compared because its name has a typing
+  # mistake would look as if it were.
+  defp mistake({%{"kind" => kind} = event, position}) when is_map_key(@fields, kind) do
+    fields = @fields[kind] ++ ["by"]
+
+    # An older recording can have the time that a call took.
+    unknown = Map.keys(event) -- ["kind", "duration_us" | fields]
+    no_text = Enum.find(fields -- @any_json, &(event[&1] != nil and not is_binary(event[&1])))
+
+    cond do
+      unknown != [] ->
+        "event #{position} has the field '#{hd(unknown)}', which a recorded '#{kind}' event " <>
+          "cannot have. It can have: #{Enum.join(fields, ", ")}"
+
+      no_text ->
+        "the '#{no_text}' of event #{position} is not text"
+
+      true ->
+        nil
+    end
+  end
+
+  defp mistake({%{"kind" => kind}, _position}) when kind in @not_compared, do: nil
+
+  defp mistake({%{"kind" => kind}, position}) when is_binary(kind) do
+    "event #{position} has the kind '#{kind}', which no event has. A golden test uses these: " <>
+      (@fields |> Map.keys() |> Enum.sort() |> Enum.join(", "))
   end
 
   defp mistake({_event, position}), do: "event #{position} does not say which 'kind' it is"
@@ -295,18 +321,10 @@ defmodule Skein.Runtime.Replay do
   end
 
   @doc """
-  In a golden test, calls `wait` and then raises what the agent or task that it waited
-  for did differently.
+  In a golden test, raises what an agent or a task has done differently up to now.
   """
-  @spec settle((-> term())) :: :ok
-  def settle(wait) do
-    with {table, _by} <- context() do
-      wait.()
-      raise_difference(table)
-    end
-
-    :ok
-  end
+  @spec raise_difference() :: term()
+  def raise_difference, do: with({table, _by} <- context(), do: raise_difference(table))
 
   # ------------------------------------------------------------------
   # Internal

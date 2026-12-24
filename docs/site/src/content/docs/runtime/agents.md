@@ -162,7 +162,7 @@ There are three ways to start one:
 | A `supervisor` declaration | An OTP supervisor of its own | What the declaration says |
 | `Skein.Agent.RefundBot.start_link(%{...})` in Elixir | The calling process, by a link | What the caller does |
 
-`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. If `on start` fails, the caller gets an `Err` with the reason.
+`RefundBot.start(...)` compiles to `Skein.Runtime.Agent.start_instance/4`. It checks `capability process.spawn`, starts the process with the test rules and scenario providers of the caller, waits until `on start` has ended, and returns the instance id. In a test it waits until the agent has nothing left to do. If `on start` fails, the caller gets an `Err` with the reason.
 
 `start_link/1` takes a map keyed by the `on start(...)` parameter names.
 

@@ -174,23 +174,8 @@ defmodule Skein.Runtime.Timer do
   """
   @spec reset_all() :: :ok
   def reset_all do
-    try do
-      if :ets.whereis(@table) != :undefined do
-        @table
-        |> :ets.tab2list()
-        |> Enum.each(fn {_ref, erlang_ref, _type, _callback, _ms} ->
-          :erlang.cancel_timer(erlang_ref)
-        end)
-
-        :ets.delete_all_objects(@table)
-      end
-    rescue
-      ArgumentError -> :ok
-    end
-
-    # The process goes on. If each test ended it, its supervisor would soon give up, and the
-    # whole application would end.
-    :ok
+    ensure_started()
+    GenServer.call(__MODULE__, :reset_all)
   end
 
   # ------------------------------------------------------------------
@@ -201,6 +186,17 @@ defmodule Skein.Runtime.Timer do
   def init(_opts) do
     init_table()
     {:ok, %{}}
+  end
+
+  # The process does it itself, so an interval that is just firing cannot set itself again
+  # behind its back.
+  @impl true
+  def handle_call(:reset_all, _from, state) do
+    for {_ref, erlang_ref, _type, _callback, _ms} <- :ets.tab2list(@table),
+        do: :erlang.cancel_timer(erlang_ref)
+
+    :ets.delete_all_objects(@table)
+    {:reply, :ok, state}
   end
 
   @impl true

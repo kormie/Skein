@@ -49,12 +49,13 @@ defmodule Skein.Runtime.Agent do
 
   alias Skein.Runtime.AgentSupervisor
   alias Skein.Runtime.Capability
+  alias Skein.Runtime.EndlessWorkError
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
-  alias Skein.Runtime.ReplayError
   alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
+  alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
   # Thrown to leave a handler, and caught by `run_handler/1`. A program cannot
@@ -135,7 +136,8 @@ defmodule Skein.Runtime.Agent do
 
   Runs under `Skein.Runtime.AgentSupervisor`, with the test policy and the scenario
   capabilities of the caller, like `process.spawn`. Returns when `on start` has
-  ended. The phases run after that, and nobody waits for them.
+  ended. The phases run after that. A test waits for them, and a running service
+  does not.
   """
   @spec start_instance(module(), map(), String.t() | nil, [map()]) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -161,15 +163,19 @@ defmodule Skein.Runtime.Agent do
                {:gen_statem, :start_link, [__MODULE__, {module, args, init}, []]}
              ),
            :started <- await_start(pid, reply_to) do
-        settle(pid)
+        settle(pid, module, instance_id)
         {:ok, instance_id}
       else
         # These fail the test, as they do without an agent. No program sees them as an Err.
         {:failed, {%LiveEffectError{} = error, _stacktrace}} ->
           raise error
 
-        {:failed, {:shutdown, %ReplayError{} = error}} ->
+        {:failed, {:shutdown, error}} when is_exception(error) ->
           raise error
+
+        :timeout ->
+          name = name_with_id(module, instance_id)
+          raise EndlessWorkError.still_at_work(name, TestPolicy.wait_limit())
 
         {:failed, reason} ->
           {:error, "#{agent_name(module)} did not start: #{describe_reason(reason)}"}
@@ -190,17 +196,19 @@ defmodule Skein.Runtime.Agent do
          else: (:no_replay -> nil)
   end
 
-  # In a golden test, waits until the agent has nothing left to do. It answers a call
-  # only then.
-  defp settle(pid) do
-    Replay.settle(fn ->
+  # In a test, waits until the agent has nothing left to do. It answers a call only then.
+  defp settle(pid, module, instance_id) do
+    TestPolicy.settle(name_with_id(module, instance_id), fn limit ->
       try do
-        :gen_statem.call(pid, :instance_id)
+        :gen_statem.call(pid, :instance_id, limit)
       catch
+        :exit, {:timeout, _call} -> :timeout
         :exit, _ended -> :ok
       end
     end)
   end
+
+  defp name_with_id(module, instance_id), do: "#{agent_name(module)} (id #{instance_id})"
 
   # `on start` is a handler like any other, and may take long. It does not run as
   # part of the start of the process, because the supervisor could then start no
@@ -219,6 +227,8 @@ defmodule Skein.Runtime.Agent do
 
       {:DOWN, ^monitor, :process, ^pid, reason} ->
         {:error, reason}
+    after
+      TestPolicy.wait_limit() -> :timeout
     end
   end
 
@@ -233,7 +243,7 @@ defmodule Skein.Runtime.Agent do
       with {:ok, pid, suspension} when suspension != nil <-
              AgentSupervisor.find(module, instance_id),
            :ok <- request_resume(pid, phase, suspension, {module, instance_id}) do
-        settle(pid)
+        settle(pid, module, instance_id)
         {:ok, instance_id}
       else
         refused ->
@@ -260,8 +270,9 @@ defmodule Skein.Runtime.Agent do
   # after the phase that the first one sent it to, so this does not wait for that.
   defp request_resume(pid, phase, suspension, {module, instance_id}) do
     unchanged? = fn -> AgentSupervisor.find(module, instance_id) == {:ok, pid, suspension} end
+    request = :gen_statem.send_request(pid, {:resume, phase, suspension, TestPolicy.test()})
 
-    case await_answer(:gen_statem.send_request(pid, {:resume, phase, suspension}), unchanged?) do
+    case await_answer(request, unchanged?) do
       {:reply, answer} -> answer
       {:error, _gone} -> :error
       :timeout -> {:error, :not_suspended}
@@ -337,12 +348,15 @@ defmodule Skein.Runtime.Agent do
     event
   end
 
-  # What differs from the recording is the result of the golden test. The agent ends, but
-  # OTP should not report a crash next to it.
-  defp or_different(data, fun) do
+  # An error that fails the test is the result of the test. The agent ends, but OTP should
+  # not report a crash next to it.
+  defp or_fail_test(data, fun) do
     fun.()
-  rescue
-    error in ReplayError -> {:stop, {:shutdown, error}, data}
+  catch
+    :error, error ->
+      if TestPolicy.fail_test(error),
+        do: {:stop, {:shutdown, error}, data},
+        else: :erlang.raise(:error, error, __STACKTRACE__)
   end
 
   @doc """
@@ -504,7 +518,7 @@ defmodule Skein.Runtime.Agent do
           | {:error, :not_suspended}
           | {:error, {:invalid_transition, from :: atom(), to :: atom(), allowed :: [atom()]}}
   def resume(pid, next_phase) do
-    :gen_statem.call(pid, {:resume, next_phase, :any})
+    :gen_statem.call(pid, {:resume, next_phase, :any, TestPolicy.test()})
   end
 
   # ------------------------------------------------------------------
@@ -556,11 +570,11 @@ defmodule Skein.Runtime.Agent do
 
   @impl true
   def handle_event(:internal, :execute_phase, phase, data),
-    do: or_different(data, fn -> run_phase(phase, data) end)
+    do: or_fail_test(data, fn -> run_phase(phase, data) end)
 
   # `on start`, for a caller that waits for it.
   def handle_event(:internal, {:start, {caller, ref}}, :__starting__, data) do
-    next = or_different(data, fn -> run_start(data) end)
+    next = or_fail_test(data, fn -> run_start(data) end)
 
     send(
       caller,
@@ -601,11 +615,13 @@ defmodule Skein.Runtime.Agent do
     {:keep_state, data, [{:reply, from, data.suspension && data.suspension.reason}]}
   end
 
-  # Resume: `which` is the suspension that the caller has seen, or `:any`.
-  def handle_event({:call, from}, {:resume, next_phase, which}, _phase, data) do
+  # Resume: `which` is the suspension that the caller has seen, or `:any`. `test` is the test
+  # that the caller belongs to.
+  def handle_event({:call, from}, {:resume, next_phase, which, test}, _phase, data) do
     case check_resume(data, next_phase, which) do
       :ok ->
         AgentSupervisor.put_suspension(data.instance_id, nil)
+        TestPolicy.put_test(test)
 
         step = %{
           phase: handler_phase(data.suspension.handler, data),
@@ -613,7 +629,7 @@ defmodule Skein.Runtime.Agent do
           outcome: :ok
         }
 
-        or_different(data, fn ->
+        or_fail_test(data, fn ->
           log_step(data, :resume, step)
 
           {:next_state, next_phase, %{data | suspension: nil},
@@ -635,12 +651,13 @@ defmodule Skein.Runtime.Agent do
 
   def terminate(:normal, _phase, data) do
     step = %{phase: current_phase(data), outcome: :ok}
-    or_different(data, fn -> log_step(data, :stop, step) end)
+    or_fail_test(data, fn -> log_step(data, :stop, step) end)
   end
 
-  # Not what the program did, but what its golden test found.
-  def terminate({:shutdown, %ReplayError{message: message}}, _phase, data) do
-    log(data, :crash, %{phase: current_phase(data), outcome: :error, error: message})
+  # Not for the golden test to compare: it has failed already.
+  def terminate({:shutdown, error}, _phase, data) when is_exception(error) do
+    error = Exception.message(error)
+    log(data, :crash, %{phase: current_phase(data), outcome: :error, error: error})
   end
 
   def terminate(reason, _phase, data) do
@@ -651,7 +668,7 @@ defmodule Skein.Runtime.Agent do
       end
 
     step = %{phase: current_phase(data), outcome: :error, error: error}
-    or_different(data, fn -> log_step(data, :crash, step) end)
+    or_fail_test(data, fn -> log_step(data, :crash, step) end)
   end
 
   # ------------------------------------------------------------------
