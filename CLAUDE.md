@@ -53,9 +53,8 @@ mix format
 mix compile --warnings-as-errors
 
 mix skein.compile examples/hello.skein              # check one file
-mix skein.test path/to/project
+mix skein.test --json path/to/project
 mix skein.run examples/hello_http.skein
-mix skein.test -- --json path/to/project            # flags go after --
 mix skein.bench                                     # replays the recordings, calls no model
 
 cd docs/site && bun install && bunx astro build     # the site
@@ -119,8 +118,8 @@ every new project.
   whole module in a `skein` code block, there and on the site, must compile without a warning,
   unless a comment in it names the error it shows.
 - The tables in sections 2.3, 6 and 7 of the specification are compared with the code. A new error
-  code goes into section 7, `compiler/errors.md` on the site and
-  `conformance/freeze/diagnostics.json`.
+  code goes into section 7, `compiler/errors.md` on the site, `conformance/freeze/diagnostics.json`
+  and the list in `diagnostics_freeze_test.exs`.
 - `docs/ROADMAP.md` and `docs/STABILITY.md` are on the site too, with the same words. Change both.
 - Links between files, pages and headings must lead somewhere.
 

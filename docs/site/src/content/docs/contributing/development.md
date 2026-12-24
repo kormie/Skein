@@ -29,19 +29,21 @@ mix deps.get
 
 ### Building a Standalone Binary
 
-Skein uses [Burrito](https://github.com/burrito-elixir/burrito) to produce self-contained executables that bundle the Erlang runtime:
+Skein uses [Burrito](https://github.com/burrito-elixir/burrito) to produce self-contained executables that bundle the Erlang runtime. For this you also need [Zig](https://ziglang.org/download/) 0.15.2 and `xz` on your `PATH`:
 
 ```bash
-# Build for the current platform
-MIX_ENV=prod mix release skein
-
-# Build for a specific target
+# Build for one platform: linux, linux_arm, macos or macos_arm
 BURRITO_TARGET=linux MIX_ENV=prod mix release skein
-BURRITO_TARGET=macos MIX_ENV=prod mix release skein
-BURRITO_TARGET=macos_arm MIX_ENV=prod mix release skein
+
+# Build for all four
+MIX_ENV=prod mix release skein
 ```
 
-Binaries are written to `burrito_out/`. The entry point is `Skein.CLI.Main`, which dispatches subcommands (`compile`, `new`, `build`, `test`, `run`, `agents`, `mcp`, `lsp`, `trace`, `completions`, `version`, `help`).
+Binaries are written to `burrito_out/`, such as `burrito_out/skein_linux`. Copy yours to a folder on your `PATH` and name it `skein`.
+
+A binary unpacks itself when it runs for the first time, once for each version number. The number on `main` stays the same between releases, so run `skein maintenance uninstall` after you build again. Otherwise the old code keeps running.
+
+The entry point is `Skein.CLI.Main`, which dispatches subcommands (`compile`, `new`, `build`, `test`, `run`, `agents`, `mcp`, `lsp`, `trace`, `completions`, `version`, `help`).
 
 ## Project Layout
 

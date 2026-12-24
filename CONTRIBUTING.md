@@ -71,8 +71,6 @@ Running things:
 
 - `mix test apps/skein_lsp` from the root runs nothing and exits 0. Name the test folder:
   `mix test apps/skein_lsp/test/`.
-- Flags for the `mix skein.*` commands go after `--`, or Mix reads them itself:
-  `mix skein.test -- --json my_project`.
 
 Tests:
 
@@ -97,7 +95,8 @@ Compiler and runtime:
 - A string in a Core Erlang pattern must be built with `:cerl.c_binary`. A plain literal
   crashes the Erlang compiler.
 - A new diagnostic code also goes into section 7 of the spec, `compiler/errors.md` on the docs
-  site and `conformance/freeze/diagnostics.json`. Tests compare the three.
+  site, `conformance/freeze/diagnostics.json` and the list in `diagnostics_freeze_test.exs`.
+  Tests compare them.
 - `skein new` and `skein mcp` carry copies of `reference/agent-primer.md` and
   `docs/SKEIN_SPEC.md`, taken when the CLI is compiled. Editing those files changes the CLI.
 - `skein lsp` and `skein mcp` speak their protocol on stdout. Log to stderr.
