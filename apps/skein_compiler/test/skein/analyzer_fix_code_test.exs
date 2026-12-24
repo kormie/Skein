@@ -1,13 +1,10 @@
 defmodule Skein.AnalyzerFixCodeTest do
   @moduledoc """
-  Structured-error contract sweep for the analyzer.
+  Every error of the analyzer has a `fix_hint`. Its `fix_code` is Skein that can be
+  added or put in place of something, or nil when there is no such text. It is never a
+  remark that looks like a comment.
 
-  CLAUDE.md design constraint #5: every compiler error must carry a
-  `fix_hint`. `fix_code` is "Exact code to add or change" (spec §7) — it is
-  present when a concrete snippet or template can be derived and `nil`
-  otherwise (#313); it is never a prose placeholder dressed as a comment.
-  Each bad program below triggers a different analyzer error path; the
-  sweep asserts the contract holds for every error and warning produced.
+  Each bad program below gets a different error.
   """
   use ExUnit.Case, async: true
 
@@ -26,8 +23,7 @@ defmodule Skein.AnalyzerFixCodeTest do
     end
   end
 
-  # Each entry: {description, source} — every error the source produces
-  # must carry fix_hint and fix_code.
+  # {description, source}. Every error that the source gets is checked.
   @bad_programs [
     {"E0024 unknown type",
      """

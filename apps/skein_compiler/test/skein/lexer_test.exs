@@ -26,7 +26,7 @@ defmodule Skein.LexerTest do
       end
     end
 
-    test "resume is de-reserved and tokenizes as an ordinary identifier (#301)" do
+    test "resume is an ordinary identifier" do
       assert {:ok, [{:ident, {1, 1}, "resume"}, {:eof, _}]} = Lexer.tokenize("resume")
     end
   end
@@ -518,7 +518,7 @@ defmodule Skein.LexerTest do
   end
 
   describe "tokenize/1 - hello.skein example" do
-    test "tokenizes the Phase 1 acceptance example" do
+    test "tokenizes hello.skein" do
       source = """
       module Hello {
         fn greet(name: String) -> String {

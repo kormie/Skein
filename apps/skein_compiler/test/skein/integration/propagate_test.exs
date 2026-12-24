@@ -1,12 +1,10 @@
 defmodule Skein.Integration.PropagateTest do
   @moduledoc """
-  Runtime semantics of the `?` (propagate) operator (#290 / B1).
+  What `?` does when it runs.
 
-  On `Err`, `expr?` exits the ENCLOSING body immediately, returning the `Err`
-  tuple — it must never bind `{:error, e}` where a success value was expected
-  and keep executing. Proven from compiled BEAM modules in every expression
-  position: lets, arguments, match subjects/arms, nested blocks, chained
-  effects, tool implement bodies, and module handlers.
+  On `Err`, `expr?` leaves the body it is in at once and returns the `Err`. Nothing
+  after it is evaluated. The tests check this for `?` in every place an expression can
+  stand, in fns, tools and handlers.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -25,8 +23,7 @@ defmodule Skein.Integration.PropagateTest do
     end
   end
 
-  # A canary that raises if evaluated: `Err(..)!` lowers to erlang:error/1.
-  # Any test whose Err path reaches the canary blows up instead of returning.
+  # `Err(..)!` raises, so a test that evaluates this fails.
 
   describe "? early-returns from a fn on Err" do
     test "in a let binding — following statements never execute" do
@@ -227,8 +224,7 @@ defmodule Skein.Integration.PropagateTest do
 
   describe "? in test and scenario bodies" do
     test "a propagated Err FAILS the test instead of silently passing" do
-      # __test_N__ returns :ok on pass and only fails by raising — an
-      # early-returned Err would read as a pass, so the boundary re-raises.
+      # A test fails only by raising, so an `Err` that leaves its body must raise
       mod =
         compile!("""
         module PropTestBody {
@@ -291,16 +287,14 @@ defmodule Skein.Integration.PropagateTest do
       ok_req = %{body: ~s({"name":"Widget"})}
       refute match?({:error, _}, mod.__handler_0__(ok_req))
 
-      # Err path: req.json fails to decode; the handler must exit with the
-      # Err — previously it bound item = {:error, e} and kept executing.
+      # Err path: the body is no JSON, and the handler ends with that Err
       assert {:error, _} = mod.__handler_0__(%{body: "not json"})
     end
   end
 
   describe "a crash after a successful ?" do
-    # The body's `?` wrapper must hand every other exception on unchanged. It
-    # used to return the atom `badarg` instead, so a crashing handler answered
-    # 200 and a crashing agent sat idle.
+    # `?` puts a wrapper around the body, which must hand on every other exception
+    # unchanged. If it did not, a handler that crashed would answer 200.
     test "leaves a fn with its original class, reason and stacktrace" do
       mod =
         compile!("""

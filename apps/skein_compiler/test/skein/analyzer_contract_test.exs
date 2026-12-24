@@ -1,9 +1,8 @@
 defmodule Skein.AnalyzerContractTest do
   @moduledoc """
-  B6 (#295): tool `implement` bodies are checked against the tool's
-  `Result[output, error]` contract, scenario `implement` providers are checked
-  against their capability's provider contract, and purity (E0029) is
-  transitive through local function calls and references.
+  The body of a tool returns `Result[output, error]`, an `implement` block in a
+  scenario has the signature of its capability, and a `test` or an `implement` block
+  performs no effect, also not through a fn that it calls or refers to.
   """
   use ExUnit.Case, async: true
 
@@ -28,7 +27,7 @@ defmodule Skein.AnalyzerContractTest do
   # Tool implement bodies must return Result[output, error]
   # ------------------------------------------------------------------
 
-  describe "tool implement Result contract" do
+  describe "the body of a tool" do
     test "a bare string body is E0020 (must return a Result)" do
       errs =
         errors_with_code(
@@ -189,7 +188,7 @@ defmodule Skein.AnalyzerContractTest do
       assert Enum.any?(errs, fn e -> e.message =~ "note" and e.message =~ "String" end)
     end
 
-    test "the canonical match-on-effect body with Ok/Err arms is clean" do
+    test "a body that matches on an effect, with an arm for Ok and for Err, is accepted" do
       assert [] =
                analyze_errors("""
                module M {
@@ -260,7 +259,7 @@ defmodule Skein.AnalyzerContractTest do
   end
 
   describe "provider contract (E0038)" do
-    test "the canonical uuid provider is clean" do
+    test "a uuid block with the right signature is accepted" do
       source =
         uuid_scenario(
           ~s|implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-000000000001")! }|
@@ -374,7 +373,7 @@ defmodule Skein.AnalyzerContractTest do
              end)
     end
 
-    test "an implement block under a capability with no provider contract is E0038" do
+    test "an implement block under any other capability is E0038" do
       errs =
         errors_with_code(
           """
@@ -412,7 +411,7 @@ defmodule Skein.AnalyzerContractTest do
              end)
     end
 
-    test "the canonical http.out and model providers are clean" do
+    test "http.out and model blocks with the right signatures are accepted" do
       assert [] =
                errors_with_code(
                  """

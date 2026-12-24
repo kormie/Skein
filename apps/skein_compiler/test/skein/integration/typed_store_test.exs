@@ -1,9 +1,8 @@
 defmodule Skein.Integration.TypedStoreTest do
   @moduledoc """
-  Typed store tables end to end (C5/#255): the capability's record type
-  flows through the analyzer (typed signatures, argument checks), codegen
-  (the derived JSON Schema rides every `put`), and the runtime (schema-
-  checked writes; misses are `Err(StoreError.NotFound)`).
+  Typed store tables: the compiler checks calls against the record type of the table, and
+  the runtime checks every record that is written against its schema. A record that is not
+  there is `Err(StoreError.NotFound)`.
   """
   use ExUnit.Case, async: false
 

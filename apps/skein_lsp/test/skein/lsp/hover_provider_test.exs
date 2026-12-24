@@ -89,7 +89,6 @@ defmodule Skein.Lsp.HoverProviderTest do
 
       ast = parse_source(source)
 
-      # Hover on empty area
       hover = HoverProvider.hover(ast, source, %Position{line: 4, character: 0})
 
       # May return nil or a result for closing brace — either is fine
@@ -112,9 +111,7 @@ defmodule Skein.Lsp.HoverProviderTest do
       # "Hello" starts at col 7 on line 0
       hover = HoverProvider.hover(ast, source, %Position{line: 0, character: 7})
 
-      # This should match the module but we don't have explicit module hover
-      # It might return nil since module is not in find_in_declaration_list
-      # This is acceptable behavior
+      # There is no text for a module, so nil is right too
       assert hover == nil || hover.contents != nil
     end
   end

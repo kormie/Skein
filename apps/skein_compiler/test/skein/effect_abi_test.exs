@@ -1,9 +1,7 @@
 defmodule Skein.EffectABITest do
   @moduledoc """
-  Invariants of the authoritative effect-ABI registry (C1/#296), plus the
-  two-way spec §6 drift gate: every signature the registry pins must appear
-  verbatim in SKEIN_SPEC.md §6, and every effect signature line in §6 must
-  be pinned by the registry. Editing either side alone is a failure.
+  The list of effects in `Skein.EffectABI` fits together, and spec §6 has the same
+  signatures: every one in the list is in §6, and every one in §6 is in the list.
   """
   use ExUnit.Case, async: true
 
@@ -79,7 +77,7 @@ defmodule Skein.EffectABITest do
     end
   end
 
-  describe "spec §6 drift (two-way)" do
+  describe "spec §6" do
     # Effect signature lines inside §6 code fences: `ns.method(...) -> ...`
     # (also matches `store.<table>.method(...)` and `llm.json[T](...)`).
     # Trailing `-- comment` annotations are stripped before comparison.

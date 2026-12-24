@@ -2,11 +2,9 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Diagnostic-quality regressions found by the agent-writability benchmark
-  (#336): the natural wrong guesses (`Some(...)`/`None` in construction,
-  `input.<field>` in a tool implement body) must get hints that teach the
-  actual language model, and must never carry a machine-applicable fix
-  that makes the program worse.
+  Wrong guesses that people and models make often: `Some(...)` or `None` when they make
+  a record, and `input.<field>` in the body of a tool. The hint must explain how the
+  language works, and there must be no fix that makes the program worse.
   """
 
   defp check!(source) do
@@ -14,7 +12,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
     errors
   end
 
-  describe "Some/None in construction position (#336)" do
+  describe "Some/None in construction position" do
     test "Some(...) in a record literal explains the bare-inner-value rule" do
       errors =
         check!("""
@@ -32,7 +30,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
       assert error.message =~ "constructor"
       assert error.fix_hint =~ "bare inner value"
       assert error.fix_hint =~ "match patterns"
-      # Never a machine-applicable variant replacement (was: "Timeout").
+      # Not a variant of some enum that happens to be the closest name
       assert error.fix_code == nil
       assert error.edit_kind == nil
     end
@@ -69,7 +67,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
       assert error.fix_code == nil
     end
 
-    test "a user-declared Some variant still resolves normally" do
+    test "a variant called Some of an enum in the program is found" do
       errors =
         check!("""
         module M {
@@ -83,8 +81,8 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
     end
   end
 
-  describe "unknown constructors keep useful suggestions, drop far-fetched ones (#336)" do
-    test "a close misspelling still gets a machine-applicable replacement" do
+  describe "unknown constructors keep useful suggestions, drop far-fetched ones" do
+    test "a close misspelling gets a fix that can be applied" do
       errors =
         check!("""
         module M {
@@ -108,15 +106,13 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
         """)
 
       assert %{code: "E0010"} = error = Enum.find(errors, &(&1.message =~ "Frobnicate"))
-      # No declared or builtin variant is anywhere near "Frobnicate":
-      # suggesting one anyway (the old max-jaro pick) is a wrong
-      # machine-applicable edit.
+      # No variant is close to "Frobnicate", so any suggestion would be wrong
       assert error.fix_code == nil
       assert error.edit_kind == nil
     end
   end
 
-  describe "test-to-scenario steering (#336)" do
+  describe "an effect in a test" do
     test "E0029 fix_code is a Skein template with the expect wrapper" do
       errors =
         check!("""
@@ -132,7 +128,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
       assert %{code: "E0029"} = error = Enum.find(errors, &(&1.code == "E0029"))
       assert error.fix_code == "scenario \"...\" { expect { ... } }"
       assert error.fix_hint =~ "expect"
-      # `/* ... */` is not Skein comment syntax — never in fix_code (#313).
+      # `/* ... */` is no comment in Skein
       refute error.fix_code =~ "/*"
     end
 
@@ -154,7 +150,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
     end
   end
 
-  describe "input access in tool implement bodies (#336)" do
+  describe "input access in tool implement bodies" do
     test "input.<field> steers to the in-scope field names" do
       errors =
         check!("""
@@ -174,8 +170,7 @@ defmodule Skein.AnalyzerWritabilityDiagnosticsTest do
       assert error.message =~ "input"
       assert error.fix_hint =~ "directly in scope"
       assert error.fix_hint =~ "amount, rate_pct"
-      # No `let input = value` template — that shadows the field the
-      # body is reaching for with a contextual-keyword name.
+      # `let input = value` would hide the input that the body wants to read
       assert error.fix_code == nil
     end
 

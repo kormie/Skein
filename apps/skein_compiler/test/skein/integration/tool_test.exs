@@ -1,10 +1,6 @@
 defmodule Skein.Integration.ToolTest do
   @moduledoc """
-  End-to-end integration tests for Phase 6c tool features.
-
-  These tests compile Skein source code through the full pipeline
-  (lex → parse → analyze → codegen → BEAM) and exercise the resulting
-  modules against the tool runtime.
+  Programs with tools, compiled and run.
   """
   use ExUnit.Case, async: false
 
@@ -118,7 +114,6 @@ defmodule Skein.Integration.ToolTest do
 
   describe "tool.call from compiled Skein code" do
     test "calls a registered tool and returns result" do
-      # Register a tool in the runtime
       Skein.Runtime.Tool.register("Greet", %{}, fn input ->
         name = if is_binary(input), do: input, else: inspect(input)
         {:ok, %{greeting: "Hello, #{name}!"}}
@@ -372,19 +367,15 @@ defmodule Skein.Integration.ToolTest do
         }
         """)
 
-      # Functions work
       assert mod.helper(5) == 6
 
-      # Tool metadata works
       tools = mod.__tools__()
       assert length(tools) == 1
       assert hd(tools).name == "Compute"
 
-      # Handler metadata works
       handlers = mod.__handlers__()
       assert length(handlers) == 1
 
-      # Capabilities include tool.use
       caps = mod.__capabilities__()
       tool_caps = Enum.filter(caps, &(&1.kind == "tool.use"))
       assert length(tool_caps) == 1
@@ -392,7 +383,7 @@ defmodule Skein.Integration.ToolTest do
   end
 
   # ------------------------------------------------------------------
-  # Compiled implement blocks + module registration (issue #79)
+  # Compiled implement blocks + module registration
   # ------------------------------------------------------------------
 
   describe "tool implement blocks compiled to entry points" do
@@ -719,8 +710,8 @@ defmodule Skein.Integration.ToolTest do
     end
 
     test "ErrorName.from(cause) wraps the cause in an error variant" do
-      # `SearchError` must be declared in a tool `errors {}` block —
-      # otherwise `SearchError.from(...)` is a cross-module call (E0016).
+      # Without the `errors` block that declares it, `SearchError.from(...)` would be
+      # a call to another module (E0016)
       mod =
         compile!("""
         module VariantFrom {
@@ -843,10 +834,8 @@ defmodule Skein.Integration.ToolTest do
         }
         """)
 
-      # Tool call works
       assert {:ok, %{result: "computed_test"}} = mod.invoke("test")
 
-      # Tool metadata still works
       tools = mod.__tools__()
       assert length(tools) == 1
       assert hd(tools).name == "Compute"

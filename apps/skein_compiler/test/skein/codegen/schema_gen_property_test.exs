@@ -2,9 +2,8 @@ defmodule Skein.CodeGen.SchemaGenPropertyTest do
   @moduledoc """
   Property tests for JSON Schema generation.
 
-  Core invariant (CLAUDE.md design constraint #3): every named type must be
-  derivable to JSON Schema. These properties generate arbitrary type shapes
-  and assert the derived schemas are well-formed and JSON-serializable.
+  Every named type has a JSON Schema. The properties make types of any shape and check
+  that the schema is well formed and can be written as JSON.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -118,8 +117,8 @@ defmodule Skein.CodeGen.SchemaGenPropertyTest do
   end
 
   property "Option keeps the inner type's schema plus the optional marker" do
-    # The inner type still drives JSON-Schema validation; the marker tells the
-    # decode boundary to coerce the field to Some/None (skein-testing#32).
+    # A validator uses the type. The mark is for Skein's own decoder, which makes
+    # Some or None of the value.
     check all(inner <- type_gen()) do
       assert SchemaGen.type_to_schema(type_ref("Option", [inner])) ==
                Map.put(SchemaGen.type_to_schema(inner), "x-skein-optional", true)

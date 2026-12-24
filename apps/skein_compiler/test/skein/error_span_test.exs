@@ -1,12 +1,10 @@
 defmodule Skein.ErrorSpanTest do
   @moduledoc """
-  Contract sweep for machine-applicable fixes (issue #150).
+  The place and the fix of every error and warning.
 
-  Every error/warning the compiler emits is checked against the span +
-  edit_kind invariants, and every code that promises a machine-applicable
-  fix is pinned by actually APPLYING the fix (via the reference
-  `Skein.Error.Edit` implementation) and asserting the error disappears
-  on recompile.
+  The span and the `edit_kind` of each must fit together. Where a code promises a fix
+  that can be applied, the test applies it with `Skein.Error.Edit` and compiles again:
+  the error must be gone.
   """
   use ExUnit.Case, async: true
 
@@ -16,8 +14,7 @@ defmodule Skein.ErrorSpanTest do
   # Helpers
   # ------------------------------------------------------------------
 
-  # Full pipeline: returns every diagnostic the source produces at its
-  # first failing stage (mirroring Compiler.check_file's collection).
+  # What the first stage that refuses the source reports
   defp diagnostics(source) do
     case Skein.Lexer.tokenize(source) do
       {:error, errors} ->
@@ -51,8 +48,8 @@ defmodule Skein.ErrorSpanTest do
     end
 
     if error.fix_code do
-      # fix_code is "Exact code to add or change" (spec §7): applicable Skein
-      # or a template — never a prose placeholder dressed as a comment (#313).
+      # fix_code is code or a template (spec §7), not a remark that looks like a
+      # comment
       refute error.fix_code =~ ~r{\A\s*//},
              "#{label}: fix_code must be applicable Skein or nil, " <>
                "got placeholder #{inspect(error.fix_code)}"
@@ -74,7 +71,6 @@ defmodule Skein.ErrorSpanTest do
       end
     end
 
-    # The struct (including span/edit_kind) must survive JSON encoding
     assert {:ok, _} = Jason.decode(Error.to_json(error)), "#{label}: JSON round-trip"
   end
 
@@ -253,11 +249,10 @@ defmodule Skein.ErrorSpanTest do
   end
 
   # ------------------------------------------------------------------
-  # Placeholder-free fix_code (#313): where no applicable snippet can be
-  # derived, fix_code is nil and the guidance lives in fix_hint.
+  # Where there is no code to suggest, fix_code is nil and the hint says what to do
   # ------------------------------------------------------------------
 
-  describe "fix_code placeholder removal (#313)" do
+  describe "an error without code to suggest" do
     test "E0020 with no derivable snippet leaves fix_code nil" do
       errors = diagnostics("module M { fn f() -> Bool { 1 && true } }")
       error = Enum.find(errors, &(&1.code == "E0020"))
@@ -275,9 +270,7 @@ defmodule Skein.ErrorSpanTest do
       assert error.fix_code == ~s("${a}${b}")
     end
 
-    test "the retired E0020 enrichment no longer fabricates a fix_code" do
-      # Provider return mismatch constructs E0020 with fix_code: nil; the old
-      # enrichment pass rewrote that nil into "// Change expression type to X".
+    test "a wrong return type of an implement block has a hint and no fix_code" do
       source = """
       module M {
         capability tool.use(Ids.New)
@@ -305,8 +298,7 @@ defmodule Skein.ErrorSpanTest do
       }
       """
 
-      # The enrichment pass only runs when the compiler threads source lines,
-      # so this must go through the full compile path, not diagnostics/1.
+      # Through the whole compiler, which also gives the analyzer the source text
       assert {:error, errors} = Skein.Compiler.compile_string(source)
       e0020s = Enum.filter(errors, &(&1.code == "E0020"))
 
@@ -316,8 +308,8 @@ defmodule Skein.ErrorSpanTest do
   end
 
   # ------------------------------------------------------------------
-  # Machine-applicable codes: span + edit_kind REQUIRED, and applying
-  # the fix resolves the error.
+  # Fixes that can be applied: they have a span and an edit_kind, and afterwards the
+  # error is gone
   # ------------------------------------------------------------------
 
   # {label, source, code that must be machine-applicable}

@@ -1,14 +1,11 @@
 defmodule Skein.LlmSchemaFlowTest do
   @moduledoc """
-  Verifies that the JSON Schema derived from a `type` declaration flows
-  into `llm.json[T]` requests — from module functions and from nested
-  agent phase handlers (issue #70).
+  The JSON Schema of `T` in `llm.json[T]` gets to the model, from a fn of a module and
+  from a phase handler of an agent in it.
   """
   use ExUnit.Case, async: false
 
-  # Generated and loaded at test runtime by the Skein compiler — does not
-  # exist when this file is compiled. Scoped exception; other undefined
-  # module references still warn.
+  # The Skein compiler makes this module when the test runs
   @compile {:no_warn_undefined, Skein.Agent.SchemaFromAgent.Decider}
 
   alias Skein.Compiler
@@ -23,7 +20,7 @@ defmodule Skein.LlmSchemaFlowTest do
     @impl true
     def json(_model, _system, _input, schema) do
       :persistent_term.put({__MODULE__, :captured_schema}, schema)
-      # A schema-complete response — llm.json[T] validates it since C3 (#298).
+      # Has every field, because llm.json[T] checks the answer
       {:ok, %{"action" => "approve", "amount" => 0}}
     end
 
@@ -94,10 +91,8 @@ defmodule Skein.LlmSchemaFlowTest do
       }
       """)
 
-    # Use the deterministic test backend, which synthesizes a value shaped
-    # like the schema. The nested field must be inlined in the schema so the
-    # backend produces a nested object (not an empty map) and the runtime
-    # coerces it to atom keys — otherwise `o.inner.a` crashes with a KeyError.
+    # The test backend makes a value from the schema. The inner object is only
+    # there, with its field, if the schema describes it.
     Skein.Runtime.Llm.set_backend(Skein.Runtime.Llm.TestBackend)
 
     assert mod.run("anything") == "test"

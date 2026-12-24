@@ -1,17 +1,12 @@
 defmodule Skein.AnalyzerUnresolvedTest do
   @moduledoc """
-  B4 (#293): every unresolved reference is a structured analyzer error at the
-  site itself — never a silent `:unknown` that reaches a codegen fallback and
-  fails BEAM compilation with an unbound Core variable.
+  A name that nothing declares is an error where it is written. It must not get to the
+  code generator, where it becomes a variable that does not exist, and the Erlang
+  compiler refuses the module.
 
-  Before B4, unknown `&fn` references, unknown bare calls off the boundary
-  path, bare fn names used as values, and unknown store-table methods were all
-  accepted by the analyzer and died in `:compile.forms/2` with
-  `{:unbound_var, ...}` surfaced as a raw E0001.
-
-  The Skein module name (`UnresolvedM`) must stay unique to this file:
-  this async suite runs compiled code, and a shared name gets purge-killed
-  by other suites' `:code.load_binary` reloads (#338).
+  The module that these tests compile has a name that no other test file uses (`UnresolvedM`).
+  The tests run at the same time as others, and loading a module of the same name twice
+  kills a process that still runs the first version.
   """
   use ExUnit.Case, async: true
 
@@ -270,7 +265,7 @@ defmodule Skein.AnalyzerUnresolvedTest do
     end
   end
 
-  describe "bare Ok/Err as values (E0020, #309)" do
+  describe "bare Ok/Err as values (E0020)" do
     test "a bare Ok value binding is rejected with the constructor fix" do
       errs =
         errors("""
@@ -305,7 +300,7 @@ defmodule Skein.AnalyzerUnresolvedTest do
       assert Enum.any?(errs, fn e -> e.code == "E0020" and e.message =~ "Err" end)
     end
 
-    test "a bare Ok flowing into a dynamic seam is rejected at the site" do
+    test "a bare Ok is an error also where any type is accepted" do
       errs =
         errors("""
         module UnresolvedM {

@@ -1,12 +1,11 @@
 defmodule Skein.Integration.RecordLiteralTest do
   @moduledoc """
-  End-to-end tests for nominal record-literal construction:
-  `TypeName { field: expr, ... }`. Covers parsing, analyzer field checking,
-  and codegen (the value is an atom-keyed map that field access reads back).
+  `TypeName { field: expr, ... }` makes a record: parsing, the checks of the fields, and
+  the value that comes out.
 
-  The Skein module name (`RecordLitM`) must stay unique to this file:
-  this async suite runs compiled code, and a shared name gets purge-killed
-  by other suites' `:code.load_binary` reloads (#338).
+  The module that these tests compile has a name that no other test file uses (`RecordLitM`).
+  The tests run at the same time as others, and loading a module of the same name twice
+  kills a process that still runs the first version.
   """
   use ExUnit.Case, async: true
 
@@ -58,8 +57,7 @@ defmodule Skein.Integration.RecordLiteralTest do
     end
 
     test "match on an upper-ident subject still parses as a match, not a record literal" do
-      # Arms are patterns (`Variant -> ...`), never `ident :`, so the
-      # disambiguation keeps this a Match node.
+      # After the `{` comes an arm (`Variant -> ...`) and not a field (`name:`)
       source = """
       module RecordLitM {
         enum Color {
@@ -118,8 +116,7 @@ defmodule Skein.Integration.RecordLiteralTest do
     end
 
     test "a present Option field takes the bare inner value" do
-      # There is no `Some(...)` constructor: presence implies Some, exactly
-      # like JSON decode (#294 / B5). The literal supplies the inner value.
+      # There is no `Some(...)`: a field that is there is Some of its value
       assert [] =
                errors("""
                module RecordLitM {
@@ -144,9 +141,7 @@ defmodule Skein.Integration.RecordLiteralTest do
     end
 
     test "an already-Option-typed value cannot fill an Option field directly" do
-      # The field slot takes the bare inner value (codegen wraps it); an
-      # Option value must be matched/unwrapped first, or the runtime would
-      # double-wrap it.
+      # The field wants the bare value, so an Option would become Some of an Option
       errs =
         errors("""
         module RecordLitM {
@@ -219,7 +214,7 @@ defmodule Skein.Integration.RecordLiteralTest do
       assert mod.sum(3, 4) == 7
     end
 
-    test "absent Option fields are constructed as None (total records, #294)" do
+    test "an optional field that is left out is None" do
       mod =
         case Compiler.compile_string("""
              module RecordLitM {

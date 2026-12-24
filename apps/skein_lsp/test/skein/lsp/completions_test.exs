@@ -46,8 +46,7 @@ defmodule Skein.Lsp.CompletionsTest do
 
       labels = items |> Enum.map(& &1.label) |> Enum.sort()
 
-      # Spec section 4.2 — the implemented constraint annotations. Nothing
-      # unimplemented (@pattern/@optional/@deprecated) may be offered.
+      # The annotations of spec section 4.2, and no others
       assert labels ==
                Enum.sort([
                  "@min",

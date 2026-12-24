@@ -485,7 +485,7 @@ defmodule Skein.ParserTest do
       assert %AST.Block{expressions: [%AST.UnaryOp{op: :propagate}]} = fn_decl.body
     end
 
-    test "method!(args) is a structured error pointing at the postfix form (#268)" do
+    test "method!(args) is a structured error pointing at the postfix form" do
       source = "module M { fn f(id: String) -> Int { store.users.get!(id) } }"
 
       assert {:error, [error]} = parse(source)
@@ -494,7 +494,7 @@ defmodule Skein.ParserTest do
       assert error.fix_hint =~ "after the closing"
     end
 
-    test "method?(args) is a structured error pointing at the postfix form (#268)" do
+    test "method?(args) is a structured error pointing at the postfix form" do
       source = "module M { fn f(k: String) -> Int { memory.get?(k) } }"
 
       assert {:error, [error]} = parse(source)
@@ -502,7 +502,7 @@ defmodule Skein.ParserTest do
       assert error.message =~ "get(...)?"
     end
 
-    test "chained postfix after a postfix-unwrapped call continues the chain (#268)" do
+    test "chained postfix after a postfix-unwrapped call continues the chain" do
       source = "module M { fn f(id: String) -> Int { store.users.get(id)!.name } }"
 
       assert {:ok, %AST.Module{declarations: [fn_decl]}} = parse(source)
@@ -529,7 +529,7 @@ defmodule Skein.ParserTest do
              } = fn_decl.body
     end
 
-    test "a second unwrap can follow a chained call (#268)" do
+    test "a second unwrap can follow a chained call" do
       source = "module M { fn f(k: String) -> Int { memory.get(k)!.load()!.value } }"
 
       assert {:ok, %AST.Module{declarations: [fn_decl]}} = parse(source)
@@ -798,7 +798,7 @@ defmodule Skein.ParserTest do
     end
   end
 
-  describe "parse/1 - the hello.skein Phase 1 acceptance example" do
+  describe "parse/1 - hello.skein" do
     test "parses the complete hello.skein example" do
       source = """
       module Hello {
@@ -824,19 +824,16 @@ defmodule Skein.ParserTest do
 
       [greet, add, classify] = decls
 
-      # greet function
       assert %AST.Fn{name: "greet"} = greet
       assert [%AST.Field{name: "name", type: %AST.TypeRef{name: "String"}}] = greet.params
       assert %AST.TypeRef{name: "String"} = greet.return_type
       assert %AST.Block{expressions: [%AST.StringLit{segments: segments}]} = greet.body
       assert [{:literal, "Hello, "}, {:interpolation, _}, {:literal, "!"}] = segments
 
-      # add function
       assert %AST.Fn{name: "add"} = add
       assert length(add.params) == 2
       assert %AST.Block{expressions: [%AST.BinaryOp{op: :+}]} = add.body
 
-      # classify function
       assert %AST.Fn{name: "classify"} = classify
       assert %AST.Block{expressions: [%AST.Match{} = match]} = classify.body
       assert %AST.BinaryOp{op: :>} = match.subject
@@ -1017,7 +1014,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Agent declarations (Phase 6a)
+  # Agent declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - agent declarations" do
@@ -1320,7 +1317,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Tool declarations (Phase 6c)
+  # Tool declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - tool declarations" do
@@ -1578,7 +1575,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # tool.call, tool.list, tool.schema expressions (Phase 6c)
+  # tool.call, tool.list, tool.schema expressions
   # ------------------------------------------------------------------
 
   describe "parse/1 - tool expressions" do
@@ -1661,7 +1658,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Type-parameterized calls: llm.json[T](...) (Phase 6c completion)
+  # Type-parameterized calls: llm.json[T](...)
   # ------------------------------------------------------------------
 
   describe "parse/1 - type-parameterized calls" do
@@ -1722,7 +1719,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Test declarations (Phase 7)
+  # Test declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - test declarations" do
@@ -1815,7 +1812,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario declarations (Phase 8a)
+  # Scenario declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - scenario declarations" do
@@ -1950,7 +1947,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Scenario capability envelopes + implement blocks (#280, Wave 2)
+  # Scenario capability envelopes and implement blocks
   # ------------------------------------------------------------------
 
   describe "parse/1 - scenario capability envelopes" do
@@ -2007,7 +2004,6 @@ defmodule Skein.ParserTest do
       # The tool envelope itself has no implement block (only nested caps).
       assert tool_env.implement == nil
 
-      # expect body is preserved.
       assert %AST.Block{} = scenario.expect_body
     end
 
@@ -2108,7 +2104,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Golden declarations (Phase 8a)
+  # Golden declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - golden declarations" do
@@ -2177,7 +2173,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Queue handler declarations (Phase 8e)
+  # Queue handler declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - queue handler declarations" do
@@ -2261,7 +2257,7 @@ defmodule Skein.ParserTest do
   end
 
   # ------------------------------------------------------------------
-  # Schedule handler declarations (Phase 8e)
+  # Schedule handler declarations
   # ------------------------------------------------------------------
 
   describe "parse/1 - schedule handler declarations" do
@@ -3009,10 +3005,7 @@ defmodule Skein.ParserTest do
     end
   end
 
-  describe "structured error contract — fix_code" do
-    # CLAUDE.md design constraint #5: every compiler error carries fix_hint
-    # AND fix_code so agents can apply fixes mechanically.
-
+  describe "every error has a fix_hint and a fix_code" do
     test "expect/3 'expected token' errors include insertable fix_code" do
       # Missing closing brace on the module
       assert {:error, [error]} = parse("module M { fn f() -> Int { 1 }")
@@ -3064,8 +3057,8 @@ defmodule Skein.ParserTest do
   end
 
   describe "targeted missing-token errors" do
-    # Issue #83: a known section/entry name followed by the wrong token must
-    # name the actual problem (the missing token), not re-list alternatives.
+    # After the name of a section that exists, the error is the missing token, not a
+    # list of sections.
 
     test "tool description missing its colon gets a targeted error" do
       source = """
