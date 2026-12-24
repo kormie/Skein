@@ -60,6 +60,7 @@ defmodule Skein.Analyzer do
   ### Capability (E004x)
   - E0044: Unknown capability kind
   - E0048: Capability limited to a target that no call can name (a host written as a URL, a pattern, a text that is not fixed)
+  - E0052: Part of a scenario that has no effect (a stand-in, a capability, or a tool envelope that no call uses)
 
   ### Warnings (W000x)
   - W0001: Unused binding
@@ -438,7 +439,7 @@ defmodule Skein.Analyzer do
     errors = errors ++ check_tool_implement_inference(ast.declarations, env)
 
     # Pass 2f: What each scenario declares against what its code does.
-    errors = errors ++ Scenarios.check(ast.declarations, env)
+    errors = errors ++ Scenarios.check(ast.declarations, env, declaration_errors == [])
 
     # Pass 2g: Purity of `test` bodies and scenario `implement` providers (#273)
     # — `test` is for pure unit tests (effects belong in `scenario`); provider
@@ -4939,6 +4940,19 @@ defmodule Skein.Analyzer do
   end
 
   def span_from_meta(_, _), do: nil
+
+  # Where `text` is written, for a node whose meta is at its start or, for a dotted
+  # name, at its last part. nil if the source has something else there.
+  @doc false
+  def span_of_text(%{line: line, col: col}, text, env) do
+    last_part = text |> String.split(".") |> List.last() |> String.length()
+
+    Enum.find_value([col, col - String.length(text) + last_part], fn start ->
+      if start > 0 and
+           String.slice(source_line(env, line, ""), start - 1, String.length(text)) == text,
+         do: Error.span(line, start, String.length(text))
+    end)
+  end
 
   # Insertion point for a new `capability` line: directly under the last
   # declaration the module/agent already has (matching its indentation),

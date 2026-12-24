@@ -40,13 +40,14 @@ defmodule Skein.FixCodeSyntaxTest do
   end
 
   # The template of a scenario envelope, once in a scenario, is what is asked for.
+  # This scenario only makes no call that it could be for (E0052).
   defp envelope?(text) do
     {:ok, %{errors: errors}} =
       Skein.Compiler.check_string(
         ~s|module M { scenario "s" { #{text} expect { assert 1 == 1 } } }|
       )
 
-    errors == []
+    Enum.all?(errors, &(&1.code == "E0052"))
   end
 
   # Checks each fix for this program and returns how many there were.

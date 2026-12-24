@@ -427,11 +427,12 @@ defmodule Skein.Analyzer.Capabilities do
   @doc "The declaration of a capability of this kind for a target, or for several names."
   @spec declaration(String.t(), String.t() | [String.t()]) :: String.t()
   def declaration(capability, names) do
-    "capability #{capability}(#{names |> List.wrap() |> Enum.map_join(", ", &~s|"#{escape(&1)}"|)})"
+    "capability #{capability}(#{names |> List.wrap() |> Enum.map_join(", ", &quoted/1)})"
   end
 
-  # The text as it is written between quotes in Skein source.
-  defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))
+  @doc "A text as it is written in Skein source, with its quotes."
+  @spec quoted(String.t()) :: String.t()
+  def quoted(text), do: ~s|"#{String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))}"|
 
   # What the declarations of a kind allow, read the way the runtime reads them:
   # one with no parameters allows any target, and `model` names its model last.

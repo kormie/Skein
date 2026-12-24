@@ -461,12 +461,27 @@ started it.
 
 A stand-in answers for the target that its capability names, and for no other:
 `capability http.out("api.stripe.com") { ... }` answers for that host. Without a target it answers every
-call of its kind. For several hosts or models, write a capability for each.
+call of its kind. For several hosts or models, write a capability for each. No two capabilities in one
+place can be for the same call: one for a host next to one for every host is an error (`E0052`), so
+which of them answers is never a question.
 
 **What must be declared (`E0028`).** Every tool that a scenario calls has an envelope. The envelope
 declares each host and model that the tool uses, each tool that it calls, and `uuid` and `instant`.
 A call counts wherever it is written, also in the functions of the module that the scenario or the tool
 uses. The effects that a scenario has itself need no declaration.
+
+**What is declared must count (`E0052`).** A capability or an envelope that no call can use is an error.
+A test would otherwise pass without the thing that its text says it depends on. It is an error when:
+
+- no call in its place is for it: the host or the model is another one, the tool is never called, or
+  the call is made in a tool and the stand-in is outside the envelope of that tool;
+- another one in the same place is for the same calls;
+- it is a stand-in for a model that is only used by `llm.embed`, which does not ask a stand-in;
+- it is an envelope that does not name its tool;
+- it is inside a capability that is not `tool.use`.
+
+A call to a host, model or tool that the program computes may be for any of them. So may the calls of a
+tool of another module, which the compiler does not see.
 
 A capability without an `implement` block gets the default of the test runner (below). A default never
 takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
@@ -1316,6 +1331,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
+| E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()` |

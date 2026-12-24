@@ -131,6 +131,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | `E0013` | Target not declared | Inserts a `capability ...` line for the host, model, topic, or queue in the call |
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
+| `E0052` | Stand-in or envelope in a scenario that no call uses | Writes the host, model, or tool that is called, if only one can be meant |
 | `W0002` | Unused capability | Deletes the unused declaration, with its lines when nothing else is on them |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 
