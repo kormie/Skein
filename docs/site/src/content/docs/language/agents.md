@@ -79,7 +79,7 @@ enum Phase {
 The Skein analyzer validates transitions at compile time:
 
 - **Invalid transition (E0030):** Transitioning to a phase that is not in the current phase's declared target list is a compile error. With the enum above, `transition(Phase.Failed)` inside `on phase(Phase.Analyze)` is an E0030 error because `Failed` is not in `Analyze`'s target list (`Analyze -> [Refund, Done]`). The hint names the phases that are allowed. Adding the arrow to the enum would also make the error go away, but that changes the rules of the agent, so the compiler labels that fix `rules`.
-- **Unreachable phase (E0031):** A phase that no other phase can transition to (and isn't the start target) generates a warning.
+- **Phase that is never reached (E0031):** Follow the arrows from the phases that `on start` goes to. A phase that you do not come to gets a warning. If `on start` calls `suspend`, a resume can go to any phase, so none gets one.
 - **Missing phase handler (E0032):** Every phase variant must have a corresponding `on phase(Phase.X)` handler.
 - **Handler without a phase (E0030):** An `on phase(Phase.X)` for a phase that is not in the enum would never run.
 - **Second handler (E0011):** A phase has one handler, and an agent has one `on start`.
@@ -99,7 +99,9 @@ handler http POST "/orders/:id" (req) -> {
 
 This works in the functions, handlers and tools of the module that declares the agent, and in its agents. It needs `capability process.spawn`, and the arguments are checked like those of any call.
 
-`start` returns `Result[String, String]`. `Ok` holds the id of the agent. The events of the agent and the keys of its memory have the same id, so give it to whoever asked, and they can find the agent again.
+Another module can call a [tool](/Skein/language/tools/) of that module which starts the agent. An agent in a file of its own has no module that could do it. Only [Elixir code](/Skein/runtime/agents/#starting-an-agent) can start it, or the agent itself. If your program has to start it, put the agent inside a module.
+
+`start` returns `Result[String, String]`. `Ok` holds the id of the agent. Every event of the agent has the same id, so give it to whoever asked, and they can find the agent again.
 
 The call returns when `on start` has run. The phases run after that, and nobody waits for them: the handler above answers at once, even if the first phase calls a model that takes half a minute. When the agent crashes later, its caller does not notice, and the agent is not started again. An agent that must always be there belongs in a [supervisor](#supervision).
 
@@ -368,7 +370,9 @@ agent SessionTracker {
 }
 ```
 
-Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, key}`.
+Every agent has a memory of its own, also when two agents of the same kind run at the same time. No other code can read or list its keys. The work that an agent gives to `process.spawn` or `timer.*` uses the memory of that agent. A tool does not, whoever calls it: handlers, the functions that they call, and tools share one memory. So give a tool what it needs in its input.
+
+Each namespace requires a `memory.kv` capability declaration. Memory is backed by a single ETS table (`:skein_memory`) keyed by `{namespace, agent, key}`.
 
 ## Events
 

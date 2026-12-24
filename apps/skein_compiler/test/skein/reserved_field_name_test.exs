@@ -242,7 +242,7 @@ defmodule Skein.ReservedFieldNameTest do
   test "a word that is a call, without its parentheses: the error shows the call" do
     source = "agent A { on start() -> { stop } }"
     assert [error] = errors(source)
-    assert error.message == "Expected an expression, got 'stop'"
+    assert error.message == "Missing '()' after 'stop'"
     assert error.fix_hint =~ "Write stop(). A field with this name is read after a dot"
     assert {:ok, fixed} = Skein.Error.Edit.apply_fix(source, error)
     assert fixed == "agent A { on start() -> { stop() } }"

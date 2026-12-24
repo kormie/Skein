@@ -189,6 +189,8 @@ module AgentService {
 
 `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
 
+A tool finds the same `memory` whoever calls it. It does not see the [memory of an agent](/Skein/language/agents/#memory) that calls it, so pass it what it needs.
+
 ### Capability Required
 
 Tool calls require a `capability tool.use(ToolName)` declaration. Without it, the analyzer produces error E0012. If the module declares other tools but not this one, the error is E0014.

@@ -2,10 +2,17 @@ defmodule Skein.Runtime.Memory do
   @moduledoc """
   Runs `memory.put`, `memory.get`, `memory.delete` and `memory.list` of a Skein program.
 
-  The values are in one ETS table, under `{namespace, key}`. They are gone when the VM
-  stops. The namespace is the one that `capability memory.kv("...")` names: the program does
-  not write it in the call, the compiler passes it. In an agent, the key also gets the name
-  and the id of the agent, so that two agents never see each other's values.
+  The values are in one ETS table, under `{namespace, agent, key}`. They are gone when the
+  VM stops. The namespace is the one that `capability memory.kv("...")` names: the program
+  does not write it in the call, the compiler passes it. The agent is the name and the id of
+  the agent that the code works for, or `{nil, nil}`. So an agent sees only its own values,
+  and code outside agents sees none of theirs. In the event log the name and the id are in
+  front of the key.
+
+  Which agent that is, is in the process dictionary. The work that an agent gives to
+  another process still belongs to the agent, so `process.spawn` and `timer.*` hand the
+  agent on with `bind/1`. A tool does not belong to the agent that calls it, although it
+  runs in the same process, so `tool.call` runs it with `outside_agents/1`.
 
   Names stay strings all the way. An atom for each would be a leak, because the VM never
   frees atoms.
@@ -40,15 +47,14 @@ defmodule Skein.Runtime.Memory do
     Trace.with_span(%{kind: :memory, method: :put, namespace: namespace}, fn ->
       case check_memory_capability(namespace, capabilities) do
         :ok ->
-          scoped = scope_key(key)
           ensure_table()
-          :ets.insert(@table, {{namespace, scoped}, value})
+          :ets.insert(@table, {{namespace, agent(), key}, value})
 
           EventStore.append(%{
             kind: :state_change,
             namespace: namespace,
             operation: :put,
-            key: scoped,
+            key: logged_key(agent(), key),
             value: json
           })
 
@@ -71,11 +77,10 @@ defmodule Skein.Runtime.Memory do
     Trace.with_span(%{kind: :memory, method: :get, namespace: namespace}, fn ->
       case check_memory_capability(namespace, capabilities) do
         :ok ->
-          scoped = scope_key(key)
           ensure_table()
 
-          case :ets.lookup(@table, {namespace, scoped}) do
-            [{{^namespace, ^scoped}, value}] -> {:ok, value}
+          case :ets.lookup(@table, {namespace, agent(), key}) do
+            [{_key, value}] -> {:ok, value}
             [] -> {:error, :not_found}
           end
 
@@ -95,15 +100,14 @@ defmodule Skein.Runtime.Memory do
     Trace.with_span(%{kind: :memory, method: :delete, namespace: namespace}, fn ->
       case check_memory_capability(namespace, capabilities) do
         :ok ->
-          scoped = scope_key(key)
           ensure_table()
-          :ets.delete(@table, {namespace, scoped})
+          :ets.delete(@table, {namespace, agent(), key})
 
           EventStore.append(%{
             kind: :state_change,
             namespace: namespace,
             operation: :delete,
-            key: scoped
+            key: logged_key(agent(), key)
           })
 
           {:ok, key}
@@ -115,8 +119,8 @@ defmodule Skein.Runtime.Memory do
   end
 
   @doc """
-  Returns the keys that start with `prefix`. An agent gets only its own, without its name
-  and id.
+  Returns the keys that start with `prefix`. An agent gets only its own, and code outside
+  agents gets none of theirs.
   """
   @spec list(String.t(), String.t(), [map()]) :: [String.t()] | {:error, {:denied, String.t()}}
   def list(namespace, prefix, capabilities)
@@ -126,22 +130,9 @@ defmodule Skein.Runtime.Memory do
         :ok ->
           ensure_table()
 
-          instance_prefix = agent_prefix()
-
-          :ets.match(@table, {{namespace, :"$1"}, :_})
-          |> Enum.map(fn [key] -> key end)
-          |> Enum.filter(fn key ->
-            in_scope =
-              if instance_prefix, do: String.starts_with?(key, instance_prefix), else: true
-
-            unscoped =
-              if instance_prefix && in_scope,
-                do: String.replace_prefix(key, instance_prefix, ""),
-                else: key
-
-            in_scope && (prefix == "" || prefix == "*" || String.starts_with?(unscoped, prefix))
-          end)
-          |> Enum.map(&unscope_key/1)
+          for [key] <- :ets.match(@table, {{namespace, agent(), :"$1"}, :_}),
+              prefix == "*" or String.starts_with?(key, prefix),
+              do: key
 
         {:error, reason} ->
           {:error, {:denied, reason}}
@@ -150,12 +141,28 @@ defmodule Skein.Runtime.Memory do
   end
 
   @doc """
+  Returns a function that runs `fun` with the memory of the agent that calls `bind/1`, for
+  work that it gives to another process. Outside an agent it changes nothing.
+  """
+  @spec bind((-> result)) :: (-> result) when result: var
+  def bind(fun) when is_function(fun, 0) do
+    agent = agent()
+    fn -> as(agent, fun) end
+  end
+
+  @doc """
+  Runs `fun` with the memory that all code outside agents uses, also in an agent.
+  """
+  @spec outside_agents((-> result)) :: result when result: var
+  def outside_agents(fun) when is_function(fun, 0), do: as({nil, nil}, fun)
+
+  @doc """
   Deletes everything in a namespace, for tests.
   """
   @spec clear(String.t()) :: :ok
   def clear(namespace) when is_binary(namespace) do
     ensure_table()
-    :ets.match_delete(@table, {{namespace, :_}, :_})
+    :ets.match_delete(@table, {{namespace, :_, :_}, :_})
     :ok
   end
 
@@ -180,40 +187,27 @@ defmodule Skein.Runtime.Memory do
     )
   end
 
-  defp scope_key(key) do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
-      {name, id} when is_binary(name) and is_binary(id) ->
-        "#{name}:#{id}:#{key}"
+  # The name and the id of the agent that is calling. Both are `nil` outside an agent.
+  defp agent, do: {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)}
 
-      _ ->
-        key
+  defp put_agent({name, id}) do
+    Process.put(:skein_agent_name, name)
+    Process.put(:skein_agent_instance_id, id)
+  end
+
+  defp as(agent, fun) do
+    before = agent()
+    put_agent(agent)
+
+    try do
+      fun.()
+    after
+      put_agent(before)
     end
   end
 
-  # The key as the program wrote it.
-  defp unscope_key(scoped_key) do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
-      {name, id} when is_binary(name) and is_binary(id) ->
-        prefix = "#{name}:#{id}:"
-
-        if String.starts_with?(scoped_key, prefix) do
-          String.replace_prefix(scoped_key, prefix, "")
-        else
-          scoped_key
-        end
-
-      _ ->
-        scoped_key
-    end
-  end
-
-  # What the keys of the agent that is calling start with. `nil` outside an agent.
-  defp agent_prefix do
-    case {Process.get(:skein_agent_name), Process.get(:skein_agent_instance_id)} do
-      {name, id} when is_binary(name) and is_binary(id) -> "#{name}:#{id}:"
-      _ -> nil
-    end
-  end
+  defp logged_key({nil, nil}, key), do: key
+  defp logged_key({name, id}, key), do: "#{name}:#{id}:#{key}"
 
   defp check_memory_capability(namespace, capabilities) do
     memory_caps =

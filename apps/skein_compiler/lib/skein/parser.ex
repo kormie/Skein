@@ -285,9 +285,54 @@ defmodule Skein.Parser do
           {:ok, handler, rest3}
         end
 
+      [{:ident, at, "start"}, {next, _} | _] when next in [:arrow, :lbrace] ->
+        missing_token_after_error("start", "()", at, file)
+
+      [{:ident, _, "start"} | rest2] ->
+        expect(:lparen, rest2, file)
+
+      [{:ident, at, "phase"} | rest2] ->
+        phase_without_parentheses_error(at, rest2, file)
+
       _ ->
         unexpected_token_error(rest, file, "'start' or 'phase' after 'on'")
     end
+  end
+
+  # `on phase Phase.Review -> {`, on one line: the fix puts the parentheses in.
+  defp phase_without_parentheses_error(
+         {line, col} = at,
+         [
+           {:upper_ident, _, "Phase"},
+           {:dot, _},
+           {:upper_ident, {line, name_col}, name},
+           {next, _} | _
+         ],
+         file
+       )
+       when next in [:arrow, :lbrace] do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "'on phase' needs its phase in parentheses",
+      fix_hint: "Write: on phase(Phase.#{name})",
+      fix_code: "(Phase.#{name})",
+      span: %{
+        start: %{line: line, col: col + String.length("phase")},
+        end: %{line: line, col: name_col + String.length(name)}
+      },
+      edit_kind: :replace,
+      fix_changes: :code
+    })
+  end
+
+  defp phase_without_parentheses_error(at, _tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "'on phase' needs its phase in parentheses",
+      fix_hint: "Write: on phase(Phase.Name), with the name of the phase",
+      fix_code: "on phase(Phase.Name)",
+      fix_changes: :code
+    })
   end
 
   # Parse Phase.VariantName reference
@@ -2979,7 +3024,8 @@ defmodule Skein.Parser do
 
   # transition(Phase.VariantName)
   defp parse_primary([{:transition, {line, col}}, {:lparen, _} | rest], file) do
-    with {:ok, phase_ref, rest2} <- parse_phase_ref(rest, file),
+    with {:ok, rest} <- skip_argument_name("phase", "transition", rest, file),
+         {:ok, phase_ref, rest2} <- parse_phase_ref(rest, file),
          {:ok, _rparen, rest2} <- expect(:rparen, rest2, file) do
       transition = %AST.Transition{
         phase: phase_ref,
@@ -2995,9 +3041,20 @@ defmodule Skein.Parser do
     {:ok, %AST.Stop{meta: %{line: line, col: col, file: file}}, rest}
   end
 
+  defp parse_primary([{:stop, at}, {:lparen, _} | _], file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "stop() takes no arguments",
+      fix_hint: "Write: stop(). To record why the agent stops, put an emit before it",
+      fix_code: "stop()",
+      fix_changes: :code
+    })
+  end
+
   # suspend(reason_expr)
   defp parse_primary([{:suspend, {line, col}}, {:lparen, _} | rest], file) do
-    with {:ok, reason, rest2} <- parse_expression(rest, file),
+    with {:ok, rest} <- skip_argument_name("reason", "suspend", rest, file),
+         {:ok, reason, rest2} <- parse_expression(rest, file),
          {:ok, _rparen, rest2} <- expect(:rparen, rest2, file) do
       suspend = %AST.Suspend{
         reason: reason,
@@ -3010,7 +3067,8 @@ defmodule Skein.Parser do
 
   # idempotent(key_expr)
   defp parse_primary([{:idempotent, {line, col}}, {:lparen, _} | rest], file) do
-    with {:ok, key, rest2} <- parse_expression(rest, file),
+    with {:ok, rest} <- skip_argument_name("key", "idempotent", rest, file),
+         {:ok, key, rest2} <- parse_expression(rest, file),
          {:ok, _rparen, rest2} <- expect(:rparen, rest2, file) do
       idempotent = %AST.Idempotent{
         key: key,
@@ -3024,7 +3082,7 @@ defmodule Skein.Parser do
   # A reserved word where a value has to be. If nothing after it belongs to its construct,
   # it is meant as the name of a field, or as a call.
   defp parse_primary([{word, at} | rest] = tokens, file) when word in @reserved do
-    if stands_alone?(at, rest),
+    if stands_alone?(at, rest) or (word == :stop and not match?([{:colon, _} | _], rest)),
       do: reserved_word_error(Atom.to_string(word), at, file, @called[word]),
       else: unexpected_token_error(tokens, file, "an expression")
   end
@@ -3064,11 +3122,36 @@ defmodule Skein.Parser do
 
     error =
       if call == "stop()",
-        do: %{error | fix_code: call, fix_changes: :code, edit_kind: :replace},
+        do: %{
+          error
+          | message: "Missing '()' after 'stop'",
+            fix_code: call,
+            fix_changes: :code,
+            edit_kind: :replace
+        },
         else: error
 
     single_error(at, file, error)
   end
+
+  # The one argument of `transition`, `suspend` and `idempotent` may have its name, like the
+  # arguments of any other call.
+  defp skip_argument_name(name, _call, [{:ident, _, name}, {:colon, _} | rest], _file),
+    do: {:ok, rest}
+
+  defp skip_argument_name(name, call, [{:ident, {line, col} = at, other}, {:colon, _} | _], file) do
+    single_error(at, file, %Error{
+      code: "E0026",
+      message: "Unknown argument '#{other}' in call to '#{call}'",
+      fix_hint: "Valid argument names: #{name}",
+      fix_code: name,
+      span: Error.span(line, col, String.length(other)),
+      edit_kind: :replace,
+      fix_changes: :code
+    })
+  end
+
+  defp skip_argument_name(_name, _call, tokens, _file), do: {:ok, tokens}
 
   # ------------------------------------------------------------------
   # List elements
