@@ -444,6 +444,26 @@
 - **Fixed: a line that starts with `(` after a line that ends with `!` or `?`** starts a new expression,
   as the spec says.
 - **Fixed: `llm.embed` gives an `Err`** if the answer is not a list of numbers.
+- **Changed: a scenario waits for the agents and tasks that it starts.** `RefundAgent.start(...)`,
+  `RefundAgent.resume(...)` and `process.spawn` return when the agent or task has ended, has crashed, or
+  waits for a `resume`. So a test can start an agent and approve on the next line. Such a test passed
+  or failed by chance before. A running service still does not wait.
+- **Added: an agent that never comes to an end fails its test** after 5 seconds, by name, also a golden
+  test. With `--allow-live model` or `--allow-live http.out` the limit is 5 minutes.
+- **Fixed: a blocked call or a false `assert` in an agent or a task fails the test.** It passed before.
+  The work of a timer is the exception: no test waits for it or fails with it.
+- **Changed: a `Result` that nothing looks at is an error in a test** (E0053), because the test would pass
+  with an `Err`. The fix writes `!` after it. If an `Err` is fine, write `let _ = ` in front. In `given`
+  it is a warning (W0001).
+- **Changed: `assert` takes a `Bool`.** Any other type is an error (E0020), with a hint for a `Result`
+  and an `Option`.
+- **Fixed: one test that throws or exits no longer takes the results of the others with it,** also with
+  `--json`. `skein test` prints the crash of a task, as `skein run` did already.
+- **Fixed: `uuid.new()` and `instant.now()` are counted for the whole test,** so two agents of one test
+  never get the same id. Agents, tasks and timers end with the test that started them.
+- **Changed: a slip in a golden recording fails the test.** An unknown kind of event, or a field that the
+  event cannot have, such as `sytem`, is named. It was ignored before.
+- **Added: `examples/refund_agent.skein` has a scenario** that starts the agent and approves the refund.
 
 ## v1.0.0-rc.5 (2026-07-02)
 
