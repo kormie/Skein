@@ -7,7 +7,7 @@ defmodule Skein.Lsp.CompletionsTest do
   alias GenLSP.Structures.Position
 
   # The words the parser knows only in certain places, such as `from` in a golden test.
-  @contextual_words Path.expand("../../../../../conformance/freeze/keywords.json", __DIR__)
+  @contextual_words Path.expand("../../../../../conformance/snapshots/keywords.json", __DIR__)
                     |> File.read!()
                     |> Jason.decode!()
                     |> Map.fetch!("contextual")

@@ -12,7 +12,7 @@ defmodule Skein.EditorGrammarTest do
 
   @root Path.expand("../../../..", __DIR__)
   @grammar Path.join(@root, "editors/vscode/skein.tmLanguage.json")
-  @keywords Path.join(@root, "conformance/freeze/keywords.json")
+  @keywords Path.join(@root, "conformance/snapshots/keywords.json")
 
   test "every highlighted keyword is a keyword of the language" do
     language = MapSet.new(reserved_words() ++ contextual_words())

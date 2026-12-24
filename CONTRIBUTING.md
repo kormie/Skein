@@ -95,7 +95,7 @@ Compiler and runtime:
 - A string in a Core Erlang pattern must be built with `:cerl.c_binary`. A plain literal
   crashes the Erlang compiler.
 - A new diagnostic code also goes into section 7 of the spec, `compiler/errors.md` on the docs
-  site, `conformance/freeze/diagnostics.json` and the list in `diagnostics_freeze_test.exs`.
+  site, `conformance/snapshots/diagnostics.json` and the list in `diagnostics_snapshot_test.exs`.
   Tests compare them.
 - `skein new` and `skein mcp` carry copies of `reference/agent-primer.md` and
   `docs/SKEIN_SPEC.md`, taken when the CLI is compiled. Editing those files changes the CLI.

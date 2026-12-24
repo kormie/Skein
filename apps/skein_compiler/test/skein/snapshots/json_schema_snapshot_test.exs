@@ -1,20 +1,20 @@
-defmodule Skein.Freeze.JsonSchemaFreezeTest do
+defmodule Skein.Snapshots.JsonSchemaSnapshotTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
   Compares the JSON Schemas made from a set of declarations with the snapshot
-  `conformance/freeze/json_schema_vectors.json`, so that a change to them is made on
+  `conformance/snapshots/json_schema_vectors.json`, so that a change to them is made on
   purpose. The declarations use every kind of type that a schema can be made from.
 
-  To write a new snapshot, run this with FREEZE_REGEN=1 and read the diff.
+  To write a new snapshot, run this with SNAPSHOT_REGEN=1 and read the diff.
   """
 
   alias Skein.CodeGen.SchemaGen
 
-  @vector Path.expand("../../../../../conformance/freeze/json_schema_vectors.json", __DIR__)
+  @snapshot Path.expand("../../../../../conformance/snapshots/json_schema_vectors.json", __DIR__)
 
   @canonical_source """
-  module FreezeSchemas {
+  module SnapshotSchemas {
     type Basic {
       id: Uuid @primary
       name: String
@@ -87,26 +87,26 @@ defmodule Skein.Freeze.JsonSchemaFreezeTest do
     # Through JSON, because the snapshot has strings where the schema has atoms
     current = derived_schemas() |> Jason.encode!() |> Jason.decode!()
 
-    if System.get_env("FREEZE_REGEN") == "1" do
+    if System.get_env("SNAPSHOT_REGEN") == "1" do
       File.write!(
-        @vector,
-        Jason.encode!(%{"comment" => vector_comment(), "schemas" => current}, pretty: true) <>
+        @snapshot,
+        Jason.encode!(%{"comment" => snapshot_comment(), "schemas" => current}, pretty: true) <>
           "\n"
       )
 
-      flunk("wrote #{@vector}. Read the diff before you commit it")
+      flunk("wrote #{@snapshot}. Read the diff before you commit it")
     else
-      %{"schemas" => frozen} = @vector |> File.read!() |> Jason.decode!()
+      %{"schemas" => saved} = @snapshot |> File.read!() |> Jason.decode!()
 
-      assert current == frozen,
-             "the JSON Schemas differ from conformance/freeze/json_schema_vectors.json. " <>
-               "If you meant the change, run this test with FREEZE_REGEN=1, read the " <>
+      assert current == saved,
+             "the JSON Schemas differ from conformance/snapshots/json_schema_vectors.json. " <>
+               "If you meant the change, run this test with SNAPSHOT_REGEN=1, read the " <>
                "diff and commit the snapshot with the change"
     end
   end
 
-  defp vector_comment do
+  defp snapshot_comment do
     "Snapshot of the JSON Schemas made from the declarations in " <>
-      "json_schema_freeze_test.exs."
+      "json_schema_snapshot_test.exs."
   end
 end

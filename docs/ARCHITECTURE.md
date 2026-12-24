@@ -164,7 +164,7 @@ contract, and builtin error enum. The analyzer's effect tables and codegen's dis
 maps are derived from it, the spec §6 signature lines are drift-tested against it in
 both directions, and the runtime ABI matrix pins each method's live shapes — so
 analyzer/spec/runtime drift is a CI failure, not a doc bug. A snapshot
-(`conformance/freeze/effect_abi.json`) records the registry itself, so that a change to it
+(`conformance/snapshots/effect_abi.json`) records the registry itself, so that a change to it
 is on purpose and shows in the diff.
 
 The analyzer runs multiple passes (the pass groups live in submodules since #315:
@@ -418,7 +418,7 @@ twice (section 2.12).
 
 ### 2.3 Unified Event Store (`Skein.Runtime.EventStore`)
 
-All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). `event_store_freeze_test.exs` records what each kind of event looks like after it was saved and loaded again. A test there fails when a shape changes, so that a change is on purpose.
+All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). `event_store_snapshot_test.exs` records what each kind of event looks like after it was saved and loaded again. A test there fails when a shape changes, so that a change is on purpose.
 
 ```elixir
 defmodule Skein.Runtime.EventStore do

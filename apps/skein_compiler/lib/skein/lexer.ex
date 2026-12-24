@@ -30,7 +30,7 @@ defmodule Skein.Lexer do
 
   # Words such as `input` and `state` are not in this list. They mean something in one
   # place only, so they are identifiers here, and the parser knows them by where they
-  # stand. `conformance/freeze/keywords.json` has both lists.
+  # stand. `conformance/snapshots/keywords.json` has both lists.
 
   @keyword_strings Enum.map(@keywords, &Atom.to_string/1)
 

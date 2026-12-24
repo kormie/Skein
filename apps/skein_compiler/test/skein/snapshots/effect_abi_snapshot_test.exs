@@ -1,8 +1,8 @@
-defmodule Skein.Freeze.EffectAbiFreezeTest do
+defmodule Skein.Snapshots.EffectAbiSnapshotTest do
   use ExUnit.Case, async: true
 
   @moduledoc """
-  Compares the list of effects with the snapshot `conformance/freeze/effect_abi.json`,
+  Compares the list of effects with the snapshot `conformance/snapshots/effect_abi.json`,
   so that a change to it is made on purpose: the signature of every effect and store
   method, the signatures of `implement` blocks, and the error enums.
 
@@ -10,12 +10,12 @@ defmodule Skein.Freeze.EffectAbiFreezeTest do
   the signatures in spec §6, and `effect_abi_matrix_test.exs` in the runtime with what
   the runtime returns.
 
-  To write a new snapshot, run this with FREEZE_REGEN=1 and read the diff.
+  To write a new snapshot, run this with SNAPSHOT_REGEN=1 and read the diff.
   """
 
   alias Skein.EffectABI
 
-  @vector Path.expand("../../../../../conformance/freeze/effect_abi.json", __DIR__)
+  @snapshot Path.expand("../../../../../conformance/snapshots/effect_abi.json", __DIR__)
 
   defp current do
     %{
@@ -62,21 +62,21 @@ defmodule Skein.Freeze.EffectAbiFreezeTest do
 
   test "the list of effects matches the snapshot" do
     current = current() |> Jason.encode!() |> Jason.decode!()
-    frozen = @vector |> File.read!() |> Jason.decode!() |> Map.delete("comment")
+    saved = @snapshot |> File.read!() |> Jason.decode!() |> Map.delete("comment")
 
-    if System.get_env("FREEZE_REGEN") == "1" do
-      comment = @vector |> File.read!() |> Jason.decode!() |> Map.get("comment")
+    if System.get_env("SNAPSHOT_REGEN") == "1" do
+      comment = @snapshot |> File.read!() |> Jason.decode!() |> Map.get("comment")
 
       File.write!(
-        @vector,
+        @snapshot,
         Jason.encode!(Map.put(current(), "comment", comment), pretty: true) <> "\n"
       )
 
-      flunk("wrote #{@vector}. Read the diff before you commit it")
+      flunk("wrote #{@snapshot}. Read the diff before you commit it")
     else
-      assert current == frozen,
-             "the list of effects differs from conformance/freeze/effect_abi.json. " <>
-               "If you meant the change, run this test with FREEZE_REGEN=1, read the " <>
+      assert current == saved,
+             "the list of effects differs from conformance/snapshots/effect_abi.json. " <>
+               "If you meant the change, run this test with SNAPSHOT_REGEN=1, read the " <>
                "diff and commit the snapshot with the change"
     end
   end

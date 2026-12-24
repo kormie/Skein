@@ -1,5 +1,5 @@
 {
-  "comment": "Snapshot of the JSON Schemas made from the declarations in json_schema_freeze_test.exs.",
+  "comment": "Snapshot of the JSON Schemas made from the declarations in json_schema_snapshot_test.exs.",
   "schemas": {
     "Basic": {
       "properties": {

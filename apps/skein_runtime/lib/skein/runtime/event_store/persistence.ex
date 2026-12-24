@@ -42,7 +42,7 @@ defmodule Skein.Runtime.EventStore.Persistence do
     `wall_time` is missing on events written before it was recorded.
 
   These shapes are FROZEN as of the Wave F gate (#332): the frozen
-  vectors in `event_store_freeze_test.exs` pin the reloaded map per
+  vectors in `event_store_snapshot_test.exs` pin the reloaded map per
   persisted class. Shapes only gain fields within a major
   (`docs/STABILITY.md`).
   """

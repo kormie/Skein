@@ -1,21 +1,12 @@
-defmodule Skein.Runtime.EventStoreFreezeTest do
+defmodule Skein.Runtime.EventStoreSnapshotTest do
   # Persistence is a global singleton (GenServer + Repo); never async.
   use ExUnit.Case, async: false
 
   @moduledoc """
-  Wave F freeze gate (#332) for the EventStore persisted event shapes.
-
-  This promotes the persisted-and-reloaded shape contract from the
-  `Persistence` moduledoc (Pre-stable until now) to frozen vectors: for a
-  representative event of every persisted class, the exact reloaded map —
-  including which keys come back as atoms vs strings and which values are
-  re-atomized — is pinned literally below. `id` and `timestamp` are
-  append-time values and are normalized before comparison.
-
-  Post-freeze rules (`docs/STABILITY.md`): shapes only gain fields within
-  1.x; existing fields are never renamed or repurposed; a key moving
-  between the atom-keyed and string-keyed sets is a shape change and
-  therefore breaking.
+  Pins what an event looks like after it was saved and read back: which of its keys and
+  values are atoms again, and which stay strings (`Skein.Runtime.EventStore.Persistence`
+  has the rule). Other programs read the saved events. The snapshot is this file, so if
+  you meant a change, update the expected events here in the same commit.
   """
 
   alias Skein.Runtime.EventStore
@@ -23,7 +14,7 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
 
   setup do
     tmp_dir =
-      Path.join(System.tmp_dir!(), "skein_event_freeze_#{System.unique_integer([:positive])}")
+      Path.join(System.tmp_dir!(), "skein_event_snapshot_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(tmp_dir)
     db_path = Path.join(tmp_dir, "events.db")
@@ -49,9 +40,8 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
     end
   end
 
-  # One representative appended event per persisted class, with the exact
-  # reloaded map it must produce (after id/timestamp normalization).
-  @vectors [
+  # Events as they are appended, and as they come back.
+  @events [
     {:user_event,
      %{
        kind: :user_event,
@@ -62,8 +52,7 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
        url: "https://example.com"
      },
      %{
-       # unknown keys come back string-keyed; the rest (the backend's
-       # known metadata set) come back atom-keyed
+       # A key that the backend does not know stays a string
        "url" => "https://example.com",
        kind: :user_event,
        event: "player_joined",
@@ -80,7 +69,6 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
        outcome: :ok
      },
      %{
-       # model is not in the known metadata set — string key, string value
        "model" => "claude-opus-4-8",
        kind: :llm,
        method: :chat,
@@ -115,7 +103,7 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
     {:nil_and_bool,
      %{kind: :user_event, event: "toggled", stream: "audit", data: nil, enabled: true},
      %{
-       # nil and booleans are preserved as JSON null/true, not stringified
+       # nil and booleans do not become text
        "enabled" => true,
        kind: :user_event,
        event: "toggled",
@@ -124,25 +112,25 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
      }}
   ]
 
-  test "persisted-and-reloaded shapes match the frozen vectors", %{db_path: db_path} do
+  test "events come back from the database as the snapshot says", %{db_path: db_path} do
     assert :ok = Persistence.enable(db_path)
 
     appended =
-      for {name, event, _expected} <- @vectors do
+      for {name, event, _expected} <- @events do
         :ok = EventStore.append(event)
         {name, List.first(EventStore.recent(1))}
       end
 
     assert Persistence.flush() == :ok
 
-    # Simulated restart: wipe ETS, re-enable from the same database.
+    # What a restart does: the table is empty, and the same database is opened again.
     EventStore.clear()
     Persistence.disable()
     assert :ok = Persistence.enable(db_path)
 
-    reloaded = EventStore.recent(length(@vectors))
+    reloaded = EventStore.recent(length(@events))
 
-    for {name, _event, expected} <- @vectors do
+    for {name, _event, expected} <- @events do
       {^name, original} = List.keyfind(appended, name, 0)
 
       found =
@@ -150,11 +138,9 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
           Map.get(candidate, :id) == Map.get(original, :id)
         end)
 
-      assert found, "#{name}: persisted event not reloaded"
+      assert found, "#{name}: the event was not read back"
 
-      # id/timestamp are append-time values — verified preserved, then
-      # normalized out of the shape comparison along with :_key (the
-      # internal ETS ordering key, never persisted).
+      # These two differ in each run. `:_key` is the key in the ETS table, and is not saved.
       assert Map.get(found, :id) == Map.get(original, :id)
       assert Map.get(found, :timestamp) == Map.get(original, :timestamp)
 
@@ -166,9 +152,8 @@ defmodule Skein.Runtime.EventStoreFreezeTest do
       expected = Map.put_new(expected, :wall_time, original.wall_time)
 
       assert normalized == expected,
-             "#{name}: the persisted-and-reloaded shape drifted from the frozen " <>
-               "vector — persisted shapes only gain fields within a major " <>
-               "(docs/STABILITY.md, frozen at the Wave F gate #332)"
+             "#{name}: the event comes back in another form. Programs read the saved " <>
+               "events. If you meant the change, update the events here in the same commit"
     end
   end
 end

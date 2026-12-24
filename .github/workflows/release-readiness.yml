@@ -94,15 +94,15 @@ jobs:
       # glance which one failed.
       - name: Snapshots of the language and of the metadata in a module
         working-directory: apps/skein_compiler
-        run: mix test test/skein/freeze
+        run: mix test test/skein/snapshots
 
       - name: Snapshot of the saved events
         working-directory: apps/skein_runtime
-        run: mix test test/skein/runtime/event_store_freeze_test.exs
+        run: mix test test/skein/runtime/event_store_snapshot_test.exs
 
       - name: Snapshot of the CLI, and the versions of the dogfood programs
         working-directory: apps/skein_cli
-        run: mix test test/cli/cli_surface_freeze_test.exs test/cli/dogfood_pins_freeze_test.exs
+        run: mix test test/cli/cli_surface_snapshot_test.exs test/cli/dogfood_pins_test.exs
 
       - name: Writability benchmark replay
         run: mix skein.bench -- --report "$RUNNER_TEMP/writability-report.json"
