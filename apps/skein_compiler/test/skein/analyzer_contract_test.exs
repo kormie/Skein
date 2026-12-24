@@ -393,7 +393,7 @@ defmodule Skein.AnalyzerContractTest do
                 capability uuid {
                   implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-000000000001")! }
                 }
-                capability store {
+                capability memory.kv("notes") {
                   implement() -> String { "x" }
                 }
               }
@@ -408,7 +408,7 @@ defmodule Skein.AnalyzerContractTest do
         )
 
       assert Enum.any?(errs, fn e ->
-               e.message =~ "store" and e.message =~ "implement"
+               e.message =~ "memory.kv" and e.message =~ "implement"
              end)
     end
 

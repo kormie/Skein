@@ -1,0 +1,10 @@
+-- expect: E0044
+-- One misspelled kind is one error, with the right kind as the fix. The call
+-- below is not reported as well.
+module CapabilityUnknownKind {
+  capability htpp.out("api.example.com")
+
+  fn fetch() -> Result[HttpResponse, HttpError] {
+    http.get("https://api.example.com/")
+  }
+}

@@ -8,22 +8,15 @@ defmodule Skein.Analyzer.Warnings do
     patterns only covers those specific values (called from the main
     analyzer's exhaustiveness pass).
 
-  Shared helpers (error-location plumbing, effect-namespace predicates) stay
-  in `Skein.Analyzer` and are reached through its `@doc false` seams.
+  Shared helpers (error-location plumbing) stay in `Skein.Analyzer` and are
+  reached through its `@doc false` seams.
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Capabilities
+  alias Skein.Analyzer.Effects
   alias Skein.AST
   alias Skein.Error
-
-  # Registry-derived effect tables (C1/#296) — the same expressions the main
-  # analyzer uses; the authoritative shapes live in `Skein.EffectABI`.
-
-  # namespace => required capability (nil = always available, e.g. trace)
-  @effect_namespaces Skein.EffectABI.effect_namespaces()
-
-  # Store operations: store.<table>.<method>(...)
-  @store_methods Skein.EffectABI.store_methods()
 
   # Value-level exhaustiveness (W0004): a variant arm with literal field
   # patterns only covers those specific values — without a wildcard arm or
@@ -222,11 +215,12 @@ defmodule Skein.Analyzer.Warnings do
   @spec check_unused_capabilities([struct()], map()) :: [Error.t()]
   def check_unused_capabilities(declarations, env) do
     # Collect all effect calls/handlers to determine which capabilities are exercised
-    used_capabilities = collect_used_capabilities(declarations, env)
+    used_capabilities = collect_used_capabilities(declarations)
 
     env.capabilities
     |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta} ->
-      if kind in used_capabilities do
+      # A kind Skein does not have is an error (E0044), not an unused capability
+      if kind in used_capabilities or not Capabilities.known_kind?(kind) do
         []
       else
         span = Analyzer.span_from_meta(meta, "capability")
@@ -247,119 +241,18 @@ defmodule Skein.Analyzer.Warnings do
     end)
   end
 
-  defp collect_used_capabilities(declarations, _env) do
-    # Check effect calls in function bodies
-    fn_caps =
-      declarations
-      |> Enum.filter(&match?(%AST.Fn{}, &1))
-      |> Enum.flat_map(fn %AST.Fn{body: body} ->
-        collect_effect_namespaces(body)
-      end)
-      |> Enum.map(&namespace_capability/1)
-      |> Enum.reject(&is_nil/1)
+  # The capability kinds the declarations need: one per effect call anywhere in
+  # them, and one per handler for its source.
+  defp collect_used_capabilities(declarations) do
+    effect_kinds =
+      for declaration <- declarations,
+          effect <- Effects.effects(declaration),
+          do: effect.capability
 
-    # Check handlers (they require http.in/queue.consume/schedule.trigger)
-    handler_caps =
-      declarations
-      |> Enum.filter(&match?(%AST.Handler{}, &1))
-      |> Enum.flat_map(fn %AST.Handler{source: source, body: body} ->
-        cap = Analyzer.handler_required_capability(source)
+    handler_kinds =
+      for %AST.Handler{source: source} <- declarations,
+          do: Analyzer.handler_required_capability(source)
 
-        body_caps =
-          body
-          |> collect_effect_namespaces()
-          |> Enum.map(&namespace_capability/1)
-          |> Enum.reject(&is_nil/1)
-
-        [cap | body_caps]
-      end)
-      |> Enum.reject(&is_nil/1)
-
-    MapSet.new(fn_caps ++ handler_caps)
+    MapSet.new(effect_kinds ++ handler_kinds)
   end
-
-  # store.<table>.<method> usage exercises the store.table capability; all
-  # other namespaces map through the effect registry.
-  defp namespace_capability("store"), do: "store.table"
-  defp namespace_capability(namespace), do: Map.get(@effect_namespaces, namespace)
-
-  defp collect_effect_namespaces(%AST.Block{expressions: exprs}) do
-    Enum.flat_map(exprs, &collect_effect_namespaces/1)
-  end
-
-  # Store effect: store.<table>.<method>(...) exercises store.table
-  defp collect_effect_namespaces(%AST.Call{
-         target: %AST.FieldAccess{
-           subject: %AST.FieldAccess{subject: %AST.Identifier{name: "store"}, field: _table},
-           field: method
-         },
-         args: args
-       })
-       when method in @store_methods do
-    ["store"] ++ Enum.flat_map(args, &collect_effect_namespaces/1)
-  end
-
-  defp collect_effect_namespaces(%AST.Call{
-         target: %AST.FieldAccess{
-           subject: %AST.Identifier{name: namespace},
-           field: method
-         },
-         args: args
-       }) do
-    ns =
-      if Analyzer.effect_namespace?(namespace) and Analyzer.effect_method?(namespace, method) do
-        [namespace]
-      else
-        []
-      end
-
-    ns ++ Enum.flat_map(args, &collect_effect_namespaces/1)
-  end
-
-  defp collect_effect_namespaces(%AST.Call{args: args}) do
-    Enum.flat_map(args, &collect_effect_namespaces/1)
-  end
-
-  # `assert expr` wraps an expression; effect calls inside it exercise their
-  # capability (it was previously a synthetic Call whose args were walked).
-  defp collect_effect_namespaces(%AST.Assert{expr: expr}) do
-    collect_effect_namespaces(expr)
-  end
-
-  defp collect_effect_namespaces(%AST.Let{value: value}) do
-    collect_effect_namespaces(value)
-  end
-
-  defp collect_effect_namespaces(%AST.Match{subject: subject, arms: arms}) do
-    collect_effect_namespaces(subject) ++
-      Enum.flat_map(arms, fn %AST.MatchArm{body: body} ->
-        collect_effect_namespaces(body)
-      end)
-  end
-
-  defp collect_effect_namespaces(%AST.Pipe{left: left, right: right}) do
-    collect_effect_namespaces(left) ++ collect_effect_namespaces(right)
-  end
-
-  defp collect_effect_namespaces(%AST.BinaryOp{left: left, right: right}) do
-    collect_effect_namespaces(left) ++ collect_effect_namespaces(right)
-  end
-
-  defp collect_effect_namespaces(%AST.MapLit{entries: entries}) do
-    Enum.flat_map(entries, fn {_key, value} -> collect_effect_namespaces(value) end)
-  end
-
-  defp collect_effect_namespaces(%AST.RecordLit{fields: fields}) do
-    Enum.flat_map(fields, fn {_key, value} -> collect_effect_namespaces(value) end)
-  end
-
-  defp collect_effect_namespaces(%AST.ListLit{elements: elements}) do
-    Enum.flat_map(elements, &collect_effect_namespaces/1)
-  end
-
-  defp collect_effect_namespaces(%AST.UnaryOp{operand: operand}) do
-    collect_effect_namespaces(operand)
-  end
-
-  defp collect_effect_namespaces(_), do: []
 end

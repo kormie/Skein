@@ -7,7 +7,8 @@ defmodule Skein.Integration.StructuredErrorABITest do
 
   Each test compiles Skein source whose match arms name SPECIFIC nominal
   variants (never a catch-all), runs it against the real runtime, and
-  asserts the variant arm fired.
+  asserts the variant arm fired. A denied target is passed in as a parameter,
+  because the compiler rejects an undeclared one that is written in the call.
   """
   use ExUnit.Case, async: false
 
@@ -34,8 +35,8 @@ defmodule Skein.Integration.StructuredErrorABITest do
       module LlmDenied {
         capability model("anthropic", "claude-opus-4-8")
 
-        fn ask_wrong_model() -> String {
-          match llm.chat("undeclared-model", "sys", "hi") {
+        fn ask(model_name: String) -> String {
+          match llm.chat(model_name, "sys", "hi") {
             Ok(text) -> text
             Err(LlmError.Denied(reason)) -> "denied: ${reason}"
             Err(_) -> "other"
@@ -44,7 +45,7 @@ defmodule Skein.Integration.StructuredErrorABITest do
       }
       """)
 
-    assert "denied: " <> reason = mod.ask_wrong_model()
+    assert "denied: " <> reason = mod.ask("undeclared-model")
     assert reason =~ "undeclared-model"
   end
 
@@ -149,8 +150,8 @@ defmodule Skein.Integration.StructuredErrorABITest do
       module HttpDenied {
         capability http.out("api.example.com")
 
-        fn fetch_elsewhere() -> String {
-          match http.get("https://not-declared.example.net/x") {
+        fn fetch(url: String) -> String {
+          match http.get(url) {
             Ok(_) -> "ok"
             Err(HttpError.Denied(reason)) -> "denied"
             Err(_) -> "other"
@@ -159,7 +160,7 @@ defmodule Skein.Integration.StructuredErrorABITest do
       }
       """)
 
-    assert mod.fetch_elsewhere() == "denied"
+    assert mod.fetch("https://not-declared.example.net/x") == "denied"
   end
 
   test "a scenario provider's Err(LlmError.RateLimit(ms)) round-trips to a matching arm" do
@@ -209,8 +210,8 @@ defmodule Skein.Integration.StructuredErrorABITest do
       module PubDenied {
         capability topic.publish("declared_topic")
 
-        fn publish_elsewhere() -> String {
-          match topic.publish("other_topic", { a: 1 }) {
+        fn publish(name: String) -> String {
+          match topic.publish(name, { a: 1 }) {
             Ok(name) -> name
             Err(PublishError.Denied(reason)) -> "denied"
             Err(_) -> "other"
@@ -219,6 +220,6 @@ defmodule Skein.Integration.StructuredErrorABITest do
       }
       """)
 
-    assert mod.publish_elsewhere() == "denied"
+    assert mod.publish("other_topic") == "denied"
   end
 end

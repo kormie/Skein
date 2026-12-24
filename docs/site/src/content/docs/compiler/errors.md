@@ -124,12 +124,13 @@ All error codes are aligned with the language specification. Agents can rely on 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0012 | error | Missing capability for effect call |
-| E0013 | reserved | Capability parameter mismatch |
+| E0013 | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers |
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
 | E0028 | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
+| E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
 
 Example:
 
@@ -191,7 +192,3 @@ The `fix_code` field is especially useful for LLM agents -- it provides the exac
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
-
-### Reserved Codes
-
-E0013 (capability parameter mismatch) is reserved: the code is allocated and documented, but no compiler path constructs it yet. It keeps its meaning when first emitted — error codes are append-only.

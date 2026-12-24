@@ -74,17 +74,20 @@ is registered into the runtime tool registry — that's what makes the agent's
 `service.skein`. From Elixir, the same wiring is
 `Skein.Runtime.Tool.register_module(mod)`.
 
-The implement blocks post to `https://api.research.example`, a placeholder
-host. The module deliberately declares **no** `http.out` capability, so at
-runtime the outbound request is denied, each tool returns its declared error
-(`SearchError` / `AnalysisError` / `SwotError`), and the agent takes its
-suspend-for-human path — deterministically, with no network access. This is
-the example's advertised failure flow, and it's executed end-to-end in CI
-(`examples_test.exs`). To wire a real backend, point the URLs at your API and
-declare `capability http.out("your-api-host")` in `service.skein`.
+The implement blocks post to `https://api.research.example`, and the module
+declares that host: `capability http.out("api.research.example")`. The agent
+needs only `capability tool.use(...)` to call the tools. What the tools do is
+the module's business.
 
-The Briefing phase calls `llm.chat`, which needs a configured LLM backend —
-that phase is not executed in CI; the suite drives Gathering directly.
+The host is a placeholder that does not exist. Run the example as it is and the
+first request fails to connect, the tool returns its declared error
+(`SearchError`), and the agent suspends and asks for a human. The URLs and the
+`http.out` capability must name the same host. If you change only one of them,
+the compiler rejects the calls with E0013.
+
+`examples_test.exs` runs both shapes from start to finished report, with
+stand-ins for the research API and the LLM. It also runs the case where the API
+cannot be reached.
 
 ## Files
 

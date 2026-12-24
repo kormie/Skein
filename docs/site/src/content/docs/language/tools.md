@@ -13,6 +13,8 @@ Tools are declared inside modules with the `tool` keyword:
 
 ```skein
 module PaymentService {
+  capability http.out("api.stripe.com")
+
   tool CreateRefund {
     description: "Issue a refund via the payment provider"
 
@@ -179,7 +181,9 @@ module AgentService {
 
 ### Capability Required
 
-Tool calls require a `capability tool.use(ToolName)` declaration. Without it, the analyzer produces error E0012.
+Tool calls require a `capability tool.use(ToolName)` declaration. Without it, the analyzer produces error E0012. If the module declares other tools but not this one, the error is E0014.
+
+The caller needs nothing else. The effects in the tool's `implement` block need capabilities in the module that declares the tool, like the `http.out` in the first example on this page, and the compiler does not report them to the caller.
 
 ### Tracing
 

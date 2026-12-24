@@ -1,0 +1,11 @@
+-- expect: E0029
+-- A store call is an effect like any other, so a `test` may not make one.
+module StoreInTestBlock {
+  capability store.table("users", User)
+
+  type User { id: String @primary }
+
+  test "reads the store" {
+    assert Result.is_ok(store.users.get("u1"))
+  }
+}

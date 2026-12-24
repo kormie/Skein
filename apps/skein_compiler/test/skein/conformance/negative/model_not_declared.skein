@@ -1,0 +1,10 @@
+-- expect: E0013
+-- The model is the last name in the declaration. The provider in front of it
+-- does not make every model of that provider allowed.
+module ModelNotDeclared {
+  capability model("anthropic", "claude-opus-4-8")
+
+  fn ask(question: String) -> Result[String, LlmError] {
+    llm.chat("some-other-model", "Answer briefly.", question)
+  }
+}

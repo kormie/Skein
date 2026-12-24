@@ -1,0 +1,10 @@
+-- expect: E0013
+-- A host that is written in the call must be one the module declares. The
+-- `${id}` comes after the host has ended, so the host is still written here.
+module HttpHostNotDeclared {
+  capability http.out("api.stripe.com")
+
+  fn refund(id: String) -> Result[HttpResponse, HttpError] {
+    http.post("https://api.strpe.com/v1/refunds/${id}", { reason: "duplicate" })
+  }
+}

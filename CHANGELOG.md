@@ -46,6 +46,25 @@
 - Old audits and a replaced design moved to `docs/history`. The original design is
   now `docs/design/first-principles.md` and starts with a table of what was kept,
   changed and dropped.
+- **Fixed: the permission check sees the whole program.** It now finds effect
+  calls in a tool's `implement` block, in `given`, in the fields of `emit`, in
+  `suspend(...)` and `idempotent(...)`, and inside longer expressions such as
+  `http.get(url)!.status`. Before, these compiled without a capability and were
+  refused when the program ran. The unused-capability warning (W0002) uses the
+  same search.
+- **New: an undeclared target is a compile error (E0013).** If a call names a
+  host, model, topic or queue that the declared capabilities do not cover, the
+  program does not compile. `http.get("https://api.example.com/users/${id}")` is
+  checked too. A target that is computed while the program runs is still checked
+  at that moment.
+- **New: an unknown capability kind is a compile error (E0044)**, with the closest
+  real kind as the fix.
+- **Changed: a `test` may not call a store** (E0029). Use a `scenario`.
+- **Changed: a tool called from a scenario's `given` needs an envelope** (E0028).
+- `capability tool.use` without a name allows any tool when compiling, as it
+  already did when running.
+- The `market_research` example runs from start to finished report. The refund
+  example in the spec declares the host it calls.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

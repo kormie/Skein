@@ -1,0 +1,8 @@
+-- expect: E0013
+module TopicNotDeclared {
+  capability topic.publish("orders")
+
+  fn announce(id: String) -> Result[String, PublishError] {
+    topic.publish("order", { id: id })
+  }
+}

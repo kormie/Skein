@@ -494,6 +494,14 @@ defmodule Skein.EffectABI do
     }
   ]
 
+  # Handlers are not effect calls, but each source needs a capability too.
+  @handler_capabilities %{
+    "http" => "http.in",
+    "queue" => "queue.consume",
+    "schedule" => "schedule.trigger",
+    "topic" => "topic.consume"
+  }
+
   # Scenario provider contracts (spec §3.10, §4.3 rule 13). These are the
   # only capabilities with a runtime provider resolution point
   # (`Skein.Runtime.Nondeterminism`, `Http.dispatch/3`, `Llm.ProviderBackend`).
@@ -607,6 +615,18 @@ defmodule Skein.EffectABI do
   @doc "Scenario provider contracts, keyed by capability kind."
   @spec provider_contracts() :: map()
   def provider_contracts, do: @provider_contracts
+
+  @doc "handler source (`handler http ...`) => the capability kind it needs."
+  @spec handler_capabilities() :: %{String.t() => String.t()}
+  def handler_capabilities, do: @handler_capabilities
+
+  @doc "Every capability kind there is (spec §3.2), sorted."
+  @spec capability_kinds() :: [String.t()]
+  def capability_kinds do
+    effect_kinds = for e <- @entries, e.capability, do: e.capability
+
+    Enum.sort(["store.table" | Map.values(@handler_capabilities)] ++ Enum.uniq(effect_kinds))
+  end
 
   # ── Derived views (the former hand-maintained copies) ──────────────────
 

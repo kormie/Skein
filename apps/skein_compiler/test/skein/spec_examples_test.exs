@@ -107,6 +107,7 @@ defmodule Skein.SpecExamplesTest do
      module RefundService {
        capability model("anthropic", "claude-opus-4-8")
        capability tool.use(Stripe.CreateRefund)
+       capability http.out("api.stripe.com")
        capability store.table("tickets", Ticket)
 
        type Ticket {

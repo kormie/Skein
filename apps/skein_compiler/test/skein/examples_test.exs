@@ -908,128 +908,185 @@ defmodule Skein.ExamplesTest do
   end
 
   # ------------------------------------------------------------------
-  # market_research — end-to-end cross-module tool.call
+  # market_research — end-to-end, in both shapes
   # ------------------------------------------------------------------
 
-  describe "market_research end-to-end (cross-module tool.call)" do
-    alias Skein.Runtime.Memory
-    alias Skein.Runtime.Tool
-    alias Skein.Runtime.Trace
+  alias Skein.Runtime.CapabilityStack
+  alias Skein.Runtime.Llm
+  alias Skein.Runtime.Memory
+  alias Skein.Runtime.Tool
+  alias Skein.Runtime.Trace
 
-    @tool_caps [%{kind: "tool.use", params: []}]
-    @memory_caps [%{kind: "memory.kv", params: []}]
+  for {shape, files, agent} <- [
+        {"two files", ["service.skein", "agent.skein"], Skein.Agent.MarketResearchAgent},
+        {"one file", ["single_file.skein"], Skein.Agent.MarketResearch.MarketResearchAgent}
+      ] do
+    describe "market_research end-to-end (#{shape})" do
+      @tool_caps [%{kind: "tool.use", params: []}]
+      @memory_caps [%{kind: "memory.kv", params: []}]
+      @brief %{topic: "AI chips", industry: "semiconductors"}
 
-    setup do
-      Tool.clear_registry()
-      Trace.clear()
-      Memory.clear("default")
+      setup do
+        [service | _] =
+          for file <- unquote(files) do
+            path = Path.join([project_root(), "examples/market_research", file])
+            {:module, module} = Compiler.compile_file(path)
+            module
+          end
 
-      on_exit(fn ->
+        previous_backend = Llm.get_backend()
+        Llm.set_backend(Llm.TestBackend)
         Tool.clear_registry()
+        Trace.clear()
         Memory.clear("default")
-      end)
 
-      :ok
-    end
+        on_exit(fn ->
+          Llm.set_backend(previous_backend)
+          Tool.clear_registry()
+          Memory.clear("default")
+        end)
 
-    defp compile_market_research do
-      {:module, service} =
-        Compiler.compile_file(Path.join(project_root(), "examples/market_research/service.skein"))
+        {:ok, service: service, agent: unquote(agent)}
+      end
 
-      {:module, agent} =
-        Compiler.compile_file(Path.join(project_root(), "examples/market_research/agent.skein"))
+      test "service tools register from compiled metadata with implement entry points",
+           %{service: service} do
+        assert :ok = Tool.register_module(service)
 
-      {service, agent}
-    end
+        assert {:ok, tools} = Tool.list(@tool_caps)
+        names = Enum.map(tools, & &1.name) |> Enum.sort()
 
-    test "service tools register from compiled metadata with implement entry points" do
-      {service, _agent} = compile_market_research()
+        assert names == [
+                 "Research.AnalyzeCompetitor",
+                 "Research.GenerateSwot",
+                 "Research.SearchMarket"
+               ]
 
-      assert :ok = Tool.register_module(service)
+        for tool <- service.__tools__() do
+          assert tool.impl != nil
+          assert function_exported?(service, tool.impl, 1)
+        end
+      end
 
-      assert {:ok, tools} = Tool.list(@tool_caps)
-      names = Enum.map(tools, & &1.name) |> Enum.sort()
+      test "tool.call runs the SearchMarket implement block and returns its data",
+           %{service: service} do
+        Tool.register_module(service)
 
-      assert names == [
-               "Research.AnalyzeCompetitor",
-               "Research.GenerateSwot",
-               "Research.SearchMarket"
-             ]
+        assert {:ok, found} =
+                 with_research_api(fn ->
+                   Tool.call("Research.SearchMarket", @brief, @tool_caps)
+                 end)
 
-      for tool <- service.__tools__() do
-        assert tool.impl != nil
-        assert function_exported?(service, tool.impl, 1)
+        assert found == %{
+                 competitors: "Acme for AI chips",
+                 market_size: "$1B in semiconductors",
+                 trends: "up"
+               }
+      end
+
+      test "input validation applies to the registered tools", %{service: service} do
+        Tool.register_module(service)
+
+        assert {:error, {:validation_error, "Research.SearchMarket", _violations}} =
+                 Tool.call("Research.SearchMarket", %{topic: "AI chips"}, @tool_caps)
+      end
+
+      test "the agent works through every phase to a finished report",
+           %{service: service, agent: agent} do
+        Tool.register_module(service)
+
+        with_research_api(fn ->
+          assert {:transition, :briefing, _, _} = agent.__start_handler__(@brief, [])
+          assert {:transition, :gathering, _, _} = agent.__phase_handler__(:briefing, %{}, [])
+
+          assert {:transition, :analyzing, _, [%{event: "MarketDataGathered"}]} =
+                   agent.__phase_handler__(:gathering, %{}, [])
+
+          assert {:transition, :reporting, _, [%{event: "AnalysisComplete"}]} =
+                   agent.__phase_handler__(:analyzing, %{}, [])
+
+          assert {:transition, :complete, _, [%{event: "ReportGenerated"}]} =
+                   agent.__phase_handler__(:reporting, %{}, [])
+
+          assert {:stop, _, _} = agent.__phase_handler__(:complete, %{}, [])
+        end)
+
+        assert {:ok, "report_complete"} = Memory.get("default", "phase_status", @memory_caps)
+        assert {:ok, swot} = Memory.get("default", "swot", @memory_caps)
+
+        # The last answer is built from the ones before it, so this one value
+        # shows that every tool was called and handed its data on.
+        assert swot.summary =~ "Acme for AI chips is fast"
+        assert swot.summary =~ "trends up"
+
+        spans = Trace.recent_spans(100)
+        assert Enum.count(spans, &(&1.kind == :tool)) == 3
+        assert Enum.count(spans, &(&1.kind == :http and &1.url =~ "api.research.example")) == 3
+      end
+
+      test "the agent asks for a human when the research API cannot be reached",
+           %{service: service, agent: agent} do
+        Tool.register_module(service)
+        unreachable = %{providers: %{"http.out" => fn _ -> {:error, :connection_failed} end}}
+
+        CapabilityStack.with_envelope(unreachable, fn ->
+          assert {:error, {:execution_error, "Research.SearchMarket", error}} =
+                   Tool.call("Research.SearchMarket", @brief, @tool_caps)
+
+          assert error =~ "search_error"
+          assert error =~ "connection_failed"
+
+          agent.__start_handler__(@brief, [])
+          assert {:suspend, reason, _, _} = agent.__phase_handler__(:gathering, %{}, [])
+          assert reason =~ "Market search failed"
+        end)
+
+        # The Err arm recorded the failure for the resume flow
+        assert {:ok, "gathering_failed"} = Memory.get("default", "phase_status", @memory_caps)
+      end
+
+      test "without registration the implement block never runs", %{agent: agent} do
+        agent.__start_handler__(@brief, [])
+
+        # tool-not-found also lands in the Err arm, so the agent still
+        # suspends — but no implement executes, so no http span appears.
+        # Tool registration at module load (skein build/test/run) is what
+        # separates these two outcomes.
+        assert {:suspend, _reason, _state, _events} = agent.__phase_handler__(:gathering, %{}, [])
+
+        spans = Trace.recent_spans(100)
+        refute Enum.any?(spans, &(&1.kind == :http))
       end
     end
-
-    test "tool.call executes the SearchMarket implement block" do
-      {service, _agent} = compile_market_research()
-      Tool.register_module(service)
-
-      # The implement block runs and makes its outbound http.post, which
-      # the runtime denies (the module declares no http.out capability) —
-      # so the implement's Err arm wraps the denial in a SearchError.
-      # A registration regression would surface as :not_found instead.
-      assert {:error, {:execution_error, "Research.SearchMarket", error}} =
-               Tool.call(
-                 "Research.SearchMarket",
-                 %{topic: "AI chips", industry: "semiconductors"},
-                 @tool_caps
-               )
-
-      assert error =~ "search_error"
-      assert error =~ "http.out"
-    end
-
-    test "input validation applies to the registered tools" do
-      {service, _agent} = compile_market_research()
-      Tool.register_module(service)
-
-      assert {:error, {:validation_error, "Research.SearchMarket", _violations}} =
-               Tool.call("Research.SearchMarket", %{topic: "AI chips"}, @tool_caps)
-    end
-
-    test "agent Gathering phase drives the cross-module tool.call" do
-      {service, agent} = compile_market_research()
-      Tool.register_module(service)
-
-      # on start(...) stores the brief in memory and enters Briefing
-      assert {:transition, :briefing, _state, _events} =
-               agent.__start_handler__(
-                 %{topic: "AI chips", industry: "semiconductors"},
-                 []
-               )
-
-      # Drive Gathering directly (Briefing needs a live LLM backend).
-      # The tool call reaches the service's implement block, whose
-      # outbound HTTP is capability-denied, so the agent suspends for
-      # human intervention — the example's advertised failure path.
-      assert {:suspend, reason, _state, _events} = agent.__phase_handler__(:gathering, %{}, [])
-      assert reason =~ "Market search failed"
-
-      # The cross-module call really executed: the tool span and the
-      # implement block's outbound http.post span are both traced.
-      spans = Trace.recent_spans(100)
-      assert Enum.any?(spans, &(&1.kind == :tool and &1.name == "Research.SearchMarket"))
-      assert Enum.any?(spans, &(&1.kind == :http and &1.url =~ "api.research.example"))
-
-      # And the Err arm recorded the failure for the resume flow
-      assert {:ok, "gathering_failed"} = Memory.get("default", "phase_status", @memory_caps)
-    end
-
-    test "without registration the implement block never runs" do
-      {_service, agent} = compile_market_research()
-
-      agent.__start_handler__(%{topic: "AI chips", industry: "semiconductors"}, [])
-
-      # tool-not-found also lands in the Err arm, so the agent still
-      # suspends — but no implement executes, so no http span appears.
-      # Tool registration at module load (skein build/test/run) is what
-      # separates these two outcomes.
-      assert {:suspend, _reason, _state, _events} = agent.__phase_handler__(:gathering, %{}, [])
-
-      spans = Trace.recent_spans(100)
-      refute Enum.any?(spans, &(&1.kind == :http))
-    end
   end
+
+  # Stands in for https://api.research.example, which does not exist. The
+  # permission check still runs, so a call to an undeclared host never gets here.
+  defp with_research_api(fun),
+    do: CapabilityStack.with_envelope(%{providers: %{"http.out" => &research_api/1}}, fun)
+
+  defp research_api(%{method: "POST", url: "https://api.research.example" <> path, body: json}) do
+    # Atom keys, because that is how `r.body.competitors` reads a body.
+    {:ok, %{status: 200, headers: %{}, body: research_reply(path, Jason.decode!(json))}}
+  end
+
+  defp research_reply("/market/search", %{"query" => topic, "sector" => industry}),
+    do: %{competitors: "Acme for #{topic}", market_size: "$1B in #{industry}", trends: "up"}
+
+  defp research_reply("/competitor/analyze", %{"name" => name, "context" => _topic}),
+    do: %{
+      strengths: "#{name} is fast",
+      weaknesses: "price",
+      positioning: "premium",
+      strategy: "expand"
+    }
+
+  defp research_reply("/swot/generate", %{"data" => analysis, "trends" => trends}),
+    do: %{
+      strengths: "speed",
+      weaknesses: "price",
+      opportunities: "new markets",
+      threats: "rivals",
+      summary: "#{analysis} Market trends #{trends}."
+    }
 end

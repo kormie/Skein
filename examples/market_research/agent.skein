@@ -90,7 +90,8 @@ agent MarketResearchAgent {
 
     match analysis_result {
       Ok(analysis) -> {
-        memory.put("analysis", analysis)
+        let findings = "Strengths: ${analysis.strengths}. Weaknesses: ${analysis.weaknesses}. Positioning: ${analysis.positioning}. Strategy: ${analysis.strategy}."
+        memory.put("analysis", findings)
         emit AnalysisComplete { topic: topic }
         transition(Phase.Reporting)
       }

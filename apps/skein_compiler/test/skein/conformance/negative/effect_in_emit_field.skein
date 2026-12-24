@@ -1,0 +1,15 @@
+-- expect: E0012
+-- An effect needs its capability wherever it is written, also inside the
+-- fields of an event.
+agent EffectInEmitField {
+  enum Phase {
+    Work -> []
+  }
+
+  on start(name: String) -> { transition(Phase.Work) }
+
+  on phase(Phase.Work) -> {
+    emit Finished { at: instant.now() }
+    stop()
+  }
+}

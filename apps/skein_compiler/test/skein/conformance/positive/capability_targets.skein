@@ -1,0 +1,28 @@
+-- Targets the compiler accepts: declared ones written in the call, any target
+-- when the declaration names none, and targets only the running program knows.
+module CapabilityTargets {
+  capability http.out("api.example.com")
+  capability topic.publish("orders", "refunds")
+  capability queue.publish
+  capability model("voyage", "voyage-3-large")
+
+  fn written_host(id: String) -> Result[HttpResponse, HttpError] {
+    http.get("https://api.example.com/items/${id}")
+  }
+
+  fn host_from_caller(host: String) -> Result[HttpResponse, HttpError] {
+    http.get("https://${host}/health")
+  }
+
+  fn second_of_two_topics(id: String) -> Result[String, PublishError] {
+    topic.publish("refunds", { id: id })
+  }
+
+  fn any_queue(id: String) -> Result[String, PublishError] {
+    queue.publish("jobs", { id: id })
+  }
+
+  fn model_without_its_provider(text: String) -> Result[List[Float], LlmError] {
+    llm.embed("voyage-3-large", text)
+  }
+}

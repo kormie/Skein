@@ -212,6 +212,54 @@ named_arg   = lower_ident ":" expr
 identifier  = dotted_name
 ```
 
+A capability is a permission. A module or an agent declares it for all the code
+written inside it. It is not a value: it is never passed to a function, returned,
+or stored. The `cap_kind` list above is complete, and any other kind is a compile
+error (`E0044`).
+
+For `http.out`, `model`, `topic.publish`, `queue.publish`, and `tool.use`, the
+parameters name the target that may be used: a host, a model, a topic, a queue, a
+tool. Declarations add up, so two `http.out` declarations allow both hosts. A
+declaration without parameters allows any target. An agent inside a module has the
+module's capabilities as well as its own.
+
+**A caller sees the tool, not its effects.** Calling a tool needs
+`capability tool.use(T)` and nothing else. The effects in the tool's `implement`
+block are covered by the capabilities of the module that declares the tool, and
+the compiler does not report them to the caller. A scenario is the one place that
+spells them out, in the tool's envelope (§3.10).
+
+**What is checked, and when.**
+
+| Check | When |
+|---|---|
+| Every effect call has a declaration of its kind | Always at compile time (`E0012`) |
+| Every handler has a declaration of its kind | Always at compile time (`E0012`) |
+| The table in `store.<table>.<method>` is declared | Always at compile time (`E0012`) |
+| The host, model, topic, or queue of a call is declared | At compile time when it is written in the call (`E0013`), otherwise when the program runs |
+| The tool of a call is declared | At compile time when it is written in the call (`E0014`), otherwise when the program runs |
+
+A target is *written in the call* when it is a string without `${...}`, or a tool
+name. A URL with `${...}` in it counts as well if its host ends before the first
+`${...}`:
+
+```
+http.get("https://api.example.com/users/${id}")  -- host known: checked by the compiler
+http.get("https://api.example.com${path}")       -- `path` could go on with the host name: checked when it runs
+http.get("https://${host}/health")               -- checked when it runs
+http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
+```
+
+The compiler and the runtime use the same rule. For a URL, only the host counts,
+and it must equal a declared host exactly: upper and lower case differ, and there
+are no patterns. For `model(provider, name)`, the name counts. The runtime checks
+every call again. If it refuses the target, the call is not made and returns the
+`Denied(reason)` error of its effect (§6), such as `Err(HttpError.Denied(reason))`.
+
+The parameter of `http.in`, `queue.consume`, `topic.consume`, and
+`schedule.trigger`, and the provider in `model(provider, name)`, are notes for the
+reader. Nothing compares them with the program.
+
 **Scoped capability labels.** For `memory.kv`, `event.log`, `process.spawn`,
 and `timer`, the capability parameter names a *scope label* — a memory
 namespace, event stream, process pool, or timer group. Call sites never
@@ -1072,7 +1120,7 @@ edits generically — no per-error-code logic.
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method (§4.3 rule 14) |
 | E0011 | Name | error | Duplicate definition |
 | E0012 | Capability | error | Missing capability declaration |
-| E0013 | Capability | — | Reserved: capability parameter mismatch (not yet emitted) |
+| E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead) |
@@ -1101,14 +1149,11 @@ edits generically — no per-error-code logic.
 | E0041 | Supervisor | error | Invalid `max_restarts` value |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
+| E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |
-
-E0013 is reserved: the code is allocated and documented here, but no compiler
-path constructs it yet. It keeps its meaning when first emitted (error codes
-are append-only — see `docs/STABILITY.md`).
 
 ---
 
@@ -1219,13 +1264,15 @@ module BillingWorker {
 
 The agent is nested inside the module. It shares the module's types
 (`RefundDecision`) and the module-level capabilities (`model`,
-`store.table`) apply to it in addition to its own (`memory.kv`). The agent
+`store.table`) apply to it in addition to its own (`memory.kv`). `http.out`
+covers the request that the `Stripe.CreateRefund` tool makes. The agent
 compiles to its own BEAM module, `Skein.Agent.RefundService.RefundAgent`.
 
 ```
 module RefundService {
   capability model("anthropic", "claude-opus-4-8")
   capability tool.use(Stripe.CreateRefund)
+  capability http.out("api.stripe.com")
   capability store.table("tickets", Ticket)
 
   type Ticket {

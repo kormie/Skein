@@ -1102,7 +1102,7 @@ defmodule Skein.CodeGen.CoreErlang do
     caps_list =
       capabilities
       |> Enum.map(fn %AST.Capability{kind: kind, params: params} ->
-        param_strings = Enum.map(params, &capability_param_to_string/1)
+        param_strings = Enum.map(params, &AST.capability_param_to_string/1)
 
         # Build a map: %{kind: kind, params: [param_strings]}
         kind_pair =
@@ -1124,18 +1124,6 @@ defmodule Skein.CodeGen.CoreErlang do
     :cerl.c_fun([], caps_list)
   end
 
-  # Shared helper to extract string values from capability params.
-  # Handles all AST node types that can appear as capability arguments:
-  # - StringLit: `capability memory.kv("sessions")` → "sessions"
-  # - ToolRef: `capability tool.use(Stripe.CreateRefund)` → "Stripe.CreateRefund"
-  # - Identifier: `capability tool.use(MyTool)` → "MyTool"
-  # - Fallback: unknown nodes become "" (graceful degradation)
-  defp capability_param_to_string(%AST.StringLit{segments: [{:literal, text}]}), do: text
-  defp capability_param_to_string(%AST.StringLit{segments: []}), do: ""
-  defp capability_param_to_string(%AST.ToolRef{name: name}), do: name
-  defp capability_param_to_string(%AST.Identifier{name: name}), do: name
-  defp capability_param_to_string(_), do: ""
-
   # Extracts the scope label from the first declared capability of a scoped
   # kind (spec §3.2). Parameterless declarations leave the label nil
   # (unscoped — runtime checks presence only). The analyzer's E0017 check
@@ -1144,7 +1132,7 @@ defmodule Skein.CodeGen.CoreErlang do
     capabilities
     |> Enum.find(fn %AST.Capability{kind: k} -> k == kind end)
     |> case do
-      %AST.Capability{params: [param | _]} -> capability_param_to_string(param)
+      %AST.Capability{params: [param | _]} -> AST.capability_param_to_string(param)
       _ -> nil
     end
   end
@@ -2837,7 +2825,7 @@ defmodule Skein.CodeGen.CoreErlang do
   defp generate_capabilities_literal(capabilities) do
     caps_list =
       Enum.map(capabilities, fn %AST.Capability{kind: kind, params: params} ->
-        param_strings = Enum.map(params, &capability_param_to_string/1)
+        param_strings = Enum.map(params, &AST.capability_param_to_string/1)
 
         kind_pair =
           :cerl.c_map_pair(

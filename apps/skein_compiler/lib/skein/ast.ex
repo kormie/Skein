@@ -43,10 +43,13 @@ defmodule Skein.AST do
             params: [map()],
             nested: [Skein.AST.Capability.t()],
             implement: Skein.AST.CapabilityImplement.t() | nil,
-            meta: Skein.AST.meta()
+            meta: Skein.AST.meta(),
+            kind_span: Skein.Error.span() | nil
           }
 
-    defstruct [:kind, :params, :nested, :implement, :meta]
+    # kind_span covers the kind itself (meta points at `capability`), so a
+    # misspelled kind can be replaced exactly.
+    defstruct [:kind, :params, :nested, :implement, :meta, :kind_span]
   end
 
   defmodule CapabilityImplement do
@@ -629,4 +632,141 @@ defmodule Skein.AST do
 
     defstruct [:meta]
   end
+
+  @doc """
+  The text a capability parameter stands for when the program runs.
+
+  This is what `__capabilities__/0` lists and what the runtime compares a
+  target with, so the compile-time check reads parameters through it too. A
+  parameter that has no fixed text (a number, a string with `${...}`) becomes
+  `""`.
+  """
+  @spec capability_param_to_string(expr()) :: String.t()
+  def capability_param_to_string(%StringLit{segments: [{:literal, text}]}), do: text
+  def capability_param_to_string(%ToolRef{name: name}), do: name
+  def capability_param_to_string(%Identifier{name: name}), do: name
+  def capability_param_to_string(_no_fixed_text), do: ""
+
+  @doc """
+  Reads an expression as the name of a tool: `Price` or `Shop.Price` becomes a
+  `ToolRef`. Anything that is not such a name is returned as it is.
+  """
+  @spec to_tool_ref(expr()) :: expr()
+  def to_tool_ref(expression) do
+    case dotted_name(expression) do
+      nil -> expression
+      name -> %ToolRef{name: name, meta: expression.meta}
+    end
+  end
+
+  defp dotted_name(%Identifier{name: <<first, _::binary>> = name}) when first in ?A..?Z, do: name
+
+  defp dotted_name(%FieldAccess{subject: subject, field: field}) do
+    if prefix = dotted_name(subject), do: prefix <> "." <> field
+  end
+
+  defp dotted_name(_expression), do: nil
+
+  # ------------------------------------------------------------------
+  # Traversal
+  # ------------------------------------------------------------------
+
+  @doc """
+  The nodes directly inside a node, in source order.
+
+  This is the one place that knows where each node keeps its sub-nodes, so a
+  check that must see the whole program is written on top of it (or of
+  `walk/1`) and never lists node types itself. There is a clause for every
+  struct in this file and no fallback: a node type nobody taught it about
+  raises, because "I do not know this node" must not pass for "there is nothing
+  in here".
+  """
+  @spec children(struct()) :: [struct()]
+  def children(%Module{capabilities: capabilities, declarations: declarations}),
+    do: nodes([capabilities, declarations])
+
+  def children(%Capability{params: params, nested: nested, implement: implement}),
+    do: nodes([params, nested, implement])
+
+  def children(%CapabilityImplement{params: params, return_type: type, body: body}),
+    do: nodes([params, type, body])
+
+  def children(%Fn{params: params, return_type: type, body: body}),
+    do: nodes([params, type, body])
+
+  def children(%TypeDecl{fields: fields, constraints: constraints}),
+    do: nodes([fields, constraints])
+
+  def children(%EnumDecl{variants: variants}), do: nodes(variants)
+  def children(%Handler{param: param, body: body}), do: nodes([param, body])
+
+  def children(%Agent{} = agent),
+    do: nodes([agent.capabilities, agent.state, agent.phases, agent.handlers, agent.fns])
+
+  def children(%AgentHandler{params: params, body: body}), do: nodes([params, body])
+
+  def children(%ToolDecl{input: input, output: output, implement: implement}),
+    do: nodes([input, output, implement])
+
+  def children(%Supervisor{children: children}), do: nodes(children)
+  # A child names its target, arguments and options; none of them are nodes.
+  def children(%Child{}), do: []
+  def children(%Test{body: body}), do: nodes(body)
+
+  def children(%Scenario{capabilities: capabilities, given_vars: given, expect_body: expect}),
+    do: nodes([capabilities, given, expect])
+
+  def children(%Golden{body: body}), do: nodes(body)
+  def children(%TypeRef{params: params}), do: nodes(params)
+  def children(%Field{type: type, annotations: annotations}), do: nodes([type, annotations])
+  def children(%Variant{fields: fields}), do: nodes(fields)
+  def children(%Annotation{value: value}), do: nodes(value)
+  def children(%Let{type: type, value: value}), do: nodes([type, value])
+  def children(%Match{subject: subject, arms: arms}), do: nodes([subject, arms])
+
+  def children(%MatchArm{pattern: pattern, guard: guard, body: body}),
+    do: nodes([pattern, guard, body])
+
+  def children(%Call{target: target, type_param: type_param, args: args}),
+    do: nodes([target, type_param, args])
+
+  def children(%NamedArg{value: value}), do: nodes(value)
+  def children(%Pipe{left: left, right: right}), do: nodes([left, right])
+  def children(%FieldAccess{subject: subject}), do: nodes(subject)
+  def children(%BinaryOp{left: left, right: right}), do: nodes([left, right])
+  def children(%UnaryOp{operand: operand}), do: nodes(operand)
+  def children(%StringLit{segments: segments}), do: nodes(segments)
+  def children(%IntLit{}), do: []
+  def children(%FloatLit{}), do: []
+  def children(%BoolLit{}), do: []
+  def children(%ListLit{elements: elements}), do: nodes(elements)
+  def children(%MapLit{entries: entries}), do: nodes(entries)
+  def children(%RecordLit{fields: fields}), do: nodes(fields)
+  def children(%Block{expressions: expressions}), do: nodes(expressions)
+  def children(%Identifier{}), do: []
+  def children(%ToolRef{}), do: []
+  def children(%FnRef{}), do: []
+  def children(%Transition{}), do: []
+  def children(%Stop{}), do: []
+  def children(%Suspend{reason: reason}), do: nodes(reason)
+  def children(%Idempotent{key: key}), do: nodes(key)
+  def children(%Emit{fields: fields}), do: nodes(fields)
+  def children(%Assert{expr: expr}), do: nodes(expr)
+  def children(%Wildcard{}), do: []
+
+  # The nodes in a field: a node, an absent one, a list, or a `{name, node}`
+  # pair (map entries, emit fields, `given` bindings, parts of a string).
+  # Anything else raises, for the reason given in `children/1`.
+  defp nodes(%_{} = node), do: [node]
+  defp nodes(nil), do: []
+  defp nodes(text) when is_binary(text), do: []
+  defp nodes({_name, value}), do: nodes(value)
+  defp nodes(values) when is_list(values), do: Enum.flat_map(values, &nodes/1)
+
+  @doc """
+  A node and everything below it: each parent before its children, in source
+  order.
+  """
+  @spec walk(struct()) :: [struct()]
+  def walk(node), do: [node | node |> children() |> Enum.flat_map(&walk/1)]
 end

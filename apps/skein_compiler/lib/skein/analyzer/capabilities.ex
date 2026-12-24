@@ -1,206 +1,191 @@
 defmodule Skein.Analyzer.Capabilities do
   @moduledoc """
-  Capability-checking analyzer pass (Pass 3), extracted verbatim from
-  `Skein.Analyzer` (#315).
+  The compile-time half of the permission check (Pass 3).
 
-  Walks fn/handler bodies for effect calls and verifies each against the
-  declared capabilities: E0012 (missing capability), E0014 (tool not in any
-  `tool.use` envelope), E0015 (duplicate short tool names), E0017 (duplicate
-  scoped capabilities), and E0043 (invalid `store.table` declarations).
+  Every effect call in a module, wherever it is written, needs a declaration
+  that covers it:
 
-  Shared helpers (`effect_namespace?/1`, tool-name extraction, error-location
-  plumbing) stay in `Skein.Analyzer` and are reached through its `@doc false`
-  seams.
+  - E0012: no declaration of the kind the call needs
+  - E0013: the declarations of that kind do not cover the target written in the
+    call (a host, model, topic or queue)
+  - E0014: the same for a tool name
+  - E0044: a declaration of a kind that does not exist (checked before all
+    other passes, see `resolve_kinds/1`)
+
+  It also rejects declarations that are wrong in themselves: E0015 (two tools
+  with one short name), E0017 (two labels for one scoped kind) and E0043 (a
+  `store.table` without a usable record type).
+
+  The target rules are the runtime's (`Skein.Runtime.Capability` and the check
+  in each effect module). A call the runtime would let through is never
+  rejected here, and a target only the running program knows is left to it.
+
+  Shared helpers (tool-name extraction, error-location plumbing) stay in
+  `Skein.Analyzer` and are reached through its `@doc false` seams.
   """
 
   alias Skein.Analyzer
+  alias Skein.Analyzer.Effects
   alias Skein.AST
+  alias Skein.EffectABI
   alias Skein.Error
 
-  # Registry-derived effect tables (C1/#296) — the same expressions the main
-  # analyzer uses; the authoritative shapes live in `Skein.EffectABI`.
+  @kinds EffectABI.capability_kinds()
 
-  # namespace => required capability (nil = always available, e.g. trace)
-  @effect_namespaces Skein.EffectABI.effect_namespaces()
+  # namespace => the kind its calls need, for people who declare `llm` or
+  # `store` after the calls they want to make.
+  @namespace_kinds EffectABI.effect_namespaces()
+                   |> Map.reject(fn {_namespace, kind} -> is_nil(kind) end)
+                   |> Map.put("store", "store.table")
 
-  # Store operations: store.<table>.<method>(...)
-  @store_methods Skein.EffectABI.store_methods()
+  # Old names that existing programs may still use.
+  @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
+
+  # ------------------------------------------------------------------
+  # Capability kinds
+  # ------------------------------------------------------------------
+
+  @doc """
+  E0044: every capability declaration in the program is of a kind that exists,
+  in the module, in its agents and in scenario envelopes.
+
+  Returns the errors, and the program with each misspelled kind replaced by the
+  one its error suggests. The other checks work on that program, so one
+  misspelled kind is one error. Otherwise they would also report the capability
+  as missing and offer to add a second declaration, which can allow far more
+  than the first.
+  """
+  @spec resolve_kinds(program) :: {program, [Error.t()]}
+        when program: AST.Module.t() | AST.Agent.t()
+  def resolve_kinds(program) do
+    errors =
+      for %AST.Capability{} = declaration <- AST.walk(program),
+          not known_kind?(declaration.kind),
+          do: unknown_kind_error(declaration)
+
+    {if(errors == [], do: program, else: as_intended(program)), errors}
+  end
+
+  defp as_intended(%AST.Module{declarations: declarations} = module),
+    do: %{module | declarations: Enum.map(declarations, &as_intended/1)}
+
+  defp as_intended(%AST.Capability{kind: kind, params: params} = capability) do
+    capability = %{capability | nested: Enum.map(capability.nested || [], &as_intended/1)}
+
+    case if(known_kind?(kind), do: kind, else: suggest_kind(kind)) do
+      nil -> capability
+      # The parser reads parameters as tool names only after a correct `tool.use`
+      "tool.use" -> %{capability | kind: "tool.use", params: Enum.map(params, &AST.to_tool_ref/1)}
+      intended -> %{capability | kind: intended}
+    end
+  end
+
+  # An agent or a scenario
+  defp as_intended(%{capabilities: capabilities} = declaration),
+    do: %{declaration | capabilities: Enum.map(capabilities, &as_intended/1)}
+
+  # Any other declaration has no capabilities of its own
+  defp as_intended(declaration), do: declaration
+
+  @doc "Whether Skein has a capability of this kind."
+  @spec known_kind?(String.t()) :: boolean()
+  def known_kind?(kind), do: kind in @kinds
+
+  defp suggest_kind(kind) do
+    [head | _] = String.split(kind, ".")
+
+    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
+  end
+
+  defp similar_kind(kind) do
+    closest = Analyzer.closest_name(kind, @kinds)
+    if String.jaro_distance(kind, closest) > 0.75, do: closest
+  end
+
+  defp unknown_kind_error(%AST.Capability{kind: kind} = declaration) do
+    suggestion = suggest_kind(kind)
+    span = if suggestion, do: declaration.kind_span
+
+    {message, fix_hint} =
+      cond do
+        is_map_key(@renamed_kinds, kind) ->
+          {"Capability '#{kind}' was renamed to '#{suggestion}'", "Write '#{suggestion}' instead"}
+
+        suggestion ->
+          {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
+           "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
+
+        true ->
+          {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
+      end
+
+    %Error{
+      code: "E0044",
+      severity: :error,
+      message: message,
+      location: Analyzer.location_from_meta(declaration.meta, "unknown"),
+      fix_hint: fix_hint,
+      fix_code: suggestion,
+      span: span,
+      edit_kind: if(span, do: :replace)
+    }
+  end
 
   # ------------------------------------------------------------------
   # Pass 3: Capability checking
   # ------------------------------------------------------------------
 
   @doc """
-  Pass 3: verify effect calls in fn/handler bodies against the declared
-  capabilities, plus the module-level duplicate/declaration checks
-  (E0012/E0014/E0015/E0017/E0043).
+  Pass 3: verify every effect call in the declarations against the declared
+  capabilities, plus the declaration checks (E0012-E0015/E0017/E0043).
   """
   @spec check_capabilities([struct()], map()) :: [Error.t()]
   def check_capabilities(declarations, env) do
-    # Check for duplicate short tool names across all tool.use capabilities,
-    # and duplicate declarations of single-label (scoped) capability kinds
-    dup_errors =
-      check_duplicate_tool_short_names(env) ++
-        check_duplicate_scoped_capabilities(env) ++
-        check_store_table_declarations(env)
-
-    fn_errors =
-      declarations
-      |> Enum.filter(&match?(%AST.Fn{}, &1))
-      |> Enum.flat_map(&collect_effect_calls(&1.body, env))
-
-    handler_errors =
-      declarations
-      |> Enum.filter(&match?(%AST.Handler{}, &1))
-      |> Enum.flat_map(&collect_effect_calls(&1.body, env))
-
-    dup_errors ++ fn_errors ++ handler_errors
+    check_duplicate_tool_short_names(env) ++
+      check_duplicate_scoped_capabilities(env) ++
+      check_store_table_declarations(env) ++
+      check_effect_calls(declarations, env)
   end
 
-  # Walk the AST to find effect calls and check them against declared capabilities
-  defp collect_effect_calls(%AST.Block{expressions: exprs}, env) do
-    Enum.flat_map(exprs, &collect_effect_calls(&1, env))
+  defp check_effect_calls(declarations, env) do
+    for declaration <- declarations,
+        code <- checked_here(declaration),
+        effect <- Effects.effects(code),
+        error <- check_effect(effect, env),
+        do: error
   end
 
-  # Store effect: store.<table>.<method>(...)
-  # This is a three-level field access: Call(FieldAccess(FieldAccess(store, table), method), args)
-  defp collect_effect_calls(
-         %AST.Call{
-           target: %AST.FieldAccess{
-             subject: %AST.FieldAccess{
-               subject: %AST.Identifier{name: "store"},
-               field: table_name
-             },
-             field: method
-           },
-           args: args,
-           meta: meta
-         },
-         env
-       )
-       when method in @store_methods do
-    check_store_capability(table_name, method, meta, env) ++
-      Enum.flat_map(args, &collect_effect_calls(&1, env))
-  end
+  # All of a declaration is checked, except for the parts another pass owns.
+  # A nested agent has capabilities of its own and gets its own run of this
+  # pass. A scenario's `implement` providers may not call any effect (E0029),
+  # so asking for a capability there would be the wrong advice.
+  defp checked_here(%AST.Agent{}), do: []
+  defp checked_here(%AST.Scenario{} = scenario), do: [%{scenario | capabilities: []}]
+  defp checked_here(declaration), do: [declaration]
 
-  # Tool effect with identifier first arg: tool.call(ToolName, args) / tool.schema(ToolName)
-  # Check that the specific tool name is declared in capability tool.use params.
-  defp collect_effect_calls(
-         %AST.Call{
-           target: %AST.FieldAccess{
-             subject: %AST.Identifier{name: "tool"},
-             field: method
-           },
-           args: [first_arg | _] = args,
-           meta: meta
-         },
-         env
-       )
-       when method in ["call", "schema"] do
-    tool_name = Analyzer.extract_tool_name_from_expr(first_arg)
+  # No capability required (e.g. trace)
+  defp check_effect(%{capability: nil}, _env), do: []
 
-    own =
-      if tool_name do
-        check_tool_capability(tool_name, method, meta, env)
-      else
-        # Non-identifier first arg (e.g. variable) — fall back to generic check
-        check_effect_capability("tool", method, meta, env)
-      end
+  defp check_effect(%{capability: "store.table", table: table, meta: meta}, env),
+    do: check_store_capability(table, meta, env)
 
-    own ++ Enum.flat_map(args, &collect_effect_calls(&1, env))
-  end
-
-  defp collect_effect_calls(
-         %AST.Call{
-           target: %AST.FieldAccess{
-             subject: %AST.Identifier{name: namespace},
-             field: method
-           },
-           args: args,
-           meta: meta
-         } = _call,
-         env
-       ) do
-    own =
-      if Analyzer.effect_namespace?(namespace) and Analyzer.effect_method?(namespace, method) do
-        check_effect_capability(namespace, method, meta, env)
-      else
-        []
-      end
-
-    own ++ Enum.flat_map(args, &collect_effect_calls(&1, env))
-  end
-
-  defp collect_effect_calls(%AST.Call{args: args}, env) do
-    Enum.flat_map(args, &collect_effect_calls(&1, env))
-  end
-
-  # `assert expr` wraps an expression; effect calls inside it need
-  # capabilities just like anywhere else (it was previously a synthetic
-  # Call whose args were walked).
-  defp collect_effect_calls(%AST.Assert{expr: expr}, env) do
-    collect_effect_calls(expr, env)
-  end
-
-  defp collect_effect_calls(%AST.Let{value: value}, env) do
-    collect_effect_calls(value, env)
-  end
-
-  defp collect_effect_calls(%AST.Match{subject: subject, arms: arms}, env) do
-    subject_errors = collect_effect_calls(subject, env)
-
-    arm_errors =
-      Enum.flat_map(arms, fn %AST.MatchArm{body: body} ->
-        collect_effect_calls(body, env)
-      end)
-
-    subject_errors ++ arm_errors
-  end
-
-  defp collect_effect_calls(%AST.Pipe{left: left, right: right}, env) do
-    collect_effect_calls(left, env) ++ collect_effect_calls(right, env)
-  end
-
-  defp collect_effect_calls(%AST.BinaryOp{left: left, right: right}, env) do
-    collect_effect_calls(left, env) ++ collect_effect_calls(right, env)
-  end
-
-  defp collect_effect_calls(%AST.MapLit{entries: entries}, env) do
-    Enum.flat_map(entries, fn {_key, value} -> collect_effect_calls(value, env) end)
-  end
-
-  defp collect_effect_calls(%AST.RecordLit{fields: fields}, env) do
-    Enum.flat_map(fields, fn {_key, value} -> collect_effect_calls(value, env) end)
-  end
-
-  defp collect_effect_calls(%AST.ListLit{elements: elements}, env) do
-    Enum.flat_map(elements, &collect_effect_calls(&1, env))
-  end
-
-  defp collect_effect_calls(%AST.UnaryOp{operand: operand}, env) do
-    collect_effect_calls(operand, env)
-  end
-
-  defp collect_effect_calls(_expr, _env), do: []
-
-  defp check_effect_capability(namespace, _method, meta, env) do
-    case Map.fetch!(@effect_namespaces, namespace) do
-      # No capability required for this effect namespace (e.g., trace)
-      nil ->
-        []
-
-      required_capability ->
-        check_effect_capability_required(namespace, required_capability, meta, env)
+  defp check_effect(%{name: name, args: [first | _]} = effect, env)
+       when name in ["tool.call", "tool.schema"] do
+    case Analyzer.extract_tool_name_from_expr(first) do
+      nil -> check_kind_declared(effect, env)
+      tool_name -> check_tool_capability(tool_name, effect.meta, env)
     end
   end
 
-  defp check_effect_capability_required(namespace, required_capability, meta, env) do
-    has_capability =
-      Enum.any?(env.capabilities, fn %AST.Capability{kind: kind} ->
-        kind == required_capability
-      end)
+  defp check_effect(effect, env) do
+    case check_kind_declared(effect, env) do
+      [] -> check_target(effect, env)
+      errors -> errors
+    end
+  end
 
-    if has_capability do
+  defp check_kind_declared(%{namespace: namespace, capability: capability, meta: meta}, env) do
+    if declarations_of(capability, env) != [] do
       []
     else
       span = Analyzer.capability_insertion_span(env)
@@ -210,12 +195,11 @@ defmodule Skein.Analyzer.Capabilities do
           code: "E0012",
           severity: :error,
           message:
-            "Capability '#{required_capability}' required but not declared. " <>
+            "Capability '#{capability}' required but not declared. " <>
               "Effect calls to '#{namespace}' require this capability.",
           location: Analyzer.location_from_meta(meta, env.file),
-          fix_hint:
-            "Add a capability declaration to the module: capability #{required_capability}",
-          fix_code: "capability #{required_capability}",
+          fix_hint: "Add a capability declaration to the module: capability #{capability}",
+          fix_code: "capability #{capability}",
           span: span,
           edit_kind: if(span, do: :insert_line)
         }
@@ -224,17 +208,96 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   # ------------------------------------------------------------------
+  # Targets: which host, model, topic or queue
+  # ------------------------------------------------------------------
+
+  defp check_target(%{capability: capability} = effect, env) do
+    case {allowed_targets(capability, env), Effects.written_target(effect)} do
+      {:any, _target} -> []
+      {_allowed, :unknown} -> []
+      {allowed, :no_host} -> [no_host_error(effect, allowed, env)]
+      {allowed, {:written, target}} -> undeclared_target_errors(effect, target, allowed, env)
+    end
+  end
+
+  defp undeclared_target_errors(%{capability: capability} = effect, target, allowed, env) do
+    if target in allowed do
+      []
+    else
+      declaration = ~s|capability #{capability}("#{escape(target)}")|
+      span = Analyzer.capability_insertion_span(env)
+
+      [
+        %Error{
+          code: "E0013",
+          severity: :error,
+          message:
+            "'#{effect.name}' may not use #{Effects.target_word(capability)} '#{target}': " <>
+              "no '#{capability}' capability declares it. Declared: #{list_targets(allowed)}.",
+          location: target_location(effect, env),
+          fix_hint:
+            "Use a declared #{Effects.target_word(capability)}, or, if this one is " <>
+              "meant to be allowed, declare it: #{declaration}",
+          fix_code: declaration,
+          span: span,
+          edit_kind: if(span, do: :insert_line)
+        }
+      ]
+    end
+  end
+
+  defp no_host_error(effect, allowed, env) do
+    %Error{
+      code: "E0013",
+      severity: :error,
+      message:
+        "'#{effect.name}' is called with a URL that has no host, so no 'http.out' " <>
+          "capability can allow it. Declared: #{list_targets(allowed)}.",
+      location: target_location(effect, env),
+      fix_hint: "Write the whole URL, starting with https:// and the host",
+      fix_code: nil
+    }
+  end
+
+  defp target_location(%{args: [%{meta: meta} | _]}, env),
+    do: Analyzer.location_from_meta(meta, env.file)
+
+  defp list_targets(allowed), do: Enum.map_join(allowed, ", ", &"'#{&1}'")
+
+  # The text as it is written between quotes in Skein source.
+  defp escape(text), do: String.replace(text, ["\\", "\"", "$"], &("\\" <> &1))
+
+  # What the declarations of a kind allow, read the way the runtime reads them:
+  # one with no parameters allows any target, and `model` names its model last.
+  defp allowed_targets(capability, env) do
+    params =
+      for declaration <- declarations_of(capability, env),
+          do: Enum.map(declaration.params, &AST.capability_param_to_string/1)
+
+    cond do
+      [] in params -> :any
+      capability == "model" -> Enum.map(params, &allowed_model/1)
+      true -> List.flatten(params)
+    end
+  end
+
+  defp allowed_model([model]), do: model
+  defp allowed_model([_provider, model | _]), do: model
+
+  defp declarations_of(capability, env),
+    do: Enum.filter(env.capabilities, &(&1.kind == capability))
+
+  # ------------------------------------------------------------------
   # Store capability checking
   # ------------------------------------------------------------------
 
-  defp check_store_capability(table_name, _method, meta, env) do
+  defp check_store_capability(table_name, meta, env) do
     has_capability =
-      Enum.any?(env.capabilities, fn %AST.Capability{kind: kind, params: params} ->
-        kind == "store.table" and
-          Enum.any?(params, fn
-            %AST.StringLit{segments: [{:literal, name}]} -> name == table_name
-            _ -> false
-          end)
+      Enum.any?(declarations_of("store.table", env), fn %AST.Capability{params: params} ->
+        Enum.any?(params, fn
+          %AST.StringLit{segments: [{:literal, name}]} -> name == table_name
+          _ -> false
+        end)
       end)
 
     if has_capability do
@@ -270,8 +333,8 @@ defmodule Skein.Analyzer.Capabilities do
 
   # Collect all declared tool names from tool.use capabilities in env
   defp collect_declared_tool_names(env) do
-    env.capabilities
-    |> Enum.filter(&match?(%AST.Capability{kind: "tool.use"}, &1))
+    "tool.use"
+    |> declarations_of(env)
     |> Enum.flat_map(fn %AST.Capability{params: params} ->
       params
       |> Enum.map(&Analyzer.extract_tool_name_from_param/1)
@@ -280,12 +343,16 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   # Check that a tool.call/tool.schema references a tool declared in capability tool.use params
-  defp check_tool_capability(tool_name, _method, meta, env) do
+  defp check_tool_capability(tool_name, meta, env) do
     declared_names = collect_declared_tool_names(env)
 
     span = Analyzer.capability_insertion_span(env)
 
     cond do
+      # As for every other kind, a declaration that names nothing allows any
+      Enum.any?(declarations_of("tool.use", env), &(&1.params == [])) ->
+        []
+
       declared_names == [] ->
         # No tool.use capability at all — produce E0012
         [
