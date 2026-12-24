@@ -221,6 +221,9 @@ defmodule Skein.CLI.FirstTenMinutesTest do
   end
 
   test "a service that loses its agents says in one line why, and ends", %{tmp_dir: tmp} do
+    # So many events that some still wait to be stored when the service ends.
+    emits = String.duplicate("emit Tried { region: state.region }\n", 200)
+
     File.write!(Path.join(tmp, "refunds.skein"), """
     module Refunds {
       supervisor Main {
@@ -232,7 +235,10 @@ defmodule Skein.CLI.FirstTenMinutesTest do
         state { region: String }
         enum Phase { Paying -> [] }
         on start(region: String) -> { transition(Phase.Paying) }
-        on phase(Phase.Paying) -> { Err("the card service of ${state.region} is closed") }
+        on phase(Phase.Paying) -> {
+          #{emits}
+          Err("the card service of ${state.region} is closed")
+        }
       }
     }
     """)
