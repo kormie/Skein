@@ -1253,7 +1253,9 @@ enum ToolError {
 
 **Input validation:** `tool.call` checks the arguments against the `input` block of the tool before the tool runs. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 
-Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. Without an input schema nothing is checked.
+**Output validation:** What the `implement` block returns is checked against the `output` block in the same way, before the caller gets it. The compiler has checked the types already, so this finds what shows only when the program runs, such as a number below its `@min`. The call is then an `Err(ToolError.ValidationError(tool, violations))` too, and each message starts with `output:`. The tool has done its work by then.
+
+Elixir code can register a tool too, with `Skein.Runtime.Tool.register(name, schema, function)`. The input part of its schema is JSON Schema, `%{"input_schema" => %{"type" => "object", "properties" => ..., "required" => [...]}}`, or a short form, `%{input: %{field_name => type}}` with the types `:int`, `:string`, `:float` and `:bool`. The output part is JSON Schema, `"output_schema"`. A part that is missing is not checked.
 
 ### 6.6 Topics and Queues
 

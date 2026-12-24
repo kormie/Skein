@@ -112,4 +112,34 @@ defmodule Skein.Integration.SchemaEngineTest do
     assert Enum.any?(violations, &(&1 =~ "output:"))
     assert Enum.any?(violations, &(&1 =~ "count"))
   end
+
+  # The compiler checks the types of what a tool returns, but not how large a number is.
+  test "a tool of a program is held to the constraints of its output (spec §6.5)" do
+    mod =
+      compile!("""
+      module Shop {
+        capability tool.use(Shop.Stock)
+
+        tool Shop.Stock {
+          input { left: Int }
+          output { left: Int @min(1) }
+          implement { Ok({ left: left }) }
+        }
+
+        fn stock(left: Int) -> List[String] {
+          match tool.call(Shop.Stock, { left: left }) {
+            Ok(_) -> []
+            Err(ToolError.ValidationError("Shop.Stock", violations)) -> violations
+            Err(_) -> ["another error"]
+          }
+        }
+      }
+      """)
+
+    Tool.register_module(mod)
+
+    assert mod.stock(1) == []
+    assert ["output: " <> violation] = mod.stock(0)
+    assert violation =~ "left"
+  end
 end
