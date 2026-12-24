@@ -1,160 +1,179 @@
 defmodule Skein.Runtime.SupervisorHost do
   @moduledoc """
-  Boots real OTP supervisors from compiled `supervisor` declarations (#325).
+  Starts the OTP supervisors that a program declares.
 
-  A Skein module's `supervisor` declarations compile to `__supervisors__/0`
-  metadata. This module reads that metadata and starts one OTP `Supervisor`
-  per declaration:
+  `__supervisors__/0` of a compiled module says what there is to start: for each
+  `supervisor` its strategy and restart limit, and for each `child` the module of the
+  agent, the arguments of its `on start`, and its restart policy. The compiler has
+  checked that each child is an agent that can be started with these arguments.
 
-  - each `child Target` resolves to the compiled nested-agent module
-    (`Skein.Agent.<ModuleName>.<Target>`) and is started via
-    `Skein.Runtime.Agent.start_link/2`
-  - the declared `strategy:` is passed through (default `one_for_one`)
-  - the declared `max_restarts: N per M s` becomes OTP restart intensity
-    (`max_restarts`/`max_seconds`); when omitted, OTP defaults apply
-  - a child's brace-block options are its start arguments (the map handed
-    to the agent's `on start(...)`), except `restart:`, which selects the
-    OTP restart policy (`permanent` default, `transient`, `temporary`)
+  The agents of a supervisor start in the order of the source, each after `on start`
+  of the one before it has ended.
 
-  Every successful child start — including every restart, since the
-  supervisor re-runs `start_child/3` — appends a
-  `%{kind: :supervisor, event: :child_started, ...}` event to the
-  EventStore, so restarts are visible in the trace. A child whose target
-  does not resolve to a compiled agent is skipped with a
-  `:child_skipped` event rather than crashing the boot.
-
-  Supervisors are started with `Supervisor.start_link/2`, so they are
-  linked to the caller: under `skein run` they live exactly as long as
-  the `Skein.Runtime.Server` process that boots them.
+  The event log has an event of kind `:supervisor` for each `:child_started`,
+  `:child_ended` and `:gave_up`. A supervisor starts an agent again with the same call,
+  so restarts are in the log too. An agent that is shut down, because a sibling crashed
+  or the service stops, does not leave a `:child_ended`.
   """
 
+  alias Skein.Runtime.Agent
   alias Skein.Runtime.EventStore
 
-  @agent_prefix "Elixir.Skein.Agent."
-  @user_prefix "Elixir.Skein.User."
+  require Logger
+
+  # What OTP does when a supervisor does not say.
+  @default_max_restarts {3, 5}
+
+  @typedoc "An entry of `__supervisors__/0`."
+  @type declaration :: %{
+          name: String.t(),
+          strategy: atom(),
+          max_restarts: {pos_integer(), pos_integer()} | nil,
+          children: [
+            %{target: String.t(), agent: module(), args: map(), restart: Supervisor.restart()}
+          ]
+        }
 
   @doc """
-  Starts an OTP supervisor for every `supervisor` declaration in the
-  compiled module `mod`.
+  Starts a supervisor for each `supervisor` in the compiled module `mod`, linked to the
+  caller.
 
-  Returns `{:ok, pids}` with one pid per declaration (linked to the
-  caller), or `{:ok, []}` when the module declares no supervisors.
+  Returns their pids in the order of `__supervisors__/0`, or says in words which agent
+  could not be started and why. The caller should trap exits: the process of a
+  supervisor that cannot start its agents ends with that error.
   """
-  @spec start_supervisors(module()) :: {:ok, [pid()]}
+  @spec start_supervisors(module()) :: {:ok, [pid()]} | {:error, String.t()}
   def start_supervisors(mod) do
-    if function_exported?(mod, :__supervisors__, 0) do
-      pids = Enum.map(mod.__supervisors__(), &start_declared_supervisor(mod, &1))
-      {:ok, pids}
-    else
-      {:ok, []}
-    end
+    started =
+      Enum.reduce_while(declarations(mod), [], fn declaration, pids ->
+        case start_supervisor(declaration) do
+          {:ok, pid} -> {:cont, [pid | pids]}
+          {:error, reason} -> {:halt, {:error, describe_failed_start(declaration, reason)}}
+        end
+      end)
+
+    if is_list(started), do: {:ok, Enum.reverse(started)}, else: started
+  end
+
+  @doc "The supervisors that a compiled module declares."
+  @spec declarations(module()) :: [declaration()]
+  def declarations(mod) do
+    if function_exported?(mod, :__supervisors__, 0), do: mod.__supervisors__(), else: []
+  end
+
+  defp start_supervisor(%{strategy: strategy, children: children} = declaration) do
+    {max_restarts, max_seconds} = declaration.max_restarts || @default_max_restarts
+
+    children
+    |> Enum.with_index(fn child, index ->
+      %{
+        id: {child.target, index},
+        start: {__MODULE__, :start_child, [declaration.name, child]},
+        restart: child.restart
+      }
+    end)
+    |> Supervisor.start_link(
+      strategy: strategy,
+      max_restarts: max_restarts,
+      max_seconds: max_seconds
+    )
   end
 
   @doc """
-  Child-start shim used in generated child specs. Delegates to
-  `Skein.Runtime.Agent.start_link/2` and appends a `:child_started`
-  EventStore event on success — every supervisor restart re-runs this,
-  so restart #2+ appear as additional `:child_started` events.
+  Starts an agent for a supervisor, and logs how it starts and how it ends. The
+  supervisor calls this for every restart too.
+
+  A `temporary` agent that cannot start is left out, with a warning, because the service
+  can do without it.
   """
-  @spec start_child(module(), map(), %{supervisor: String.t(), child: String.t()}) ::
-          {:ok, pid()} | {:error, term()} | :ignore
-  def start_child(agent_module, args_map, %{supervisor: supervisor_name, child: child_name}) do
-    case Skein.Runtime.Agent.start_link(agent_module, args_map) do
-      {:ok, pid} ->
-        EventStore.append(%{
-          kind: :supervisor,
-          event: :child_started,
-          supervisor: supervisor_name,
-          child: child_name,
-          agent_module: agent_module,
-          pid: inspect(pid)
-        })
+  @spec start_child(String.t(), map()) :: {:ok, pid()} | :ignore | {:error, term()}
+  def start_child(supervisor, %{target: target, agent: agent, args: args, restart: restart}) do
+    instance_id = Agent.new_instance_id()
 
-        {:ok, pid}
+    about = %{
+      kind: :supervisor,
+      supervisor: supervisor,
+      child: target,
+      agent_module: agent,
+      instance_id: instance_id,
+      restart: restart
+    }
 
-      other ->
-        other
+    # The agent logs this itself. It can be at its end before its start is known here.
+    notify = fn
+      :started ->
+        EventStore.append(Map.merge(about, %{event: :child_started, pid: inspect(self())}))
+
+      {:ended, why} ->
+        EventStore.append(Map.merge(about, %{event: :child_ended, reason: why}))
+    end
+
+    with {:error, reason} <-
+           Agent.start_link(agent, args, instance_id: instance_id, notify: notify) do
+      why = Agent.describe_end(reason)
+      notify.({:ended, why})
+
+      if restart == :temporary do
+        Logger.warning(
+          "Supervisor '#{supervisor}' goes on without '#{target}', which could not start: #{why}"
+        )
+
+        :ignore
+      else
+        {:error, reason}
+      end
     end
   end
 
-  # ------------------------------------------------------------------
-  # Internal
-  # ------------------------------------------------------------------
-
-  defp start_declared_supervisor(mod, declaration) do
-    children =
-      declaration.children
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {child, index} -> child_spec(mod, declaration, child, index) end)
-
-    options =
-      [strategy: declaration.strategy || :one_for_one] ++
-        intensity_options(declaration.max_restarts)
-
-    {:ok, pid} = Supervisor.start_link(children, options)
-    pid
+  defp describe_failed_start(%{name: name}, reason) do
+    {:shutdown, {:failed_to_start_child, {target, _index}, why}} = reason
+    "Supervisor '#{name}' could not start '#{target}': #{Agent.describe_end(why)}"
   end
 
-  # Declared `max_restarts: N per M s` -> OTP intensity; absent -> OTP defaults.
-  defp intensity_options({count, period}), do: [max_restarts: count, max_seconds: period]
-  defp intensity_options(nil), do: []
+  @doc """
+  Says in one sentence or two why this supervisor has given up, and logs it. For the
+  process that sees it end with the reason `:shutdown`.
+  """
+  @spec gave_up(declaration()) :: String.t()
+  def gave_up(%{name: name} = declaration) do
+    {count, seconds} = declaration.max_restarts || @default_max_restarts
+    times = if count == 1, do: "once", else: "#{count} times"
+    last = last_counted_end(declaration)
 
-  defp child_spec(mod, declaration, %{target: target, options: options}, index) do
-    case resolve_agent_module(mod, target) do
-      {:ok, agent_module} ->
-        options = options || %{}
+    reason =
+      "Supervisor '#{name}' gave up: it had to restart its agents more than #{times} in " <>
+        "#{seconds} seconds. " <> describe_last(last)
 
-        [
-          %{
-            id: {declaration.name, target, index},
-            start:
-              {__MODULE__, :start_child,
-               [
-                 agent_module,
-                 Map.drop(options, [:restart]),
-                 %{supervisor: declaration.name, child: target}
-               ]},
-            restart: restart_policy(options)
-          }
-        ]
+    child = if last, do: %{child: last.child}, else: %{}
 
-      :error ->
-        EventStore.append(%{
-          kind: :supervisor,
-          event: :child_skipped,
-          supervisor: declaration.name,
-          child: target,
-          reason: :no_such_agent
-        })
+    EventStore.append(
+      Map.merge(%{kind: :supervisor, event: :gave_up, supervisor: name, reason: reason}, child)
+    )
 
-        []
-    end
+    reason
   end
 
-  # A nested agent in module `Mod` compiles to Skein.Agent.<Mod's short
-  # name>.<Target>; the short name is the compiled module atom minus its
-  # Skein.User namespace. Resolution is by that naming convention plus a
-  # loaded-module check — there is no separate agent registry.
-  defp resolve_agent_module(mod, target) do
-    short_name =
-      mod
-      |> Atom.to_string()
-      |> String.replace_prefix(@user_prefix, "")
-      |> String.replace_prefix("Elixir.", "")
+  # The newest end that made the supervisor start an agent again. An agent that something
+  # killed did not get to log its end.
+  defp last_counted_end(%{name: name, children: children}) do
+    agents = Enum.map(children, & &1.agent)
 
-    agent_module = String.to_atom("#{@agent_prefix}#{short_name}.#{target}")
-
-    if Code.ensure_loaded?(agent_module) and
-         function_exported?(agent_module, :__start_handler__, 2) do
-      {:ok, agent_module}
-    else
-      :error
-    end
+    [kind: :supervisor, event: :child_ended, supervisor: name]
+    |> EventStore.query()
+    |> Enum.find(&(&1[:agent_module] in agents and counts?(&1)))
   end
 
-  # Declared child restart policy (`{ restart: permanent | transient |
-  # temporary }`) -> the OTP restart mode; `permanent` when undeclared.
-  defp restart_policy(%{restart: "transient"}), do: :transient
-  defp restart_policy(%{restart: "temporary"}), do: :temporary
-  defp restart_policy(_options), do: :permanent
+  defp counts?(%{restart: :temporary}), do: false
+  defp counts?(%{restart: :transient, reason: "finished"}), do: false
+  defp counts?(_ended), do: true
+
+  defp describe_last(nil), do: "The log says how they ended"
+
+  defp describe_last(%{child: child, reason: "finished"}) do
+    "'#{child}' had finished: with restart: permanent an agent is started again also after " <>
+      "a stop()"
+  end
+
+  defp describe_last(%{child: child, reason: reason}),
+    do: "The last error was in '#{child}': #{reason}"
 end

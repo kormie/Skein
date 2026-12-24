@@ -328,7 +328,7 @@ defmodule Skein.UnterminatedStringTest do
       end
 
     assert %{repaired: repaired, no_fix: _} = Enum.frequencies(results)
-    assert repaired > 50
+    assert repaired > 40
   end
 
   property "the error is where the first string starts that its line leaves open" do

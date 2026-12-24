@@ -206,7 +206,7 @@ defmodule Skein.CodeGen.CoreErlang do
 
     # Add __supervisors__/0 for supervisor metadata
     supervisors_fname = :cerl.c_fname(:__supervisors__, 0)
-    supervisors_fun = generate_supervisors_meta_fn(supervisors)
+    supervisors_fun = generate_supervisors_meta_fn(supervisors, ast.name, type_decls)
 
     all_exports =
       [
@@ -1168,7 +1168,9 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   # Generate __supervisors__/0 function that returns supervisor metadata
-  defp generate_supervisors_meta_fn(supervisors) do
+  defp generate_supervisors_meta_fn(supervisors, module_name, type_decls) do
+    scope = %{:__capabilities__ => [], :__fn_arities__ => %{}, :__type_decls__ => type_decls}
+
     sups_list =
       supervisors
       |> Enum.map(fn %AST.Supervisor{
@@ -1200,26 +1202,22 @@ defmodule Skein.CodeGen.CoreErlang do
 
         children_list =
           children
-          |> Enum.map(fn %AST.Child{target: target, args: args, options: options} ->
-            target_pair =
-              :cerl.c_map_pair(:cerl.c_atom(:target), :cerl.abstract(target))
-
-            args_pair =
-              :cerl.c_map_pair(:cerl.c_atom(:args), :cerl.abstract(args || []))
-
-            opts_pairs =
-              (options || %{})
-              |> Enum.map(fn {k, v} ->
-                :cerl.c_map_pair(:cerl.c_atom(String.to_atom(k)), :cerl.abstract(v))
+          |> Enum.map(fn %AST.Child{target: target, options: options, restart: restart} ->
+            args =
+              Enum.map(options, fn %AST.NamedArg{name: name, value: value} ->
+                :cerl.c_map_pair(:cerl.c_atom(String.to_atom(name)), generate_expr(value, scope))
               end)
 
-            options_pair =
-              :cerl.c_map_pair(
-                :cerl.c_atom(:options),
-                :cerl.c_map(opts_pairs)
-              )
-
-            :cerl.c_map([target_pair, args_pair, options_pair])
+            # An agent that stops has finished its work, so by default only a crash
+            # starts it again.
+            [
+              target: :cerl.abstract(target),
+              agent: :cerl.c_atom(agent_module(module_name, target)),
+              args: :cerl.c_map(args),
+              restart: :cerl.c_atom(restart || :transient)
+            ]
+            |> Enum.map(fn {key, value} -> :cerl.c_map_pair(:cerl.c_atom(key), value) end)
+            |> :cerl.c_map()
           end)
           |> :cerl.make_list()
 

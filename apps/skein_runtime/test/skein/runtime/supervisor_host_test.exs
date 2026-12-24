@@ -1,6 +1,8 @@
 defmodule Skein.Runtime.SupervisorHostTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias Skein.Runtime.EventStore
   alias Skein.Runtime.Memory
   alias Skein.Runtime.SupervisorHost
@@ -45,6 +47,14 @@ defmodule Skein.Runtime.SupervisorHostTest do
     end
   end
 
+  # The process of the only child, once it is another one than before.
+  defp restarted(sup, before) do
+    case Supervisor.which_children(sup) do
+      [{_id, pid, _, _}] when is_pid(pid) and pid != before -> pid
+      _ -> nil
+    end
+  end
+
   defp child_pids(sup) do
     sup
     |> Supervisor.which_children()
@@ -77,7 +87,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
         }
 
         on phase(Phase.Waiting) -> {
-          42
+          suspend("waiting")
         }
       }
     }
@@ -105,13 +115,16 @@ defmodule Skein.Runtime.SupervisorHostTest do
       assert [{_id, pid, :worker, _mods}] = Supervisor.which_children(sup)
       assert is_pid(pid) and Process.alive?(pid)
 
-      # The child is the compiled nested agent, parked in its Waiting phase
-      assert Skein.Runtime.Agent.get_phase(pid) == :waiting
+      # The child is the compiled nested agent, which waits
+      assert Skein.Runtime.Agent.is_suspended?(pid)
 
       # A :supervisor/:child_started event was appended
       assert [event] = child_started_events()
       assert event.supervisor == "Pool"
       assert event.child == "Worker"
+
+      # With this id the events of the agent can be found, and `resume` finds the agent.
+      assert event.instance_id == Skein.Runtime.Agent.instance_id(pid)
 
       Supervisor.stop(sup)
     end
@@ -137,7 +150,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
         }
@@ -154,61 +167,58 @@ defmodule Skein.Runtime.SupervisorHostTest do
 
       Supervisor.stop(sup)
     end
+  end
 
-    test "skips children whose target is not a compiled agent" do
+  describe "crash recovery" do
+    test "a restarted agent starts from the beginning, as a new instance without a past" do
       mod =
         compile!("""
-        module SupHostUnknownChild {
+        module SupHostRestart {
           supervisor Pool {
-            child NoSuchAgent
+            child Counter { step: 7 }
+          }
+
+          agent Counter {
+            capability memory.kv
+            state { step: Int }
+            enum Phase { Look -> [Wait]  Wait -> [] }
+
+            on start(step: Int) -> { transition(Phase.Look) }
+
+            on phase(Phase.Look) -> {
+              let seen = match memory.get("seen") {
+                Ok(n) -> n
+                Err(_) -> 0
+              }
+              memory.put("seen", state.step)!
+              emit Looked { seen: seen, step: state.step }
+              transition(Phase.Wait)
+            }
+
+            on phase(Phase.Wait) -> { suspend("waiting") }
           }
         }
         """)
 
       assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
-      assert Supervisor.which_children(sup) == []
-
-      assert [event] = EventStore.query(kind: :supervisor, event: :child_skipped)
-      assert event.supervisor == "Pool"
-      assert event.child == "NoSuchAgent"
-
-      Supervisor.stop(sup)
-    end
-  end
-
-  describe "crash recovery" do
-    test "a killed child is restarted, visible in the trace, and memory survives" do
-      mod = compile!(pool_source("SupHostRestart"))
-
-      assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
       assert [{_id, first_pid, _, _}] = Supervisor.which_children(sup)
-
-      # The first instance's memory write, under its raw scoped key
-      [first_key] = Memory.list("default", "", @memory_caps)
-      assert {:ok, "written"} = Memory.get("default", first_key, @memory_caps)
+      first_id = Skein.Runtime.Agent.instance_id(first_pid)
 
       Process.exit(first_pid, :kill)
+      second_pid = wait_until(fn -> restarted(sup, first_pid) end)
+      second_id = Skein.Runtime.Agent.instance_id(second_pid)
 
-      new_pid =
-        wait_until(fn ->
-          case Supervisor.which_children(sup) do
-            [{_id, pid, _, _}] when is_pid(pid) and pid != first_pid -> pid
-            _ -> nil
-          end
-        end)
+      # Each start is in the trace, with the id of the agent.
+      assert [second_id, first_id] == Enum.map(child_started_events(), & &1.instance_id)
+      assert second_id != first_id
 
-      assert Process.alive?(new_pid)
+      # The second one was started with the same argument, went through the same
+      # phases, and did not see what the first one had stored.
+      assert [%{seen: 0, step: 7}, %{seen: 0, step: 7}] =
+               [kind: :user_event, event: "Looked"] |> EventStore.query() |> Enum.map(& &1.data)
 
-      # Restart #2 shows up as a second :child_started event
-      wait_until(fn -> length(child_started_events()) == 2 end)
-
-      # memory.kv data written BEFORE the crash is still readable: the
-      # table is owned by the supervised EtsTables process, not the agent.
-      assert {:ok, "written"} = Memory.get("default", first_key, @memory_caps)
-
-      # The restarted instance wrote its own marker under a new scope too
-      keys = Memory.list("default", "", @memory_caps)
-      assert length(keys) == 2
+      # That is still there, under the id of an agent that is gone.
+      assert {:ok, 7} = Memory.get("default", "Counter:#{first_id}:seen", @memory_caps)
 
       Supervisor.stop(sup)
     end
@@ -232,7 +242,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
         }
@@ -247,12 +257,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
       Process.exit(first_pid, :kill)
 
       second_pid =
-        wait_until(fn ->
-          case Supervisor.which_children(sup) do
-            [{_id, pid, _, _}] when is_pid(pid) and pid != first_pid -> pid
-            _ -> nil
-          end
-        end)
+        wait_until(fn -> restarted(sup, first_pid) end)
 
       # Second kill within the 1s window exceeds max_restarts: 1 per 1s —
       # the supervisor itself gives up and exits.
@@ -283,7 +288,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
 
@@ -297,7 +302,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
         }
@@ -348,7 +353,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
 
@@ -362,7 +367,7 @@ defmodule Skein.Runtime.SupervisorHostTest do
             }
 
             on phase(Phase.Waiting) -> {
-              42
+              suspend("waiting")
             }
           }
         }
@@ -388,7 +393,427 @@ defmodule Skein.Runtime.SupervisorHostTest do
     end
   end
 
+  # A supervisor `Main` with the given children of an agent that ends as `how` says.
+  defp ending_source(module_name, children, more \\ "") do
+    """
+    module #{module_name} {
+      capability http.in
+      supervisor Main {
+        #{children}
+        #{more}
+      }
+
+      agent Ender {
+        state { how: String }
+        enum Phase { Work -> [] }
+
+        on start(how: String) -> {
+          match how {
+            "no start" -> Err("the card service is closed")
+            _ -> transition(Phase.Work)
+          }
+        }
+
+        on phase(Phase.Work) -> {
+          match state.how {
+            "stops" -> stop()
+            "waits" -> suspend("waiting")
+            "fails" -> Err("the card service is closed")
+            _ -> {
+              let _n = Int.parse("five")!
+              stop()
+            }
+          }
+        }
+      }
+
+      handler http GET "/" (_req) -> { respond.text(200, "here") }
+    }
+    """
+  end
+
+  defp ends, do: EventStore.query(kind: :supervisor, event: :child_ended)
+
+  describe "the restart policy" do
+    test "by default an agent that stops is done, and one that crashes is started again" do
+      mod =
+        compile!(
+          ending_source(
+            "SupHostDone",
+            ~s|child Ender { how: "stops" } child Ender { how: "fails" }|
+          )
+        )
+
+      Process.flag(:trap_exit, true)
+
+      capture_log(fn ->
+        assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+        assert_receive {:EXIT, ^sup, :shutdown}, 2_000
+      end)
+
+      # 3 restarts in 5 seconds, as in OTP.
+      assert Enum.sort(Enum.map(ends(), & &1.reason)) ==
+               ["finished" | List.duplicate("the card service is closed", 4)] |> Enum.sort()
+    end
+
+    test "permanent also starts an agent again that has finished" do
+      mod =
+        compile!(
+          ending_source(
+            "SupHostPermanent",
+            ~s|child Ender { how: "stops", restart: permanent }|,
+            "max_restarts: 1 per 60s"
+          )
+        )
+
+      Process.flag(:trap_exit, true)
+      assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+      assert_receive {:EXIT, ^sup, :shutdown}, 2_000
+      assert Enum.map(ends(), & &1.reason) == ["finished", "finished"]
+    end
+
+    test "temporary never does" do
+      mod =
+        compile!(
+          ending_source("SupHostTemporary", ~s|child Ender { how: "fails", restart: temporary }|)
+        )
+
+      capture_log(fn ->
+        assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+        wait_until(fn -> Supervisor.which_children(sup) == [] end)
+        assert length(child_started_events()) == 1
+        Supervisor.stop(sup)
+      end)
+    end
+
+    test "one_for_all runs an agent that has finished again, when another one crashes" do
+      mod =
+        compile!(
+          ending_source(
+            "SupHostAllAgain",
+            ~s|child Ender { how: "stops" } child Ender { how: "waits" }|,
+            "strategy: one_for_all"
+          )
+        )
+
+      assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+
+      # The supervisor sees the end of an agent a little later than the log does.
+      waiting =
+        wait_until(fn ->
+          running = for {_id, pid, _, _} <- Supervisor.which_children(sup), is_pid(pid), do: pid
+          if match?([_], running), do: hd(running)
+        end)
+
+      Process.exit(waiting, :kill)
+      wait_until(fn -> length(ends()) == 2 end)
+      wait_until(fn -> length(child_started_events()) == 4 end)
+      Supervisor.stop(sup)
+    end
+
+    test "one_for_all stops a temporary agent too, and does not bring it back" do
+      mod =
+        compile!(
+          ending_source(
+            "SupHostAllButOne",
+            ~s|child Ender { how: "waits" } child Ender { how: "waits", restart: temporary }|,
+            "strategy: one_for_all"
+          )
+        )
+
+      assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+      before = child_pids(sup)
+      temporary = Process.monitor(before[{"Ender", 1}])
+      Process.exit(before[{"Ender", 0}], :kill)
+
+      assert_receive {:DOWN, ^temporary, :process, _pid, :shutdown}, 1_000
+      wait_until(fn -> length(child_started_events()) == 3 end)
+      assert [{{"Ender", 0}, _new}] = sup |> child_pids() |> Map.to_list()
+      Supervisor.stop(sup)
+    end
+  end
+
+  # An agent whose `on start` fails as `how` says, but not before start number `from`.
+  defp loader_source(module_name, options, more \\ "") do
+    """
+    module #{module_name} {
+      capability http.in
+      capability http.out("127.0.0.1")
+      capability store.table("starts", Start)
+      type Start { name: String @primary }
+
+      supervisor Main {
+        child Loader { #{options} }
+        #{more}
+      }
+
+      agent Loader {
+        capability memory.kv
+        state { how: String }
+        enum Phase { Wait -> [] }
+
+        on start(how: String, from: Int) -> {
+          let starts = List.length(store.starts.query({})!) + 1
+          store.starts.put(Start { name: "start ${starts}" })!
+          match how {
+            _ if starts < from -> transition(Phase.Wait)
+            "text" -> Err("line one\nline two")
+            "number" -> {
+              let _n = Int.parse("a,b")!
+              stop()
+            }
+            "api" -> {
+              let _r = http.get("http://127.0.0.1:1/")!
+              stop()
+            }
+            "row" -> {
+              let _row = store.starts.get("nope")!
+              stop()
+            }
+            "field" -> {
+              memory.put("map", { a: 1 })!
+              let map = memory.get("map")!
+              let _b = map.b
+              stop()
+            }
+            text -> Err(text)
+          }
+        }
+
+        on phase(Phase.Wait) -> { suspend("waiting") }
+      }
+
+      handler http GET "/" (_req) -> { respond.text(200, "here") }
+    }
+    """
+  end
+
+  describe "an 'on start' that fails" do
+    setup do
+      Process.flag(:trap_exit, true)
+      Skein.Runtime.Store.clear_all()
+      :ok
+    end
+
+    @failures [
+      {"text", "line one line two"},
+      {"number", "invalid integer: a,b"},
+      {"api", ~s|{"type":"ConnectionFailed"}|},
+      {"row", "NotFound"},
+      {"field", "There is no field 'b' in this value. Its fields are: a."}
+    ]
+
+    for {{how, reason}, index} <- Enum.with_index(@failures) do
+      test "the error says why in the words of the program: #{how}" do
+        mod =
+          compile!(
+            loader_source("SupHostLoad#{unquote(index)}", ~s|how: "#{unquote(how)}", from: 1|)
+          )
+
+        capture_log(fn ->
+          assert SupervisorHost.start_supervisors(mod) ==
+                   {:error, "Supervisor 'Main' could not start 'Loader': #{unquote(reason)}"}
+        end)
+
+        assert [%{reason: unquote(reason)}] = ends()
+      end
+
+      test "so does the last error of a supervisor that gives up: #{how}" do
+        mod =
+          compile!(
+            loader_source("SupHostReload#{unquote(index)}", ~s|how: "#{unquote(how)}", from: 2|)
+          )
+
+        capture_log(fn ->
+          assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+          [{_id, pid, _, _}] = Supervisor.which_children(sup)
+          Process.exit(pid, :kill)
+          assert_receive {:EXIT, ^sup, :shutdown}, 2_000
+        end)
+
+        [declaration] = SupervisorHost.declarations(mod)
+
+        assert String.ends_with?(
+                 SupervisorHost.gave_up(declaration),
+                 "The last error was in 'Loader': #{unquote(reason)}"
+               )
+      end
+    end
+
+    test "a long error is cut, so that the line stays readable" do
+      page = String.duplicate("<p>Service unavailable</p> ", 1_000)
+      mod = compile!(loader_source("SupHostLong", ~s|how: "#{page}", from: 1|))
+
+      capture_log(fn ->
+        assert {:error, message} = SupervisorHost.start_supervisors(mod)
+        assert message =~ "'Loader': <p>Service unavailable</p> <p>"
+        assert String.ends_with?(message, "...")
+        assert String.length(message) < 400
+      end)
+
+      # The same text is in the trace.
+      assert [%{reason: reason}] = ends()
+      assert String.length(reason) < 400
+    end
+
+    test "with restart: temporary the service starts without the agent, and says so" do
+      mod =
+        compile!(
+          loader_source("SupHostSpare", ~s|how: "number", from: 1, restart: temporary|, """
+          child Loader { how: "waits", from: 9 }
+          strategy: one_for_all
+          """)
+        )
+
+      log =
+        capture_log(fn ->
+          assert {:ok, [sup]} = SupervisorHost.start_supervisors(mod)
+          assert Supervisor.count_children(sup).active == 1
+          [{_id, waiting, _, _}] = Supervisor.which_children(sup)
+
+          # It is not tried again with the others.
+          Process.exit(waiting, :kill)
+          wait_until(fn -> length(child_started_events()) == 2 end)
+
+          assert Supervisor.count_children(sup) |> Map.take([:specs, :active]) == %{
+                   specs: 1,
+                   active: 1
+                 }
+
+          Supervisor.stop(sup)
+        end)
+
+      assert [%{restart: :temporary, reason: "invalid integer: a,b"}] = ends()
+
+      assert log =~
+               "Supervisor 'Main' goes on without 'Loader', which could not start: " <>
+                 "invalid integer: a,b"
+    end
+  end
+
   describe "server integration" do
+    setup do
+      Process.flag(:trap_exit, true)
+      :ok
+    end
+
+    # Starts a server that cannot go on, and returns the reason that it ends with.
+    defp ends_with(source, port \\ 0) do
+      mod = compile!(source)
+      me = self()
+
+      log =
+        capture_log(fn ->
+          {:ok, server} = Skein.Runtime.Server.start_link(modules: [mod], port: port)
+          assert_receive {:EXIT, ^server, reason}, 5_000
+          send(me, {:reason, reason})
+        end)
+
+      assert_received {:reason, reason}
+      {reason, log}
+    end
+
+    test "a supervisor that gives up takes the service down, and says why" do
+      {:ok, socket} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+      {:ok, port} = :inet.port(socket)
+      :gen_tcp.close(socket)
+
+      children = ~s|child Ender { how: "waits" } child Ender { how: "fails" }|
+      source = ending_source("SupHostGivesUp", children, "max_restarts: 2 per 30s")
+
+      assert {{:shutdown, {:supervisor_gave_up, message}}, _log} = ends_with(source, port)
+
+      assert message ==
+               "Supervisor 'Main' gave up: it had to restart its agents more than 2 times in " <>
+                 "30 seconds. The last error was in 'Ender': the card service is closed"
+
+      assert [%{supervisor: "Main", child: "Ender", reason: ^message}] =
+               EventStore.query(kind: :supervisor, event: :gave_up)
+
+      # The HTTP server has gone with it.
+      assert {:error, :econnrefused} = :gen_tcp.connect({127, 0, 0, 1}, port, [])
+    end
+
+    test "the reason of a crash is readable" do
+      assert {{:shutdown, {:supervisor_gave_up, message}}, _log} =
+               ends_with(ending_source("SupHostCrashes", ~s|child Ender { how: "crashes" }|))
+
+      assert message =~ "more than 3 times in 5 seconds. The last error was in 'Ender': "
+      assert message =~ "five"
+      refute message =~ "%"
+      refute message =~ "\n"
+    end
+
+    test "an agent that finishes and is permanent: the message names the policy" do
+      children = ~s|child Ender { how: "stops", restart: permanent }|
+
+      assert {{:shutdown, {:supervisor_gave_up, message}}, _log} =
+               ends_with(ending_source("SupHostFinishes", children))
+
+      assert message =~ "'Ender' had finished"
+      assert message =~ "restart: permanent"
+    end
+
+    test "the message names the last crash, also when other agents start or end after it" do
+      children = """
+      child Ender { how: "fails" }
+      child Ender { how: "stops" }
+      child Ender { how: "crashes", restart: temporary }
+      """
+
+      mod = compile!(ending_source("SupHostSiblings", children))
+      [%{children: [fails, stops, temporary]} = declaration] = SupervisorHost.declarations(mod)
+
+      # In this order, which the supervisor has no hold on: its agents run side by side.
+      capture_log(fn ->
+        for {child, ended} <- [{fails, 1}, {stops, 2}, {temporary, 3}] do
+          {:ok, _pid} = SupervisorHost.start_child("Main", child)
+          wait_until(fn -> length(ends()) == ended end)
+        end
+      end)
+
+      assert SupervisorHost.gave_up(declaration) =~
+               "The last error was in 'Ender': the card service is closed"
+    end
+
+    test "agents that something outside has killed: the message says where to look" do
+      source =
+        ending_source(
+          "SupHostKilled",
+          ~s|child Ender { how: "waits" }|,
+          "max_restarts: 1 per 60s"
+        )
+
+      mod = compile!(source)
+      {:ok, server} = Skein.Runtime.Server.start_link(modules: [mod], port: 0)
+
+      for n <- 1..2 do
+        wait_until(fn -> length(child_started_events()) == n end)
+        [%{instance_id: id} | _] = child_started_events()
+        agent = :"Elixir.Skein.Agent.SupHostKilled.Ender"
+        {:ok, pid, _} = Skein.Runtime.AgentSupervisor.find(agent, id)
+        Process.exit(pid, :kill)
+      end
+
+      assert_receive {:EXIT, ^server, {:shutdown, {:supervisor_gave_up, message}}}, 5_000
+
+      assert message ==
+               "Supervisor 'Main' gave up: it had to restart its agents more than once in " <>
+                 "60 seconds. The log says how they ended"
+    end
+
+    test "an agent that cannot start keeps the service from starting, and the error says why" do
+      mod = compile!(ending_source("SupHostNoStart", ~s|child Ender { how: "no start" }|))
+
+      capture_log(fn ->
+        assert {:error, {:shutdown, {:supervisor_failed, message}}} =
+                 Skein.Runtime.Server.start_link(modules: [mod], port: 0)
+
+        assert message ==
+                 "Supervisor 'Main' could not start 'Ender': the card service is closed"
+      end)
+    end
+
     test "Skein.Runtime.Server boots declared supervisors for mounted modules" do
       mod = compile!(pool_source("SupHostServer"))
 

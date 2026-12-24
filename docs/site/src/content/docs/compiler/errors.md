@@ -206,13 +206,13 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and `x.name(...)` where `x` has no functions of its own) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
 | E0025 | error | Constraint annotation on wrong type |
-| E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support) |
+| E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract |
@@ -230,7 +230,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
-| E0046 | error | Starting an agent that has no `on start` handler |
+| E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
 
 ### Supervisor Errors
 
@@ -240,6 +240,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0041 | error | Invalid `max_restarts` value |
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
+| E0047 | error | A child of a supervisor is not an agent of this module |
 
 ### Test Errors
 

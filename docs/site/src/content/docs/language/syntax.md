@@ -258,7 +258,7 @@ Key features:
 - `on start(name: Type, ...) -> { ... }` handler with typed parameters runs when the agent starts
 - `on phase(Phase.X) -> { ... }` handlers run when entering each phase
 - `transition(Phase.X)` moves to a new phase (invalid transitions are compiler errors)
-- `state.field` reads agent state, which starts **empty** at runtime — start parameters are NOT copied into state, and a `state.field` read only sees what a handler has explicitly returned as state. The durable pattern (shown above) is `memory.put(...)` in `on start` and `memory.get(...)!` in phase handlers, which requires a `capability memory.kv(...)` declaration
+- `state.field` reads a start parameter: a field of `state` gets the value of the `on start` parameter with the same name, and keeps it. What an agent finds out later goes into `memory.put(...)`, which needs `capability memory.kv(...)`
 - `emit EventName { field: value }` for domain events
 - `stop()` to terminate the agent
 
@@ -273,5 +273,5 @@ Most Skein constructs are fully compiled end-to-end. The following notes clarify
 
 ### Also Compiled
 
-- `supervisor` declarations -- compile-time validated supervision trees (children, restart policies, strategy, restart limits) emitted as `__supervisors__/0` metadata for a host to materialize. See [Supervisors](/Skein/language/supervisors/) for details.
+- `supervisor` declarations -- `skein run` starts the agents that they name, and starts them again when they crash. See [Supervisors](/Skein/language/supervisors/) for details.
 - Enum variant pattern matching -- `match` on enum variants with field destructuring compiles to BEAM tuple patterns. See [Types > Enum Variant Matching](/Skein/language/types/#enum-variant-matching).

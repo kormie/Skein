@@ -80,6 +80,7 @@ defmodule Skein.CLI.Render do
         to_text(field(span, :target) || field(span, :url)),
         status_arrow(field(span, :status)),
         to_text(field(span, :outcome)),
+        to_text(field(span, :reason)),
         duration(field(span, :duration_us))
       ]
       |> Enum.reject(&(&1 == nil))

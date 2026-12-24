@@ -14,6 +14,7 @@
     "output",
     "per",
     "phase",
+    "restart",
     "start",
     "state",
     "strategy",
@@ -43,6 +44,11 @@
     "transition",
     "true",
     "type"
+  ],
+  "restart_policies": [
+    "permanent",
+    "temporary",
+    "transient"
   ],
   "strategy_values": [
     "one_for_all",

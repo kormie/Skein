@@ -195,7 +195,7 @@
     "prefix": "supervisor",
     "body": [
       "supervisor ${1:Name} {",
-      "  child ${2:ChildName} { restart: ${3|permanent,transient,temporary|} }",
+      "  child ${2:AgentName} { restart: ${3|transient,permanent,temporary|} }",
       "  strategy: ${4|one_for_one,one_for_all,rest_for_one|}",
       "  $0",
       "}"

@@ -187,7 +187,7 @@ jobs:
           set -euo pipefail
           SKEIN="$GITHUB_WORKSPACE/bin/skein_linux"
           status=0
-          for f in examples/*.skein examples/market_research/*.skein; do
+          for f in examples/*.skein examples/market_research/src/*.skein; do
             echo "::group::skein compile $f"
             if ! "$SKEIN" compile "$f"; then
               echo "::error file=$f::example failed to compile through the CLI binary"

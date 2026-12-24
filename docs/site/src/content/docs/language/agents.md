@@ -581,19 +581,15 @@ The capabilities of an agent are built into each effect call that it makes. Unli
 
 ## Supervision
 
-Supervisor declarations can name agents as children. The declaration is validated at compile time and emitted as `__supervisors__/0` metadata, and under `skein run` the runtime boots a real OTP supervisor from it ([#325](https://github.com/kormie/Skein/issues/325)) — `Skein.Runtime.SupervisorHost` starts each child agent with its declared restart policy (`permanent`, `transient`, `temporary`), applies the `strategy:` and `max_restarts:` intensity, and appends a `:child_started` event to the EventStore on every start and restart:
+An agent that `RefundAgent.start(...)` starts is not started again when it crashes. An agent that belongs to the service itself, and not to one request, can be the child of a `supervisor`. `skein run` starts it with the service and starts it again after a crash:
 
 ```skein
-supervisor RefundPool {
-  child RefundAgent {
-    restart: permanent
-  }
-  strategy: one_for_one
-  max_restarts: 5 per 60s
+supervisor Main {
+  child StockImporter { region: "eu" }
 }
 ```
 
-See [Supervisors](/Skein/language/supervisors/) for details.
+The new agent begins from the beginning: `on start` runs again with the same arguments. It cannot see the memory of the old one, and the phase that the old one was in is not saved. [Supervisors](/Skein/language/supervisors/#a-restarted-agent-begins-from-the-beginning) says what that means for work that has a side effect.
 
 ## Testing Agents
 

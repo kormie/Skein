@@ -46,7 +46,7 @@ defmodule Skein.Freeze.DiagnosticsFreezeTest do
 
     expected_errors =
       Enum.map(
-        [1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..46) ++ [48, 52, 53, 54],
+        [1, 2, 3] ++ Enum.to_list(10..17) ++ Enum.to_list(20..48) ++ [52, 53, 54],
         fn n ->
           "E" <> String.pad_leading(Integer.to_string(n), 4, "0")
         end

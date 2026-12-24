@@ -56,6 +56,7 @@ defmodule Skein.Analyzer do
   - E0040: Invalid supervisor strategy
   - E0041: Invalid max_restarts value
   - E0042: Supervisor has no children (warning)
+  - E0047: A child is not an agent of the module
   - E0043: Invalid store.table declaration (typed tables: missing/unknown record type, or not exactly one @primary field)
 
   ### Capability (E004x)
@@ -85,6 +86,7 @@ defmodule Skein.Analyzer do
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Names
   alias Skein.Analyzer.Purity
+  alias Skein.Analyzer.SupervisorChecks
   alias Skein.Analyzer.Scenarios
   alias Skein.Analyzer.Warnings
   alias Skein.CodeGen.Variant
@@ -2069,20 +2071,22 @@ defmodule Skein.Analyzer do
     children_errors =
       case sup.children do
         [] ->
+          agent = SupervisorChecks.agent_without_options(env)
+
           [
             %Error{
               code: "E0042",
               severity: :warning,
               message: "Supervisor '#{sup.name}' has no children",
               location: location_from_meta(sup.meta, env.file),
-              fix_hint: "Add child declarations to the supervisor",
-              fix_code: "child worker_fn { }",
-              fix_changes: :code
+              fix_hint: "Add an agent of this module as a child, or remove the supervisor",
+              fix_code: agent && "child #{agent}",
+              fix_changes: if(agent, do: :code)
             }
           ]
 
         _ ->
-          []
+          SupervisorChecks.check_children(sup, env)
       end
 
     strategy_errors ++ max_restart_errors ++ children_errors
@@ -5735,7 +5739,8 @@ defmodule Skein.Analyzer do
     do: suggest_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
 
   # The candidate that `name` is probably a misspelling of, or nil.
-  defp suggest_name(name, candidates) do
+  @doc false
+  def suggest_name(name, candidates) do
     candidates
     |> Enum.map(fn candidate -> {candidate, levenshtein(name, candidate)} end)
     |> Enum.filter(fn {_, dist} -> dist <= max(2, div(String.length(name), 2)) end)

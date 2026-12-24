@@ -53,7 +53,9 @@ defmodule Skein.Freeze.KeywordsFreezeTest do
   end
 
   test "every contextual keyword lexes as an ordinary identifier" do
-    for word <- vector()["contextual"] ++ vector()["strategy_values"] do
+    positional = ["contextual", "strategy_values", "restart_policies"]
+
+    for word <- Enum.flat_map(positional, &vector()[&1]) do
       {:ok, tokens} = Skein.Lexer.tokenize(word)
 
       assert match?([{:ident, _, ^word} | _], tokens),

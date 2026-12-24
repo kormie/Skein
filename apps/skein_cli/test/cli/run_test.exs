@@ -378,7 +378,7 @@ defmodule Skein.CLI.RunTest do
     end
   end
 
-  describe "supervisor wiring (#325)" do
+  describe "supervisors" do
     defp write_pool(src_dir, module_name) do
       File.write!(Path.join(src_dir, "#{String.downcase(module_name)}.skein"), """
       module #{module_name} {
@@ -424,6 +424,11 @@ defmodule Skein.CLI.RunTest do
       assert event.child == "Worker"
 
       GenServer.stop(pid)
+    end
+
+    test "an exit that the service does not explain is still put in words" do
+      assert CLI.stop_reason({:shutdown, {:supervisor_gave_up, "Main gave up"}}) == "Main gave up"
+      assert CLI.stop_reason(:killed) == "killed"
     end
   end
 

@@ -1,0 +1,70 @@
+-- supervisor.skein
+-- Agents that start with the service, and what happens when one of them crashes.
+--
+-- One agent for each help page asks a model to write the page. When the call fails,
+-- the agent crashes, and the supervisor starts a new one at once. It begins from the
+-- beginning. That is safe here, because to write a page again only replaces it.
+--
+--   GET /help/:topic   the page, when its agent has written it
+
+module HelpPages {
+  capability http.in
+  capability store.table("pages", Page)
+
+  type Page {
+    topic: String @primary
+    text: String
+  }
+
+  supervisor Writers {
+    child Writer { topic: "refunds", words: 80 }
+    child Writer { topic: "shipping", words: 80 }
+
+    -- The service can do without this page: one attempt, and no other.
+    child Writer { topic: "history", words: 40, restart: temporary }
+
+    -- One bad answer must not stop the work of the others.
+    strategy: one_for_one
+
+    -- After more restarts than this the whole service ends, and says why. This catches
+    -- only agents that fail fast. When the model needs 2 minutes to fail each call, they
+    -- are started again without end.
+    max_restarts: 5 per 60s
+  }
+
+  agent Writer {
+    capability model("anthropic", "claude-opus-4-8")
+
+    state {
+      topic: String
+      words: Int
+    }
+
+    enum Phase {
+      Writing -> []
+    }
+
+    on start(topic: String, words: Int) -> {
+      transition(Phase.Writing)
+    }
+
+    on phase(Phase.Writing) -> {
+      -- The ! is a crash when the call fails.
+      let text = llm.chat(
+        "claude-opus-4-8",
+        "Write a help page for the customers of a bookshop, in at most ${state.words} words.",
+        state.topic
+      )!
+      store.pages.put(Page { topic: state.topic, text: text })!
+      emit PageWritten { topic: state.topic }
+      stop()
+    }
+  }
+
+  handler http GET "/help/:topic" (req) -> {
+    match store.pages.get(req.params.topic) {
+      Ok(page) -> respond.text(200, page.text)
+      Err(_) -> respond.text(404, "There is no page about '${req.params.topic}' yet")
+    }
+  }
+}

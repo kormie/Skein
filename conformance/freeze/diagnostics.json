@@ -68,6 +68,10 @@
       "category": "Type",
       "severity": "error"
     },
+    "E0047": {
+      "category": "Supervisor",
+      "severity": "error"
+    },
     "E0042": {
       "category": "Supervisor",
       "severity": "warning"

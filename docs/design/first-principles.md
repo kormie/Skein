@@ -28,7 +28,7 @@ Checked against the code on 23 December 2026.
 | Tests run an agent with `run_sync` and stub its tools | Changed | A `scenario` can replace HTTP, models, the clock and random IDs with an `implement` block. It can start an agent, but cannot wait for its phases |
 | `llm.stream` gives a typed result | Changed | It gives plain text. The callback for each chunk was kept |
 | Replay in three modes: recorded, live and mixed | Changed | Recorded only, through `golden` tests |
-| Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is skipped, and the skip is recorded in the event log |
+| Supervisors start servers, consumers and agents | Changed | They start agents declared in the same module. Any other child is a compile error |
 | A crashed agent resumes from its last checkpoint | Changed | There are no checkpoints. Its supervisor starts it again from `on start`, as a new instance that cannot read what the old one stored |
 | Traces form a tree and carry cost, tenant and user | Changed | Traces are a flat list of events with timing, outcome and token counts |
 | Stored types produce a database schema and migrations | Dropped | `store` is in memory. Only the event log is saved to disk |

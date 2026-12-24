@@ -122,7 +122,7 @@ defmodule Skein.Runtime.Agent do
           {:ok, String.t()} | {:error, String.t()}
   def start_instance(module, args, pool, capabilities) do
     with :ok <- Capability.check_scoped("process.spawn", pool, capabilities) do
-      instance_id = generate_instance_id()
+      instance_id = new_instance_id()
       reply_to = {self(), make_ref()}
 
       init = %{
@@ -243,7 +243,29 @@ defmodule Skein.Runtime.Agent do
 
   defp describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
 
-  defp describe_reason({reason, [_ | _] = stacktrace}) do
+  defp describe_reason({reason, [_ | _] = stacktrace}), do: describe_raised(reason, stacktrace)
+  defp describe_reason(reason), do: inspect(reason)
+
+  @doc """
+  Why a process that `start_link/3` started has ended, or why it did not start, as one
+  short line: its exit reason, or the reason in `{:error, reason}`.
+  """
+  @spec describe_end(term()) :: String.t()
+  def describe_end(:normal), do: "finished"
+
+  def describe_end({:handler_failed, _handler, error}),
+    do: error |> describe_error() |> one_line()
+
+  # Here a crash has no stacktrace.
+  def describe_end(reason), do: reason |> describe_raised([]) |> one_line()
+
+  # An error can hold a whole page that a server has answered with.
+  defp one_line(text) do
+    line = text |> String.split() |> Enum.join(" ")
+    if String.length(line) > 300, do: String.slice(line, 0, 300) <> "...", else: line
+  end
+
+  defp describe_raised(reason, stacktrace) do
     case Exception.normalize(:error, reason, stacktrace) do
       # The error of a failed `!`.
       %ErlangError{original: error} -> describe_error(error)
@@ -251,10 +273,14 @@ defmodule Skein.Runtime.Agent do
     end
   end
 
-  defp describe_reason(reason), do: inspect(reason)
-
   # An error of the program, with the names that the program uses.
-  defp describe_error(error), do: error |> JsonSchema.encode_for_log() |> describe_value()
+  defp describe_error(error) do
+    case JsonSchema.encode_for_log(error) do
+      # A variant that more than one enum has, such as NotFound.
+      ":" <> name when is_atom(error) -> Macro.camelize(name)
+      form -> describe_value(form)
+    end
+  end
 
   defp describe_value(text) when is_binary(text), do: text
 
@@ -280,9 +306,19 @@ defmodule Skein.Runtime.Agent do
     :gen_statem.start(__MODULE__, {module, args, %{}}, [])
   end
 
-  @spec start_link(module(), map()) :: {:ok, pid()} | {:error, term()}
-  def start_link(module, args) do
-    :gen_statem.start_link(__MODULE__, {module, args, %{}}, [])
+  @doc """
+  Starts an agent process that is linked to the caller.
+
+  Options:
+  - `:instance_id`: an id from `new_instance_id/0`, for a caller that needs to know it
+  - `:notify`: a function that the agent calls with `:started` when `on start` has ended,
+    before the first phase, and with `{:ended, reason}` when it ends, with the reason in
+    words. An agent that is killed or shut down from outside does not get to do that.
+  """
+  @spec start_link(module(), map(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def start_link(module, args, opts \\ []) do
+    init = opts |> Keyword.take([:instance_id, :notify]) |> Map.new()
+    :gen_statem.start_link(__MODULE__, {module, args, init}, [])
   end
 
   @doc """
@@ -360,7 +396,7 @@ defmodule Skein.Runtime.Agent do
 
   @impl true
   def init({module, args, init}) do
-    instance_id = Map.get_lazy(init, :instance_id, &generate_instance_id/0)
+    instance_id = Map.get_lazy(init, :instance_id, &new_instance_id/0)
 
     # Store in process dictionary so Memory module can scope keys transparently
     Process.put(:skein_agent_instance_id, instance_id)
@@ -374,7 +410,8 @@ defmodule Skein.Runtime.Agent do
       args: args,
       suspension: nil,
       instance_id: instance_id,
-      agent_name: agent_name(module)
+      agent_name: agent_name(module),
+      notify: Map.get(init, :notify, fn _what -> :ok end)
     }
 
     case init do
@@ -384,8 +421,12 @@ defmodule Skein.Runtime.Agent do
 
       _from_elixir ->
         case run_start(data) do
-          {:next_state, phase, data, actions} -> {:ok, phase, data, actions}
-          {:stop, reason, _data} -> {:stop, reason}
+          {:next_state, phase, data, actions} ->
+            data.notify.(:started)
+            {:ok, phase, data, actions}
+
+          {:stop, reason, _data} ->
+            {:stop, reason}
         end
     end
   end
@@ -456,6 +497,9 @@ defmodule Skein.Runtime.Agent do
   def handle_event(_event_type, _event, _phase, data) do
     {:keep_state, data}
   end
+
+  @impl true
+  def terminate(reason, _phase, data), do: data.notify.({:ended, describe_end(reason)})
 
   # ------------------------------------------------------------------
   # Running a handler
@@ -538,11 +582,12 @@ defmodule Skein.Runtime.Agent do
 
   defp agent_name(module), do: module |> Atom.to_string() |> String.split(".") |> List.last()
 
-  # Generates a unique instance ID for memory scoping.
-  # Uses 16 cryptographically random bytes, hex-encoded (32 chars).
-  # Stored in the process dictionary as :skein_agent_instance_id so that
-  # Skein.Runtime.Memory can transparently scope keys per agent instance.
-  defp generate_instance_id do
+  @doc """
+  A new instance id: 16 random bytes in hexadecimal. `Skein.Runtime.Memory` uses it to
+  keep the memory of each agent apart, and the event log to say which agent it was.
+  """
+  @spec new_instance_id() :: String.t()
+  def new_instance_id do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
   end
 end

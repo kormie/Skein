@@ -448,7 +448,7 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.Tool` | Tool registry and dispatch — `call/3` executes registered tools with schema-checked input/output |
 | `Skein.Runtime.Idempotent` | `idempotent(key)` guard: at most one run per key succeeds. Handlers run inside `run/2`, which frees the key again if the handler fails. The keys are in ETS |
 | `Skein.Runtime.Replay` | Replay engine for golden trace tests — deterministic playback of recorded event streams |
-| `Skein.Runtime.SupervisorHost` | Boots real OTP supervisors from compiled `supervisor` declarations ([#325](https://github.com/kormie/Skein/issues/325)) — restart policies, `max_restarts` intensity, `:child_started` events |
+| `Skein.Runtime.SupervisorHost` | Starts an OTP supervisor for each `supervisor` declaration, with its agents. Logs each start and each end of an agent, and when a supervisor gives up |
 | `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |
 | `Skein.Runtime.Dynamic` | Field access on a value whose type the compiler does not know, such as a response body |
 | `Skein.Runtime.EventStore.Persistence` | Opt-in SQLite write-through for the event log (C6) — enabled by default under `skein run` |

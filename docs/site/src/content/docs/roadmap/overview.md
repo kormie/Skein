@@ -64,7 +64,9 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
   not work. A response body has no size limit.
 - Only the module that declares an agent can start or resume it. A program cannot ask which agents
   are suspended, so it has to keep their ids.
-- A supervisor starts the agents that it names, and skips every other child, such as `HttpServer`.
+- A supervisor starts only agents of its own module. It gives up on an agent that keeps failing fast,
+  but one that fails slowly is started again without end, and each try can be a paid model call.
+- Nothing limits how many agents run at once.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
 ### Tooling

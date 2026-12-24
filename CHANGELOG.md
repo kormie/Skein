@@ -225,6 +225,24 @@
   write Skein first, and how Skein is made last.
 - The roadmap names more gaps: `on start` may enter any phase, any code may call `resume`, nothing
   checks that a phase waits for a person, and there is no login.
+- **A supervisor starts what it declares.** A `child` must be an agent of the same module. Any
+  other name is a new compile error (E0047) that lists the agents the module has. Before, such a
+  child was skipped when the service started, and every supervisor in the examples started nothing.
+- **The options of a child are the arguments of its agent,** checked like a call to
+  `Writer.start(...)` (E0026, E0020). Text, booleans, floats, lists, maps, records and enum variants
+  now work. A value must be written out. `child AgentPool(X)` is gone: to start an agent for each
+  request, call `X.start(...)` in the handler.
+- **An agent that has finished is no longer started again.** The default restart policy of a child
+  is now `transient`. Write `restart: permanent` for an agent that should also start again after a
+  `stop()`, and `restart: temporary` for one that the service can do without.
+- **A service that loses its agents says why.** When a supervisor gives up, or an agent cannot
+  start, `skein run` prints one line with the supervisor, the agent and the reason, and exits with
+  status 1. `skein trace` shows how each supervised agent ended.
+- **The docs no longer say that memory survives a restart.** A restarted agent runs `on start` again
+  as a new instance, so a crash after a side effect repeats the side effect. `store` is empty after
+  the service itself restarts, and `max_restarts` does not stop an agent that takes long to fail.
+- `examples/supervisor.skein` replaces `supervisor_pool.skein`. `examples/market_research` is one
+  project that you can serve with `skein run examples/market_research`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

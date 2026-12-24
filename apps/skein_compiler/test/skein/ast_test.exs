@@ -61,8 +61,7 @@ defmodule Skein.ASTTest do
     }
 
     supervisor Main {
-      child Clerk { restart: permanent }
-      child Pool(Clerk) { max: 2 }
+      child Clerk { order: "a-1", restart: permanent }
       strategy: one_for_one
       max_restarts: 3 per 60s
     }
