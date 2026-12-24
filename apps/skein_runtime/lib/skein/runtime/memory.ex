@@ -22,7 +22,8 @@ defmodule Skein.Runtime.Memory do
   @doc """
   Stores a value under a key, and returns it.
   """
-  @spec put(String.t(), String.t(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
+  @spec put(String.t(), String.t(), any(), [map()]) ::
+          {:ok, any()} | {:error, {:denied, String.t()}}
   def put(namespace, key, value, capabilities),
     do: put(namespace, key, value, value, capabilities)
 
@@ -32,7 +33,8 @@ defmodule Skein.Runtime.Memory do
   Compiled code calls this one. The program reads back `value` itself. The log
   holds `json`, because events are written to disk and shown as JSON.
   """
-  @spec put(String.t(), String.t(), any(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
+  @spec put(String.t(), String.t(), any(), any(), [map()]) ::
+          {:ok, any()} | {:error, {:denied, String.t()}}
   def put(namespace, key, value, json, capabilities)
       when is_binary(namespace) and is_binary(key) and is_list(capabilities) do
     Trace.with_span(%{kind: :memory, method: :put, namespace: namespace}, fn ->
@@ -62,7 +64,8 @@ defmodule Skein.Runtime.Memory do
   Returns the value under a key, or `{:error, :not_found}`, which is what the pattern
   `Err(NotFound)` compiles to.
   """
-  @spec get(String.t(), String.t(), [map()]) :: {:ok, any()} | {:error, :not_found | String.t()}
+  @spec get(String.t(), String.t(), [map()]) ::
+          {:ok, any()} | {:error, :not_found | {:denied, String.t()}}
   def get(namespace, key, capabilities)
       when is_binary(namespace) and is_binary(key) and is_list(capabilities) do
     Trace.with_span(%{kind: :memory, method: :get, namespace: namespace}, fn ->
@@ -85,7 +88,8 @@ defmodule Skein.Runtime.Memory do
   @doc """
   Deletes a key, and returns it, also if it was not there.
   """
-  @spec delete(String.t(), String.t(), [map()]) :: {:ok, String.t()} | {:error, String.t()}
+  @spec delete(String.t(), String.t(), [map()]) ::
+          {:ok, String.t()} | {:error, {:denied, String.t()}}
   def delete(namespace, key, capabilities)
       when is_binary(namespace) and is_binary(key) and is_list(capabilities) do
     Trace.with_span(%{kind: :memory, method: :delete, namespace: namespace}, fn ->
@@ -114,7 +118,7 @@ defmodule Skein.Runtime.Memory do
   Returns the keys that start with `prefix`. An agent gets only its own, without its name
   and id.
   """
-  @spec list(String.t(), String.t(), [map()]) :: [String.t()] | {:error, String.t()}
+  @spec list(String.t(), String.t(), [map()]) :: [String.t()] | {:error, {:denied, String.t()}}
   def list(namespace, prefix, capabilities)
       when is_binary(namespace) and is_binary(prefix) and is_list(capabilities) do
     Trace.with_span(%{kind: :memory, method: :list, namespace: namespace}, fn ->
