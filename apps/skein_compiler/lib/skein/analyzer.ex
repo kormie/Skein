@@ -4744,8 +4744,26 @@ defmodule Skein.Analyzer do
     params = Map.new(AgentChecks.start_params(agent), &{&1.name, &1})
 
     Enum.flat_map(state_fields, fn %AST.Field{name: name, type: type} = field ->
-      validate_type_ref(type, env) ++ state_type_errors(field, Map.get(params, name), env)
+      validate_type_ref(type, env) ++
+        state_annotation_errors(field, env) ++
+        state_type_errors(field, Map.get(params, name), env)
     end)
+  end
+
+  # An annotation goes into the JSON Schema of a type or a tool, or says how a table stores
+  # a type. The state has neither, so there it would do nothing.
+  defp state_annotation_errors(%AST.Field{annotations: annotations}, env) do
+    for %AST.Annotation{name: name, meta: meta} <- annotations do
+      %Error{
+        code: "E0025",
+        severity: :error,
+        message: "'@#{name}' has no effect on a field of 'state'",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          "Delete it. Annotations are for the fields of a type, and of the input and " <>
+            "output of a tool"
+      }
+    end
   end
 
   # `on start` puts its parameter in the state as it is.

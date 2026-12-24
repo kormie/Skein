@@ -256,6 +256,7 @@ The compiler checks it:
 - A field and its parameter have the same type. Anything else is an error (E0020).
 - A field without a parameter can never have a value. Reading it is an error (E0045), and the hint says to add it to `on start(...)`.
 - A parameter without a field, like `channel` above, is only there in `on start`.
+- A field has no annotations such as `@min(1)`, because they would have no effect here (E0025). Check the value in `on start`.
 
 `state` does not change while the agent runs. What one phase works out for a later one goes into [memory](#memory). The `fn`s of an agent do not see `state`: pass them what they need.
 

@@ -147,7 +147,7 @@ The variants of one enum need different names. They must also stay different in 
 
 ## Constraint Annotations
 
-Type fields support constraint annotations that flow through to generated JSON schemas:
+The fields of a type, and of the input and output of a tool, support constraint annotations that flow through to generated JSON schemas:
 
 ```skein
 type Money {

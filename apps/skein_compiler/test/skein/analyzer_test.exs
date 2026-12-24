@@ -1055,6 +1055,29 @@ defmodule Skein.AnalyzerTest do
       assert %{code: "E0025", fix_code: "max", location: %{line: 7}} = in_tool
     end
 
+    # Nothing makes a schema of the state, so `@min(1)` would not limit anything
+    test "any annotation on a field of the state of an agent produces error" do
+      agent = """
+      agent A {
+        state { count: Int @min(1), name: String @nope }
+        on start(count: Int, name: String) -> { trace.annotate(state.name, state.count) stop() }
+      }
+      """
+
+      for source <- [agent, "module M {" <> agent <> "}"] do
+        assert [known, unknown] = analyze_errors(source)
+
+        assert %{code: "E0025", location: %{line: 2}} = known
+        assert known.message == "'@min' has no effect on a field of 'state'"
+
+        assert known.fix_hint ==
+                 "Delete it. Annotations are for the fields of a type, and of the input and " <>
+                   "output of a tool"
+
+        assert %{code: "E0025", message: "'@nope' has no effect" <> _} = unknown
+      end
+    end
+
     test "valid constraint annotations pass" do
       assert {:ok, _} =
                analyze("""
