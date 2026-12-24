@@ -152,15 +152,15 @@ Match arms can have:
 Enum variants can be pattern matched with optional field destructuring:
 
 ```skein
-enum Result {
-  Ok(value: Int)
-  Err(message: String)
+enum Answer {
+  Known(value: Int)
+  Missing(reason: String)
 }
 
-fn unwrap_or(r: Result, default: Int) -> Int {
-  match r {
-    Result.Ok(v) -> v
-    Result.Err(msg) -> default
+fn value_or(a: Answer, default: Int) -> Int {
+  match a {
+    Answer.Known(v) -> v
+    Answer.Missing(reason) -> default
   }
 }
 ```
@@ -181,7 +181,7 @@ fn is_active(s: Status) -> Bool {
 }
 ```
 
-Variant patterns compile to Core Erlang tuple patterns. For example, `Result.Ok(v)` becomes a pattern matching the tuple `{:ok, V_v}`.
+Variant patterns compile to Core Erlang tuple patterns. For example, `Answer.Known(v)` becomes a pattern matching the tuple `{:known, V_v}`.
 
 ### Guards
 
