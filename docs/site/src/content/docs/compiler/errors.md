@@ -213,6 +213,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract |
+| E0056 | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one |
 
 ### Agent Errors
 

@@ -40,6 +40,8 @@ List[Int]
 Map[String, User]
 ```
 
+A type takes the number of parameters that the table shows, and every other type takes none. `List`, `Map[Int]` and `Int[String]` are errors (E0056). So is a type parameter on a call: only `req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
+
 These parse into `%AST.TypeRef{}` nodes with populated `params` lists.
 
 ## Type Annotations
@@ -103,6 +105,7 @@ When a type mismatch is detected, the analyzer produces a structured error:
 | E0021 | Non-exhaustive match on a boolean (error) |
 | E0024 | Unknown type name (error); non-exhaustive match on an enum, Result, or Option (error) |
 | E0025 | Invalid constraint annotation |
+| E0056 | Wrong number of type parameters |
 
 ### Match Exhaustiveness
 

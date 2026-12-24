@@ -1245,6 +1245,21 @@ defmodule Skein.Parser do
     unexpected_token_error(tokens, file, "a type name")
   end
 
+  # `String[]` is a list in other languages, so do not read it as String
+  defp parse_type_params([{:rbracket, {line, col}} | _rest], file, []) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "There is no type between '[' and ']'",
+         location: %{file: file, line: line, col: col},
+         fix_hint:
+           "Write the type, as in 'List[String]' for a list of texts, or delete the brackets"
+       }
+     ]}
+  end
+
   defp parse_type_params([{:rbracket, _} | rest], _file, acc) do
     {:ok, Enum.reverse(acc), rest}
   end
@@ -1359,26 +1374,16 @@ defmodule Skein.Parser do
   defp parse_variants([{:upper_ident, {line, col}, name} | rest], file, acc) do
     {transitions, rest} = parse_optional_transitions(rest, file)
 
-    {fields, rest} =
-      case rest do
-        [{:lparen, _} | rest2] ->
-          case parse_variant_fields(rest2, file, []) do
-            {:ok, fields, rest3} -> {fields, rest3}
-            {:error, _} -> {[], rest}
-          end
+    with {:ok, fields, rest} <- parse_optional_variant_fields(rest, file) do
+      variant = %AST.Variant{
+        name: name,
+        fields: fields,
+        transitions: transitions,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        _ ->
-          {[], rest}
-      end
-
-    variant = %AST.Variant{
-      name: name,
-      fields: fields,
-      transitions: transitions,
-      meta: %{line: line, col: col, file: file}
-    }
-
-    rest |> skip_comma() |> parse_variants(file, [variant | acc])
+      rest |> skip_comma() |> parse_variants(file, [variant | acc])
+    end
   end
 
   defp parse_variants(tokens, file, _acc) do
@@ -1408,6 +1413,11 @@ defmodule Skein.Parser do
   defp parse_transition_targets(rest, _file, acc) do
     {Enum.reverse(acc), rest}
   end
+
+  defp parse_optional_variant_fields([{:lparen, _} | rest], file),
+    do: parse_variant_fields(rest, file, [])
+
+  defp parse_optional_variant_fields(tokens, _file), do: {:ok, [], tokens}
 
   defp parse_variant_fields([{:rparen, _} | rest], _file, acc) do
     {:ok, Enum.reverse(acc), rest}
@@ -2516,7 +2526,7 @@ defmodule Skein.Parser do
           {:ok, args, rest3} ->
             call = %AST.Call{
               target: expr,
-              args: args,
+              args: maybe_convert_tool_ref_arg(expr, args),
               type_param: type_ref,
               meta: %{line: line, col: col, file: file}
             }
@@ -2538,9 +2548,12 @@ defmodule Skein.Parser do
 
         parse_postfix_chain(call, rest2, file)
 
-      _ ->
-        # Not a valid type parameter, stop the chain
-        {:ok, expr, tokens}
+      other ->
+        # After `.json` this can only be a type, so say what is wrong with it. After
+        # anything else it may be no type at all, and then the chain stops.
+        if match?(%AST.FieldAccess{field: "json"}, expr),
+          do: with({:ok, _type, rest} <- other, do: expect(:rbracket, rest, file)),
+          else: {:ok, expr, tokens}
     end
   end
 

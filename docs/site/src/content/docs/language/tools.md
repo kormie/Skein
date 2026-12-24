@@ -184,6 +184,8 @@ module AgentService {
 | `tool.list()` | List all registered tools | `Result[List[ToolInfo], ToolError]` |
 | `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
 
+`Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
+
 ### Capability Required
 
 Tool calls require a `capability tool.use(ToolName)` declaration. Without it, the analyzer produces error E0012. If the module declares other tools but not this one, the error is E0014.

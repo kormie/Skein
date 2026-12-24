@@ -181,7 +181,11 @@ defmodule Skein.Analyzer.Purity do
     contract_params = Enum.map(contract.params, &Analyzer.normalize_enum_refs(&1, env))
     contract_return = Analyzer.normalize_enum_refs(contract.return, env)
 
-    if declared_params == contract_params and declared_return == contract_return do
+    if length(declared_params) == length(contract_params) and
+         Enum.all?(
+           Enum.zip([declared_return | declared_params], [contract_return | contract_params]),
+           fn {declared, contract} -> Analyzer.same_type?(declared, contract) end
+         ) do
       []
     else
       [

@@ -316,11 +316,20 @@ defmodule Skein.Analyzer do
     HttpRequest HttpResponse LlmRequest LlmResponse
   )
 
-  @builtin_type_names Map.keys(@builtin_types) ++ @effect_type_names
+  # The types that take others as parameters, and what the spec calls these
+  @type_parameters %{
+    "Option" => ["T"],
+    "Result" => ["T", "E"],
+    "List" => ["T"],
+    "Map" => ["K", "V"],
+    "Set" => ["T"]
+  }
+
+  @builtin_type_names Map.keys(@builtin_types) ++
+                        Map.keys(@type_parameters) ++ @effect_type_names
 
   # No type or enum of a program can have one of these names.
-  @taken_type_names @builtin_type_names ++
-                      ~w(Option Result List Map Set) ++ Map.keys(Skein.EffectABI.error_enums())
+  @taken_type_names @builtin_type_names ++ Map.keys(Skein.EffectABI.error_enums())
 
   @spec analyze(AST.Module.t() | AST.Agent.t(), keyword()) ::
           {:ok, AST.Module.t() | AST.Agent.t()} | {:error, [Error.t()]}
@@ -363,8 +372,9 @@ defmodule Skein.Analyzer do
     errors = errors ++ Names.check_routes(own_declarations, env)
     errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
 
-    # Pass 1: Validate type and enum declarations
+    # Pass 1: Validate type and enum declarations, and each type that is written anywhere
     errors = errors ++ validate_declarations(ast.declarations, env)
+    errors = errors ++ check_written_types(own_declarations, env)
 
     # Pass 2: Type-check function bodies
     errors = errors ++ check_functions(ast.declarations, env)
@@ -417,11 +427,7 @@ defmodule Skein.Analyzer do
           run_agent_passes(agent, build_nested_agent_env(agent, env))
         end)
 
-    # Pass 10: The `T` in `*.json[T]` calls. Pass 9 has done the nested agents.
-    non_agent_decls = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
-    errors = errors ++ check_schema_type_params(non_agent_decls ++ test_views, env)
-
-    # Pass 11: What each scenario declares against what its code does. This is last,
+    # Pass 10: What each scenario declares against what its code does. This is last,
     # because a mistake in a call is reported above, and its scenario is then right.
     rest_is_right? = not Enum.any?(errors, &(&1.severity == :error))
     errors = errors ++ Scenarios.check(ast.declarations, env, rest_is_right?)
@@ -451,8 +457,8 @@ defmodule Skein.Analyzer do
   # For an agent in a file of its own, and for one inside a module. The env of the
   # second has the declarations of the module too.
   defp run_agent_passes(%AST.Agent{} = ast, env) do
-    # Pass 1: Validate state field types
-    errors = validate_agent_state(ast, env)
+    # Pass 1: Validate the state, and each type that is written anywhere in the agent
+    errors = validate_agent_state(ast, env) ++ check_written_types([ast], env)
 
     # Pass 2: Validate phase transitions. A phase has two atoms: one as a value,
     # and one in transitions.
@@ -494,9 +500,6 @@ defmodule Skein.Analyzer do
     # of a nested agent has those of the module as well, and the module reports them.
     own_caps_env = %{env | capabilities: Map.get(env, :own_capabilities, env.capabilities)}
     errors = errors ++ Warnings.check_unused_capabilities(all_decls, own_caps_env)
-
-    # The `T` in `*.json[T]` calls
-    errors = errors ++ check_schema_type_params(all_decls, env)
 
     # Only a handler can call idempotent(), and not a fn
     errors ++ check_idempotent_in_agent_fns(ast.fns, env)
@@ -1504,37 +1507,6 @@ defmodule Skein.Analyzer do
 
   defp pattern_interpolation_errors(_other, _env), do: []
 
-  # Every Call node in an expression, also those inside arguments, match arms,
-  # interpolations and map literals.
-  defp collect_calls(%AST.Call{target: target, args: args} = call) do
-    [call | Enum.flat_map([target | args], &collect_calls/1)]
-  end
-
-  defp collect_calls(%_{} = node) do
-    node
-    |> Map.from_struct()
-    |> Enum.flat_map(fn
-      {:meta, _} -> []
-      {_key, value} -> collect_calls(value)
-    end)
-  end
-
-  defp collect_calls(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &collect_calls/1)
-  defp collect_calls({_tag, value}), do: collect_calls(value)
-  defp collect_calls(_other), do: []
-
-  # The `T` in `req.json[T]`, `llm.json[T]` and `msg.json[T]` must be a declared type.
-  # Nothing else checks it, and for an unknown one the code generator would write an
-  # empty JSON Schema, which allows everything.
-  defp check_schema_type_params(declarations, env) do
-    declarations
-    |> collect_calls()
-    |> Enum.flat_map(fn
-      %AST.Call{type_param: %AST.TypeRef{} = type_ref} -> validate_type_ref(type_ref, env)
-      _ -> []
-    end)
-  end
-
   defp describe_callee(%AST.Identifier{name: name}), do: "'#{name}'"
 
   defp describe_callee(%AST.FieldAccess{subject: %AST.Identifier{name: subject}, field: field}),
@@ -1662,14 +1634,6 @@ defmodule Skein.Analyzer do
       |> Map.merge(builtin_type_decls())
 
     types =
-      types
-      |> Map.put("Option", :builtin_param)
-      |> Map.put("Result", :builtin_param)
-      |> Map.put("List", :builtin_param)
-      |> Map.put("Map", :builtin_param)
-      |> Map.put("Set", :builtin_param)
-
-    types =
       Enum.reduce(declarations, types, fn
         %AST.TypeDecl{name: name} = decl, acc -> Map.put(acc, name, decl)
         _, acc -> acc
@@ -1738,11 +1702,11 @@ defmodule Skein.Analyzer do
   @spec resolve_type(AST.TypeRef.t() | nil, map()) :: atom() | tuple()
   def resolve_type(%AST.TypeRef{name: "dynamic"}, _types), do: :dynamic
 
-  # `Map` without parameters. Without this clause it would be a user type, and as those
-  # are nominal, no map would fit it.
-  def resolve_type(%AST.TypeRef{name: "Map", params: []}, _types) do
-    {:map, :dynamic, :dynamic}
-  end
+  # A type with the wrong number of parameters (E0056), here none. It fits everywhere, so
+  # that nothing else is reported about it.
+  def resolve_type(%AST.TypeRef{name: name, params: []}, _types)
+      when is_map_key(@type_parameters, name),
+      do: :dynamic
 
   def resolve_type(%AST.TypeRef{name: name, params: []}, types) do
     case Map.get(@builtin_types, name) do
@@ -1779,9 +1743,8 @@ defmodule Skein.Analyzer do
     {:set, resolve_type(elem, types)}
   end
 
-  def resolve_type(%AST.TypeRef{name: name}, _types) do
-    {:user_type, name}
-  end
+  # Any other wrong number of parameters
+  def resolve_type(%AST.TypeRef{}, _types), do: :dynamic
 
   def resolve_type(nil, _types), do: :unknown
 
@@ -1793,31 +1756,8 @@ defmodule Skein.Analyzer do
     Enum.flat_map(declarations, fn decl -> validate_declaration(decl, env) end)
   end
 
-  defp validate_declaration(%AST.Fn{params: params, return_type: return_type, meta: meta}, env) do
-    errors = []
-
-    errors =
-      errors ++
-        Enum.flat_map(params, fn %AST.Field{type: type} ->
-          validate_type_ref(type, env)
-        end)
-
-    errors = errors ++ validate_type_ref(return_type, env)
-
-    _ = meta
-    errors
-  end
-
   defp validate_declaration(%AST.TypeDecl{fields: fields}, env),
-    do: validate_field_types(fields, env) ++ Annotations.check(fields, :type, env)
-
-  defp validate_declaration(%AST.EnumDecl{variants: variants}, env) do
-    Enum.flat_map(variants, fn %AST.Variant{fields: fields} ->
-      Enum.flat_map(fields, fn %AST.Field{type: type} ->
-        validate_type_ref(type, env)
-      end)
-    end)
-  end
+    do: Annotations.check(fields, :type, env)
 
   defp validate_declaration(%AST.Handler{source: source, meta: meta}, env) do
     required_capability = handler_required_capability(source)
@@ -1851,10 +1791,8 @@ defmodule Skein.Analyzer do
     end
   end
 
-  defp validate_declaration(%AST.ToolDecl{input: input, output: output}, env) do
-    fields = (input || []) ++ (output || [])
-    validate_field_types(fields, env) ++ Annotations.check(fields, :tool, env)
-  end
+  defp validate_declaration(%AST.ToolDecl{input: input, output: output}, env),
+    do: Annotations.check((input || []) ++ (output || []), :tool, env)
 
   defp validate_declaration(%AST.Supervisor{} = sup, env) do
     children_errors =
@@ -1897,11 +1835,21 @@ defmodule Skein.Analyzer do
   defp handler_source_label("topic"), do: "Topic"
   defp handler_source_label(source), do: source
 
-  defp validate_type_ref(%AST.TypeRef{name: name, params: params, meta: meta}, env) do
-    errors =
-      if Map.has_key?(env.types, name) do
-        []
-      else
+  # Every type that is written anywhere in these nodes has a name that exists (E0024) and
+  # the number of parameters that it takes (E0056).
+  defp check_written_types(nodes, env) do
+    for node <- nodes,
+        inner <- AST.walk(node),
+        error <- written_type_errors(inner, env),
+        do: error
+  end
+
+  defp written_type_errors(%AST.TypeRef{name: name, params: params, meta: meta}, env) do
+    # A `List` that the program declares itself has an error of its own (E0011)
+    letters = if env.types[name] == :builtin, do: Map.get(@type_parameters, name, []), else: []
+
+    cond do
+      not Map.has_key?(env.types, name) ->
         # A suggestion can replace the name as it is. "TypeName" is only a template.
         span = if suggest_types(name, env) != "", do: span_from_meta(meta, name)
 
@@ -1918,15 +1866,59 @@ defmodule Skein.Analyzer do
             fix_changes: :code
           }
         ]
-      end
 
-    errors ++ Enum.flat_map(params, &validate_type_ref(&1, env))
+      length(params) != length(letters) ->
+        right = if letters == [], do: name, else: "#{name}[#{Enum.join(letters, ", ")}]"
+
+        [
+          %Error{
+            code: "E0056",
+            severity: :error,
+            message:
+              "'#{name}' takes #{length(letters)} type parameter(s), got #{length(params)}",
+            location: location_from_meta(meta, env.file),
+            fix_hint:
+              if(letters == [],
+                do: "Write '#{right}' without brackets",
+                else: "Write '#{right}' with a type in the place of each letter"
+              ),
+            fix_code: right,
+            fix_changes: :code
+          }
+        ]
+
+      true ->
+        []
+    end
   end
 
-  defp validate_type_ref(nil, _env), do: []
+  # Only `req.json[T]`, `msg.json[T]` and `llm.json[T]` use a type. If there is another
+  # name before `.json`, Pass 2 has said that it has no such function.
+  defp written_type_errors(
+         %AST.Call{type_param: %AST.TypeRef{meta: meta}, target: target},
+         env
+       ) do
+    case target do
+      %AST.FieldAccess{subject: %AST.Identifier{name: name}, field: "json"}
+      when name != "respond" ->
+        []
 
-  defp validate_field_types(fields, env),
-    do: Enum.flat_map(fields, &validate_type_ref(&1.type, env))
+      _ ->
+        [
+          %Error{
+            code: "E0056",
+            severity: :error,
+            message: "A type parameter on #{describe_callee(target)}, which takes none",
+            location: location_from_meta(meta, env.file),
+            fix_hint:
+              "Delete the brackets and the type in them. Only 'json' of a request, of a " <>
+                "message and of 'llm' takes a type"
+          }
+        ]
+    end
+  end
+
+  defp written_type_errors(_node, _env), do: []
 
   # ------------------------------------------------------------------
   # Pass 2: Type-check function bodies
@@ -4504,6 +4496,11 @@ defmodule Skein.Analyzer do
   # different.
   def types_compatible?(_, _), do: false
 
+  # Two declared types that must be the same. One that has an error of its own
+  # (`:dynamic`) may be any.
+  @doc false
+  def same_type?(a, b), do: types_compatible?(a, b) and types_compatible?(b, a)
+
   defp effect_namespace?(namespace), do: Map.has_key?(@effect_namespaces, namespace)
 
   defp effect_method?(namespace, method) do
@@ -4548,14 +4545,6 @@ defmodule Skein.Analyzer do
       @builtin_type_names
       |> Map.new(fn name -> {name, :builtin} end)
       |> Map.merge(builtin_type_decls())
-
-    types =
-      types
-      |> Map.put("Option", :builtin_param)
-      |> Map.put("Result", :builtin_param)
-      |> Map.put("List", :builtin_param)
-      |> Map.put("Map", :builtin_param)
-      |> Map.put("Set", :builtin_param)
 
     enums =
       if phases do
@@ -4648,9 +4637,8 @@ defmodule Skein.Analyzer do
   defp validate_agent_state(%AST.Agent{state: state_fields} = agent, env) do
     params = Map.new(AgentChecks.start_params(agent), &{&1.name, &1})
 
-    Enum.flat_map(state_fields, fn %AST.Field{name: name, type: type} = field ->
-      validate_type_ref(type, env) ++
-        state_annotation_errors(field, env) ++
+    Enum.flat_map(state_fields, fn %AST.Field{name: name} = field ->
+      state_annotation_errors(field, env) ++
         state_type_errors(field, Map.get(params, name), env)
     end)
   end
@@ -4675,7 +4663,7 @@ defmodule Skein.Analyzer do
   defp state_type_errors(_field, nil, _env), do: []
 
   defp state_type_errors(%AST.Field{name: name, type: type, meta: meta} = field, param, env) do
-    if resolve_type(type, env.types) == resolve_type(param.type, env.types) do
+    if same_type?(resolve_type(type, env.types), resolve_type(param.type, env.types)) do
       []
     else
       declared = format_declared(field, env)
@@ -4829,7 +4817,7 @@ defmodule Skein.Analyzer do
     known =
       env.types
       |> Map.keys()
-      |> Enum.reject(&(&1 in ["Option", "Result", "List", "Map", "Set"]))
+      |> Enum.reject(&is_map_key(@type_parameters, &1))
       |> Enum.sort()
 
     close =

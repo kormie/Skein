@@ -208,6 +208,7 @@ defmodule Skein.AnnotationValueTest do
     test "is not reported when the type is wrong" do
       assert [%{code: "E0024"}] = errors("Nope @min(1) @default(1)")
       assert [%{code: "E0024"}] = errors("List[Nope] @default([1])")
+      assert [%{code: "E0056"}] = errors("Int[String] @min(1) @default(1)")
     end
   end
 

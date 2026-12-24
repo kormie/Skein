@@ -320,6 +320,10 @@ No two fields of a type have the same name, and a field has an annotation at mos
 cannot have the name of a type of the language (`E0011`). Those are the built-in types
 (§4.1) and the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
 
+`Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
+type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
+`req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
+
 ### 3.5 Enums
 
 ```
@@ -1120,7 +1124,8 @@ Duration.to_string(d: Duration) -> String
 
 ## 6. Effects API
 
-All effect functions require a matching capability declaration.
+All effect functions require a matching capability declaration. `Map` in a signature below is
+a map with any keys and values. A program always writes both, as in `Map[String, Json]` (§3.4).
 
 ### 6.1 HTTP Client
 
@@ -1609,6 +1614,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
+| E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one (§3.4) |
 | W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |

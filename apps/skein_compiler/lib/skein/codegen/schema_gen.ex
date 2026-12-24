@@ -303,11 +303,9 @@ defmodule Skein.CodeGen.SchemaGen do
       {"Result", [ok, error]} ->
         declared_schema({:enum, result_decl(ok, error)}, scope)
 
+      # Nothing else gets here: the analyzer has counted the parameters (E0056)
       {user_type, []} ->
         named_schema(user_type, scope)
-
-      _ ->
-        %{"type" => "object"}
     end
   end
 
