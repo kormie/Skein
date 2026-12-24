@@ -289,12 +289,18 @@ defmodule Skein.Parser do
     end
   end
 
-  # `on phase Phase.Review`, on one line: the fix puts the parentheses in.
+  # `on phase Phase.Review -> {`, on one line: the fix puts the parentheses in.
   defp phase_without_parentheses_error(
          {line, col} = at,
-         [{:upper_ident, _, "Phase"}, {:dot, _}, {:upper_ident, {line, name_col}, name} | _],
+         [
+           {:upper_ident, _, "Phase"},
+           {:dot, _},
+           {:upper_ident, {line, name_col}, name},
+           {next, _} | _
+         ],
          file
-       ) do
+       )
+       when next in [:arrow, :lbrace] do
     single_error(at, file, %Error{
       code: "E0001",
       message: "'on phase' needs its phase in parentheses",

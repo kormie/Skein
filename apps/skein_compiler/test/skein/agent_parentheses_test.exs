@@ -88,6 +88,15 @@ defmodule Skein.AgentParenthesesTest do
   end
 
   describe "where only the author knows, the error says what to write" do
+    test "on phase with something else after its phase" do
+      for written <- ["on phase Phase.Bye)", "on phase Phase.Bye, Phase.Hello"] do
+        source = String.replace(@right, "on phase(Phase.Bye)", written)
+        assert [%{code: "E0001", edit_kind: nil} = error] = errors(source)
+        assert error.message == "'on phase' needs its phase in parentheses"
+        assert error.fix_code == "on phase(Phase.Name)"
+      end
+    end
+
     test "on phase without its phase on the same line" do
       for written <- ["on phase", "on phase Bye", "on phase Phase", "on phase\nPhase.Bye"] do
         source = String.replace(@right, "on phase(Phase.Bye)", written)
