@@ -1736,23 +1736,15 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp generate_expr(%AST.BinaryOp{op: op, left: left, right: right}, scope) do
-    left_expr = generate_expr(left, scope)
-    right_expr = generate_expr(right, scope)
-
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(erlang_op(op)),
-      [left_expr, right_expr]
-    )
+    generate_operator_call(erlang_op(op), [
+      generate_expr(left, scope),
+      generate_expr(right, scope)
+    ])
   end
 
   # Unary operations
   defp generate_expr(%AST.UnaryOp{op: :not, operand: operand}, scope) do
-    :cerl.c_call(
-      :cerl.c_atom(:erlang),
-      :cerl.c_atom(:not),
-      [generate_expr(operand, scope)]
-    )
+    generate_operator_call(:not, [generate_expr(operand, scope)])
   end
 
   defp generate_expr(%AST.UnaryOp{op: :negate, operand: operand}, scope) do
@@ -3134,6 +3126,20 @@ defmodule Skein.CodeGen.CoreErlang do
   # ------------------------------------------------------------------
   # Operator mapping
   # ------------------------------------------------------------------
+
+  # An operand is bound to a variable first. The Erlang compiler expects that the
+  # arguments of a built-in operator are plain values: it knows that a comparison
+  # cannot fail and removes the `try` around one, and that `try` is what stops an
+  # early return by a `?` in an operand.
+  defp generate_operator_call(operator, operands) do
+    vars = Enum.map(operands, fn _ -> :cerl.c_var(gen_var()) end)
+    call = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(operator), vars)
+
+    vars
+    |> Enum.zip(operands)
+    |> Enum.reverse()
+    |> Enum.reduce(call, fn {var, operand}, body -> :cerl.c_let([var], operand, body) end)
+  end
 
   defp erlang_op(:+), do: :+
   defp erlang_op(:-), do: :-

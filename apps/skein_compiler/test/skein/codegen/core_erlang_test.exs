@@ -243,6 +243,29 @@ defmodule Skein.CodeGen.CoreErlangTest do
       assert mod.negate(0) == 0
     end
 
+    test "a double negation" do
+      mod =
+        compile!("""
+        module DoubleNegation {
+          fn subject(flag: Bool) -> String {
+            match !!flag {
+              true -> "yes"
+              false -> "no"
+            }
+          }
+          fn guard(flag: Bool) -> String {
+            match flag {
+              f if !!f -> "yes"
+              _ -> "no"
+            }
+          }
+        }
+        """)
+
+      assert {mod.subject(true), mod.subject(false)} == {"yes", "no"}
+      assert {mod.guard(true), mod.guard(false)} == {"yes", "no"}
+    end
+
     test "negative number as a map literal value" do
       mod =
         compile!("""
