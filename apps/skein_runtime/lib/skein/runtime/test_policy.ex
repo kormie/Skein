@@ -2,11 +2,10 @@ defmodule Skein.Runtime.TestPolicy do
   @moduledoc """
   Keeps tests away from the real world.
 
-  `skein test` puts a policy around each scenario and golden test. An effect asks for it
-  after the stand-ins of the scenario (`CapabilityStack`) and the recorded trace (`Replay`)
-  had no answer. Under a policy, `uuid.new()` and `instant.now()` give the same values in
-  every run, and `http.out` and `model` are blocked. `skein run` has no policy, so there
-  the effect is live.
+  `skein test` puts a policy around each test. An effect asks for it after the stand-ins of
+  the scenario (`CapabilityStack`) and the recorded trace (`Replay`) had no answer. Under a
+  policy, `uuid.new()` and `instant.now()` give the same values in every run, and `http.out`
+  and `model` are blocked. `skein run` has no policy, so there the effect is live.
 
   `skein test --allow-live <effect>[:<scope>]` makes exceptions: `--allow-live model` for
   all models, `--allow-live http.out:api.stripe.com` for one host. Only `http.out`, `model`,
@@ -115,8 +114,7 @@ defmodule Skein.Runtime.TestPolicy do
   end
 
   @doc """
-  Empties the store, the memory and the event log. The test runner does it before each
-  scenario and golden test.
+  Empties the store, the memory and the event log. The test runner does it before each test.
   """
   @spec reset_scenario_state() :: :ok
   def reset_scenario_state do

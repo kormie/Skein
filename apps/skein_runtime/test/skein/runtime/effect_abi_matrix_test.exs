@@ -3,8 +3,11 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
   Calls every effect method that `Skein.EffectABI` lists, and checks that the runtime
   has the function and returns what the compiler promises: `{:ok, _}` and `{:error, _}`
   for an effect of type `Result`, and the bare value for the others (`memory.list`,
-  `uuid.new`, `instant.now`, `trace.annotate`). Those raise if the capability is
-  missing, because they have no `Err` to say it with.
+  `uuid.new`, `instant.now`, `trace.annotate`).
+
+  Three of the others need a capability. If it is missing, `uuid.new` and `instant.now`
+  raise, and `memory.list` returns an error that its type does not have. Only Elixir code
+  can see that, because the compiler refuses such a call (E0012).
 
   A method without a check here fails the test. What an effect returns in a golden test
   is checked in `replay_test.exs` and `replay_injection_test.exs`.
@@ -156,6 +159,7 @@ defmodule Skein.Runtime.EffectABIMatrixTest do
     assert {:error, _} = Memory.put("abi_ns", "abi_k", "v", [])
 
     assert is_list(Memory.list("abi_ns", "abi", caps))
+    assert {:error, {:denied, _}} = Memory.list("abi_ns", "abi", [])
   end
 
   # ── LLM (deterministic test backend) ────────────────────────────────────

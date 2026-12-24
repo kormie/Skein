@@ -47,9 +47,10 @@ defmodule Skein.Runtime.Http do
     program matches on it as `Status(code, body)`.
   - `{:error, :timeout}` or `{:error, :connection_failed}` when no complete response came.
     The server may have received the request all the same.
-  - `{:error, {:denied, reason}}` when the call, or a redirect of it, is not allowed, or
-    the server of an https URL cannot be checked. Nothing was sent.
-  - `{:error, {:invalid_request, reason}}` when the URL or the body cannot be sent.
+  - `{:error, {:denied, reason}}` when the call is not allowed, or the server of an https
+    URL cannot be checked, and `{:error, {:invalid_request, reason}}` when the URL or the
+    body cannot be sent. Nothing was sent, unless a redirect led there. The requests before
+    the redirect were sent then, and the reason names the server that answered with it.
   """
 
   alias Skein.Runtime.Capability

@@ -2,8 +2,10 @@ defmodule Skein.Runtime.Router do
   @moduledoc """
   Makes a plug from the HTTP handlers of compiled Skein modules.
 
-  It answers 404 if no handler has the route, and 500 if the handler fails. The response
-  does not say why a handler failed.
+  It answers 404 if no handler has the route, 405 for a method that it does not know, and 500
+  if the handler fails. The 500 does not say why. All other answers come from
+  `Skein.Runtime.Handler`, also the 400 for a body that does not fit the `T` of
+  `req.json[T]`, and the 409 for an `idempotent` key that another run holds.
 
       router = Skein.Runtime.Router.build(MySkeinModule)
       Bandit.start_link(plug: router, port: 4000)

@@ -32,7 +32,6 @@ defmodule Skein.Runtime.Store do
           end
 
         {:error, reason} ->
-          # What the pattern `StoreError.Denied(reason)` matches.
           {:error, {:denied, reason}}
       end
     end)
@@ -127,7 +126,6 @@ defmodule Skein.Runtime.Store do
           {:ok, id}
 
         {:error, reason} ->
-          # What the pattern `StoreError.Denied(reason)` matches.
           {:error, {:denied, reason}}
       end
     end)
@@ -164,7 +162,6 @@ defmodule Skein.Runtime.Store do
           end
 
         {:error, reason} ->
-          # What the pattern `StoreError.Denied(reason)` matches.
           {:error, {:denied, reason}}
       end
     end)

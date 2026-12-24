@@ -30,7 +30,8 @@ defmodule Skein.Runtime.Capability do
   def same_host?(one, other), do: String.downcase(one, :ascii) == String.downcase(other, :ascii)
 
   @doc """
-  Checks a call of `process.spawn`, `timer.*` or `event.log`.
+  Checks a call of `process.spawn`, `timer.*` or `event.log`, the start or resume of an
+  agent, and `uuid.new()` and `instant.now()`, which have no label.
 
   `label` is the pool, group or stream that the capability names (spec §3.2). The program
   does not write it in the call: the compiler passes it. A capability that names none
