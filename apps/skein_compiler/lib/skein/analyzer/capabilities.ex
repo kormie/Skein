@@ -36,9 +36,6 @@ defmodule Skein.Analyzer.Capabilities do
                    |> Map.reject(fn {_namespace, kind} -> is_nil(kind) end)
                    |> Map.put("store", "store.table")
 
-  # Names that a program may have for these two kinds, and the right ones.
-  @renamed_kinds %{"queue.in" => "queue.consume", "schedule.in" => "schedule.trigger"}
-
   # ------------------------------------------------------------------
   # Declarations that say nothing Skein can use
   # ------------------------------------------------------------------
@@ -110,7 +107,7 @@ defmodule Skein.Analyzer.Capabilities do
   defp suggest_kind(kind) do
     [head | _] = String.split(kind, ".")
 
-    @renamed_kinds[kind] || @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
+    @namespace_kinds[kind] || similar_kind(kind) || @namespace_kinds[head]
   end
 
   defp similar_kind(kind) do
@@ -123,16 +120,11 @@ defmodule Skein.Analyzer.Capabilities do
     span = if suggestion, do: declaration.kind_span
 
     {message, fix_hint} =
-      cond do
-        is_map_key(@renamed_kinds, kind) ->
-          {"Capability '#{kind}' was renamed to '#{suggestion}'", "Write '#{suggestion}' instead"}
-
-        suggestion ->
-          {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
-           "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
-
-        true ->
-          {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
+      if suggestion do
+        {"Unknown capability '#{kind}'. Did you mean '#{suggestion}'?",
+         "Write '#{suggestion}', or another of: #{Enum.join(@kinds, ", ")}"}
+      else
+        {"Unknown capability '#{kind}'", "The capabilities are: #{Enum.join(@kinds, ", ")}"}
       end
 
     %Error{

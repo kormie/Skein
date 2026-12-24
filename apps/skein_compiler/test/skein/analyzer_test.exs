@@ -2764,8 +2764,7 @@ defmodule Skein.AnalyzerTest do
         """)
 
       assert [%{code: "E0044"} = error] = errors
-      assert error.message =~ "renamed"
-      assert error.message =~ "queue.consume"
+      assert error.message == "Unknown capability 'queue.in'. Did you mean 'queue.consume'?"
       assert error.fix_code == "queue.consume"
       assert error.edit_kind == :replace
     end
@@ -2783,8 +2782,7 @@ defmodule Skein.AnalyzerTest do
         """)
 
       assert [%{code: "E0044"} = error] = errors
-      assert error.message =~ "renamed"
-      assert error.message =~ "schedule.trigger"
+      assert error.message == "Unknown capability 'schedule.in'. Did you mean 'schedule.trigger'?"
       assert error.fix_code == "schedule.trigger"
       assert error.edit_kind == :replace
     end
