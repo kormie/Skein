@@ -75,8 +75,8 @@ defmodule Skein.Analyzer.Warnings do
 
   @doc """
   W0001: warn on `let` bindings that are never referenced (unless prefixed
-  with `_`), in functions and tests, and on values in `given` that are not used
-  either and have no effect of their own.
+  with `_`), in functions, handlers and tests, and on values in `given` that are
+  not used either and have no effect of their own.
   """
   @spec check_unused_bindings_in_declarations([struct()], map()) :: [Error.t()]
   def check_unused_bindings_in_declarations(declarations, env) do
@@ -86,7 +86,8 @@ defmodule Skein.Analyzer.Warnings do
       %AST.Scenario{} = scenario ->
         unused_given(scenario, functions, env) ++ unused_bindings(scenario.expect_body, scenario)
 
-      %struct{body: body} = declaration when struct in [AST.Fn, AST.Test, AST.Golden] ->
+      %struct{body: body} = declaration
+      when struct in [AST.Fn, AST.Handler, AST.Test, AST.Golden] ->
         unused_bindings(body, declaration)
 
       _ ->
@@ -117,35 +118,58 @@ defmodule Skein.Analyzer.Warnings do
     referenced = collect_referenced_identifiers(body)
 
     # A name with a `_` in front is not used on purpose.
-    Enum.flat_map(let_bindings, fn {name, meta, name_meta} ->
-      if name in referenced or String.starts_with?(name, "_") do
-        []
-      else
-        span = Analyzer.span_from_meta(name_meta, name)
-
-        [
-          %Error{
-            code: "W0001",
-            severity: :warning,
-            message: "Unused binding '#{name}'",
-            location: Analyzer.location_from_meta(meta, Map.get(fn_meta, :file, "unknown")),
-            fix_hint: @unused_hint,
-            fix_code: "_#{name}",
-            span: span,
-            edit_kind: if(span, do: :replace),
-            fix_changes: :code
-          }
-        ]
-      end
-    end)
+    for %AST.Let{name: name} = binding <- let_bindings,
+        name not in referenced and not String.starts_with?(name, "_"),
+        do: unused_binding(binding, Map.get(fn_meta, :file, "unknown"))
   end
+
+  defp unused_binding(%AST.Let{name: name, value: value, meta: meta} = binding, file) do
+    warning = %Error{
+      code: "W0001",
+      severity: :warning,
+      message: "Unused binding '#{name}'",
+      location: Analyzer.location_from_meta(meta, file)
+    }
+
+    if json_result?(value) do
+      # No edit: `_name` would hide that nothing checks the JSON
+      %{
+        warning
+        | fix_hint:
+            "Nothing looks at this result, and it is an Err if the JSON does not fit the " <>
+              "type. Put a '?' after the call to stop there, or match on '#{name}'",
+          fix_code: "match #{name} { Ok(value) -> ... Err(reasons) -> ... }",
+          fix_changes: :code
+      }
+    else
+      span = Analyzer.span_from_meta(binding.name_meta, name)
+
+      %{
+        warning
+        | fix_hint: @unused_hint,
+          fix_code: "_#{name}",
+          fix_changes: :code,
+          span: span,
+          edit_kind: if(span, do: :replace)
+      }
+    end
+  end
+
+  # `req.json[T]()`, `msg.json[T]()` or `llm.json[T](...)`, without a `?` or `!`
+  defp json_result?(%AST.Call{
+         target: %AST.FieldAccess{field: "json"},
+         type_param: %AST.TypeRef{}
+       }),
+       do: true
+
+  defp json_result?(_value), do: false
 
   defp collect_let_bindings(%AST.Block{expressions: exprs}) do
     Enum.flat_map(exprs, &collect_let_bindings/1)
   end
 
-  defp collect_let_bindings(%AST.Let{name: name, meta: meta, name_meta: name_meta, value: value}) do
-    [{name, meta, name_meta} | collect_let_bindings(value)]
+  defp collect_let_bindings(%AST.Let{value: value} = binding) do
+    [binding | collect_let_bindings(value)]
   end
 
   defp collect_let_bindings(%AST.Match{arms: arms}) do
@@ -175,6 +199,10 @@ defmodule Skein.Analyzer.Warnings do
 
   defp collect_referenced_identifiers(%AST.Assert{expr: expr}) do
     collect_referenced_identifiers(expr)
+  end
+
+  defp collect_referenced_identifiers(%AST.Idempotent{key: key}) do
+    collect_referenced_identifiers(key)
   end
 
   defp collect_referenced_identifiers(%AST.BinaryOp{left: left, right: right}) do

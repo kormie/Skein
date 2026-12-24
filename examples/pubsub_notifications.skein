@@ -16,13 +16,13 @@ module PubsubNotifications {
 
   -- Email notification handler: sends email when order event arrives
   handler topic "order.events" (msg) -> {
-    let event = msg
+    trace.annotate("email", msg)
     respond.json(200, "email-sent")
   }
 
   -- Analytics handler: records metrics when order event arrives
   handler topic "order.events" (msg) -> {
-    let event = msg
+    trace.annotate("analytics", msg)
     respond.json(200, "analytics-recorded")
   }
 }

@@ -354,6 +354,68 @@ defmodule Skein.RequestTypeTest do
     end
   end
 
+  describe "a result that nothing looks at" do
+    defp warnings(source) do
+      assert {:ok, %{errors: [], warnings: warnings}} = Compiler.check_string(source)
+      # Not every program uses all the capabilities
+      Enum.reject(warnings, &(&1.code == "W0002"))
+    end
+
+    test "is a warning that says how to look at it" do
+      for {source, name} <- [
+            {handler(~s|let order = req.json[Order]() respond.json(201, "ok")|), "order"},
+            {program(~s|handler queue "q" (msg) -> { let m = msg.json[Order]() "ok" }|), "m"},
+            {program(~s|fn f() -> Int { let n = llm.json[Int]("m", "s", "i") 1 }|), "n"}
+          ] do
+        assert [%{code: "W0001", severity: :warning} = warning] = warnings(source)
+        assert warning.message == "Unused binding '#{name}'"
+
+        assert warning.fix_hint ==
+                 "Nothing looks at this result, and it is an Err if the JSON does not fit the " <>
+                   "type. Put a '?' after the call to stop there, or match on '#{name}'"
+
+        # `_order` would hide it
+        assert %{fix_code: fix_code, edit_kind: nil} = warning
+        assert fix_code == "match #{name} { Ok(value) -> ... Err(reasons) -> ... }"
+      end
+    end
+
+    test "is not a warning if something looks at it" do
+      for body <- [
+            ~s|let order = req.json[Order]()? respond.json(201, order.quantity)|,
+            ~s|let _order = req.json[Order]()? respond.json(201, "ok")|,
+            "match req.json[Order]() { Ok(o) -> respond.json(201, o) Err(e) -> respond.json(400, e) }"
+          ] do
+        assert warnings(handler(body)) == []
+      end
+    end
+
+    test "is not a warning wherever a handler uses the name" do
+      for use <- [
+            "idempotent(name)",
+            "shout(text: name)",
+            "[name]",
+            "{ a: name }",
+            "Order { product_id: name, quantity: 1 }",
+            ~s("${name}"),
+            "name == req.body",
+            "name |> shout()",
+            "match name { _ -> 1 }",
+            "match 1 { n if name == req.body -> n _ -> 2 }",
+            "match 1 { _ -> name }",
+            "Int.parse(name)!"
+          ] do
+        assert warnings(handler("let name = req.params.id\n#{use}\nrespond.json(200, 1)")) == [],
+               use
+      end
+    end
+
+    test "is an ordinary unused name if '?' looked at it" do
+      source = handler(~s|let order = req.json[Order]()? respond.json(201, "ok")|)
+      assert [%{code: "W0001", fix_code: "_order", edit_kind: :replace}] = warnings(source)
+    end
+  end
+
   test "every mistake of a program is found at once" do
     source =
       program("""
