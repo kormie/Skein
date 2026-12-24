@@ -1,0 +1,11 @@
+-- expect: E0053
+-- Only `assert` can make a test fail. This comparison gives false, and the test
+-- would pass all the same.
+module TestConditionWithoutAssert {
+  fn total(price: Int, count: Int) -> Int { price + count }
+
+  test "the total is the price times the count" {
+    assert total(1, 0) == 1
+    total(5, 3) == 15
+  }
+}

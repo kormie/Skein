@@ -60,6 +60,8 @@ test "comparison operators" {
 }
 ```
 
+Only `assert` checks something. A comparison without it is a compile error (E0053), because the test would pass whatever the comparison gives.
+
 ## How Tests Compile
 
 Each `test` declaration compiles to:

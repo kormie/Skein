@@ -62,6 +62,9 @@ defmodule Skein.Analyzer do
   - E0048: Capability limited to a target that no call can name (a host written as a URL, a pattern, a text that is not fixed)
   - E0052: Part of a scenario that has no effect (a stand-in, a capability, or a tool envelope that no call uses)
 
+  ### Test (E005x)
+  - E0053: A Bool in a test that nothing checks (a comparison without `assert`)
+
   ### Warnings (W000x)
   - W0001: Unused binding
   - W0002: Unused capability
@@ -73,6 +76,7 @@ defmodule Skein.Analyzer do
   alias Skein.Error
 
   alias Skein.Analyzer.AgentChecks
+  alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Purity
   alias Skein.Analyzer.Scenarios
@@ -2444,14 +2448,19 @@ defmodule Skein.Analyzer do
   # of the pipeline uses; a scenario's `given` bindings are in scope for its
   # `expect` body.
   defp check_test_inference(declarations, env) do
+    functions = for %AST.Fn{name: name, body: body} <- declarations, into: %{}, do: {name, body}
+
+    check_body = fn body, env ->
+      {_type, errors} = infer_type(body, env)
+      errors ++ Assertions.check(body, functions, env)
+    end
+
     Enum.flat_map(declarations, fn
       %AST.Test{body: body} ->
-        {_type, errors} = infer_type(body, env)
-        errors
+        check_body.(body, env)
 
       %AST.Golden{body: body} ->
-        {_type, errors} = infer_type(body, env)
-        errors
+        check_body.(body, env)
 
       %AST.Scenario{given_vars: given_vars, expect_body: body} ->
         {vars, given_errors} =
@@ -2460,8 +2469,7 @@ defmodule Skein.Analyzer do
             {Map.put(vars, name, value_type), errs ++ value_errors}
           end)
 
-        {_type, errors} = infer_type(body, %{env | variables: vars})
-        given_errors ++ errors
+        given_errors ++ check_body.(body, %{env | variables: vars})
 
       _ ->
         []

@@ -88,6 +88,10 @@
       "category": "Capability",
       "severity": "error"
     },
+    "E0053": {
+      "category": "Test",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"

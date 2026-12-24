@@ -427,6 +427,12 @@ expect_block  = "expect" "{" assertion* "}"
 assertion     = "assert" expr
 ```
 
+A scenario has one `expect` block, and its items can be in any order.
+
+Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1`, is
+an error (`E0053`), because the test would pass whatever it is. A call that gives a Bool is accepted if
+it also does something, such as a write to a store.
+
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
 scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Because
 `store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
@@ -1332,6 +1338,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
 | E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
+| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()` |

@@ -132,6 +132,7 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 | `E0044` | Unknown capability kind | Replaces it with the closest real kind |
 | `E0048` | Host written as a URL, or with a port or path | Replaces it with the host alone |
 | `E0052` | Stand-in or envelope in a scenario that no call uses | Writes the host, model, or tool that is called, if only one can be meant |
+| `E0053` | Comparison in a test that nothing checks | Writes `assert` in front of it |
 | `W0002` | Unused capability | Deletes the unused declaration, with its lines when nothing else is on them |
 | `W0001` | Unused binding | Renames the binding to its underscore-prefixed form |
 

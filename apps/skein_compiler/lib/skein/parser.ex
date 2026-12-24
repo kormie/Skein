@@ -904,7 +904,8 @@ defmodule Skein.Parser do
                  capabilities: [],
                  given_vars: [],
                  expect_body: nil
-               }) do
+               }),
+             :ok <- require_expect_block(items.expect_body, {line, col}, file) do
           scenario = %AST.Scenario{
             description: description,
             capabilities: Enum.reverse(items.capabilities),
@@ -919,6 +920,23 @@ defmodule Skein.Parser do
       _ ->
         unexpected_token_error(rest, file, "a scenario description string")
     end
+  end
+
+  defp require_expect_block(%AST.Block{}, _position, _file), do: :ok
+
+  defp require_expect_block(nil, {line, col}, file) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "This scenario has no 'expect' block, so it checks nothing",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Add an 'expect' block with what must be true",
+         fix_code: "expect { assert ... }",
+         fix_changes: :code
+       }
+     ]}
   end
 
   # scenario_item = capability_envelope | given_block | expect_block
@@ -937,6 +955,20 @@ defmodule Skein.Parser do
     with {:ok, given_vars, rest} <- parse_given_block(tokens, file) do
       parse_scenario_items(rest, file, %{acc | given_vars: acc.given_vars ++ given_vars})
     end
+  end
+
+  defp parse_scenario_items([{:ident, {line, col}, "expect"} | _], file, %{expect_body: %{}}) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "This scenario has a second 'expect' block",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Move its assertions into the first one: a scenario has one 'expect' block",
+         fix_code: nil
+       }
+     ]}
   end
 
   defp parse_scenario_items([{:ident, _, "expect"} | _] = tokens, file, acc) do

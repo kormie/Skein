@@ -238,6 +238,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
 
+### Test Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+
 ### Warnings
 
 | Code | Severity | Description |
