@@ -32,6 +32,7 @@ defmodule Skein.Parser do
     idempotent: "idempotent(key)"
   }
 
+  @arrow_of_arm "An arm of a match has a '->': match value { pattern -> value }. "
   @no_lambda "Skein has no functions without a name: declare a fn in the module and pass &name"
 
   # The first words of declarations in other languages: what to write in Skein, and its form
@@ -106,6 +107,9 @@ defmodule Skein.Parser do
       misplaced = misplaced_word_error(error, tokens, file) ->
         misplaced
 
+      foreign = foreign_word_error(error, tokens) ->
+        foreign
+
       error.edit_kind == nil ->
         error
 
@@ -162,6 +166,60 @@ defmodule Skein.Parser do
         nil
     end)
   end
+
+  # In `0 -> return "none"` and `case count {` the parser takes the word for a variable, and
+  # stops only later. A variable has no other value right behind it, if it is not one that
+  # this file declares, or a field, as in `match order.new {`.
+  defp foreign_word_error(%Error{location: %{file: file} = location}, tokens) do
+    {before, rest} = split_at(tokens, location)
+
+    [nil | before]
+    |> Enum.zip_with(before, &{&1, &2})
+    |> Enum.zip(Enum.drop(before, 1) ++ Enum.take(rest, 1))
+    |> Enum.sort_by(fn {{_previous, token}, _next} -> -elem(token_position(token), 0) end)
+    |> Enum.find_value(fn
+      {{previous, {:ident, {line, col} = at, word}}, next} ->
+        hint = Skein.Analyzer.other_word_hint(word)
+
+        if hint && match?({^line, _}, token_position(next)) && starts_value?(next) &&
+             not match?({:dot, _}, previous) && not declares?(tokens, word) do
+          {:error, [error]} =
+            single_error(at, file, %Error{
+              code: "E0010",
+              message: "'#{word}' is not a Skein construct",
+              fix_hint: hint,
+              span: Error.span(line, col, String.length(word))
+            })
+
+          error
+        end
+
+      _other_token ->
+        nil
+    end)
+  end
+
+  # Whether the name stands where a parameter, a `let` or a pattern such as `Some(name)` does
+  defp declares?(tokens, name) do
+    tokens
+    |> Enum.chunk_every(3, 1)
+    |> Enum.any?(fn
+      [{:let, _}, {:ident, _, ^name} | _] ->
+        true
+
+      [{:ident, _, ^name}, {:colon, _} | _] ->
+        true
+
+      [{before, _}, {:ident, _, ^name}, {behind, _}] when before in [:lparen, :comma] ->
+        behind in [:rparen, :comma]
+
+      _other ->
+        false
+    end)
+  end
+
+  defp starts_value?(token),
+    do: elem(token, 0) in [:ident, :upper_ident, :string, :int, :float, :transition, :lbrace]
 
   # After the edit, the rest of the line has to be right, or lack only such edits. A name
   # fits nearly everywhere, so it is not enough that the parser gets past the next token.
@@ -1068,6 +1126,19 @@ defmodule Skein.Parser do
     missing_token_after_error("description", ":", {line, col}, file)
   end
 
+  defp parse_tool_body([{:ident, _, section}, {:colon, {line, col} = at} | _], file, _acc)
+       when section in ["input", "output", "errors"] do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected '{', got ':'",
+      fix_hint: "Remove the ':': the '{' comes right after '#{section}'",
+      fix_code: "",
+      span: Error.span(line, col, 1),
+      edit_kind: :replace,
+      fix_changes: :code
+    })
+  end
+
   defp parse_tool_body([{:ident, {line, col}, section} | _], file, _acc)
        when section in ["input", "output", "errors"] do
     missing_token_after_error(section, "{", {line, col}, file)
@@ -1530,6 +1601,14 @@ defmodule Skein.Parser do
           code: "E0001",
           message: "Expected '[' after the type '#{name}', got '<'",
           fix_hint: "Write [ and ] around the types in it, as in List[Int], and not < and >",
+          span: token_span(rest)
+        })
+
+      [{sign, at} | _] when sign in [:question, :pipe_single] ->
+        single_error(at, file, %Error{
+          code: "E0001",
+          message: "Expected the end of the type '#{name}', got #{describe_token(rest)}",
+          fix_hint: "What can be missing has the type Option[#{name}]",
           span: token_span(rest)
         })
 
@@ -2392,6 +2471,26 @@ defmodule Skein.Parser do
        segments: normalize_string_segments(segments, file),
        meta: %{line: line, col: col, file: file}
      }, rest}
+  end
+
+  defp parse_pattern([{:lbracket, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected a pattern, got '['",
+      fix_hint: "A list has no pattern. Match on List.first(list), which is Some(first) or None",
+      span: token_span(tokens)
+    })
+  end
+
+  defp parse_pattern([{:lbrace, at} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected a pattern, got '{'",
+      fix_hint:
+        "A record and a map have no pattern, and there are no tuples. " <>
+          "A match on a Result has the arms Ok(value) and Err(reason)",
+      span: token_span(tokens)
+    })
   end
 
   defp parse_pattern(tokens, file) do
@@ -3272,6 +3371,17 @@ defmodule Skein.Parser do
     end
   end
 
+  # `x => x + 1`
+  defp parse_args([{:ident, _, _}, {:eq, {line, col}}, {:gt, {line, next}} | _], file, _)
+       when next == col + 1 do
+    single_error({line, col}, file, %Error{
+      code: "E0001",
+      message: "Expected an argument, got '=>'",
+      fix_hint: @no_lambda,
+      span: Error.span(line, col, 2)
+    })
+  end
+
   defp parse_args([{:ident, _, _}, {:eq, _} | _] = [_name | rest], file, _acc),
     do: expect(:colon, rest, file)
 
@@ -3482,14 +3592,15 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_primary([{:fn, at}, {:lparen, _} | _] = tokens, file) do
-    single_error(at, file, %Error{
-      code: "E0001",
-      message: "Expected an expression, got 'fn'",
-      fix_hint: @no_lambda,
-      span: token_span(tokens)
-    })
-  end
+  defp parse_primary([{:fn, _}, {:lparen, _} | _] = tokens, file), do: no_lambda(tokens, file)
+
+  # `fn x -> x + 1 end`, `|x| x + 1` and `(x) -> x + 1`
+  defp parse_primary([{:fn, _}, {:ident, _, _}, {next, _} | _] = tokens, file)
+       when next in [:arrow, :comma],
+       do: no_lambda(tokens, file)
+
+  defp parse_primary([{sign, _} | _] = tokens, file) when sign in [:pipe_single, :arrow],
+    do: no_lambda(tokens, file)
 
   defp parse_primary([{:ampersand, at} | _] = tokens, file) do
     single_error(at, file, %Error{
@@ -3520,6 +3631,40 @@ defmodule Skein.Parser do
     })
   end
 
+  defp parse_primary([{:colon, at}, {:colon, _} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '::'",
+      fix_hint: "A variant has a dot after its enum, as in Status.Open",
+      span: token_span(tokens)
+    })
+  end
+
+  # `:ok`, and the `{:ok, value}` of Elixir
+  defp parse_primary([{:colon, {line, col}}, {:ident, {line, next}, _} | _] = tokens, file)
+       when next == col + 1 do
+    single_error({line, col}, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got ':'",
+      fix_hint:
+        "Skein has no atoms and no tuples. A function that can fail gives Ok(value) or " <>
+          "Err(reason), and a match on it has an arm for each",
+      span: token_span(tokens)
+    })
+  end
+
+  # `a <> b` and `a ++ b`
+  defp parse_primary([{sign, at} | _] = tokens, file) when sign in [:gt, :plus] do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got '#{token_text(sign)}'",
+      fix_hint:
+        "Texts are joined with interpolation: \"${a}${b}\". Lists are joined with " <>
+          "List.concat(a, b)",
+      span: token_span(tokens)
+    })
+  end
+
   # `a ? b : c`, where the `?` alone hands on an Err
   defp parse_primary([{:colon, at} | _] = tokens, file) do
     single_error(at, file, %Error{
@@ -3546,6 +3691,17 @@ defmodule Skein.Parser do
 
   defp parse_primary(tokens, file) do
     unexpected_token_error(tokens, file, "an expression")
+  end
+
+  defp no_lambda(tokens, file) do
+    hint = if match?([{:arrow, _} | _], tokens), do: @arrow_of_arm <> @no_lambda, else: @no_lambda
+
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message: "Expected an expression, got #{describe_token(tokens)}",
+      fix_hint: hint,
+      span: token_span(tokens)
+    })
   end
 
   # The next line is the next expression, whatever it starts with
@@ -3720,6 +3876,25 @@ defmodule Skein.Parser do
 
   # What other languages write in this place: `a = 1` for a field, `f(): Int` for the type
   # of a function, and `1 => "one"` in a match
+  defp expect(:colon, [{:question, at}, {:colon, _} | _] = tokens, file) do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected ':', got '?'",
+      fix_hint: "What can be missing has the type Option[T], as in name: Option[String]",
+      span: token_span(tokens)
+    })
+  end
+
+  defp expect(:colon, [{:eq, {line, col} = at}, {:gt, {line, next}} | _], file)
+       when next == col + 1 do
+    single_error(at, file, %Error{
+      code: "E0001",
+      message: "Expected ':', got '=>'",
+      fix_hint: "A name in braces has a ':', as in { name: value }. " <> @no_lambda,
+      span: Error.span(line, col, 2)
+    })
+  end
+
   defp expect(:colon, [{:eq, at} | _], file), do: replacement_error(":", "=", at, file)
   defp expect(:arrow, [{:colon, at} | _], file), do: replacement_error("->", ":", at, file)
 

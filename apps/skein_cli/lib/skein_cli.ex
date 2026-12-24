@@ -401,6 +401,7 @@ defmodule Skein.CLI do
 
   defp llm_profile_toml("anthropic") do
     """
+    # Model calls need ANTHROPIC_API_KEY. With backend = "test" they return canned text.
     [llm]
     backend = "anthropic"
 
@@ -459,8 +460,7 @@ defmodule Skein.CLI do
 
     ## Getting Started
 
-    The project is scaffolded with a git repository (and a baseline
-    `.gitignore`) — make the first commit when you're ready.
+    The project has a `.gitignore`. Make the first commit when you're ready.
 
     ```bash
     # Build the project

@@ -533,11 +533,8 @@ defmodule Skein.Lexer do
 
   # A '}' later on the same line means the interpolation is closed but
   # contains more than the supported identifier/dot-access form.
-  defp closing_brace_ahead?(<<"}", _::binary>>), do: true
-  defp closing_brace_ahead?(<<"\"", _::binary>>), do: false
-  defp closing_brace_ahead?(<<"\n", _::binary>>), do: false
-  defp closing_brace_ahead?(<<_, rest::binary>>), do: closing_brace_ahead?(rest)
-  defp closing_brace_ahead?(<<>>), do: false
+  # There may be a text in between, as in `${name || ""}`.
+  defp closing_brace_ahead?(rest), do: rest =~ ~r/\A[^"\r\n][^\r\n]*\}/
 
   defp lex_interpolation_expr(<<c, _::binary>> = source, line, col) when c in ?a..?z or c == ?_ do
     {name, rest, new_col} = lex_lower_ident(source, col)

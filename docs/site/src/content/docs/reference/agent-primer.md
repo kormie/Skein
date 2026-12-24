@@ -34,8 +34,9 @@ test/*.skein    -- test modules
 | `skein agents` | Regenerate the generated block of this file |
 | `skein mcp` | Start the Skein MCP server (stdio) for spec lookup, docs search, and compile checks |
 
-Compiler errors are structured: every error has a `code`, `message`,
-`location`, and usually a `fix_hint` and `fix_code` telling you what to change.
+Compiler errors are structured. With `--json`, `skein compile`, `skein build` and
+`skein test` give every error a `code`, `message`, `location`, and usually a
+`fix_hint` and `fix_code` telling you what to change.
 Read them — they are written for agents.
 
 `edit_kind` says if `fix_code` is an edit or a pattern:
@@ -140,7 +141,7 @@ host, model, topic, queue, or tool that the call names (E0013, E0014).
 | `topic.publish("name")` / `topic.consume("name")` | `topic.publish` / `handler topic` |
 | `schedule.trigger("name")` | `handler schedule` |
 | `event.log("stream")` | `event.log(name, data)` |
-| `process.spawn` / `timer` | `process.spawn` / `timer.after/interval/cancel` |
+| `process.spawn` / `timer` | `process.spawn("name", &work)` / `timer.after(ms, "name", &work)`, `timer.interval`, `timer.cancel(ref)`. Without `&work` nothing runs |
 | `uuid` / `instant` | `uuid.new()` / `instant.now()` — all nondeterminism is capability-gated (deterministic under `skein test`) |
 
 `emit EventName { field: value }` (in the handlers of an agent only; use `event.log`
@@ -229,8 +230,8 @@ or has ended. So a test can start an agent and resume it on the next line.
 
 - **Effects return a `Result` — unwrap it.** `llm.chat`, `llm.json[T]`,
   `req.json[T]()`, `store.<t>.get/put/delete/query`, `http.get/post/...`,
-  `memory.*`, `queue.publish`, `topic.publish`, and `tool.call` all return
-  `Result[T, E]`. Use `expr!` (crash on `Err`), `expr?` (propagate) or a
+  `memory.get/put/delete`, `queue.publish`, `topic.publish`, and `tool.call`
+  all return `Result[T, E]`. (`memory.list` gives a plain `List[String]`.) Use `expr!` (crash on `Err`), `expr?` (propagate) or a
   `match` before you use the value. Without it the compiler refuses the
   program (E0020). The trap is a call whose value nobody uses: a line with
   only `store.<t>.put(...)` compiles, and its `Err` is lost. Write the `!`
@@ -259,7 +260,8 @@ or has ended. So a test can start an agent and resume it on the next line.
 - One top-level module (or agent) per file; agents may be nested inside a
   module's body.
 - `handler queue`/`handler topic` take the queue/topic name as a string route;
-  `handler schedule` handlers take no payload parameter.
+  `handler schedule "30 9 * * 1-5" () -> { ... }` takes a cron expression and no
+  payload parameter.
 - String interpolation takes identifiers and field access only —
   `${name}`, `${user.name}`; bind any other expression with `let` first.
   Comments are `--` (not `//` or `#`).

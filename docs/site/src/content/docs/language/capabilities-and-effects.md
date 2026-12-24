@@ -330,13 +330,21 @@ agent RefundAgent {
 
 ```skein
 module BackgroundWorker {
+  capability http.in
   capability process.spawn("workers")
 
-  fn start_task(data: String) -> Result[String, String] {
-    process.spawn(data)
+  fn import_orders() -> String {
+    "imported"
+  }
+
+  handler http POST "/import" (req) -> {
+    process.spawn("import", &import_orders)!
+    respond.json(202, "started")
   }
 }
 ```
+
+The text is a name for the trace. The work is the last argument, a function without parameters. Without it nothing runs, and only an event is recorded. `Ok` holds a handle of the task. It is no text, and a program can do nothing with it.
 
 Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash. A task whose function returns an `Err` [crashes with it](/Skein/language/handlers/#when-a-handler-fails).
 
@@ -350,16 +358,21 @@ Timer effects schedule one-shot or recurring callbacks:
 module TimerService {
   capability timer("maintenance")
 
+  fn cleanup() -> String {
+    "done"
+  }
+
   fn schedule_task() -> Result[String, String] {
-    timer.after(5000, "callback")       -- fires once after 5 seconds
-    timer.interval(30000, "callback")   -- fires every 30 seconds
-    timer.cancel("timer-ref")           -- cancels a timer by ref
+    timer.after(5000, "cleanup", &cleanup)?                -- runs cleanup once, after 5 seconds
+    let ref = timer.interval(30000, "cleanup", &cleanup)?  -- runs it every 30 seconds
+    timer.cancel(ref)                                      -- cancels a timer by ref
   }
 }
 ```
 
-- `timer.after(delay_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
-- `timer.interval(interval_ms, task)` returns `Result[String, String]` -- `Ok` carries the timer ref
+- `timer.after(delay_ms, name, &work)` returns `Result[String, String]` -- `Ok` carries the timer ref
+- `timer.interval(interval_ms, name, &work)` returns `Result[String, String]` -- `Ok` carries the timer ref
+- Without `&work` nothing runs, and only an event is recorded each time
 - A delay below 0, an interval below 1 and a time above 10^12 milliseconds are an `Err`
 - `timer.cancel(timer_ref)` returns `Result[String, String]` -- idempotent; `Ok` carries the ref back, `Err` is a scope-label denial
 
@@ -427,11 +440,11 @@ A field that is not there crashes with a message that says what was there instea
 
 A scenario that answers with `HttpResponse { ... }` in place of the server behaves the same way. Its body is written as JSON and read back, a string is taken as the text of the body, and a status outside 200 to 299 becomes `Err(HttpError.Status(code, body))`.
 
-**Memory** effect calls return `Result` tuples typed `Result[T, MemoryError]`:
+**Memory** effect calls return `Result` tuples typed `Result[T, MemoryError]`, except `memory.list`:
 - `memory.get` returns `{:ok, value}` or `{:error, :not_found}` — matched as `Err(MemoryError.NotFound)` (or the bare `Err(NotFound)`) in Skein
 - `memory.put` returns `{:ok, value}`
 - `memory.delete` returns `{:ok, key}`
-- `memory.list` returns a list of matching keys
+- `memory.list` returns a plain list of matching keys, without a `Result`
 - a namespace denial is `{:error, {:denied, reason}}` — `Err(MemoryError.Denied(reason))`
 
 **LLM** effect calls return `Result` tuples typed `Result[_, LlmError]`. Its variants are tuples

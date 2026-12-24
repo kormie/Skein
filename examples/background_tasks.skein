@@ -8,9 +8,15 @@ module BackgroundTasks {
   capability process.spawn("workers")
   capability timer("maintenance")
 
+  -- The work of a background task. Without a function as the last argument,
+  -- process.spawn and timer.* only leave an event in the trace.
+  fn resize_image() -> String {
+    "image resized"
+  }
+
   -- HTTP endpoint to trigger a background task
   handler http POST "/tasks" (req) -> {
-    process.spawn("image-resize")
+    process.spawn("image-resize", &resize_image)!
     respond.json(202, "task-spawned")
   }
 
@@ -22,13 +28,17 @@ module BackgroundTasks {
 
   -- HTTP endpoint to schedule a delayed action with a task body
   handler http POST "/delayed" (req) -> {
-    timer.after(5000, "send-notification", &send_notification)
+    timer.after(5000, "send-notification", &send_notification)!
     respond.json(202, "scheduled")
+  }
+
+  fn check_health() -> String {
+    "healthy"
   }
 
   -- HTTP endpoint to start a recurring check
   handler http POST "/monitor" (req) -> {
-    let timer_id = timer.interval(30000, "health-check")!
+    let timer_id = timer.interval(30000, "health-check", &check_health)!
     respond.json(202, { timer: timer_id })
   }
 

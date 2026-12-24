@@ -128,7 +128,7 @@ defmodule Skein.Lsp.HoverProvider do
 
   defp find_builtin(word) do
     builtins = %{
-      "Int" => "Built-in 64-bit signed integer type",
+      "Int" => "Built-in integer type, of any size",
       "Float" => "Built-in 64-bit IEEE 754 floating point type",
       "String" => "Built-in UTF-8 string type",
       "Bool" => "Built-in boolean type (true | false)",

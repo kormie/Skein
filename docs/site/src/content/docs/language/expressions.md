@@ -261,7 +261,7 @@ whole pipe: `url |> http.get()!` is `http.get(url)!`.
 The analyzer resolves names against the callee's declared parameter names and
 rewrites the call into positional order at compile time, so there is no runtime
 cost — codegen only ever sees positional arguments. These are compile errors
-(`E0026`, with a `fix_hint` listing the valid names):
+(`E0026`, with a `fix_hint` that says what to change):
 
 - An unknown or duplicate argument name
 - A positional argument after a named one

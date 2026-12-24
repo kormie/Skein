@@ -14,19 +14,26 @@ defmodule Skein.Runtime.Request do
   A message that a Skein program published can have a value as its body, and not JSON text.
   It is checked in the same way.
   """
-  @spec json(map(), map()) ::
+  @spec json(term(), map()) ::
           {:ok, term()} | {:error, Skein.Runtime.ValidationError.t() | String.t()}
-  def json(req, schema) when is_map(req) and is_map(schema) do
+  def json(req, schema) when is_map_key(req, :body) or is_map_key(req, "body") do
     case body(req) do
       text when is_binary(text) -> decode_text(text, schema)
       value -> value |> JsonSchema.conform(schema) |> result()
     end
   end
 
+  # A request always has a body, so this is a message
+  def json(_message, _schema) do
+    {:error,
+     ValidationError.new([
+       "the message has no field 'body', which msg.json reads. Publish { body: ... }, or use msg"
+     ])}
+  end
+
   # A request has atom keys, a message that a program published has strings.
   defp body(%{body: body}), do: body
   defp body(%{"body" => body}), do: body
-  defp body(_req), do: ""
 
   defp decode_text(text, schema) do
     case Jason.decode(text) do

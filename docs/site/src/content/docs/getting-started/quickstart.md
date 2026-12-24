@@ -63,7 +63,7 @@ handler that serves it, a `test` block next to it, and a tool, which is how
 other modules and agents call this one. `test/main_test.skein` calls that tool
 the way another service or agent would.
 
-The project is also `git init`-ed for you (skip with `--no-git`), and
+Outside a git repository, `skein new` also runs `git init` (skip with `--no-git`).
 `--no-agents` leaves out `AGENTS.md` and `CLAUDE.md`. `skein agents` writes or
 refreshes `AGENTS.md` later, in any project.
 
@@ -171,7 +171,9 @@ curl http://localhost:4000/hello/World
 
 If a file does not compile, `skein run` prints the same errors as `skein build`
 and does not start. If your code calls a model and `skein.toml` configures none,
-it says so at startup, because every answer is then canned test text.
+it says so at startup, because every answer is then canned test text. A new project
+is set to Anthropic, so a model call in it needs `ANTHROPIC_API_KEY`. For canned text,
+write `backend = "test"` in `skein.toml`.
 
 `skein run hello_http.skein` serves a single file without a project around it
 ([this one](https://github.com/kormie/Skein/blob/main/examples/hello_http.skein)
@@ -197,8 +199,8 @@ Traces (1):
 everything that happened in one request. `skein trace --golden <file>` saves such a run for
 a [golden test](/Skein/language/testing/#golden-tests).
 
-A call that failed has the name of the error in its line, such as `error: InvalidSchema`. What was
-wrong with the answer of a model is in the `data` column of `.skein/events.db`, a SQLite file.
+A failed model or tool call has the name of the error in its line, such as
+`error: InvalidSchema`. A failed store or memory call only says `error`. What was wrong with the answer of a model is in the `data` column of `.skein/events.db`, a SQLite file.
 
 The events hold prompts, model responses and other data as plain text. The
 scaffolded `.gitignore` keeps `.skein/` out of git, and `skein run --no-persist`

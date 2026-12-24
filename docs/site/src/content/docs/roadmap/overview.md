@@ -41,15 +41,20 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
 - Some things that you can write are only notes. `@unique` lets duplicates in, and `@default` fills
-  nothing in. The `errors { ... }` block of a tool gives names to use in its body, and does not
-  limit which errors come out. Data on a phase reaches nobody.
-- `req.json[T]()`, `msg.json[T]()` and `llm.json[T](...)` check JSON against a type. The body of an HTTP
-  response cannot be checked that way, and neither can what `memory.get` returns. Such a value fits
-  every type when the program compiles.
-- The compiler misses some wrong types, and the program crashes when it uses the value. The whole
-  output of a tool passes for every record type, also one with other fields. A field that only some
-  of the possible values have is accepted. Two arms of a `match` that give lists or maps of
-  different contents are compared only where a function returns them.
+  nothing in. The `errors { ... }` block of a tool gives names to use in its body, as in
+  `Err(NotThere.from(reason))`, and does not limit which errors come out. Data on a phase reaches
+  nobody.
+- `req.json[T]()` and `llm.json[T](...)` check JSON against a type, and `msg.json[T]()` checks the
+  field `body` of a message. The body of an HTTP response cannot be checked that way, and neither
+  can what `memory.get` returns. Such a value fits every type when the program compiles. But a JSON
+  object is no record, even with the right fields: `fn user(url: String) -> User { http.get(url)!.body }`
+  compiles, and `user(url).name` crashes. `http.get(url)!.body.name` works.
+- The compiler misses some wrong types. The program then crashes when it uses the value, or gives a
+  wrong answer: `5000 > limit` is false if the limit is the text `"100"`. The whole output of a tool
+  passes for every record type, also one with other fields. If the tool is in another file, neither
+  the names nor the types of the fields that come back are checked. A field that only some of the
+  possible values have is accepted. Two arms of a `match` that give lists or maps of different
+  contents are compared only where a function returns them.
 - A function is no data, but the compiler misses one that is mixed with a value of unknown type, or
   is in the pairs of `List.zip` or `Map.entries`. Nobody can call it on the other side.
 - `"hello {x}"` without the `$` is plain text, and nothing warns.

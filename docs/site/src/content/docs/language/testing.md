@@ -109,7 +109,9 @@ The test runner:
 
 ```
 Tests: 4 passed, 1 failed (5 total)
-  FAIL: wrong assertion (src/math.skein:12) — Assertion failed: expected 5, got 4
+  FAIL: wrong assertion (/home/you/math/src/math.skein:12) — Assertion failed: add(2, 2) == 5
+            left:  4
+            right: 5
 ```
 
 Passing tests print no per-test lines; failures go to stderr with their

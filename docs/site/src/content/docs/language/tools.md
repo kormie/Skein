@@ -177,7 +177,7 @@ module AgentService {
     }
   }
 
-  fn get_schema() -> Map[String, String] {
+  fn get_schema() -> Json {
     tool.schema(CreateRefund)!
   }
 }
@@ -187,9 +187,9 @@ module AgentService {
 |--------|-------------|---------|
 | `tool.call(ToolName, args)` | Execute a registered tool | `Result[<output>, ToolError]` |
 | `tool.list()` | List all tools of the program, also those that this module may not call | `Result[List[ToolInfo], ToolError]` |
-| `tool.schema(ToolName)` | Get a tool's schema | `Result[Map, ToolError]` |
+| `tool.schema(ToolName)` | Get a tool's schema | `Result[<schema>, ToolError]` |
 
-`<output>` is an object with the fields of the `output` block. `Map` here is a map with any keys and values. A program always writes both types, as in `Map[String, String]` above.
+`<output>` is an object with the fields of the `output` block. `tool.schema` gives an object too, with the fields `name`, `description`, `input_schema` and `output_schema`. Read them with a dot, as in `tool.schema(CreateRefund)!.name`: `Map.get` finds nothing in it.
 
 The name of a tool is not a value, so no variable can hold it. A name that is known only when the program runs is a text: after `let name = "CreateRefund"`, write `tool.call(name, input)`. The capability is then checked when the program runs.
 
@@ -220,7 +220,7 @@ An enum of another file cannot be named. Declare one with the same variants in y
 
 The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. It does not know the names in a `Map[String, Json]` that comes from a function either, or the text in a variable. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
 
-What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)`, `result + 1` and `"${result}"` are errors (E0020), and `add(result.total, 1)` is not. Like a record it is no `Map`, so `Map.get(result, "total")` is an error too. If the tool is in the same file, so is a field that the `output` block does not have.
+What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)`, `result + 1` and `"${result}"` are errors (E0020), and `add(result.total, 1)` is not. Like a record it is no `Map`, so `Map.get(result, "total")` is an error too. If the tool is in the same file, so is a field that the `output` block does not have, or one of the wrong type. If it is in another file, the compiler sees neither, and the program crashes when it uses such a value.
 
 If the call fails, a map literal with the fields that you read can take its place: `Result.unwrap(tool.call(CreateRefund, input), { status: "failed" }).status`.
 

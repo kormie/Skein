@@ -2,11 +2,11 @@
 
 Every example in this directory compiles and runs against the current compiler.
 All of them are covered by the test suite, so they can't silently rot.
-Coverage goes beyond compiling: handlers are invoked, agent phase handlers are
-driven, every declared supervisor is started, and `market_research` runs from the
-first request to the stored report, with stand-ins for the HTTP API and the LLM.
-Paths that need live backends (LLM chat phases, real outbound HTTP, embeddings) are
-otherwise exercised up to that boundary and documented in each example's notes.
+Coverage goes beyond compiling: the tests call handlers, start every declared
+supervisor, and run `refund_agent` and `market_research` from the first request to the
+end, with stand-ins for the HTTP API and the LLM. Two agents are only partly run:
+`incident_triage` up to the end of `on start`, and `hello_llm` only in the phases after
+its model call.
 
 ## Running the examples
 

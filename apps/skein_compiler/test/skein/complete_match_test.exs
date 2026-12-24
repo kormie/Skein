@@ -381,8 +381,8 @@ defmodule Skein.CompleteMatchTest do
 
       assert error.fix_hint == "Name one of its variants: Status.On, Status.Off"
 
-      # Without that enum it is a variant of HttpError, and `On` is not a second mistake
-      assert [%{code: "E0020"}] =
+      # Without that enum it is a variant of HttpError, which has no name behind a dot
+      assert [%{code: "E0010", message: "Unknown enum 'Status'"}] =
                diagnostics("module M { fn f() -> Int { let _s = Status.On 1 } }")
     end
 

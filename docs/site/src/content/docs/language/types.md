@@ -88,9 +88,11 @@ When a type mismatch is detected, the analyzer produces a structured error:
 {
   "code": "E0020",
   "severity": "error",
-  "message": "Type mismatch: expected String, got Int",
+  "message": "Function return type mismatch: expected String, got Int",
   "location": {"file": "example.skein", "line": 5, "col": 3},
-  "fix_hint": "Check that the expression matches the expected type"
+  "fix_hint": "Change the return type or fix the function body. Int.to_string(value) gives its text",
+  "fix_code": "-> Int",
+  "fix_changes": "code"
 }
 ```
 
@@ -321,7 +323,7 @@ This handler accepts the body below, matches the `Shipped` arm, and answers with
 
 - **An enum in which no variant has data** is a string: the name of the variant.
 - **An enum in which any variant has data** is an object for every variant. `"type"` holds the name, and the data fields are next to it. `Placed` is `{"type": "Placed"}`.
-- **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list or a map it is `null`, because an element cannot be absent.
+- **An `Option`** is the plain value, or is absent. `note` is absent above, so it is `None`. In a list it is `null`, because an element cannot be absent, and so it is in a map that is declared with `Option` values, such as `Map[String, Option[Int]]`. In any other map, such as the one in `respond.json(200, { note: order.note })`, the key is left out.
 - **A `Result`** is `{"type": "Ok", "value": ...}` or `{"type": "Err", "error": ...}`.
 - **A `Duration`** is ISO 8601 text in whole seconds, such as `"PT30S"`.
 - **A `Float`** is a number. A whole number is read as a `Float` too, so `5` is 5.0 in the program.
@@ -345,7 +347,7 @@ Sometimes the compiler does not know the type of a value:
 - It came from `memory.get` or from a message.
 - It is declared as `Json`.
 - It comes out of a list or a map that holds values of different types.
-- It was taken out of a `List`, `Map` or `Option` in the output of a tool in another module. The rest of such an output is known.
+- It was taken out of a `List`, `Map` or `Option` in the output of a tool in another module. The rest of such an output is known, but only for writing it as JSON.
 
 Skein then writes the value by looking at the value itself, and finds the name of a variant in the enums of the modules that are loaded.
 
