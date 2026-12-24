@@ -545,8 +545,11 @@
   `x => ...`, `fn x -> ... end`, `String?`, `r.json()`, `order.tags.length()`, `Instant.now()` and
   `IO.puts(...)` get a hint that says what Skein has instead. So do `return` and `raise` in an arm of
   a `match`, `case` and `switch`, a value without its `Ok(...)`, and a function that is still empty.
-  `"${name || ""}"` is no longer an unterminated text, with an edit that put a `}` into the answer.
-  `Staus.Open` is an unknown enum, and `id` is never changed to `ids` by an exact edit.
+  `(a, b) => ...`, `String | null`, `List.take names, 2` and `Enum.count(...)` get one too.
+- **Exact edits that changed what a program means are gone.** `{ id, name }` became a block that
+  drops the `id`, a `? :` in a map became two fields, `id` became `ids`, and `"${name || ""}"` got a
+  `}` in its answer. All of them compiled. Now they have a hint and no edit.
+- **`Staus.Open` is an unknown enum**, and not an unknown name.
 - **New errors:** a `!` or `?` after `trace.annotate(...)` or `idempotent(...)`, which used to compile
   and crash, is an `E0022` or `E0023`. A message without a field `body` tells `msg.json[T]()` so.
 
