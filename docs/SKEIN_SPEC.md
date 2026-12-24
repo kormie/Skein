@@ -1439,10 +1439,12 @@ enum ToolError {
 
 - A record, the `state` of an agent or the `params` of a request can be the input too, and can have more fields than the tool needs.
 - For a field with a record type, a map literal with the right fields will do.
-- For an `Email` or a `Url`, a `String` will do.
-- The types of another file are compared by what is in them. A variant of an enum there can be given as a string with its name.
+- A `String`, an `Email` and a `Url` do for each other.
+- The types of another file are compared by what is in them. For an enum there, give a value of an enum of your own file. Every variant of yours has to be one of the tool, with the same data. If a variant is written out in the call, only that one counts. If no variant of the tool has data, a `String` with the name of one will do too.
 
-The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know.
+If the input can be one of several maps, as in the arms of a `match`, each of them has to fit.
+
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. Nor does it check the names in a `Map[String, V]` that stands for the input or for a record, unless it is a map literal, or a text that stands for a variant and is not written out in the call.
 
 **Input validation:** When the program runs, `tool.call` checks every input against the `input` block before the tool runs. That finds the rest: what the compiler could not know, and what no type says, such as a number below its `@min`. Arguments that do not fit are `Err(ToolError.ValidationError(tool, violations))`, where `violations` is a list of messages for a person. Extra fields are allowed; only the declared fields are checked.
 

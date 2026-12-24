@@ -1211,7 +1211,7 @@ defmodule Skein.Analyzer do
 
     case env.tool_inputs do
       %{^name => tool} ->
-        ToolInputs.check(given, {name, tool}, Map.get(input, :meta) || meta, env)
+        ToolInputs.check(input, given, {name, tool}, meta, env)
 
       _ ->
         []
@@ -1521,7 +1521,7 @@ defmodule Skein.Analyzer do
       variables: %{},
       capabilities: capabilities,
       tool_error_names: tool_error_names,
-      tool_inputs: ToolInputs.declared(declarations, types),
+      tool_inputs: ToolInputs.declared(declarations, types, enums),
       tool_outputs: tool_outputs,
       current_fn_return_type: nil,
       file: file,

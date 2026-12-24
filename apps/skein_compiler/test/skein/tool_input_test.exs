@@ -162,6 +162,63 @@ defmodule Skein.ToolInputTest do
              ]
     end
 
+    test "each of the values that it can be has to fit" do
+      either = fn a, b -> "match flag { true -> #{a} false -> #{b} }" end
+      before = "let flag = id > 0"
+
+      for {input, message} <- [
+            {either.("{ id: 1 }", ~s|{ id: 2, n: "a" }|),
+             "Missing required input field 'n' in the call to 'Shop.Buy'"},
+            {either.(~s|{ id: 1, n: "a" }|, ~s|{ id: "2", n: "a" }|),
+             "Tool 'Shop.Buy' input field 'id' expects Int, got String"},
+            {either.(~s|{ id: 1, n: "a", x: 1 }|, ~s|{ id: 2, n: "a" }|),
+             "Tool 'Shop.Buy' input has no field 'x'"},
+            {~s|Option.unwrap(List.first([{ id: 1 }, { id: 2, n: "a" }]), { id: 3, n: "b" })|,
+             "Missing required input field 'n' in the call to 'Shop.Buy'"},
+            {~s|Map.merge({ id: "1", n: "a" }, #{either.("{ id: 1 }", "{}")})|,
+             "Tool 'Shop.Buy' input field 'id' expects Int, got String"}
+          ] do
+        assert {input, input |> errors(before) |> messages()} == {input, [message]}
+      end
+
+      assert [error] = errors(either.("{ id: 1 }", ~s|{ id: 2, n: "a" }|), before)
+
+      assert error.fix_hint ==
+               "One of the values that can get here has no 'n'. Add 'n: ...' to it"
+
+      for input <- [
+            either.(~s|{ id: 1, n: "a", note: "b" }|, ~s|{ id: 2, n: "a" }|),
+            ~s|Map.merge({ id: "1", n: "a" }, #{either.("{ id: 1 }", "{ id: 2 }")})|,
+            ~s|Map.put(#{either.("{ id: 1 }", ~s({ id: 2, n: 3 }))}, "n", "a")|
+          ],
+          do: assert({input, errors(input, before)} == {input, []})
+    end
+
+    test "a map whose names only the running program knows goes through" do
+      for input <- [
+            ~s|Map.put({ id: 1, n: "a" }, name, 1)|,
+            ~s|Map.delete({ id: 1, n: "a", extra: 3 }, name)|,
+            ~s|Map.filter({ id: 1, n: "a", extra: 3 }, &known)|,
+            ~s|Map.merge({ id: 1 }, made("a"))|,
+            ~s|made("a")|
+          ] do
+        more = """
+        fn known(name: String, value: Json) -> Bool { name != "extra" }
+        fn made(n: String) -> Map[String, Json] { { id: 1, n: n } }
+        """
+
+        call = ~s|let name = "extra" let _r = tool.call(Shop.Buy, #{input})|
+        assert {input, errors_in(call, more)} == {input, []}
+      end
+
+      # What the program takes out by its name is known
+      assert errors(~s|Map.delete({ id: 1, n: "a", extra: 3 }, "extra")|) == []
+
+      assert messages(errors(~s|Map.delete({ id: 1, n: "a" }, "n")|)) == [
+               "Missing required input field 'n' in the call to 'Shop.Buy'"
+             ]
+    end
+
     test "the state of an agent" do
       agent = fn state ->
         source = """
@@ -219,6 +276,14 @@ defmodule Skein.ToolInputTest do
       }
     """
 
+    @makers """
+      type Contact { name: String, mail: Email, page: Url }
+      fn made() -> Map[String, Json] { { name: "a" } }
+      fn numbered() -> Map[Int, Json] { Map.put({}, 1, "a") }
+      fn j_text() -> String { "name" }
+      fn contact() -> Contact { memory.get("contact")! }
+    """
+
     defp deep(changes) do
       fields =
         Map.merge(
@@ -236,7 +301,7 @@ defmodule Skein.ToolInputTest do
       input = Enum.map_join(fields, ", ", fn {name, value} -> "#{name}: #{value}" end)
 
       "let _r = tool.call(Shop.Deep, { #{input} })"
-      |> errors_in("capability tool.use(Shop.Deep)\n" <> @deep)
+      |> errors_in("capability tool.use(Shop.Deep)\n" <> @deep <> @makers)
       |> messages()
     end
 
@@ -263,6 +328,22 @@ defmodule Skein.ToolInputTest do
              ]
     end
 
+    test "so does a map whose names only the running program knows" do
+      assert deep(%{"buyer" => "made()", "others" => "[made()]", "by" => "{ a: made() }"}) == []
+      assert deep(%{"buyer" => ~s|Map.put({}, j_text(), "a")|}) == []
+
+      assert deep(%{"buyer" => "numbered()"}) == [
+               "Tool 'Shop.Deep' input field 'buyer' expects Buyer, got Map[Int, Json]"
+             ]
+    end
+
+    test "a String, an Email and a Url are texts" do
+      assert deep(%{"mail" => "contact().mail"}) == []
+      assert deep(%{"mail" => "contact().page"}) == []
+      assert deep(%{"mail" => "contact().name"}) == []
+      assert deep(%{"buyer" => "{ name: contact().mail }"}) == []
+    end
+
     test "a value of another type does not" do
       assert deep(%{"buyer" => "h"}) == [
                "Tool 'Shop.Deep' input field 'buyer' expects Buyer, got Half"
@@ -280,6 +361,26 @@ defmodule Skein.ToolInputTest do
                "Tool 'Shop.Deep' input field 'mail' expects Email, got Int"
              ]
     end
+
+    test "the hint names the fields of a record" do
+      assert [error] =
+               errors_in(
+                 "let _r = tool.call(Shop.Sell, { buyer: 5 })",
+                 """
+                 capability tool.use(Shop.Sell)
+                 tool Shop.Sell {
+                   input { buyer: Buyer }
+                   output { ok: Bool }
+                   implement { Ok({ ok: true }) }
+                 }
+                 """
+               )
+
+      assert error.message == "Tool 'Shop.Sell' input field 'buyer' expects Buyer, got Int"
+
+      assert error.fix_hint ==
+               "A map with these fields will do: { name: String, age: Option[Int] }"
+    end
   end
 
   # ------------------------------------------------------------------
@@ -292,9 +393,19 @@ defmodule Skein.ToolInputTest do
     @bank """
     module Bank {
       enum Kind { Cash Card }
+      enum Level { Low High }
+      enum Way { Post Pickup(shop: String) }
       type Payer { name: String, kind: Kind, friend: Option[Payer] }
       tool Bank.Pay {
-        input { cents: Int, payer: Payer, id: Option[Uuid] }
+        input {
+          cents: Int
+          payer: Payer
+          id: Option[Uuid]
+          level: Option[Level]
+          levels: Option[List[Level]]
+          way: Option[Way]
+          payers: Option[List[Payer]]
+        }
         output { ok: Bool }
         implement { Ok({ ok: true }) }
       }
@@ -304,10 +415,14 @@ defmodule Skein.ToolInputTest do
     @cafe """
     module Cafe {
       capability tool.use(Bank.Pay)
-      enum Kind { Cash Card Tab }
+      enum Kind { Cash Card }
+      enum Level { Low Medium }
+      enum Way { Post Pickup(shop: String) }
+      enum Lost { Post Pickup(shop: Int) }
       type Guest { name: String, kind: Kind, friend: Option[Guest], table: Int }
       type Payer { name: Int }
-      fn pay(g: Guest, p: Payer, j: Json) -> Int {
+      fn made(name: String) -> Map[String, Json] { { name: name, kind: "Cash" } }
+      fn pay(g: Guest, p: Payer, j: Json, s: String, level: Level, way: Way) -> Int {
         let _r = tool.call(Bank.Pay, INPUT)
         1
       }
@@ -331,7 +446,7 @@ defmodule Skein.ToolInputTest do
       for order <- [&Function.identity/1, &Enum.reverse/1] do
         assert [error] = in_project(dir, "{ cents: 1 }", order)
         assert error.message == "Missing required input field 'payer' in the call to 'Bank.Pay'"
-        assert error.location == %{file: Path.join(dir, "cafe.skein"), line: 7, col: 34}
+        assert error.location == %{file: Path.join(dir, "cafe.skein"), line: 11, col: 34}
       end
     end
 
@@ -346,7 +461,9 @@ defmodule Skein.ToolInputTest do
         "{ cents: 1, payer: j }",
         "j",
         ~s|{ cents: 1, payer: { name: "a", kind: Kind.Cash } }|,
-        ~s|{ cents: 1, payer: { name: "a", kind: "Card", friend: g } }|
+        ~s|{ cents: 1, payer: { name: "a", kind: "Card", friend: g } }|,
+        ~s|{ cents: 1, payer: made("a"), payers: [made("b"), g] }|,
+        ~s|Map.merge({ cents: 1 }, made("a"))|
       ]
 
       for input <- ok, do: assert({input, in_project(dir, input)} == {input, []})
@@ -360,6 +477,59 @@ defmodule Skein.ToolInputTest do
                "Tool 'Bank.Pay' input field 'cents' expects Int, got String",
                "Tool 'Bank.Pay' input field 'id' expects Uuid, got String"
              ]
+    end
+
+    test "a list can have a type of the same name too", %{tmp_dir: dir} do
+      assert messages(in_project(dir, "{ cents: 1, payer: g, payers: [p] }")) == [
+               "Tool 'Bank.Pay' input field 'payers.name' expects String, got Int",
+               "Missing required input field 'payers.kind' in the call to 'Bank.Pay'"
+             ]
+    end
+
+    test "every variant that a value can be is one of the enum", %{tmp_dir: dir} do
+      for field <- [
+            ~s|level: "High"|,
+            "level: s",
+            "level: Level.Low",
+            "level: Low",
+            ~s|levels: ["Low", s]|,
+            "levels: [Level.Low]",
+            "way: way",
+            ~s|way: Way.Pickup("a")|,
+            "way: Lost.Post"
+          ] do
+        input = "{ cents: 1, payer: g, #{field} }"
+        assert {input, in_project(dir, input)} == {input, []}
+      end
+
+      levels = "expects Level { Low High }, got "
+      ways = "expects Way { Post Pickup(shop: String) }, got "
+      name = ~s|Give the name of a variant as a String, such as "Low"|
+      declare = "Declare an enum with these variants in this file too, and give one of them"
+
+      not_one =
+        &"Every variant has to be one of these, with the same data. This is not so for #{&1}. #{&2}"
+
+      for {field, message, hint} <- [
+            {~s|level: "Mid"|, "'level' " <> levels <> ~s|"Mid"|, name},
+            {~s|level: "Hgih"|, "'level' " <> levels <> ~s|"Hgih"|, ~s|Did you mean "High"?|},
+            {"level: 5", "'level' " <> levels <> "Int", name},
+            {"level: level", "'level' " <> levels <> "Level { Low Medium }",
+             not_one.("Medium", name)},
+            {"level: Level.Medium", "'level' " <> levels <> "Level { Low Medium }",
+             not_one.("Medium", name)},
+            {~s|levels: ["Low", "Mid"]|, "'levels' " <> levels <> ~s|"Mid"|, name},
+            {"levels: [Low, Medium]", "'levels' " <> levels <> "Level { Low Medium }",
+             not_one.("Medium", name)},
+            # JSON has an object for a variant of an enum with data, so its name is not enough
+            {~s|way: "Post"|, "'way' " <> ways <> "String", declare},
+            {"way: Lost.Pickup(1)", "'way' " <> ways <> "Lost { Post Pickup(shop: Int) }",
+             not_one.("Pickup", declare)}
+          ] do
+        assert [error] = in_project(dir, "{ cents: 1, payer: g, #{field} }")
+        assert {field, error.message} == {field, "Tool 'Bank.Pay' input field " <> message}
+        assert {field, error.fix_hint} == {field, hint}
+      end
     end
 
     test "the file's own mistakes are not reported a second time", %{tmp_dir: dir} do
@@ -380,6 +550,7 @@ defmodule Skein.ToolInputTest do
     "Option[Int]" => "3",
     "Option[String]" => "\"b\"",
     "Json" => "\"c\"",
+    "Map[String, Int]" => "{ left: 1 }",
     "Pair" => "Pair { left: 1 }",
     "Side" => "Side.West"
   }
@@ -442,18 +613,11 @@ defmodule Skein.ToolInputTest do
     end
   end
 
-  property "an input is accepted exactly if the runtime takes it, or it has too many fields" do
+  property "an input is accepted exactly if the runtime takes it and it has no other fields" do
     check all(
             fields <- typed_names(~w(a b c d), 1),
-            given <- typed_names(~w(a b c d e), 0),
-            # Mostly right ones
-            given <-
-              member_of([
-                given,
-                fields,
-                Map.merge(given, fields),
-                Map.merge(fields, Map.take(given, ["a"]))
-              ]),
+            # The input is one of two maps
+            both <- list_of(input(fields), length: 2),
             max_runs: 150
           ) do
       source = """
@@ -466,36 +630,63 @@ defmodule Skein.ToolInputTest do
           output { ok: Bool }
           implement { Ok({ ok: true }) }
         }
-        fn run() -> Bool {
-          tool.call(Any.Tool, { #{Enum.map_join(given, ", ", fn {n, t} -> "#{n}: #{@types[t]}" end)} })!.ok
+        fn run(first: Bool) -> Bool {
+          let input = match first {
+            true -> #{written(Enum.at(both, 0))}
+            false -> #{written(Enum.at(both, 1))}
+          }
+          tool.call(Any.Tool, input)!.ok
         }
       }
       """
 
       # The values as they are when the program runs
       value = fn
+        "Map[String, Int]" -> %{"left" => 1}
         "Pair" -> %{left: 1, right: :none}
         "Side" -> :west
         type -> @types[type] |> Code.eval_string() |> elem(0)
       end
 
       schema = schema(fields)
-      input = Map.new(given, fn {name, type} -> {name, value.(type)} end)
 
       fits? =
-        JsonSchema.validate(input, schema) == :ok and Map.keys(given) -- Map.keys(fields) == []
+        Enum.all?(both, fn given ->
+          input = Map.new(given, fn {name, type} -> {name, value.(type)} end)
+          JsonSchema.validate(input, schema) == :ok and Map.keys(given) -- Map.keys(fields) == []
+        end)
 
       case Compiler.compile_string(source) do
         {:module, mod} ->
           assert fits?, source
           Tool.register_module(mod)
-          assert mod.run()
+          assert mod.run(true) and mod.run(false)
 
         {:error, errors} ->
           refute fits?, "#{source}\n#{inspect(messages(errors))}"
       end
     end
   end
+
+  # Mostly right ones
+  defp input(fields) do
+    gen all(
+          given <- typed_names(~w(a b c d e), 0),
+          given <-
+            member_of([
+              given,
+              fields,
+              fields,
+              Map.merge(given, fields),
+              Map.merge(fields, Map.take(given, ["a"]))
+            ])
+        ) do
+      given
+    end
+  end
+
+  defp written(given),
+    do: "{ #{Enum.map_join(given, ", ", fn {name, type} -> "#{name}: #{@types[type]}" end)} }"
 
   defp typed_names(names, min) do
     {member_of(names), member_of(Map.keys(@types))}

@@ -201,13 +201,17 @@ tool.call(CreateRefund, req)                                            -- a req
 
 - A field with the type `Option[T]` can be left out. It takes a `T` or an `Option[T]`.
 - A record can be the input too, if it has the fields. It may have more of them.
-- For a field with a record type, a map literal with the right fields will do. For an `Email` or a `Url`, a `String` will do.
+- For a field with a record type, a map literal with the right fields will do.
+- A `String`, an `Email` and a `Url` do for each other.
 - Text is not a number or an id: use `Int.parse(text)` or `Uuid.parse(text)` first.
-- If the tool is in another file, its types are compared by what is in them. A variant of an enum there can be given as a string with its name, `{ size: "Small" }`.
+- If the input can be one of several maps, as in the arms of a `match`, each of them has to fit.
+- If the tool is in another file, its types are compared by what is in them.
+
+An enum of another file cannot be named. Declare one with the same variants in your own file, and give a value of it. Yours may have fewer variants than the one of the tool, but no other ones. If the enum of the tool has no variant with data, the name of a variant as a string will do too: `{ size: "Small" }`.
 
 `skein build`, `skein test` and `skein run` know the tools of all files of the project. `skein compile` and the editor look at one file, and know only the tools in it.
 
-The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
+The compiler does not check a `Json`, what `memory.get` gives, or another value whose type it does not know. It does not know the names in a `Map[String, Json]` that comes from a function either, or the text in a variable. The runtime checks every input again, so such a value that does not fit is an `Err(ToolError.ValidationError(tool, violations))`. That is also how you find out about a number below its `@min`.
 
 What comes back is an object with the fields of the `output` block. Read the one that you need: `add(result, 1)` is an error (E0020), and `add(result.total, 1)` is not.
 
