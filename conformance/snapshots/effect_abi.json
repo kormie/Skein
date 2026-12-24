@@ -14,7 +14,7 @@
           "type": ":string"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.get(url: String) -> Result[HttpResponse, HttpError]"
@@ -38,7 +38,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.post(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -62,7 +62,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.put(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -86,7 +86,7 @@
           "type": ":json"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.patch(url: String, json: Map) -> Result[HttpResponse, HttpError]"
@@ -105,7 +105,7 @@
           "type": ":string"
         }
       ],
-      "return": "{:result, :dynamic, {:user_type, \"HttpError\"}}",
+      "return": "{:result, {:user_type, \"HttpResponse\"}, {:user_type, \"HttpError\"}}",
       "scoped": "host",
       "spec_lines": [
         "http.delete(url: String) -> Result[HttpResponse, HttpError]"

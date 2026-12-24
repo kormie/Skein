@@ -123,7 +123,7 @@ defmodule Skein.ErrorSpanTest do
      """
      module M {
        fn f() -> String {
-         http.get("https://example.com")!
+         http.get("https://example.com")!.body
        }
      }
      """},
@@ -361,7 +361,7 @@ defmodule Skein.ErrorSpanTest do
      """
      module M {
        fn f() -> String {
-         http.get("https://example.com")!
+         http.get("https://example.com")!.body
        }
      }
      """, "E0012"},
@@ -372,7 +372,7 @@ defmodule Skein.ErrorSpanTest do
 
        fn f() -> String {
          event.log("a", "b")
-         http.get("https://example.com")!
+         http.get("https://example.com")!.body
        }
      }
      """, "E0012"},

@@ -61,7 +61,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [%{name: "url", type: :string, optional: false}],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :get},
       dispatch: :generic,
       spec_lines: ["http.get(url: String) -> Result[HttpResponse, HttpError]"]
@@ -76,7 +76,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :post},
       dispatch: :generic,
       spec_lines: ["http.post(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -91,7 +91,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :put},
       dispatch: :generic,
       spec_lines: ["http.put(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -106,7 +106,7 @@ defmodule Skein.EffectABI do
         %{name: "json", type: :json, optional: false}
       ],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :patch},
       dispatch: :generic,
       spec_lines: ["http.patch(url: String, json: Map) -> Result[HttpResponse, HttpError]"]
@@ -118,7 +118,7 @@ defmodule Skein.EffectABI do
       scoped: :host,
       params: [%{name: "url", type: :string, optional: false}],
       named_args: true,
-      return: {:result, :dynamic, {:user_type, "HttpError"}},
+      return: {:result, {:user_type, "HttpResponse"}, {:user_type, "HttpError"}},
       runtime: {:"Elixir.Skein.Runtime.Http", :delete},
       dispatch: :generic,
       spec_lines: ["http.delete(url: String) -> Result[HttpResponse, HttpError]"]

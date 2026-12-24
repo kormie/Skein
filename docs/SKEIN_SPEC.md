@@ -1360,10 +1360,11 @@ position without an explicit decode (`req.json[T]` / `llm.json[T]`) — it is no
 wildcard. Once a `Json` value is taken out of a `List`, `Map` or `Option` it is no longer checked,
 since a program has no way to decode it there.
 
-A string in a request is sent as it is, and any other value as §4.4 says. In a response, `body` is
+A string in a request is sent as it is, and any other value as §4.4 says. A response is an
+`HttpResponse`, so `r.status` is an `Int`, and `r.status_code` is an error (`E0020`). Its `body` is
 whatever the server sent: a JSON object or list is parsed, and anything else is the text as it was
-sent. The compiler does not know its type, so a program can read its fields directly, at any depth,
-as in `r.body.id`. Reading a field that is not there crashes with a message that names the field
+sent. The compiler does not know the type of the body, so a program can read its fields directly, at
+any depth, as in `r.body.id`. Reading a field that is not there crashes with a message that names the field
 and lists the ones that are. If the body is an object, `Map.get(r.body, "id")` gives an `Option`
 instead. The names in `headers` are in lower case.
 

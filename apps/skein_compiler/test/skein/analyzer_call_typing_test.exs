@@ -143,7 +143,7 @@ defmodule Skein.AnalyzerCallTypingTest do
         module M {
           capability http.out("api.example.com")
 
-          fn fetch() -> Result[String, HttpError] {
+          fn fetch() -> Result[HttpResponse, HttpError] {
             http.get(42)
           }
         }

@@ -871,7 +871,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectGet {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -887,7 +887,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectPost {
           capability http.out("api.example.com")
 
-          fn send(url: String, body: String) -> Result[String, HttpError] {
+          fn send(url: String, body: String) -> Result[HttpResponse, HttpError] {
             http.post(url, body)
           }
         }
@@ -903,7 +903,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectBlock {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -921,7 +921,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectAllow {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -946,7 +946,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectTrace {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             http.get(url)
           }
         }
@@ -971,7 +971,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module EffectLet {
           capability http.out("api.allowed.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             let result = http.get(url)
             result
           }
@@ -3657,7 +3657,7 @@ defmodule Skein.CodeGen.CoreErlangTest do
         module TraceAnnotateMixed {
           capability http.out("api.example.com")
 
-          fn fetch(url: String) -> Result[String, HttpError] {
+          fn fetch(url: String) -> Result[HttpResponse, HttpError] {
             trace.annotate("url", url)
             http.get(url)
           }
