@@ -137,11 +137,11 @@ defmodule Skein.Lsp.HoverProvider do
       "Duration" => "Built-in duration type (milliseconds)",
       "Email" => "Built-in email address type (validated format)",
       "Url" => "Built-in URL type (validated format)",
-      "Option" => "Container type: Some(value) | None",
-      "Result" => "Container type: Ok(value) | Err(error)",
-      "List" => "Ordered collection type: List<T>",
-      "Map" => "Key-value collection type: Map<K, V>",
-      "Set" => "Unique collection type: Set<T>"
+      "Option" => "Container type: Option[T] is Some(value) | None",
+      "Result" => "Container type: Result[T, E] is Ok(value) | Err(error)",
+      "List" => "Ordered collection type: List[T]",
+      "Map" => "Key-value collection type: Map[K, V]",
+      "Set" => "Unique collection type: Set[T]"
     }
 
     case Map.get(builtins, word) do
@@ -318,7 +318,7 @@ defmodule Skein.Lsp.HoverProvider do
 
   defp format_type(%{__struct__: Skein.AST.TypeRef, name: name, params: params}) do
     inner = Enum.map_join(params, ", ", &format_type/1)
-    "#{name}<#{inner}>"
+    "#{name}[#{inner}]"
   end
 
   defp format_type(name) when is_binary(name), do: name

@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Build and run your first Skein program in under 5 minutes.
+description: Build and run your first Skein program in about ten minutes.
 ---
 
 ## Install
@@ -11,13 +11,23 @@ release checksums, and installs to `~/.local/bin` (no root):
 ```bash
 curl -fsSL https://kormie.github.io/Skein/install.sh | sh
 
-skein version  # → skein 1.0.0-rc.5
+skein version
 ```
 
-Pin a version with `SKEIN_VERSION=0.4.0`, or change the destination with
-`SKEIN_BIN_DIR=/usr/local/bin`. The script is
-[`install.sh`](https://github.com/kormie/Skein/blob/main/install.sh) if you
-want to read it first.
+This installs the last release. This site describes the `main` branch, which is
+usually newer, so a step below may work differently for you or not at all. To
+follow every step, [build `skein` from source](/Skein/contributing/development/#building-a-standalone-binary).
+[Stability and versions](/Skein/reference/stability/) has the details.
+
+To install another version or to another folder, set `SKEIN_VERSION` or
+`SKEIN_BIN_DIR` for `sh`, not for `curl`:
+
+```bash
+curl -fsSL https://kormie.github.io/Skein/install.sh | SKEIN_VERSION=0.4.0 sh
+```
+
+The script is [`install.sh`](https://github.com/kormie/Skein/blob/main/install.sh)
+if you want to read it first.
 
 Prefer manual installation? Grab the binary for your platform from the
 [Releases page](https://github.com/kormie/Skein/releases)
@@ -194,7 +204,7 @@ skein help
 ```
 
 ```
-Skein 1.0.0-rc.5 — AI-native language for the BEAM
+Skein <version> — AI-native language for the BEAM
 
 Usage: skein <command> [options]
        skein <command> --help

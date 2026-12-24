@@ -159,6 +159,90 @@
   soon as the answer is known.
 - Types that contain each other have one definition each in the JSON Schema.
 - Compiled modules and agents export `__enums__/0`, the JSON Schemas of their enums.
+- **The documents say what Skein is: an experiment.** `docs/STABILITY.md` said that the
+  language was frozen and that version numbers kept promises. Nothing is frozen or promised,
+  and Skein is not for production. The page now says that, which versions exist, and what has
+  to be true before there can be a 1.0. The `v1.0.0-rc.5` prerelease does not mean that 1.0 is
+  near.
+- **The roadmap is short.** `docs/ROADMAP.md` lists what works, the known gaps, the open
+  questions, and what was cut and why. The old one is `docs/history/roadmap-2026-07.md`.
+- `CONTRIBUTING.md` and `CLAUDE.md` are shorter and describe the code as it is today.
+- Documentation pages no longer show the number that `skein version` prints, which was wrong after
+  most releases. A test checks this, and that every link between files, pages and headings leads
+  somewhere. The "Distribution" page is gone from the site, and so is the copy of the roadmap in the
+  API reference. The quickstart says how to install. The development guide says how to build, and now
+  names the tools that a standalone binary needs.
+- For maintainers: a release needs a new version in the two `mix.exs` files and a date on the
+  changelog section, and nothing else. `scripts/check-release.sh` checks both, and the release
+  workflow runs it before it makes a tag.
+- **Fixed: a misspelled name before a dot crashed the compiler.** `repond.json(...)` or `oder.get("a")` is now E0010, with the closest name as the fix when there is one. `users.get(id)` for a declared table suggests `store.users`. `text.length()` is E0020, and says to write `String.length(text)`.
+- **Fixed: more programs that crashed the compiler.** A `given` binding can use the ones before it. The whole of `state` can be used as a value, and the bare name of a state field is E0010. Agent calls outside an agent handler are errors everywhere, also inside an expression. One `!` or `?` too many is E0022 or E0023, as in `respond.json(200, "a")!`.
+- **New error E0048: a capability that no call can match.** `capability http.out("https://api.example.com/v1")` was accepted, and then every call was refused. It is now an error where it is declared, with `"api.example.com"` as the fix. The same goes for a host with a port, a pattern such as `*.example.com`, an empty text, and a target that is not a fixed text.
+- **Host names ignore upper and lower case**, in the compiler, at runtime and in `--allow-live`.
+- **Fixed: a string without its closing quote (E0002) is reported at its own line**, not at the end of the file and not as "Unexpected character: $" on a later line that is fine. It is closed automatically only when nothing on the line looks like code after the string.
+- **Suggested fixes are real Skein.** Templates no longer contain `//` comments, `<unknown>` types or missing quotes. Adding or removing a capability respects its layout, also over several lines.
+- **Editor:** completions show the real signatures, `store.` offers your tables, and `http.patch`, `tool`, `uuid` and `instant` are offered too. Types are shown as `List[T]`. `=>`, `\r` and `\0` are no longer coloured as if Skein had them, and `\$` and `store.users.get` are.
+- **Fixed: an HTTP handler that ended in an `Err` answered 200**, with the error as its body. It now answers 500 with `{"error": "Internal Server Error"}`, like a crash, and the log has one line with the method, the path and the error. A request body that does not fit `req.json[T]` still answers 400. The spec has a table of what a failure does for each kind of handler.
+- **Fixed: a failed queue, topic or schedule handler stopped the others.** A crash used to take down the dispatcher, with every registration and every waiting message. The failure is now logged and traced, and the next handler runs. Nothing is delivered again. A `timer` or `process.spawn` function that returns an `Err` ends its task as a crash, so the reason is in the log.
+- **Security: `GET /__skein/traces` is gone.** Every program that `skein run` started showed its last 50 events there, with prompts, answers and memory, to anyone who could reach the server. `skein trace` still shows them to you.
+- **Changed: `idempotent(key)` lets one run for each key succeed.** If the handler fails, the key is free again, so a retry does the work. Before, a retry was told "already processed" although nothing was. An HTTP answer of 400 or more counts as a failure here. Of two requests at the same moment only one runs, and the other gets 409 `{"error": "Already in progress"}`. The docs no longer promise exactly-once processing: this holds on one node, until the key expires or the VM restarts.
+- **Fixed: `&&` and `||` stop as soon as the answer is known**, everywhere and not only in guards. `x != 0 && 10 / x > 1` is `false` for `0`, and an effect, a `?` or a `!` on the right happens only when it is reached.
+- **Fixed: a `?` inside a comparison leaves the function.** `Ok(Int.parse(text)? > 0)` crashed for a text that is not a number, and now returns the `Err`. `match !!flag { ... }` no longer crashes the compiler.
+- **Fixed: a map literal is a map like any other.** `Map.get({ a: 1 }, "a")` gave `None`, and `Map.put({ a: 1 }, "a", 2)` kept both values, so a response had `"a"` twice. If a message or a stored value goes to a function that takes a record, publish or store `Game { ... }` and not `{ ... }`: a map literal no longer passes for a record by luck.
+- **Fixed: a store query can filter on `false`.** `store.books.query({ lent: false })` never found anything.
+- An enum may have both an `Err` and an `Error` variant, and a handler that ends in your own `Error(...)` value has not failed.
+- Docs: every handler of a queue gets each message, as with a topic. The docs said that only one does.
+- **Start an agent from Skein.** `RefundAgent.start(ticket_id: "t-1")` works in the functions, handlers, tools and agents of the module that declares the agent. It returns `Result[String, String]`: `Ok` holds the id of the agent, the same id as in the event log and in its memory keys. The call returns when `on start` has run and does not wait for the phases. It needs `capability process.spawn`. Starting an agent that has no `on start` is a new error, E0046. A misspelled agent name is one error that suggests the right name.
+- **Resume an agent from Skein.** `RefundAgent.resume(id, Phase.Refund)` sends a suspended agent on. The phase that suspended must have an arrow to the new phase. A wrong phase, an agent that is not suspended, or an id that is not running gives an `Err` that says why. If two people approve at the same moment, the first approval counts. The second gets its `Err` without waiting for the next phase to end.
+- **`state` works.** A `state` field gets the value of the `on start` parameter with the same name, and phases read it as `state.ticket_id`. A field whose type differs from its parameter is an error (E0020). Reading a field that no parameter fills is a new error, E0045.
+- **`transition`, `stop` and `suspend` work in any expression.** They leave the handler at once, for example from one arm of a `match` in a `let`. Before, the compiler crashed on most of these. The check of the phase graph (E0030) now sees every transition. Code that can never run after one of the three gets warning W0003.
+- **`emit` is in the event log at once,** so an event stays there if the handler fails later. An `emit` has no value, and using one where a value is needed is an error (E0020).
+- **No silent stop.** A phase handler that ends with an `Err` crashes the agent, and the reason holds the error. A handler that ends with any other value logs one warning that names the agent and the phase.
+- **Only `transition` moves an agent.** An enum variant of your own called `Transition` can no longer jump past the phase graph.
+- `Skein.Runtime.Agent.resume/2` refuses a phase that the suspended phase has no arrow to.
+- `skein test` stops the agents that a test started when that test ends. `skein trace` shows starts and resumes as events of kind `agent`.
+- The refund example and section 8.4 of the spec now ask a person before a refund goes out. `examples/refund_agent.skein` is a service that you can run and try with `curl`.
+- **Stand-ins work in a scenario itself.** An `implement` block written directly in a scenario now answers the calls that the scenario makes in `given`, in `expect`, and in the functions they use, also in work started with `process.spawn` or `timer`. Before, it was ignored unless it was inside `capability tool.use(T) { ... }`. A tool still gets only what its own envelope declares.
+- **A stand-in answers for the host or model that it names, and for no other.** You can write one for each host. If a scenario has a stand-in for one host or model and calls another one, that is a compile error (E0028) with the declaration to add. Where the compiler cannot see the call, the test fails and says so.
+- **A scenario must declare every tool it reaches (E0028)**, also when the call is inside a function, and also when one envelope is for several tools that call each other. The error also compares hosts and models, and suggests the exact declaration that is missing.
+- **New error E0052: a part of a scenario has no effect.** A stand-in for a host that nothing calls, an envelope for a tool that never runs, a stand-in outside the envelope of the tool it was meant for, and two declarations for the same calls are now errors. When only one correction is possible, the error writes it. It is reported once the rest of the module has no errors, so a misspelled call does not lead to advice to remove a correct stand-in.
+- **New error E0053: nothing checks this Bool.** `n() == 1` in a test without `assert` did nothing, and the test passed. Every Bool that is a statement in a test is now an error, also in the arms of a `match` and when it comes from a function. The fix writes `assert`. Only a call to a function that can give nothing but `true` is accepted, which is how a function with its own asserts ends.
+- A second `expect` block in a scenario is an error. It used to replace the first one silently. A scenario without `expect` is an error and no longer crashes the compiler.
+- `${...}` in the name of a test is an error. The value was left out silently.
+- A value in a test or in `given` that nothing uses gets the warning W0001, as in functions.
+- **Commas between the variants of an enum are accepted**: `enum Urgency { Now, Soon }`. A comma between statements or between the arms of a `match` is still an error, which now says so and removes it.
+- **Fixed: `a` and `_a` were one variable in the compiled program**, and so were `aB` and `ab`. `let _a = 7` changed the value of `a`.
+- Two parameters with one name, one name twice in a pattern, two functions of one name in an agent, and one name twice in `given` are error E0011. Most of them printed the internals of the OTP compiler.
+- **New error E0054: reserved function name.** Names that start with `__`, `module_info`, and `start_link` where there is an agent belong to the compiled program.
+- The page about tests shows how to test with a stand-in.
+- **A new README.** It shows one program that the compiler refuses, how to run it, what is
+  checked and when, what is not, what the project taught its author, and five questions for
+  readers. A test takes the programs, the commands and the compiler output from the page and runs
+  them, so they stay true.
+- `docs/RELATED_WORK.md` lists about thirty-five projects and papers with the same ideas, and says
+  where each goes further.
+- The landing page and the overview of the docs site are rewritten. The menu has what you need to
+  write Skein first, and how Skein is made last.
+- The roadmap names more gaps: `on start` may enter any phase, any code may call `resume`, nothing
+  checks that a phase waits for a person, and there is no login.
+- **A supervisor starts what it declares.** A `child` must be an agent of the same module. Any
+  other name is a new compile error (E0047) that lists the agents the module has. Before, such a
+  child was skipped when the service started, and every supervisor in the examples started nothing.
+- **The options of a child are the arguments of its agent,** checked like a call to
+  `Writer.start(...)` (E0026, E0020). Text, booleans, floats, lists, maps, records and enum variants
+  now work. A value must be written out. `child AgentPool(X)` is gone: to start an agent for each
+  request, call `X.start(...)` in the handler.
+- **An agent that has finished is no longer started again.** The default restart policy of a child
+  is now `transient`. Write `restart: permanent` for an agent that should also start again after a
+  `stop()`, and `restart: temporary` for one that the service can do without.
+- **A service that loses its agents says why.** When a supervisor gives up, or an agent cannot
+  start, `skein run` prints one line with the supervisor, the agent and the reason, and exits with
+  status 1. `skein trace` shows how each supervised agent ended.
+- **The docs no longer say that memory survives a restart.** A restarted agent runs `on start` again
+  as a new instance, so a crash after a side effect repeats the side effect. `store` is empty after
+  the service itself restarts, and `max_restarts` does not stop an agent that takes long to fail.
+- `examples/supervisor.skein` replaces `supervisor_pool.skein`. `examples/market_research` is one
+  project that you can serve with `skein run examples/market_research`.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

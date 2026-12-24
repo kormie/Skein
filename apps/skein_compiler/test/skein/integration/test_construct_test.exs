@@ -229,6 +229,20 @@ defmodule Skein.Integration.TestConstructTest do
       assert mod.__test_0__() == :ok
     end
 
+    test "a given binding sees the ones before it" do
+      mod =
+        compile!("""
+        module ScenarioGivenOrder {
+          scenario "in order" {
+            given { a: 1 b: a + 1 c: [a, b] }
+            expect { assert c == [1, 2] }
+          }
+        }
+        """)
+
+      assert mod.__test_0__() == :ok
+    end
+
     test "scenario mixed with regular tests" do
       mod =
         compile!("""

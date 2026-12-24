@@ -19,7 +19,6 @@ defmodule Skein.Runtime.Server do
   3. Start Bandit on the given port
   4. Dispatch requests to compiled Skein handlers
   5. Return JSON responses
-  6. Serve trace data at `GET /__skein/traces`
 
   The server is the level above the supervisors, so it follows the rule of OTP: when one
   of them gives up, it ends too, with the reason

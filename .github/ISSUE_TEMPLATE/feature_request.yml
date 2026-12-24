@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Skein is deliberately small. Proposals are weighed against the design constraints in
-        [CLAUDE.md](https://github.com/kormie/Skein/blob/main/CLAUDE.md#important-design-constraints-to-remember)
+        [CLAUDE.md](https://github.com/kormie/Skein/blob/main/CLAUDE.md#design-constraints)
         and the [spec](https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md) — most importantly:
         **one way to do things**, types must derive JSON Schema, effects require capabilities, and the
         spec must stay within its token budget.

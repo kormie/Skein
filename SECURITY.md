@@ -2,7 +2,9 @@
 
 ## Supported Versions
 
-Skein is pre-1.0; only the latest release receives security fixes.
+Skein is an experiment and [promises nothing](docs/STABILITY.md), so do not run it in
+production. A security fix goes to `main` and into the next release. Older releases are
+not patched.
 
 ## Reporting a Vulnerability
 

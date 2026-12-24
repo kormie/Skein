@@ -145,6 +145,7 @@ defmodule Skein.Lsp.CodeActionsTest do
             {~s|module M {\n  capability http.out("a.example")\n  fn f() -> Int { let _r = http.get("https://b.example/x") 1 }\n}|,
              ~s|add capability http.out("b.example")|},
             {"module M {\n  capability uuid\n  fn f() -> Int { 1 }\n}", "remove this declaration"},
+            {"module M { capability uuid fn f() -> Int { 1 } }", "remove this declaration"},
             {"module M {\n  capability uuidd\n  fn f() -> Uuid { uuid.new() }\n}", "write uuid"}
           ] do
         assert [action] = actions_for(source), source

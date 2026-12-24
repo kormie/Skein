@@ -109,7 +109,9 @@ module Warehouse {
 }
 ```
 
-If the envelope leaves out an `http.out`, `model`, `uuid`, `instant`, or `tool.use` that the tool needs, the module does not compile (E0028).
+If the envelope leaves out a host, a model, `uuid`, `instant`, or another tool that the tool uses, the module does not compile (E0028). The same goes for a scenario that calls a tool without an envelope, also when the call is in a function that the scenario uses.
+
+The other way around, a stand-in or an envelope that no call uses is an error too (E0052). You cannot test against a stand-in for `api.warehouse.example` while the program calls another host, and not notice it.
 
 ## Effect Calls
 
@@ -249,7 +251,7 @@ capability topic.publish("order.events")
 topic.publish("order.events", data)
 ```
 
-The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic. Unlike queues (which deliver to a single consumer), topics broadcast to every subscriber.
+The `topic.publish(name, data)` effect publishes `data` to all handlers subscribed to the named topic.
 
 To consume from a topic, declare a `topic.consume` capability and a `handler topic` block:
 
@@ -328,7 +330,7 @@ module BackgroundWorker {
 }
 ```
 
-Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash.
+Requires a `capability process.spawn(...)` declaration. Spawned processes run under a DynamicSupervisor with `:temporary` restart strategy -- they are not restarted on crash. A task whose function returns an `Err` [crashes with it](/Skein/language/handlers/#when-a-handler-fails).
 
 Starting an agent with `RefundAgent.start(...)`, or resuming one, needs the same capability. See [Agents](/Skein/language/agents/#starting-an-agent).
 
@@ -458,7 +460,9 @@ http.get("https://${host}/health")               -- checked when it runs
 http.get(url)                                    -- checked when it runs, also if `url` was bound with `let`
 ```
 
-The compiler and the runtime use the same rule. The host must equal a declared host exactly: upper and lower case differ, and there are no patterns such as `*.example.com`. For `model`, the model name counts and the provider does not.
+The compiler and the runtime use the same rule. The host must equal a declared host as a whole: there are no patterns such as `*.example.com`. Upper and lower case are the same in a host, but not in the name of a model, topic, queue or tool. For `model`, the model name counts and the provider does not.
+
+Declare the host alone. `http.out("https://api.example.com")`, `http.out("api.example.com:443")` and `http.out("*.example.com")` could never match a call, so each is an error where it is declared, E0048. When the host is clear from what you wrote, the error offers it as the fix. The declaration covers every path and port of the host.
 
 It does not matter where in an expression the call is. `let` bindings, `match` arms, the arguments of other calls, record fields, and pipes (`url |> http.get()`) are all looked into. The contents of annotations are not, because they never run.
 
@@ -592,13 +596,13 @@ Skein.Runtime.Http.get(url, [%{kind: "http.out", params: ["api.example.com"]}])
 
 ## Idempotency
 
-The `idempotent(key)` expression is a built-in guard for handler bodies that ensures exactly-once processing. It does not require a capability declaration — it is available in any handler.
+The `idempotent(key)` expression is a built-in guard for handler bodies: at most one run per key succeeds. It does not require a capability declaration — it is available in any handler.
 
 ```skein
 handler queue "events" (msg) -> {
   idempotent(msg.id)
-  -- rest of handler only runs once per unique msg.id
+  -- not reached if a run with this msg.id already succeeded
 }
 ```
 
-The idempotency guard is backed by `Skein.Runtime.Idempotent`, which tracks processed keys in an ETS table with a configurable TTL (default: 1 hour). See the [Handlers](/Skein/language/handlers/#idempotent-handlers) page for full details.
+A run that fails gives its key back, so a retry does the work. This holds on one node, until the key expires (default: 1 hour) or the VM restarts. It is not exactly-once processing: a run that fails halfway may have done part of its work. The guard is backed by `Skein.Runtime.Idempotent`, which keeps the keys in an ETS table. See the [Handlers](/Skein/language/handlers/#idempotent-handlers) page for full details.

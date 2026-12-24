@@ -24,7 +24,7 @@ defmodule Skein.Integration.JsonRoundTripPropertyTest do
   @meta %{line: 1, col: 1, file: "property_test"}
 
   # The awkward ones: names that lower to an atom with a meaning of its own.
-  @variant_names ~w(Active InReview HTTPError None Some Ok Err True False Nil Paid2 A Value)
+  @variant_names ~w(Active InReview HTTPError None Some Ok Err Error True False Nil Paid2 A Value)
   @field_names ~w(id status reason next note_text value error items)
   @enum_names ~w(Status Reason Event)
   @type_names ~w(Order Line Tree)

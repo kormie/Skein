@@ -1,10 +1,8 @@
 # Design: Scenario-Scoped Capability Environments
 
-**Status:** Accepted direction for 1.0 (2026-06-15 roadmap reset)
-**Supersedes:** `docs/history/capability-bound-implementations.md` (the `via &stub` / `via Module`
-"capability-bound implementations" plane) — that design is **not** the 1.0 surface.
-**Tracking:** the "Scenario capability environments" epic and its work packages (see `docs/ROADMAP.md`,
-Wave 2).
+**Status:** Built in June and July 2026. The [specification](../SKEIN_SPEC.md) says how it works today.
+**Replaces:** [Capability-bound implementations](../history/capability-bound-implementations.md)
+(the `via &stub` / `via Module` design), which was never built.
 
 ## 1. Why this replaces `via`
 
@@ -130,14 +128,14 @@ use nominal record literals `TypeName { ... }`.
 - **Provider contract types**: `HttpRequest`/`HttpResponse`/`LlmRequest`/`LlmResponse` + `Json`.
 
 **Runtime.** *(largely done — #282)* `Skein.Runtime.CapabilityStack` is a dynamic capability-context
-stack. The scenario test fn registers its tool envelopes; `tool.call` pushes the matching envelope
-(nested under the active tool, else the registered top-level one) and pops on return. Per-effect
+stack. The scenario itself is the outermost envelope; `tool.call` pushes the envelope that the active
+one has for the tool and pops on return. Per-effect
 resolution order: (1) scenario `implement` provider → (2) replay (golden) → (3) deterministic
 test-runner default *(Wave 3)* → (4) live (only if allowed) → (5) structured failure. `uuid`,
 `instant`, and `http` resolve through the stack today (via `Skein.Runtime.Nondeterminism` /
 `Skein.Runtime.Http`); the process-dict override and `Skein.Runtime.Dependencies` are **retired**.
-Propagation to spawned work is **done**: `Skein.Runtime.SpawnContext` captures the capability stack,
-the registered scenario envelopes, and the test policy in the spawning (or, for timers, the
+Propagation to spawned work is **done**: `Skein.Runtime.SpawnContext` captures the capability stack
+and the test policy in the spawning (or, for timers, the
 scheduling) process and reinstalls them inside the spawned body, so `process.spawn` and `timer` task
 bodies resolve effects identically to inline work. (Golden `Replay` is intentionally not propagated —
 its recorded-event cursor is consumed on read, so a concurrent copy would double-serve events.)

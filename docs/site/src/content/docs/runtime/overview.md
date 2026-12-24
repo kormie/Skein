@@ -124,7 +124,7 @@ Skein.Runtime.Capability.extract_host(url)
 1. Extract the host from the URL
 2. Filter capabilities to find `http.out` entries
 3. If any capability has empty params (wildcard), allow
-4. Otherwise, check if the URL host appears in any capability's params
+4. Otherwise, check if the URL host appears in any capability's params. Upper and lower case are the same
 5. Return `:ok` or `{:error, "Host 'x' not declared in http.out capabilities"}`
 
 ### `Skein.Runtime.Handler`
@@ -137,7 +137,10 @@ Dispatches incoming HTTP requests to compiled Skein handler functions. Handles r
 Skein.Runtime.Handler.dispatch(module, method, path, headers, body)
 #=> {:ok, status, body, content_type} | {:error, reason}
 # content_type is :json, :text, or :html
+# {:error, reason}: the module has no handler for this request
 ```
+
+It raises if the handler fails, and `Skein.Runtime.Router` answers 500. See [When a Handler Fails](/Skein/language/handlers/#when-a-handler-fails).
 
 **Features:**
 - Route matching with path parameters (`:id` syntax)
@@ -167,6 +170,7 @@ Features:
 - In-order message delivery within a single queue
 - Multiple subscribers per queue
 - Trace span recording for each dispatched message
+- A handler that crashes or ends in an `Err` is logged and does not stop the others. Its message is not delivered again
 - For testing, `subscribe_fn/2` accepts a plain function
 
 ### `Skein.Runtime.Schedule`
@@ -331,9 +335,8 @@ Skein.Runtime.Server.start_link(module: MyModule, port: 4000)
 - Bandit HTTP server with concurrent request handling
 - Plug-based router built dynamically from compiled handler metadata (`Skein.Runtime.Router`)
 - Routes requests to handler functions via `Skein.Runtime.Handler`
-- Serves trace data at `GET /__skein/traces`
 - JSON response encoding with proper content-type headers
-- Exception handling with 500 responses for handler errors
+- A 500 response and a log entry for a handler that crashes or ends in an `Err`
 
 ### `Skein.Runtime.Request`
 
@@ -443,7 +446,7 @@ Skein.Runtime.Trace.record_span(%{kind: :http, method: :get, url: "/test"})
 | `Skein.Runtime.Process` | `process.spawn` — short-lived tasks under a DynamicSupervisor with crash isolation and tracing |
 | `Skein.Runtime.AgentSupervisor` | Runs the agents that a program starts with `RefundAgent.start(...)`, and finds a running agent by its instance id |
 | `Skein.Runtime.Tool` | Tool registry and dispatch — `call/3` executes registered tools with schema-checked input/output |
-| `Skein.Runtime.Idempotent` | `idempotent(key)` guard — tracks processed keys in ETS so handlers skip duplicates |
+| `Skein.Runtime.Idempotent` | `idempotent(key)` guard: at most one run per key succeeds. Handlers run inside `run/2`, which frees the key again if the handler fails. The keys are in ETS |
 | `Skein.Runtime.Replay` | Replay engine for golden trace tests — deterministic playback of recorded event streams |
 | `Skein.Runtime.SupervisorHost` | Starts an OTP supervisor for each `supervisor` declaration, with its agents. Logs each start and each end of an agent, and when a supervisor gives up |
 | `Skein.Runtime.JsonSchema` | Reads and writes JSON by walking the derived schema. Shared by `req.json[T]`, `llm.json[T]`, `respond.json`, request bodies, tool input/output, typed stores and the event log |

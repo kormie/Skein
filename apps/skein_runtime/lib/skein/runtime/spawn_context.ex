@@ -1,6 +1,6 @@
 defmodule Skein.Runtime.SpawnContext do
   @moduledoc """
-  Propagation of the scenario capability context across spawn boundaries (#282).
+  Propagation of the scenario capability context across spawn boundaries.
 
   The dynamic scenario capability stack (`Skein.Runtime.CapabilityStack`) and the
   `skein test` effect policy (`Skein.Runtime.TestPolicy`) are **process-scoped**:
@@ -16,19 +16,17 @@ defmodule Skein.Runtime.SpawnContext do
   the spawned process before running the original work. The capture must happen
   in the originating process; the restore happens in the spawned one.
 
-  Three things travel together so spawned work resolves effects identically to
+  Two things travel together so spawned work resolves effects identically to
   inline work:
 
-    * the **capability stack** — the active `tool.use(T)` envelope chain, so a
-      scenario `implement` provider that is in effect when work is spawned still
-      wins inside the body;
-    * the **registered scenario envelopes** — so a *top-level* `tool.call` made
-      from spawned work still resolves its envelope; and
-    * the **test policy** — so blocked-live (`http.out`/`model`) stays blocked and
+    * the **capability stack**: the scenario and the envelopes of the tools that are
+      running, so the stand-ins that are in effect when work is spawned also answer
+      inside the body, and a tool that the body calls has its envelope; and
+    * the **test policy**, so blocked-live (`http.out`/`model`) stays blocked and
       `uuid`/`instant` stay deterministic inside the body.
 
-  In production no envelope is registered and no policy is active, so the captured
-  context is empty and the restore is a transparent no-op — spawned work behaves
+  In production the stack is empty and no policy is active, so the captured
+  context is empty and the restore is a transparent no-op: spawned work behaves
   exactly as it did before. The deterministic `uuid`/`instant` counters are copied
   by value (there is no shared counter across processes), so each spawned body
   continues its own deterministic sequence from the captured point.
@@ -53,12 +51,10 @@ defmodule Skein.Runtime.SpawnContext do
   @spec bind((-> result)) :: (-> result) when result: var
   def bind(fun) when is_function(fun, 0) do
     stack = CapabilityStack.snapshot()
-    registry = CapabilityStack.snapshot_registry()
     policy = TestPolicy.snapshot()
 
     fn ->
       CapabilityStack.restore(stack)
-      CapabilityStack.restore_registry(registry)
       TestPolicy.restore(policy)
       fun.()
     end

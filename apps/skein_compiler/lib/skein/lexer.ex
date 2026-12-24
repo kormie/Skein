@@ -50,7 +50,7 @@ defmodule Skein.Lexer do
   def tokenize(source) do
     case do_tokenize(source, 1, 1, []) do
       {:ok, tokens} -> {:ok, Enum.reverse(tokens)}
-      {:error, _} = error -> error
+      {:error, [error]} -> {:error, [prefer_missing_quote(error, source)]}
     end
   end
 
@@ -286,20 +286,7 @@ defmodule Skein.Lexer do
 
   # --- String lexing ---
 
-  defp lex_string(<<>>, line, col, _segments) do
-    {:error,
-     %Skein.Error{
-       code: "E0002",
-       severity: :error,
-       message: "Unterminated string literal",
-       location: %{file: "unknown", line: line, col: col},
-       fix_hint: "Add a closing double quote",
-       fix_code: "\"",
-       span: Skein.Error.point(line, col),
-       edit_kind: :insert_after,
-       fix_changes: :code
-     }}
-  end
+  defp lex_string(<<>>, _line, _col, _segments), do: {:error, :unterminated_string}
 
   defp lex_string(<<"\"", rest::binary>>, line, col, segments) do
     {:ok, Enum.reverse(segments), rest, line, col + 1}
@@ -342,6 +329,109 @@ defmodule Skein.Lexer do
   defp lex_string(<<c::utf8, rest::binary>>, line, col, segments) do
     lex_string(rest, line, col + 1, add_literal_char(segments, <<c::utf8>>))
   end
+
+  # A string that lacks its closing quote runs on to the next quote. From there the
+  # quotes pair up wrongly, and the string that is open at the end of the file is the
+  # last one. The broken one is the first that is still open where its line ends.
+  #
+  # On the way to the end the text of the other strings is read as code, and something
+  # in it may not be Skein, such as the `$` of `"${name}"`. That is not what is wrong
+  # if the whole program can be read with one more quote.
+  defp prefer_missing_quote(error, source) do
+    case open_strings(source) do
+      [] ->
+        error
+
+      [{line, before, text} | more] ->
+        missing_quote = missing_quote_error(line, before, text)
+        closed = tokenize_closed(missing_quote, source)
+
+        cond do
+          error != :unterminated_string and closed == :error ->
+            error
+
+          # A string may go on over more lines, and then it is not known which one is broken
+          more != [] ->
+            hint = "#{missing_quote.fix_hint}, here or in a string further down"
+            %{missing_quote | fix_hint: hint}
+
+          text_ends_earlier?(before, text) ->
+            missing_quote
+
+          true ->
+            offer_quote(missing_quote, closed)
+        end
+    end
+  end
+
+  # For each line that ends inside a string: what is before that string, and its text
+  defp open_strings(source) do
+    line_with_open_string =
+      ~r/\A((?:[^"-]|-(?!-)|"(?:[^"\\]|\\.)*+")*+)"((?:[^"\\]|\\.?)*+)\z/
+
+    for {line_text, line} <- Enum.with_index(String.split(source, ~r/\r\n|\r|\n/), 1),
+        [_, before, text] <- [Regex.run(line_with_open_string, line_text)],
+        do: {line, before, text}
+  end
+
+  defp missing_quote_error(line, before, text) do
+    # In characters, as the lexer counts columns
+    [col, width] = for part <- [before, "\"" <> text], do: length(String.codepoints(part))
+
+    %Skein.Error{
+      code: "E0002",
+      severity: :error,
+      message: "Unterminated string literal",
+      location: %{file: "unknown", line: line, col: col + 1},
+      fix_hint: "Add a closing double quote where the text ends",
+      span: Skein.Error.span(line, col + 1, width)
+    }
+  end
+
+  # Whether the text likely ends before its line does, so that a quote at the end of
+  # the line would take code into the string: an operator, a closing bracket, a comma or
+  # a comment. Without any text the quote may be a closing one, and with another string
+  # on the line that one may be broken.
+  defp text_ends_earlier?(before, text) do
+    before =~ "\"" or String.trim(text) == "" or
+      text =~ ~r/&&|\|\||\|>|->|[=!<>]=|\s[-+*\/<>=]\s|[)\]]|,\s*\z|--/
+  end
+
+  # The tokens of the program with the string closed at the end of its line.
+  defp tokenize_closed(error, source) do
+    with {:ok, fixed} <- Skein.Error.Edit.apply_fix(source, with_quote(error)),
+         {:ok, tokens} <- do_tokenize(fixed, 1, 1, []) do
+      {:ok, Enum.reverse(tokens)}
+    else
+      _ -> :error
+    end
+  end
+
+  # Suggests the quote only if the program parses with it.
+  defp offer_quote(%{span: %{start: start}} = error, closed) do
+    with {:ok, tokens} <- closed,
+         {:ok, program} <- Skein.Parser.parse(tokens) do
+      in_capability? =
+        Enum.any?(Skein.AST.walk(program), fn
+          %Skein.AST.Capability{span: span} ->
+            position(span.start) < position(start) and position(start) < position(span.end)
+
+          _ ->
+            false
+        end)
+
+      if in_capability?,
+        do: %{with_quote(error) | fix_changes: :rules},
+        else: with_quote(error)
+    else
+      _ -> error
+    end
+  end
+
+  defp with_quote(error),
+    do: %{error | fix_code: "\"", edit_kind: :insert_after, fix_changes: :code}
+
+  defp position(%{line: line, col: col}), do: {line, col}
 
   defp add_literal_char([{:literal, existing} | rest], char) do
     [{:literal, existing <> char} | rest]

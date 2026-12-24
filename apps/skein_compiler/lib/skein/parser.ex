@@ -369,7 +369,7 @@ defmodule Skein.Parser do
         case rest do
           [{:lparen, _} | rest2] ->
             case parse_capability_params(rest2, file, []) do
-              {:ok, params, rest3} ->
+              {:ok, params, {end_line, end_col}, rest3} ->
                 # Convert params to ToolRef nodes for tool.use capabilities
                 params =
                   if kind == "tool.use",
@@ -380,7 +380,11 @@ defmodule Skein.Parser do
                   kind: kind,
                   params: params,
                   meta: %{line: line, col: col, file: file},
-                  kind_span: kind_span
+                  kind_span: kind_span,
+                  span: %{
+                    start: %{line: line, col: col},
+                    end: %{line: end_line, col: end_col + 1}
+                  }
                 }
 
                 {:ok, cap, rest3}
@@ -394,7 +398,8 @@ defmodule Skein.Parser do
               kind: kind,
               params: [],
               meta: %{line: line, col: col, file: file},
-              kind_span: kind_span
+              kind_span: kind_span,
+              span: %{kind_span | start: %{line: line, col: col}}
             }
 
             {:ok, cap, rest}
@@ -405,8 +410,9 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_capability_params([{:rparen, _} | rest], _file, acc) do
-    {:ok, Enum.reverse(acc), rest}
+  # Also returns the position of the closing bracket
+  defp parse_capability_params([{:rparen, position} | rest], _file, acc) do
+    {:ok, Enum.reverse(acc), position, rest}
   end
 
   defp parse_capability_params([{:comma, _} | rest], file, acc) do
@@ -847,34 +853,39 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_test_decl([{:test, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <- parse_description(rest, file, "a test description string"),
+         {:ok, body, rest} <- parse_block(rest, file) do
+      test_node = %AST.Test{
+        description: description,
+        body: body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        case parse_block(rest2, file) do
-          {:ok, body, rest3} ->
-            test_node = %AST.Test{
-              description: description,
-              body: body,
-              meta: %{line: line, col: col, file: file}
-            }
-
-            {:ok, test_node, rest3}
-
-          {:error, _} = error ->
-            error
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a test description string")
+      {:ok, test_node, rest}
     end
   end
+
+  # The name of a test is there before the test runs, so no value can be in it.
+  defp parse_description([{:string, {line, col}, segments} | rest], file, _expected) do
+    if List.keymember?(segments, :interpolation, 0) do
+      {:error,
+       [
+         %Error{
+           code: "E0001",
+           severity: :error,
+           message: "The name of a test is a fixed text and cannot hold a value with '${...}'",
+           location: %{file: file, line: line, col: col},
+           fix_hint: "Write the text itself, or '\\${' for these two signs",
+           fix_code: nil
+         }
+       ]}
+    else
+      {:ok, Enum.map_join(segments, fn {:literal, text} -> text end), rest}
+    end
+  end
+
+  defp parse_description(tokens, file, expected),
+    do: unexpected_token_error(tokens, file, expected)
 
   # ------------------------------------------------------------------
   # Scenario declaration
@@ -882,37 +893,39 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_scenario_decl([{:scenario, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <-
+           parse_description(rest, file, "a scenario description string"),
+         {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
+         {:ok, items, rest} <-
+           parse_scenario_items(rest, file, %{capabilities: [], given_vars: [], expect_body: nil}),
+         :ok <- require_expect_block(items.expect_body, {line, col}, file) do
+      scenario = %AST.Scenario{
+        description: description,
+        capabilities: Enum.reverse(items.capabilities),
+        given_vars: items.given_vars,
+        expect_body: items.expect_body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        with {:ok, _lbrace, rest3} <- expect(:lbrace, rest2, file),
-             {:ok, items, rest3} <-
-               parse_scenario_items(rest3, file, %{
-                 capabilities: [],
-                 given_vars: [],
-                 expect_body: nil
-               }) do
-          scenario = %AST.Scenario{
-            description: description,
-            capabilities: Enum.reverse(items.capabilities),
-            given_vars: items.given_vars,
-            expect_body: items.expect_body,
-            meta: %{line: line, col: col, file: file}
-          }
-
-          {:ok, scenario, rest3}
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a scenario description string")
+      {:ok, scenario, rest}
     end
+  end
+
+  defp require_expect_block(%AST.Block{}, _position, _file), do: :ok
+
+  defp require_expect_block(nil, {line, col}, file) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "This scenario has no 'expect' block, so it checks nothing",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Add an 'expect' block with what must be true",
+         fix_code: "expect { assert ... }",
+         fix_changes: :code
+       }
+     ]}
   end
 
   # scenario_item = capability_envelope | given_block | expect_block
@@ -931,6 +944,20 @@ defmodule Skein.Parser do
     with {:ok, given_vars, rest} <- parse_given_block(tokens, file) do
       parse_scenario_items(rest, file, %{acc | given_vars: acc.given_vars ++ given_vars})
     end
+  end
+
+  defp parse_scenario_items([{:ident, {line, col}, "expect"} | _], file, %{expect_body: %{}}) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "This scenario has a second 'expect' block",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Move its assertions into the first one: a scenario has one 'expect' block",
+         fix_code: nil
+       }
+     ]}
   end
 
   defp parse_scenario_items([{:ident, _, "expect"} | _] = tokens, file, acc) do
@@ -1111,32 +1138,20 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_golden_decl([{:golden, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <-
+           parse_description(rest, file, "a golden test description string"),
+         {:ok, _from, rest} <- expect_ident_value(rest, file, "from"),
+         {:ok, _trace, rest} <- expect_ident_value(rest, file, "trace"),
+         {:ok, trace_file, rest} <- expect_string_literal(rest, file),
+         {:ok, body, rest} <- parse_block(rest, file) do
+      golden = %AST.Golden{
+        description: description,
+        trace_file: trace_file,
+        body: body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        with {:ok, _from, rest3} <- expect_ident_value(rest2, file, "from"),
-             {:ok, _trace, rest3} <- expect_ident_value(rest3, file, "trace"),
-             {:ok, trace_file, rest3} <- expect_string_literal(rest3, file),
-             {:ok, body, rest3} <- parse_block(rest3, file) do
-          golden = %AST.Golden{
-            description: description,
-            trace_file: trace_file,
-            body: body,
-            meta: %{line: line, col: col, file: file}
-          }
-
-          {:ok, golden, rest3}
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a golden test description string")
+      {:ok, golden, rest}
     end
   end
 
@@ -1296,14 +1311,7 @@ defmodule Skein.Parser do
         meta: meta_from_tokens(tokens, file)
       }
 
-      # Optional comma separator
-      rest =
-        case rest do
-          [{:comma, _} | r] -> r
-          r -> r
-        end
-
-      parse_fields(rest, file, [field | acc])
+      rest |> skip_comma() |> parse_fields(file, [field | acc])
     end
   end
 
@@ -1430,7 +1438,7 @@ defmodule Skein.Parser do
       meta: %{line: line, col: col, file: file}
     }
 
-    parse_variants(rest, file, [variant | acc])
+    rest |> skip_comma() |> parse_variants(file, [variant | acc])
   end
 
   defp parse_variants(tokens, file, _acc) do
@@ -1779,6 +1787,9 @@ defmodule Skein.Parser do
      ]}
   end
 
+  defp parse_block_body([{:comma, position} | _], file, [_ | _]),
+    do: comma_in_code_error("statements", position, file)
+
   defp parse_block_body(tokens, file, acc) do
     case parse_expression(tokens, file) do
       {:ok, expr, rest} ->
@@ -1914,6 +1925,9 @@ defmodule Skein.Parser do
   defp parse_match_arms([{:rbrace, _} | _] = tokens, _file, acc) do
     {:ok, Enum.reverse(acc), tokens}
   end
+
+  defp parse_match_arms([{:comma, position} | _], file, [_ | _]),
+    do: comma_in_code_error("the arms of a 'match'", position, file)
 
   defp parse_match_arms(tokens, file, acc) do
     case parse_match_arm(tokens, file) do
@@ -3102,6 +3116,28 @@ defmodule Skein.Parser do
          fix_code: fix_code,
          span: token_span(tokens),
          edit_kind: edit_kind,
+         fix_changes: :code
+       }
+     ]}
+  end
+
+  # A comma may stand between the names or values of a list. Between pieces of code
+  # there is none.
+  defp skip_comma([{:comma, _} | rest]), do: rest
+  defp skip_comma(tokens), do: tokens
+
+  defp comma_in_code_error(pieces, {line, col}, file) do
+    {:error,
+     [
+       %Error{
+         code: "E0001",
+         severity: :error,
+         message: "There is no comma between #{pieces}",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Remove the comma",
+         fix_code: "",
+         span: Error.span(line, col, 1),
+         edit_kind: :replace,
          fix_changes: :code
        }
      ]}

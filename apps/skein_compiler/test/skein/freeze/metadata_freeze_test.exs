@@ -112,6 +112,21 @@ defmodule Skein.Freeze.MetadataFreezeTest do
     assert function_exported?(agent_module, :start_link, 1)
   end
 
+  test "the docs list the generated functions of an agent", %{agent_mod: agent_module} do
+    generated =
+      for {name, arity} <- :erlang.get_module_info(agent_module, :exports),
+          name == :start_link or String.starts_with?(Atom.to_string(name), "__"),
+          {name, arity} != {:__info__, 1},
+          do: "#{name}/#{arity}"
+
+    for page <- ["language/agents.md", "runtime/agents.md"] do
+      text = File.read!(Path.expand("../../../../../docs/site/src/content/docs/#{page}", __DIR__))
+      listed = Regex.scan(~r"^\| `(\w+/\d)` \|"m, text, capture: :all_but_first)
+
+      assert {page, listed |> List.flatten() |> Enum.sort()} == {page, Enum.sort(generated)}
+    end
+  end
+
   test "__capabilities__/0 entry keys are frozen", %{mod: mod} do
     for entry <- mod.__capabilities__() do
       assert entry |> Map.keys() |> Enum.sort() == [:kind, :params]

@@ -570,9 +570,10 @@ A top-level agent named `RefundAgent` compiles to `Elixir.Skein.Agent.RefundAgen
 | `__phases__/0` | Return phase metadata (variants and valid transitions) |
 | `__state_fields__/0` | Return the names of the `state` fields that `on start` fills |
 | `__enums__/0` | Return the JSON Schema of the `Phase` enum |
-| `__capabilities__/0` | Return declared capabilities |
 | `__start_handler__/2` | Execute the `on start(...)` handler |
 | `__phase_handler__/3` | Execute phase-specific handlers, dispatched by phase atom |
+
+The capabilities of an agent are built into each effect call that it makes. Unlike a module, an agent has no `__capabilities__/0`.
 
 ### Using from Elixir
 

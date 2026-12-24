@@ -89,6 +89,9 @@ identifier.)
 {  }  (  )  [  ]
 ```
 
+A comma may stand between the names or values of any list, such as fields, variants, arguments, or
+elements. Between pieces of code (statements, the arms of a `match`, declarations) there is none.
+
 ### 2.6 Literals
 
 ```
@@ -252,10 +255,12 @@ http.get(url)                                    -- checked when it runs, also i
 ```
 
 The compiler and the runtime use the same rule. For a URL, only the host counts,
-and it must equal a declared host exactly: upper and lower case differ, and there
-are no patterns. For `model(provider, name)`, the name counts. The runtime checks
-every call again. If it refuses the target, the call is not made and returns the
-`Denied(reason)` error of its effect (§6), such as `Err(HttpError.Denied(reason))`.
+and it must equal a declared host as a whole: there are no patterns. The letters A
+to Z are the same in upper and lower case in a host, but not in the name of a
+model, topic, queue or tool. For `model(provider, name)`, the name counts. The
+runtime checks every call again. If it refuses the target, the call is not made and
+returns the `Denied(reason)` error of its effect (§6), such as
+`Err(HttpError.Denied(reason))`.
 
 The parameter of `http.in`, `queue.consume`, `topic.consume`, and
 `schedule.trigger`, and the provider in `model(provider, name)`, are notes for the
@@ -280,10 +285,18 @@ name and the record type it stores (`capability store.table("games", Game)`,
 without exactly one `@primary` field, is `E0043`.
 
 **HTTP hosts.** `http.out("api.stripe.com")` allows every request to that host,
-on any port, over http or https. The name must match exactly: a subdomain is
+on any port, over http or https. A subdomain is
 another host. `capability http.out` with no parameter allows any host. When a
 server redirects a call, the host of every hop is checked in the same way, so an
 allowed host cannot send the program to a host it did not declare (§6.1).
+
+A declaration that no call could ever match is a compile error (`E0048`). For
+`http.out` that is everything but a plain host name or IP address: a URL
+(`"https://api.stripe.com"`), a host with a port or a path, a pattern
+(`"*.stripe.com"`), an empty text. An IPv6 address is written without its brackets,
+and an international name in its `xn--` form. For `http.out`, `model`,
+`topic.publish` and `queue.publish` it is also a parameter that is not a string, or
+one with `${...}` in it.
 
 ### 3.3 Functions
 
@@ -292,6 +305,10 @@ fn_decl     = "fn" lower_ident "(" params ")" "->" type_expr block
 params      = (param ("," param)*)?
 param       = lower_ident ":" type_expr
 ```
+
+No two parameters have the same name (`E0011`). A function cannot have a name that the compiled module
+uses itself (`E0054`): one that starts with `__`, `module_info`, and `start_link` in an agent or in a
+module with an agent, which gets the functions of the module.
 
 ### 3.4 Types
 
@@ -307,7 +324,7 @@ type_expr   = UpperIdent                              -- simple type: String, In
 ### 3.5 Enums
 
 ```
-enum_decl   = "enum" UpperIdent "{" variant* "}"
+enum_decl   = "enum" UpperIdent "{" (variant [","])* "}"
 variant     = UpperIdent [transition_decl] ["(" field* ")"]
 transition_decl = "->" "[" UpperIdent ("," UpperIdent)* "]"
 ```
@@ -327,6 +344,24 @@ handler_source = "http" http_method | "queue" | "topic" | "schedule"
 http_method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 handler_route = string
 ```
+
+An HTTP handler answers with `respond.*`. If its body ends in any other value, the
+answer is that value as JSON, with status 200.
+
+**A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
+passed up with `?` or is the last value of the body. A failed handler is treated as
+one that crashed:
+
+| Kind | What happens |
+|---|---|
+| `http` | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]`: a request body that does not fit `T` answers 400 with the list of what is wrong. |
+| `queue`, `topic` | The other handlers of the queue or topic still get the message, and later messages are handled as usual. |
+| `schedule` | The handler runs again at its next time. |
+| a function given to `timer.*` or `process.spawn` (§6.11) | The task ends. `timer.interval` still starts the next one. |
+
+The log names the handler and the error, and for the first three kinds the trace
+records an error. The runtime does not try anything again: a message that a handler
+failed on is not delivered to it a second time.
 
 ### 3.7 Agents
 
@@ -488,16 +523,9 @@ without children a warning (`E0042`). The event log has a `:supervisor` event fo
 
 ### 3.10 Tests
 
-> **Status: landed (reconciled 2026-07-02, #279).** The 1.0 testing surface is
-> **scenario-scoped capability environments** — a `scenario` declares the complete capability
-> environment a tool may exercise as a nested
-> `capability tool.use(T) { capability <effect>(...) { implement(...) } }` tree, with `test` reserved
-> for pure unit tests (no effects). Everything below is implemented: parser/AST (#280), envelope
-> coverage of each tool's transitive effect summary (E0028, #281), the runtime resolution stack
-> (#282), transitive provider/test purity (E0029, #295), provider contracts (E0038, #295), and the
-> test-runner default policy + live-effect blocking (#283). The superseded `via` design is **not**
-> the 1.0 surface (and is a structured parse error). Design record:
-> `docs/design/scenario-capability-environments.md`.
+A `test` is a unit test of pure code and has no effects (`E0029`). A `scenario` tests code that
+has them, and declares what stands in for the outside world. A `golden` test replays a recorded
+trace.
 
 ```
 test_decl     = "test" string block
@@ -512,18 +540,82 @@ expect_block  = "expect" "{" assertion* "}"
 assertion     = "assert" expr
 ```
 
+A scenario has one `expect` block, and its items can be in any order.
+
+Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
+`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
+that is a statement follow the same rule. A call to a function of the module that can only give `true`
+is accepted, because that is how a function with asserts of its own ends.
+
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
-scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Because
+scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Each has a name
+of its own (`E0011`). Because
 `store`/`memory`/`event.log` are scenario-local under `skein test` (reset before each test, table
 above), `given` is the home for **seeding stateful fixtures** — e.g.
 `given { seeded: store.games.put(Game { ... })! }` pre-populates the scenario-local store the tool
 under test will read. Plain value bindings inside `expect` use ordinary `let`; `given` earns its
 place by making fixture-seeding declarative and visually separate from the assertions.
 
-A nested capability with an `implement` block uses that controlled (test-only, pure) provider; one
-with no `implement` block falls through to the test-runner default policy. A capability envelope holds
-at most one `implement` block. `implement` reuses the keyword tool bodies already use. There is no
-`via` form — a `via` after a capability is rejected with a fix pointing at the envelope form.
+**Stand-ins.** A capability in a scenario may hold one `implement` block, its *stand-in*. It answers
+the calls that need the capability, in place of the real service. Where it is written says whose
+calls it answers:
+
+- Directly in the scenario: the calls that the scenario makes itself, in `given`, in `expect`, in
+  the functions they use, and in the agents they start.
+- Inside `capability tool.use(T) { ... }`, the *envelope* of the tool `T`: the calls that `T` makes.
+
+```
+scenario "each part has its own ids" {
+  capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000aa")! } }
+  capability tool.use(Ids.New) {
+    capability uuid { implement() -> Uuid { Uuid.parse("00000000-0000-4000-8000-0000000000bb")! } }
+  }
+  expect { ... }                 -- uuid.new() here gives ...aa, and inside Ids.New ...bb
+}
+```
+
+A tool gets what its own envelope declares and nothing else. It does not get a stand-in that is
+written outside the envelope, because the scenario then would not show what the tool runs with. A tool
+that calls another one has the envelope of that one inside its own, and a tool that calls itself keeps
+its envelope. Work that is started with `process.spawn` or `timer` keeps the stand-ins of the code that
+started it.
+
+A stand-in answers for the target that its capability names, and for no other:
+`capability http.out("api.stripe.com") { ... }` answers for that host. Without a target it answers every
+call of its kind. For several hosts or models, write a capability for each. No two capabilities in one
+place can be for the same call: one for a host next to one for every host is an error (`E0052`), so
+which of them answers is never a question.
+
+**What must be declared (`E0028`).** Every tool that a scenario calls has an envelope. The envelope
+declares each host and model that the tool uses, each tool that it calls, and `uuid` and `instant`.
+A call counts wherever it is written, also in the functions of the module that the scenario or the tool
+uses, and in every phase of an agent that it starts. The effects that a scenario has itself need no declaration, with one exception: if it has a
+stand-in for a host or a model, it declares each other host or model that it calls. Only `llm.embed`
+needs none, because it does not ask a stand-in.
+
+**What is declared must count (`E0052`).** A capability or an envelope that no call can use is an error.
+A test would otherwise pass without the thing that its text says it depends on. It is an error when:
+
+- no call in its place is for it: the host or the model is another one, the tool is never called, or
+  the call is made in a tool and the stand-in is outside the envelope of that tool;
+- another one in the same place is for the same calls;
+- it is a stand-in for a model that is only used by `llm.embed`, which does not ask a stand-in;
+- it is an envelope that does not name its tool;
+- it is inside a capability that is not `tool.use`.
+
+A call that does not name its host, model or tool itself, but gets it from a variable, may be for any of
+them. So may the calls of a tool of another module, which the compiler does not see. The error waits until
+the module has none left but `E0028` and this one, because a call with a mistake in its name looks as if it
+were not there.
+
+A capability without an `implement` block gets the default of the test runner (below). A default never
+takes the place of a stand-in by accident: if there are stand-ins for some hosts or models, a call to
+one that is not declared next to them fails the test. A tool without an envelope does too. Where the
+compiler sees the call, it has already refused it (`E0028`). It does not see the calls of a tool of
+another module, or which host, model or tool a variable names.
+
+There is no `via` form: a `via` after a capability is rejected with a fix that points at the
+envelope.
 
 A provider replaces a specific effect, so its signature is fixed by the capability it controls and is
 checked at compile time (`E0038`, §4.3 rule 13): `uuid` providers are `implement() -> Uuid`, `instant`
@@ -627,6 +719,10 @@ unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
 
+A pattern gives each value a name of its own. The same name twice in one pattern
+is an error (`E0011`). It does not compare the two values. A guard does that:
+`Move(a, b) if a == b -> ...`.
+
 Match arms may carry a guard: `pattern if expr -> body`. The arm is selected
 only when the pattern matches **and** the guard evaluates to `true`; a failing
 guard falls through to the later arms. Guard expressions see the pattern's
@@ -651,11 +747,14 @@ exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
 
-In a guard, `&&` and `||` stop as soon as the answer is known. A guard may read a
-field of a value whose type is not known, such as a response body, and then a
-field that is not there crashes the `match`, as it does anywhere else. So check
-for it first: `k if k == "sale" && r.body.amount > 5 -> ...`. Outside a guard both
-sides of `&&` and `||` are always evaluated.
+`&&` and `||` stop as soon as the answer is known, in a guard and everywhere
+else. The left side is evaluated first. The right side is evaluated only when
+the left side does not decide the answer, so `x != 0 && 10 / x > 1` is `false`
+for `0`, and an effect or a `?` on the right happens only when it is reached.
+
+A guard may read a field of a value whose type is not known, such as a response
+body, and then a field that is not there crashes the `match`, as it does anywhere
+else. So check for it first: `k if k == "sale" && r.body.amount > 5 -> ...`.
 
 ### 3.12 Expression Termination
 
@@ -734,15 +833,15 @@ spec change.
 3. `match` arms must all return the same type. An arm that leaves an agent handler with `transition`, `stop` or `suspend` has no value, so it does not count.
 4. `match` on a closed type — an enum, `Bool`, `Result` (`Ok`/`Err`), or `Option` (`Some`/`None`) — must cover every case or include a `_` wildcard; a non-exhaustive match is a compile error (`E0021`/`E0024`), not a runtime crash.
 5. `!` can only be applied to `Result[T, E]` — produces `T`.
-6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test. In an agent handler it ends the agent with that error (§6.8).
+6. `?` can only be applied to `Result[T, E]` — the enclosing function must return `Result[_, E2]` with `E` compatible with `E2` (`E0023` otherwise). On `Ok(v)` the expression produces `v`; on `Err(e)` the **enclosing body exits immediately** with that `Err` — no following expression executes. In a `test`/`scenario`/`golden` body a propagated `Err` fails the test, and in a handler it makes the handler fail (§3.6). In an agent handler it ends the agent with that error (§6.8).
 7. `Option[T]` fields are not included in the `required` list of generated JSON schemas.
 8. Pipe `|>` threads the left expression as the first argument to the right function call.
 9. Call arguments are type-checked against the callee's declared parameters — local `fn` calls, stdlib calls, and the documented effect signatures (§6) alike; a wrong-typed argument is `E0020`. A `&fn` reference carries the referenced signature as a callable type, so a higher-order slot (`List.map`/`filter`/`reduce`, `process.spawn`/`timer` work bodies, ...) rejects a callback of the wrong arity, parameter type, or return type at compile time.
-10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`).
+10. Records are **nominal** (§3.11): `TypeName { ... }` is the one construction form, checked field-by-field, and a plain map literal never coerces to a record type (`E0020`). A map literal is a `Map[String, T]`, and the names in it are its keys: `Map.get({ a: 1 }, "a")` is `Some(1)`. The compiler does not know the type of a message or of what `memory.get` returns, so there it cannot report a map in the place of a record, and the program crashes when it reads a field. If the reader takes a record, publish or store `TypeName { ... }`.
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11).
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, and an unknown store-table method are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), and calling a non-function value are `E0020`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The invariant this preserves: **a program the analyzer accepts always generates valid Core Erlang that BEAM-compiles and loads** — no accepted program reaches an unbound Core variable.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a bare `Ok`/`Err` used as a value (the Result constructors must be called), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. The parameter of a handler is the one exception, for `req.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The invariant this preserves: **a program the analyzer accepts always generates valid Core Erlang that BEAM-compiles and loads** — no accepted program reaches an unbound Core variable.
 
 ### 4.4 Values as JSON
 
@@ -1238,6 +1337,27 @@ id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
 
+At most one run per key succeeds, on one node, until the key expires (after an
+hour, unless configured) or the VM restarts:
+
+| A run with the key before this one | This run |
+|---|---|
+| none, or it failed (§3.6) | goes on |
+| succeeded | is skipped. An HTTP request is answered with 200 `"already processed"` |
+| is still going on | fails. An HTTP request is answered with 409, so that the caller tries again |
+
+A handler may claim more than one key. If it is skipped at a later one, the ones before
+it are free again, because their work was not done.
+
+Claiming the key is atomic. For an HTTP handler, an answer with a status of 400 or
+more is a failure here too: the caller was told that it did not work, so a retry
+must not be skipped.
+
+This is not exactly-once processing. A run that fails halfway does not undo what it
+did before that, and the retry starts at the beginning. A key is a plain string that
+all handlers of a node share, so two handlers of one queue or topic need different keys:
+`idempotent("billing:${msg.id}")`.
+
 ### 6.10 Trace and Event Store
 
 All runtime events — effect spans, trace annotations, user-defined events (`event.log`), and memory state changes — are stored in a single unified event log. This enables querying, replay, and memory reconstruction from the event stream.
@@ -1281,8 +1401,8 @@ denial, exactly as for `timer.after`/`timer.interval`.
 The pool/group capability parameter is a scoped capability label (§3.2):
 the compiler threads it into each call and it appears on the trace span.
 Crashes in spawned tasks are isolated by the runtime supervisor and never
-take down the caller. Starting or resuming an agent needs `process.spawn` too
-(§6.8).
+take down the caller. A task whose function returns an `Err` crashes with it
+(§3.6). Starting or resuming an agent needs `process.spawn` too (§6.8).
 
 The optional `work` argument is a `&fn` reference to a zero-parameter
 function in the same module; the function runs inside the supervised
@@ -1370,17 +1490,17 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
 | E0001 | Syntax | error | Unexpected token |
-| E0002 | Syntax | error | Invalid string: unterminated string literal, an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
+| E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
-| E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition |
+| E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
 | E0015 | Tool | error | Duplicate short tool name in `capability tool.use` params |
 | E0016 | Name | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0017 | Capability | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and an option of a supervisor's child that is not written out) |
+| E0020 | Type | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments (§2.6), tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | Type | error | Non-exhaustive match on a `Bool` with no `_` wildcard (enum/`Result`/`Option` non-exhaustiveness is E0024) |
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -1388,7 +1508,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0025 | Type | error | Constraint annotation on wrong type |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
-| E0028 | Capability | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary (§3.10) |
+| E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
 | E0030 | Agent | error | Invalid phase transition |
 | E0031 | Agent | warning | Unreachable phase |
@@ -1408,7 +1528,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
-| W0001 | Warning | warning | Unused binding |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
+| E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
+| E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
+| E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
+| W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | Warning | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

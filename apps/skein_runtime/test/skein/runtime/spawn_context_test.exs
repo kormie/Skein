@@ -1,7 +1,7 @@
 defmodule Skein.Runtime.SpawnContextTest do
   @moduledoc """
-  Tests for scenario capability-context propagation across spawn boundaries
-  (#282). The context lives in the process dictionary, which does not cross a
+  Tests for scenario capability-context propagation across spawn boundaries.
+  The context lives in the process dictionary, which does not cross a
   process boundary, so these tests run the bound function in a *fresh* process
   (`Task.async/1`) and assert it observes the originating process's context.
   """
@@ -80,29 +80,31 @@ defmodule Skein.Runtime.SpawnContextTest do
     end
   end
 
-  describe "bind/1 — registered scenario envelopes" do
-    test "reinstalls the registry so a top-level tool.call resolves from spawned work" do
+  describe "bind/1 and tools" do
+    test "a tool that spawned work calls has its envelope" do
       envelope = %{tool: "Billing.Refund", providers: %{}}
-      CapabilityStack.register_envelopes(%{"Billing.Refund" => envelope})
+      in_tool = fn -> CapabilityStack.with_tool_envelope("Billing.Refund", &current/0) end
 
-      bound = SpawnContext.bind(fn -> CapabilityStack.registered_envelope("Billing.Refund") end)
+      bound =
+        CapabilityStack.with_envelope(%{nested: %{"Billing.Refund" => envelope}}, fn ->
+          SpawnContext.bind(in_tool)
+        end)
 
-      # The registry is process-scoped, so a bare fresh process starts empty.
-      assert in_fresh_process(fn -> CapabilityStack.registered_envelope("Billing.Refund") end) ==
-               nil
-
+      assert in_fresh_process(in_tool) == nil
       assert in_fresh_process(bound) == envelope
     end
+
+    defp current, do: CapabilityStack.current()
   end
 
   describe "bind/1 — production (no context)" do
     test "is a transparent no-op when no envelope or policy is active" do
       bound =
         SpawnContext.bind(fn ->
-          {CapabilityStack.snapshot(), CapabilityStack.snapshot_registry(), TestPolicy.snapshot()}
+          {CapabilityStack.snapshot(), TestPolicy.snapshot()}
         end)
 
-      assert in_fresh_process(bound) == {[], %{}, nil}
+      assert in_fresh_process(bound) == {[], nil}
     end
 
     test "still runs the wrapped work and returns its result" do

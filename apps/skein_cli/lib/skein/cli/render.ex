@@ -119,7 +119,8 @@ defmodule Skein.CLI.Render do
 
   # Quotes the fix, because the hint may be about something else: for a forbidden
   # phase change the hint repairs the code and only the fix widens the graph.
-  defp rules_note(%{code: code, fix_changes: :rules, fix_code: fix_code}) when code != "E0001" do
+  defp rules_note(%{code: code, fix_changes: :rules, fix_code: fix_code})
+       when code not in ["E0001", "E0002"] do
     [
       "note: #{name_fix(fix_code)} changes what the program is allowed to do, " <>
         "not the code. Get it approved first."

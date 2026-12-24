@@ -60,6 +60,8 @@ test "comparison operators" {
 }
 ```
 
+Only `assert` checks something. A comparison without it is a compile error (E0053), because the test would pass whatever the comparison gives.
+
 ## How Tests Compile
 
 Each `test` declaration compiles to:
@@ -152,24 +154,59 @@ module UserService {
 
 ## Scenario Tests
 
-Scenario tests provide structured BDD-style testing with explicit `given`/`expect` blocks. The `given` block establishes variable bindings, and the `expect` block contains assertions that run with those bindings in scope.
+A `test` is for pure code. A `scenario` is for code that reaches the outside world: a server, a model, the clock. It says what stands in for that world, so the test needs no network and gives the same result every time.
 
-### Syntax
+```skein
+module Weather {
+  capability http.out("weather.example")
 
-```
-scenario "<description>" {
-  given {
-    <name>: <expr>
-    ...
+  fn advice(city: String) -> String {
+    match http.get("https://weather.example/rain/${city}") {
+      Ok(_) -> "Take an umbrella"
+      Err(_) -> "Look out of the window"
+    }
   }
-  expect {
-    assert <expr>
-    ...
+
+  scenario "it rains in Bergen" {
+    capability http.out("weather.example") {
+      implement(req: HttpRequest) -> Result[HttpResponse, HttpError] {
+        Ok(HttpResponse { status: 200, body: {}, headers: {} })
+      }
+    }
+    expect { assert advice("Bergen") == "Take an umbrella" }
+  }
+
+  scenario "the weather service does not answer" {
+    capability http.out("weather.example") {
+      implement(req: HttpRequest) -> Result[HttpResponse, HttpError] { Err(HttpError.Timeout) }
+    }
+    expect { assert advice("Bergen") == "Look out of the window" }
   }
 }
 ```
 
-### Example
+The `implement` block is the *stand-in*. The program runs as it is, and only the call to `weather.example` gets its answer from the stand-in. The second scenario tests what your users see when the service is down, which is hard to try against a real one.
+
+Four capabilities take a stand-in:
+
+| Capability | The stand-in |
+|------------|--------------|
+| `http.out("host")` | `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]` |
+| `model("provider", "model")` | `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]` |
+| `uuid` | `implement() -> Uuid` |
+| `instant` | `implement() -> Instant` |
+
+A stand-in answers for the host or model that it names. For several, write one for each: the compiler tells you which one you forgot (E0028). A stand-in that no call uses is a compile error too (E0052), so a slip in the name of a host cannot hide.
+
+Without a stand-in, `uuid`, `instant` and `model` have a fixed answer in a test, and an HTTP call fails the test. `skein test --allow-live http.out:weather.example` lets it through.
+
+### Testing a tool
+
+A tool runs with what its own *envelope* declares, `capability tool.use(T) { ... }`. A stand-in for a call that the tool makes goes in there. One that is written directly in the scenario is for the calls that the scenario and its functions make. The compiler tells you what an envelope lacks (E0028). There is an example in [Capabilities and Tools](/Skein/language/capabilities-and-effects/#capabilities-and-tools).
+
+### Values with a name
+
+`given` holds values that `expect` can use. It is also the place to fill a store before the test, because it runs first:
 
 ```skein
 module RefundService {
@@ -191,13 +228,27 @@ module RefundService {
 }
 ```
 
-The `given` variables (`amount`, `rate`) are accessible in the `expect` block. The scenario compiles to a test function just like `test` — it appears in `__tests__/0` with `kind: :scenario`.
+### Syntax
 
-### When to Use Scenarios
+```
+scenario "<description>" {
+  capability <kind>(<target>) {
+    implement(<params>) -> <type> { <body> }
+  }
+  given {
+    <name>: <expr>
+    ...
+  }
+  expect {
+    assert <expr>
+    ...
+  }
+}
+```
 
-- Testing with explicit, named inputs for readability
-- BDD-style specifications where setup and assertions are cleanly separated
-- Anything with effects, such as calling a tool or starting an agent. An agent that a scenario starts is stopped when the scenario ends, and the scenario cannot wait for its phases. See [Testing Agents](/Skein/language/agents/#testing-agents)
+A scenario has one `expect` block. The capabilities and `given` can be left out. It compiles to a test function just like `test`, and appears in `__tests__/0` with `kind: :scenario`.
+
+An agent that a scenario starts gets the stand-ins of the scenario. It is stopped when the scenario ends, and the scenario cannot wait for its phases. See [Testing Agents](/Skein/language/agents/#testing-agents).
 
 ## Golden Tests
 

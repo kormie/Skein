@@ -5,7 +5,7 @@ contact_links:
     about: Guides, language tour, runtime reference, and the quickstart.
   - name: Roadmap (known gaps)
     url: https://kormie.github.io/Skein/roadmap/overview/
-    about: Check here first — alpha-known limitations are tracked on the roadmap.
+    about: Check here first. The roadmap lists what is known not to work.
   - name: Language specification
     url: https://github.com/kormie/Skein/blob/main/docs/SKEIN_SPEC.md
     about: The complete Skein language spec.

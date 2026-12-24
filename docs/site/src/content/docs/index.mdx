@@ -1,130 +1,63 @@
 ---
-title: Skein Language
-description: A BEAM language designed for humans to build agent services, and for agents to write code in.
+title: Skein
+description: An experiment. A small language that says what an AI agent's code may do, and refuses the rest.
 template: splash
 hero:
-  tagline: A new programming language that compiles to BEAM bytecode, designed for building cloud services where AI agents are first-class constructs.
+  tagline: A small language that says what an AI agent's code may do, and refuses the rest. An experiment, on the Erlang VM.
   actions:
-    - text: Get Started
-      link: /Skein/getting-started/overview/
-    - text: Language Guide
-      link: /Skein/language/syntax/
+    - text: Ten minutes with Skein
+      link: /Skein/getting-started/quickstart/
+    - text: What it doesn't do
+      link: /Skein/roadmap/overview/#known-gaps
       variant: minimal
 ---
 
-## What is Skein?
+You write down which hosts, tables, tools and models a service may use, and which step of an agent may follow which. The compiler refuses code that goes outside those lists, and the runtime checks again. Every agent is an Erlang process of its own.
 
-Skein is a programming language that compiles to BEAM bytecode and runs on the Erlang VM (OTP). It is co-optimized for two audiences: **humans who read and review code**, and **LLM agents who generate and modify code**.
+## Watch it refuse something
 
-The language sits at the intersection of three ideas:
-
-1. **The BEAM/OTP runtime** provides battle-tested concurrency, fault tolerance, and distribution — exactly what long-running agent processes need.
-2. **An integrated platform model** with trace-driven development and the "service as the unit of work" philosophy.
-3. **Agent-writability as a first-class design constraint** — a language whose entire spec fits in an LLM context window, with maximally regular syntax and a type system that doubles as a contract language for tool calling.
-
-## Current Status
-
-The full compilation pipeline is operational. You can write `.skein` files, compile them to BEAM bytecode, and run them — including making real LLM calls to Claude with full tracing.
-
-**What works today:**
-
-- **A compact construct set** — modules, functions, types, enums, agents, tools, supervisors, handlers (HTTP/queue/schedule), tests (plus `scenario` and `golden` trace tests), pattern matching, pipes, capabilities
-- **Full type system** — type checking, type inference (field access resolves types), JSON schema derivation, constraint annotations
-- **Capability enforcement** — compile-time and runtime checking for both modules and agents across all subsystems (HTTP, store, memory, LLM, tools)
-- **Production LLM backend** — Anthropic integration with `llm.chat`, `llm.json`, and `llm.stream`, with token-level usage tracking
-- **Rich traces** — every effect call produces structured trace spans with timing, outcome, and token usage
-- **Agent state machines** — `gen_statem`-based agents with compile-time phase transition verification
-- **CLI tooling** — `skein new`, `compile`, `build`, `test`, `run`, and `trace`, plus `agents` (AGENTS.md scaffolding), `mcp` (MCP server for coding agents), `lsp`, `completions`, `version`, and `help`
-- **Editor support** — VS Code extension with syntax highlighting, snippets, and full LSP (diagnostics, hover, go-to-definition, completions)
-
-An extensive suite of unit, integration, and property-based tests passes clean across all four apps (compiler, runtime, CLI, LSP).
-
-## Quick Example
+A refund agent asks a model about a ticket. A person must approve before money moves, so four lines of the program give the model's step no arrow to the refund:
 
 ```skein
-module Hello {
-  fn greet(name: String) -> String {
-    "Hello, ${name}!"
-  }
-
-  fn add(a: Int, b: Int) -> Int {
-    a + b
-  }
-
-  fn classify(n: Int) -> String {
-    match n > 0 {
-      true  -> "positive"
-      false -> "non-positive"
-    }
-  }
+enum Phase {
+  Analyze -> [Review, Denied]
+  Review -> [Refund, Denied]
+  Refund -> []
+  Denied -> []
 }
 ```
 
-Check the file — no Erlang or Elixir install required:
+`Analyze` asks the model. `Review` waits for a person. No arrow leads from `Analyze` to `Refund`.
 
-```bash
-skein compile hello.skein
-# → Checked Skein.User.Hello, wrote nothing.
+A coding agent writes the shortcut. The model said approve, so refund it:
+
+```diff
+   on phase(Phase.Analyze) -> {
+     ...
+     match String.trim(advice) {
++      "approve" -> transition(Phase.Refund)
+       "deny" -> transition(Phase.Denied)
 ```
 
-Scaffold a full project with tests, build everything, and start a server:
-
-```bash
-skein new my-service
-cd my-service
-skein build
-skein test
-skein run
-
-# in a second terminal
-curl http://localhost:4000/hello/World
-# → {"greeting":"Hello, World!"}
+```text
+$ skein compile refund_agent.skein
+Error: refund_agent.skein:45: Invalid transition: Phase.Analyze cannot transition to Phase.Refund. Allowed targets: [Review, Denied]
+  hint: Go to an allowed phase instead: Review, Denied
+  note: `Analyze -> [Review, Denied, Refund]` changes what the program is allowed to do, not the code. Get it approved first.
 ```
 
-## LLM Demo — Real Claude Calls with Traces
+The note at the end matters most. There are two ways to make this program compile: change the code, or change the rule. Skein says which one a suggestion is, and none of its tools changes a rule in your program by itself.
 
-Skein modules can declare LLM capabilities and make type-checked, traced calls to Claude. Save this as `demo.skein`:
+## What that is worth
 
-```skein
-module Demo {
-  capability http.in
-  capability model("anthropic", "claude-opus-4-8")
+The graph controls the order and nothing more. The wait in `Review` is ordinary code, and the compiler doesn't check that it's there. It can't tell if a decision is right either. How much a language can promise here is the question behind the whole project.
 
-  fn greet(name: String) -> String {
-    llm.chat("claude-opus-4-8", "You are friendly.", "Say hello to ${name} in one sentence.")!
-  }
+## Is it ready?
 
-  fn classify(text: String) -> String {
-    llm.chat("claude-opus-4-8", "Answer with one word.", "Classify this as positive or negative: ${text}")!
-  }
+No, and it isn't trying to be. Skein is an experiment. It runs and it is tested, but anything may change, data in memory is lost on a restart, and [it has holes](/Skein/roadmap/overview/#known-gaps) that are written down. Please don't run a business on it.
 
-  handler http GET "/greet/:name" (req) -> {
-    let greeting = greet(req.params.name)
-    respond.json(200, { greeting: greeting, sentiment: classify(greeting) })
-  }
-}
-```
+## Argue with it
 
-A `skein.toml` next to it names the backend. Without it, every model call returns canned test text:
+The [README](https://github.com/kormie/Skein#readme) has a version of this agent that you can run, what I learned, related work, and five questions I can't answer alone. If you build agents, compilers or anything on Erlang, [tell me where it breaks](https://github.com/kormie/Skein/issues/new/choose).
 
-```toml
-[llm]
-backend = "anthropic"
-```
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-skein run demo.skein
-
-# in a second terminal
-curl http://localhost:4000/greet/Ada
-skein trace --kind llm
-```
-
-```
-Traces (2):
-  2026-01-15T09:30:14.902Z [llm] chat claude-opus-4-8 ok (1244.0ms)
-  2026-01-15T09:30:12.076Z [llm] chat claude-opus-4-8 ok (387.0ms)
-```
-
-Every LLM call is capability-gated (the module must declare `capability model(...)`), type-checked, and automatically traced with token usage.
+Models can read all of this at [llms.txt](/Skein/llms.txt).

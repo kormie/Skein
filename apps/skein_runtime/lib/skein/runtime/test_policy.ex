@@ -29,6 +29,8 @@ defmodule Skein.Runtime.TestPolicy do
   state, not a block.
   """
 
+  alias Skein.Runtime.Capability
+
   @key {__MODULE__, :policy}
 
   # The deterministic instant base; each call steps one second further.
@@ -82,6 +84,14 @@ defmodule Skein.Runtime.TestPolicy do
       %{allow: allow} -> not allowed?(allow, effect_key, scope)
     end
   end
+
+  @doc """
+  True when the person who runs the tests allowed this effect to go live, with
+  `--allow-live`. Outside a policy this is always false.
+  """
+  @spec allows_live?(String.t(), scope() | nil) :: boolean()
+  def allows_live?(effect_key, scope) when is_binary(effect_key),
+    do: active?() and not block_live?(effect_key, scope || :all)
 
   @doc "Produces the next deterministic test UUID (`...-0000000000NN`, from 1)."
   @spec next_uuid() :: binary()
@@ -187,9 +197,13 @@ defmodule Skein.Runtime.TestPolicy do
     case Map.get(allow, effect_key) do
       :all -> true
       nil -> false
-      %MapSet{} = set -> scope != :all and MapSet.member?(set, scope)
+      %MapSet{} = set -> scope != :all and Enum.any?(set, &same_scope?(effect_key, &1, scope))
     end
   end
+
+  # The same rule as for the capability of the effect
+  defp same_scope?("http.out", allowed, scope), do: Capability.same_host?(allowed, scope)
+  defp same_scope?(_effect, allowed, scope), do: allowed == scope
 
   defp bump(counter) do
     case Process.get(@key) do

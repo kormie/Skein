@@ -117,12 +117,12 @@ fn add(a: Int, b: Int) -> Int {
 Generates:
 
 ```erlang
-'add'/2 = fun (A, B) ->
-  call 'erlang':'+'(A, B)
+'add'/2 = fun (V_a, V_b) ->
+  call 'erlang':'+'(V_a, V_b)
 ```
 
 The generator:
-1. Creates parameter variables (snake_case -> CamelCase)
+1. Creates parameter variables (`V_` before the name)
 2. Builds a scope map from parameter names to Core Erlang variables
 3. Recursively generates the body expression
 4. Wraps in `:cerl.c_fun/2`
@@ -144,10 +144,10 @@ The generator:
 `"Hello, ${name}!"` compiles to an iolist passed to `erlang:iolist_to_binary/1`:
 
 ```elixir
-# Build the iolist: ["Hello, ", Name, "!"]
+# Build the iolist: ["Hello, ", V_name, "!"]
 parts = [
   :cerl.abstract("Hello, "),
-  :cerl.c_var(:Name),
+  :cerl.c_var(:V_name),
   :cerl.abstract("!")
 ]
 iolist = :cerl.make_list(parts)
@@ -167,7 +167,7 @@ This approach was chosen over binary construction (`<<>>`) because:
 
 ### Binary Operations
 
-Binary ops compile to `erlang` BIF calls (division is special-cased; see the footnote below):
+Binary ops compile to `erlang` BIF calls (division, `&&` and `||` are special-cased; see the footnotes below):
 
 ```elixir
 # a + b
@@ -188,10 +188,14 @@ Operator mapping:
 | `>` | `:>` |
 | `<=` | `:"=<"` |
 | `>=` | `:>=` |
-| `&&` | `:and` |
-| `\|\|` | `:or` |
+| `&&` | `case`, then `:and`\*\* |
+| `\|\|` | `case`, then `:or`\*\* |
 
 \* Division does not compile to a single BIF call. The generator binds both operands, then emits a `case` on `erlang:is_float/1` of either operand: if either is a float, it calls `erlang:'/'` (float division); otherwise it calls `erlang:div` (integer division). So `7 / 2` is `3` while `7.0 / 2` is `3.5`.
+
+\*\* `&&` and `||` stop as soon as the answer is known, so the generator emits a `case` on the left operand and puts the right operand in the clause that needs it. The BIF is called only to check that a value whose type is not known is a `Bool`.
+
+The operands of every operator are bound to variables before the BIF is called. The Erlang compiler expects that: it removes the `try` around a comparison whose operands it takes for plain values, and that `try` is what makes `?` leave the function.
 
 ### Let Bindings
 
@@ -204,7 +208,7 @@ Compiles to:
 
 ```elixir
 :cerl.c_let(
-  [:cerl.c_var(:X)],        # bound variable
+  [:cerl.c_var(:V_x)],        # bound variable
   generate_expr(value),       # value expression
   generate_expr(body)         # body where variable is in scope
 )
@@ -270,7 +274,8 @@ Variant constructors lower to the same shapes the pattern side matches:
 Zero-field variants are **bare atoms**, not 1-tuples, so constructions
 round-trip through `match` arms (`Active -> ...` compiles to the atom
 pattern `:active`). Variant names are snake_cased (`ChargeSucceeded` ->
-`:charge_succeeded`).
+`:charge_succeeded`), except `True`, `False`, `Nil` and `Error`: in lower case
+they would be a Bool, null or an `Err`.
 
 The analyzer validates constructions before codegen runs: unknown variants
 (E0010, with a closest-name `fix_code`), wrong arity, wrong argument types,
@@ -311,28 +316,18 @@ exports the schemas of its own enums as `__enums__/0`. The runtime looks a varia
 up in the enums of all the modules that are loaded.
 
 An HTTP handler that ends in a value instead of `respond.*` passes that value to
-`Skein.Runtime.Handler.response/2`, again with its schema.
+`Skein.Runtime.Handler.response/2`, again with its schema. An `Err` stays an `Err`
+there, and makes the handler fail.
 
 ## Variable Naming
 
-Skein snake_case variables are converted to Core Erlang CamelCase:
+A Skein variable keeps its name, with `V_` in front:
 
 ```elixir
-defp var_name(name) when is_binary(name) do
-  name
-  |> String.split("_")
-  |> Enum.map(&String.capitalize/1)
-  |> Enum.join()
-  |> String.to_atom()
-end
+defp var_name(name) when is_binary(name), do: String.to_atom("V_" <> name)
 ```
 
-| Skein | Core Erlang |
-|-------|------------|
-| `x` | `X` |
-| `name` | `Name` |
-| `my_var` | `MyVar` |
-| `ticket_id` | `TicketId` |
+So two names are always two variables, `a` and `_a` too, and a variable of the program never has the name of one that the generator makes for itself.
 
 ## Temporary Variables
 
@@ -365,7 +360,7 @@ When the code generator encounters a call to a known stdlib module like `String.
 String.upcase(name)
 
 -- Compiles to (Core Erlang):
-call 'Elixir.Skein.Runtime.Stdlib.String':'upcase'(Name)
+call 'Elixir.Skein.Runtime.Stdlib.String':'upcase'(V_name)
 ```
 
 The mapping from Skein module names to Elixir runtime modules:
@@ -538,6 +533,8 @@ idempotent("process-order-123")
 -- Compiles to:
 call 'Elixir.Skein.Runtime.Idempotent':'check!'("process-order-123")
 ```
+
+The call claims the key. Whether the key stays is decided by the dispatcher, which knows if the handler failed.
 
 ### Generic effect compilation
 

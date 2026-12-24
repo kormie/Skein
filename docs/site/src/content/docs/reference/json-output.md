@@ -1,15 +1,13 @@
 ---
 title: JSON Output (--json)
-description: The stable, versioned JSON envelope emitted by skein compile, build, test, and trace under --json — the machine-readable agent contract for Skein tooling.
+description: The JSON that skein compile, build, test and trace print with --json, for coding agents and scripts.
 ---
-
-**Status:** stable from v1.0.0 onward (governed by [Stability & Versioning](/Skein/reference/stability/)).
 
 `skein compile`, `skein build`, `skein test`, and `skein trace` accept a
 `--json` flag that replaces their human-readable output with a single
-machine-readable JSON document on stdout. This is the contract coding agents
-and CI scripts should parse — the plain text format is for humans and is not
-a stable interface.
+machine-readable JSON document on stdout. Coding agents and CI scripts should
+read this and not the plain text, which is for people. Like the rest of Skein it
+[can change](/Skein/reference/stability/), so check the `schema` field.
 
 The flag is presentation-only: it never changes what a command *does*, only how
 the result is reported. It may appear anywhere in the argument list
@@ -31,7 +29,7 @@ newline, with the same three top-level keys:
 
 | Key | Type | Meaning |
 |-----|------|---------|
-| `schema` | string | Identifies the payload shape and its version: `skein.compile/v1`, `skein.build/v1`, `skein.test/v1`, `skein.trace/v1`. The `/vN` suffix is bumped only on a breaking change to `data`; additive fields do not bump it. |
+| `schema` | string | Identifies the payload shape and its version: `skein.compile/v1`, `skein.build/v1`, `skein.test/v1`, `skein.trace/v1`. The number goes up when `data` changes in a way that breaks a reader. New fields do not raise it. |
 | `ok` | boolean | The machine success signal. `true` means the command succeeded with nothing to fix. The process **exit code mirrors this**: `0` when `ok` is `true`, `1` otherwise — so a script can branch on either. |
 | `data` | object | Command-specific payload, documented below. |
 
@@ -174,7 +172,7 @@ with `count: 0`). When the project has no `.skein/events.db`, the result is a
 }
 ```
 
-Each span is projected down to a **fixed, stable field set** — `time`, `kind`,
+Each span is projected down to a **fixed field set** — `time`, `kind`,
 `method`, `target`, `url`, `status`, `outcome`, `duration_us` — so arbitrary recorded
 payloads never leak into (or break) the contract. Fields a given span does not
 carry are omitted, so every span kind renders without a fixed key set; only
@@ -199,7 +197,7 @@ structured [`Skein.Error`](/Skein/compiler/errors/) — the same JSON the
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `code` | string | Stable diagnostic code, e.g. `E0020`, `W0002`. |
+| `code` | string | The diagnostic code, e.g. `E0020`, `W0002`. |
 | `severity` | string | `"error"` or `"warning"`. |
 | `message` | string | Human-readable description. |
 | `location` | `{ file, line, col }` | Where the diagnostic applies. |

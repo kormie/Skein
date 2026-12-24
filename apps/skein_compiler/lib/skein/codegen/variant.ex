@@ -8,10 +8,11 @@ defmodule Skein.CodeGen.Variant do
   check in the analyzer must all agree on this, so it lives in one place.
   """
 
-  # `True`, `False` and `Nil` keep their capital. Lowered, they would be the
+  # These keep their capital. Lowered, `True`, `False` and `Nil` would be the
   # atoms for true, false and null, and a value could no longer be told apart
-  # from a Bool.
-  @reserved ~w(True False Nil)
+  # from a Bool. `Error(e)` would be the same tuple as `Err(e)`, and a handler
+  # that ends in one would count as failed.
+  @reserved ~w(True False Nil Error)
 
   @doc """
   Returns the atom for a variant name. Takes `"Active"` or `"Status.Active"`.

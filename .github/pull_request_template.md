@@ -20,4 +20,4 @@
 - [ ] `docs/SKEIN_SPEC.md` / `docs/ARCHITECTURE.md` updated if behavior changed
 - [ ] Docs site (`docs/site/`) updated if user-facing
 - [ ] `CHANGELOG.md` entry if this ships in a release
-- [ ] `docs/ROADMAP.md` item checked off / re-scoped if this closes a roadmap issue
+- [ ] `docs/ROADMAP.md` and its copy on the site updated if this closes a known gap or opens one

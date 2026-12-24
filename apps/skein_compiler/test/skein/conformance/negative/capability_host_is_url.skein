@@ -1,0 +1,10 @@
+-- expect: E0048
+-- A capability names a host, so a URL would never match a call. The fix is the
+-- host alone, and the call below is not reported as well.
+module CapabilityHostIsUrl {
+  capability http.out("https://api.example.com/v1")
+
+  fn fetch() -> Result[HttpResponse, HttpError] {
+    http.get("https://api.example.com/v1/users")
+  }
+}

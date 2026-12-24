@@ -220,7 +220,9 @@ defmodule Skein.Runtime.Llm do
   # deterministic test backend stays allowed so offline tests run without setup.
   defp resolve_backend(model) do
     cond do
-      match?({:implement, _}, CapabilityStack.resolve("model")) ->
+      # Also when only other models have a stand-in: the backend then refuses the
+      # call, after the program's own permission check.
+      CapabilityStack.resolve("model", model) != :no_provider ->
         Skein.Runtime.Llm.ProviderBackend
 
       Replay.active?() ->

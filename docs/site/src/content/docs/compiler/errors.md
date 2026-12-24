@@ -13,7 +13,7 @@ This is a core feature of the language -- when an AI agent generates Skein code 
 
 ```elixir
 %Skein.Error{
-  code: "E0001",                   # Stable error code
+  code: "E0001",                   # The error code
   severity: :error,                # :error or :warning
   message: "Unexpected token '}'", # Human-readable description
   location: %{                     # Where in the source
@@ -34,7 +34,7 @@ This is a core feature of the language -- when an AI agent generates Skein code 
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `code` | String | Stable identifier for the error category (e.g., `"E0001"`) |
+| `code` | String | Identifies the kind of error (e.g., `"E0001"`) |
 | `severity` | Atom | `:error` (compilation fails) or `:warning` (compilation proceeds) |
 | `message` | String | Human-readable description of the problem |
 | `location` | Map | Source file, line number, column number |
@@ -78,8 +78,8 @@ two is wrong. If a tool always changes the rule, every error goes away, and so d
 the protection that the rule gave.
 
 - `skein compile` adds a `note:` line to an error whose fix changes the rules. A
-  syntax error (E0001) has no note, because a declaration that is not finished is
-  not a rule yet.
+  syntax error (E0001, E0002) has no note, because a declaration that is not finished
+  is not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the
   others it returns `{:refused, :rules}`, and the caller passes `allow: :rules`
   once a person has agreed. An edit with no label is always refused.
@@ -97,6 +97,17 @@ allowed, and only `fix_code` has the wider arrow.
 A character that Skein does not use, such as `#`, has no `fix_code`. It may be all
 that keeps a rule out of the program: without the `#`, `# capability http.out` is a
 real capability. Only a `;` at the end of a line has a fix that deletes it.
+
+A string that lacks its closing quote (E0002) is reported where it starts: at the first
+string that is still open at the end of its line. If one more quote does not make the rest
+of the file readable, something else is wrong too, and that may be reported first.
+
+The fix puts the quote at the end of that line. There is no fix when that is likely to be
+wrong: when the program does not parse with the quote there, when nothing follows the
+quote on its line, when another string is on the line, or when what follows looks like
+code: an operator, a closing bracket, a comma at the end, or a comment. There is also none
+when more than one string is open at the end of its line, because a string may go on over
+more lines.
 
 ## JSON Serialization
 
@@ -139,7 +150,7 @@ The compiler's `with` chain short-circuits on the first error list.
 
 ## Error Code Reference
 
-All error codes are aligned with the language specification. Agents can rely on stable codes for automated error handling.
+The language specification has the same codes. A [snapshot test](/Skein/reference/stability/#snapshots-of-the-public-surface) makes sure that none of them changes by accident.
 
 ### Syntax Errors
 
@@ -153,9 +164,10 @@ All error codes are aligned with the language specification. Agents can rely on 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, or unknown store-table method |
-| E0011 | error | Duplicate definition |
+| E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
+| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
+| E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
 ### Capability Errors
 
@@ -166,9 +178,11 @@ All error codes are aligned with the language specification. Agents can rely on 
 | E0014 | error | Tool name not declared |
 | E0015 | error | Duplicate tool short name |
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
-| E0028 | error | Scenario capability envelope missing/incomplete: a tool the scenario calls has no `capability tool.use(T)` envelope, or the envelope does not cover the tool's transitive effect summary |
+| E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
 | E0044 | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` |
+| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
+| E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
 
@@ -192,7 +206,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, and an option of a supervisor's child that is not written out) |
+| E0020 | error | Type mismatch (including wrong argument counts or types for fn, stdlib, effect, and fn-typed-variable calls, an `emit` where a value is needed, wrong-shape callbacks in higher-order slots, interpolation in string patterns, non-scalar interpolation segments, tool `implement` bodies vs the `Result[output, error]` contract, provider bodies vs their declared return, a bare fn name used as a value, calling a non-function value, `x.name(...)` where `x` has no functions of its own, and an option of a supervisor's child that is not written out) |
 | E0021 | error | Non-exhaustive match |
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
@@ -216,7 +230,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |
-| E0046 | error | Starting an agent that has no `on start` handler |
+| E0046 | error | Starting an agent that has no `on start` handler, also as the child of a supervisor |
 
 ### Supervisor Errors
 
@@ -228,11 +242,17 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
 | E0047 | error | A child of a supervisor is not an agent of this module |
 
+### Test Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+
 ### Warnings
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| W0001 | warning | Unused binding |
+| W0001 | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | warning | Unused capability |
 | W0003 | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |
 | W0004 | warning | Enum match covers only specific values of a variant (add a binding arm or wildcard) |

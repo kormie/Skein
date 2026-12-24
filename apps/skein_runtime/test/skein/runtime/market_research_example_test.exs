@@ -184,10 +184,18 @@ defmodule Skein.Runtime.MarketResearchExampleTest do
   end
 
   # Stands in for https://api.research.example, which does not exist. The permission
-  # check still runs, so a call to an undeclared host never gets here.
+  # check still runs, so a call to an undeclared host never gets here. HTTP is called
+  # by the tools and a model by the agent, so each stand-in is where its call is.
   defp with_providers(providers, fun) do
-    providers = Map.merge(%{"http.out" => &research_api/1}, providers)
-    CapabilityStack.with_envelope(%{providers: providers}, fun)
+    {http, providers} = Map.pop(providers, "http.out", &research_api/1)
+
+    tools =
+      for tool <- ["SearchMarket", "AnalyzeCompetitor", "GenerateSwot"], into: %{} do
+        name = "Research." <> tool
+        {name, %{tool: name, providers: %{"http.out" => http}}}
+      end
+
+    CapabilityStack.with_envelope(%{providers: providers, nested: tools}, fun)
   end
 
   defp research_api(%{method: "POST", url: "https://api.research.example" <> path, body: json}),

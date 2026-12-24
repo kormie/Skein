@@ -567,6 +567,28 @@ defmodule Skein.Integration.JsonBoundariesTest do
     end
   end
 
+  # As the same tuple, the runtime could not tell them apart: a handler that ends
+  # in an `Err` failed, and one that ends in an `Error` did not.
+  test "a variant called Error is not an Err" do
+    mod =
+      compile!("""
+      module Outcomes {
+        enum Outcome { Err(code: Int) Error(code: Int) }
+        fn error() -> Outcome { Outcome.Error(1) }
+        fn name(outcome: Outcome) -> String {
+          match outcome {
+            Outcome.Err(_) -> "Err"
+            Outcome.Error(_) -> "Error"
+          }
+        }
+        fn both() -> List[String] { [name(Outcome.Err(1)), name(Outcome.Error(1))] }
+      }
+      """)
+
+    assert mod.both() == ["Err", "Error"]
+    refute match?({:error, _}, mod.error())
+  end
+
   # Both enums have `Pending`, and they write it differently. The JSON is only
   # right if the type of the value was not lost on the way.
   describe "a value keeps its type" do
@@ -643,7 +665,10 @@ defmodule Skein.Integration.JsonBoundariesTest do
         }
         """)
 
-      for {{expression, json}, index} <- expressions, path <- ["respond", "end"] do
+      # A handler that ends in an `Err` failed, so that one is no answer.
+      for {{expression, json}, index} <- expressions,
+          path <- ["respond", "end"],
+          {path, expression} != {"end", "Result.err(Stage.Pending)"} do
         assert {expression, post(mod, "/#{path}/#{index}", %{})} ==
                  {expression, {200, Jason.decode!(json)}}
       end

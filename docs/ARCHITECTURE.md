@@ -163,8 +163,9 @@ The effect surface the analyzer checks against is not hand-maintained: `Skein.Ef
 contract, and builtin error enum. The analyzer's effect tables and codegen's dispatch
 maps are derived from it, the spec §6 signature lines are drift-tested against it in
 both directions, and the runtime ABI matrix pins each method's live shapes — so
-analyzer/spec/runtime drift is a CI failure, not a doc bug. Since Wave F (#332) the
-registry itself is pinned by a frozen vector (`conformance/freeze/effect_abi.json`).
+analyzer/spec/runtime drift is a CI failure, not a doc bug. A snapshot
+(`conformance/freeze/effect_abi.json`) records the registry itself, so that a change to it
+is on purpose and shows in the diff.
 
 The analyzer runs multiple passes (the pass groups live in submodules since #315:
 `Skein.Analyzer.Purity`, `.Capabilities`, `.AgentChecks`, `.Warnings`):
@@ -188,24 +189,26 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - Check `match` exhaustiveness (all enum variants covered; guarded arms don't count as coverage)
 - Validate `!` and `?` operators are used on `Result` types
 - Validate constraint annotations against field types (`@min` only on numeric, etc.)
+- Reject a Bool that is a statement of its own in a test, where nothing checks it (E0053, `Skein.Analyzer.Assertions`)
 
 **Pass 3: Capability checking**
 - Find every effect call in every declaration (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, and the rest of the registry)
 - For each one, verify that the module or agent declares a capability of the kind it needs (E0012)
 - When the call spells out its target (a host, model, topic, queue, or tool name), verify that a declaration covers it (E0013, E0014). The rule is the runtime's own, and a property test compares the two. Other targets are left to the runtime
-- A declaration of a kind that does not exist is rejected before the first pass (E0044). Every pass then reads it as the closest real kind, so one misspelled kind is one error
+- A declaration of a kind that does not exist (E0044), or limited to a target that no call can name (E0048), is rejected before the first pass. Every pass then reads it as its fix would leave it, and a target that has no fix as any target, so that one mistake is one error
 
 **Pass 4: Transition checking (agents only)**
 - Extract phase enum with transition declarations
 - For each `transition(Phase.X)` call in an `on phase(Phase.Y)` handler, wherever it is, verify `X` is in `Y`'s transition list
 - Warn on unreachable phases
 
-**Finding effects.** Four checks need to know where a program calls effects: capability
+**Finding effects.** Five checks need to know where a program calls effects: capability
 checking, the unused-capability warning (W0002), the purity of `test` bodies and providers
-(E0029), and scenario envelopes (E0028). All four ask `Skein.Analyzer.Effects`, which walks
-the tree with `Skein.AST.children/1`. That function has one clause per AST struct and no
-fallback, so a new struct without a clause raises instead of hiding the effects inside it.
-A test lists every struct in `Skein.AST` and checks each one.
+(E0029), what a scenario declares (E0028, E0052), and the warning about an unused value in
+`given` (W0001). All five ask `Skein.Analyzer.Effects`, which walks the tree with
+`Skein.AST.children/1`. That function has one clause per AST struct and no fallback, so a new
+struct without a clause raises instead of hiding the effects inside it. A test lists every
+struct in `Skein.AST` and checks each one.
 
 **Nested agents.** Agents declared inside a module are analyzed with the
 full agent pass suite using an env enriched with the module's types, enums,
@@ -365,24 +368,26 @@ end
 
 Every runtime effect wrapper (HTTP, store, memory, LLM, tool) calls `Capability.check!/3` before executing.
 
-**Scenario-scoped capability environments (`Skein.Runtime.CapabilityStack`, #282).** A `scenario`
-that tests a tool declares the complete capability environment the tool may exercise, as a nested
-`capability tool.use(T) { capability <effect>(...) { implement(...) -> T { ... } } }` tree (replacing
-the superseded `via` design). The compiler lowers each `implement` provider block to a closure and
-the scenario test fn registers a per-tool envelope map (`CapabilityStack.register_envelopes/1`)
-before running its body. `Tool.call` then pushes the matching envelope (the nested envelope under the
-active tool, else the registered top-level one) for the duration of the tool's execution and pops it
-on return. Each nondeterministic/external effect resolves in order: **(1)** a scenario `implement`
-provider on the active stack → **(2)** replay (golden trace) → **(3)** the deterministic
-test-runner default (Wave 3) → **(4)** live (only if explicitly allowed) → **(5)** a structured
-failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
-`Skein.Runtime.Http`, both consulting the stack first; production callers (no registered envelope)
-are unaffected. `Skein.Runtime.Http` follows redirects itself, so every hop passes the capability
-check and these same steps. Each hop is one request over a connection of its own
-(`Skein.Runtime.Http.Exchange`, on Mint), which is never sent again. The analyzer
-computes each tool's transitive effect summary and rejects a scenario
-whose envelope does not cover it (E0028); `implement` providers and `test` bodies must be pure
-(E0029). The earlier process-dictionary override (`Skein.Runtime.Dependencies`) is retired.
+**What a scenario declares (`Skein.Runtime.CapabilityStack`).** A `scenario` declares the
+capabilities of its own code, and inside `capability tool.use(T) { ... }` those of each tool it calls.
+Each can have a stand-in, `implement(...) -> T { ... }`. The compiler turns the scenario into one
+envelope: a map with a closure for each stand-in, keyed by capability kind and target, and the
+envelopes of the tools inside it. The test function runs the whole body in
+`CapabilityStack.with_envelope/2`. `Tool.call` pushes the envelope that the active one has for the
+tool while the tool runs. Only the top of the stack counts, so a tool never uses a stand-in from
+outside its envelope. A tool without an envelope is refused, and so is a call to a host or model that
+has no stand-in while others have one. Each nondeterministic/external effect resolves in order:
+**(1)** a scenario `implement` provider in the active envelope → **(2)** replay (golden trace) →
+**(3)** the deterministic test-runner default → **(4)** live (only if explicitly allowed) → **(5)** a
+structured failure. `uuid`/`instant` resolve through `Skein.Runtime.Nondeterminism` and `http` through
+`Skein.Runtime.Http`, both consulting the stack first; in production the stack is empty.
+`Skein.Runtime.Http` follows redirects itself, so every hop passes the capability check and these same
+steps. Each hop is one request over a connection of its own (`Skein.Runtime.Http.Exchange`, on Mint),
+which is never sent again. The analyzer follows each scenario and each tool through the functions they
+use, and rejects a scenario that lacks a declaration it needs (E0028), or that declares something no
+call can use (E0052, only when the other passes found no error). Both are in `Skein.Analyzer.Scenarios`.
+`implement` providers and `test` bodies must be pure (E0029). The earlier process-dictionary override
+(`Skein.Runtime.Dependencies`) is retired.
 
 **Test-runner default policy (`Skein.Runtime.TestPolicy`, #283).** The `skein test` runner installs a
 process-scoped policy around each scenario/golden, supplying resolution step **(3)** above. With no
@@ -396,11 +401,10 @@ host-scoped for `http.out`; parsed by `TestPolicy.parse_allow_live/1`). Scenario
 never leaks. Outside the runner (production `skein run`) the policy is inactive and effects resolve
 straight to live.
 
-**Context propagation to spawned work (`Skein.Runtime.SpawnContext`, #282).** The capability stack,
-the registered scenario envelopes, and the test policy all live in the process dictionary, which does
-not cross a process boundary — so `process.spawn` and `timer` task bodies would otherwise lose the
-context and silently fall back to live/default resolution. `SpawnContext.bind/1` captures all three in
-the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
+**Context propagation to spawned work (`Skein.Runtime.SpawnContext`).** The capability stack and
+the test policy live in the process dictionary, which does not cross a process boundary, so
+`process.spawn` and `timer` task bodies would otherwise lose the context and silently fall back to
+live/default resolution. `SpawnContext.bind/1` captures both in the spawning (or, for timers, the scheduling) process and returns a wrapper that reinstalls them inside
 the spawned body before it runs; `Skein.Runtime.Process` and `Skein.Runtime.Timer` bind every user
 work body at the spawn/schedule point, and `Skein.Runtime.Agent` binds the agents that a program starts. In production the captured context is empty, so the wrapper is a
 no-op. Golden `Replay` is intentionally **not** propagated: its recorded-event cursor is consumed on
@@ -410,7 +414,7 @@ each read, so handing a copy to a concurrent task would double-serve events.
 
 ### 2.3 Unified Event Store (`Skein.Runtime.EventStore`)
 
-All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). The persisted/reloaded shapes are FROZEN as of the Wave F gate (#332): frozen vectors in `event_store_freeze_test.exs` pin the reloaded map per persisted class, and shapes only gain fields within a major (`docs/STABILITY.md`).
+All runtime events — effect spans, trace annotations, user-defined events, and memory state changes — flow through a single append-only event log backed by one ETS ordered set (`:skein_events`), with opt-in SQLite persistence on the ordinary append path (C6/#299): when `Skein.Runtime.EventStore.Persistence` is enabled, every `append/1` write-through-persists asynchronously to `events.db`, `enable/1` reloads persisted history into ETS on restart (deduplicated by event id), and `skein run` enables it by default at `<project>/.skein/events.db` (`--no-persist` opts out). `event_store_freeze_test.exs` records what each kind of event looks like after it was saved and loaded again. A test there fails when a shape changes, so that a change is on purpose.
 
 ```elixir
 defmodule Skein.Runtime.EventStore do
@@ -563,8 +567,9 @@ end
 1. At startup, compiled queue handlers register via `subscribe/3`
 2. `publish/2` dispatches messages to all subscribers asynchronously via GenServer cast
 3. Each dispatch is wrapped in a trace span
-4. Messages are delivered in order within a single queue
-5. Messages to unsubscribed queues are silently dropped
+4. A handler that crashes, or ends in an `Err`, is logged and traced as an error, and the dispatcher goes on (`Skein.Runtime.BackgroundHandler`, shared with topics and schedules). The message is not delivered again
+5. Messages are delivered in order within a single queue
+6. Messages to unsubscribed queues are silently dropped
 
 ### 2.9 Schedule Dispatch (`Skein.Runtime.Schedule`)
 
@@ -593,8 +598,7 @@ Production-grade HTTP serving using Bandit + Plug.
 
 - `Skein.Runtime.Router` dynamically builds a Plug module from compiled handler metadata (`__handlers__/0`)
 - Routes HTTP requests to `__handler_N__/1` functions with parameter extraction
-- Catches handler exceptions and returns 500 for graceful error handling
-- Serves trace data at `GET /__skein/traces`
+- Answers 500 and logs the reason when a handler crashes or ends in an `Err` (`Skein.Runtime.HandlerError`)
 - `Skein.Runtime.Request.json/2` parses and validates request bodies against compile-time JSON Schema, and turns them into program values
 
 ### 2.11 LLM Streaming (`Skein.Runtime.Llm.stream/5`)
@@ -755,13 +759,14 @@ Variables from the `given` block are in scope during the `expect` block. Kind: `
 > ```
 >
 > A scenario declares the **complete** capability environment a tool may exercise; nested
-> capabilities are scoped to that tool's execution; `implement` blocks are local, typed, and pure;
+> capabilities are scoped to that tool's execution, and those written directly in the scenario to its
+> own calls; `implement` blocks are local, typed, and pure;
 > production callers still declare only `capability tool.use(T)`. The analyzer computes a tool
 > **effect summary** (transitive) and rejects incomplete envelopes; the runtime maintains a
 > **dynamic capability stack** resolving each effect `implement → replay → test-default → live →
 > structured failure` (the former `Skein.Runtime.Dependencies`/`with_overrides` mechanism was
 > retired). Full design:
-> [`docs/design/scenario-capability-environments.md`](design/scenario-capability-environments.md).
+> [`docs/design/scenario-capability-environments.md`](https://github.com/kormie/Skein/blob/main/docs/design/scenario-capability-environments.md).
 
 ### 5.3 Golden Trace Tests (`golden`)
 

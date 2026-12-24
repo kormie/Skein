@@ -1,175 +1,103 @@
 ---
 title: Roadmap
-description: Current project status, what's been built, and prioritized next steps.
+description: What works in Skein today, what does not, what is undecided, and what was cut and why.
 ---
 
-Skein's compilation pipeline, runtime, standard library, editor tooling, and distribution packaging are all functional. This page covers the current state, forward-looking priorities, and a history of completed work. The canonical, more detailed version lives in [`docs/ROADMAP.md`](https://github.com/kormie/Skein/blob/main/docs/ROADMAP.md).
+Skein is an experiment, so this page has no dates and no release plan. It says what works, what
+does not, what is undecided, and what was cut. [Stability and versions](/Skein/reference/stability/) says more.
 
-## Current State
+## What works
 
-The end-to-end pipeline works: `.skein` source files lex, parse, analyze, generate Core Erlang, compile to BEAM bytecode, and execute on OTP. The runtime supports agents, HTTP handlers, queue/schedule/topic handlers, typed store tables (schema-checked ETS, C5 [#255](https://github.com/kormie/Skein/issues/255)), LLM integration (production Anthropic backend with streaming, AWS Bedrock, and an OpenAI-compatible backend for local models), tool calling, memory, tracing, replayable event sourcing with opt-in SQLite persistence, real OTP supervision from `supervisor` declarations, and guard expressions in match arms.
+- **Language.** Modules, functions, records, enums, `match`, `Result` and `Option`. The compiler
+  checks types and reports each problem as text or JSON, with a hint and often a fix.
+- **Permissions.** An effect is a call that reaches outside the program: HTTP, a model, the
+  clock, a random id. It needs a `capability` line in its module. The compiler checks the kind
+  of effect, and the target (a host, a model, a queue) when it is written in the call. The
+  runtime checks every call again.
+- **Agents.** An agent is a state machine on `gen_statem`. Its states are called phases. Each one
+  names the phases that may follow it, and the compiler refuses any other move.
+- **Services.** Handlers for HTTP requests, queues, topics and cron schedules. Tools with a typed
+  input and output. Typed tables in memory.
+- **Models.** Anthropic, Amazon Bedrock, and any server with an API like OpenAI's.
+- **Tests in the language.** A `scenario` replaces the clock, ids, HTTP and models. A `golden`
+  test replays a recorded run. The [examples](https://github.com/kormie/Skein/blob/main/examples/README.md) are tested in CI.
+- **Tooling.** One `skein` command to create, check, test, run and trace a project. A language
+  server, a VS Code extension, and a server for coding agents (Model Context Protocol).
 
-The full test suite (unit, property-based, and integration) runs green in CI on every change — see the CI badge on the README for current totals; counts aren't tracked here because they grow with every change.
+## Known gaps
 
-**Fourteen example programs** (thirteen single files and the multi-file `market_research` project) compile and run warning-free, covering HTTP APIs, agents with LLM and tools, queue workers, pub/sub notifications, background tasks, audit logging, semantic search, and a conversational assistant. All are covered by integration tests.
+### Language and types
 
-## Release Status
+- A phase limits the order of steps, not what a step may do. Code in an `Analyze` phase can call
+  the refund tool. The wait for a person is ordinary code too, and nothing checks that it is there.
+- `on start` may enter any phase, so an agent can begin in the last one. Any code in the module may
+  call `resume`: Skein cannot tell a person from a timer, and does not record who approved.
+- A module that may call a tool is not told what the tool touches.
+- A model never picks a tool by itself. `llm.*` returns text or typed JSON, and your code calls
+  the tools. The tool schemas are there. The loop is not.
+- A target in a variable (`let host = ...`) is checked only when the program runs. So are the
+  values that you pass to `tool.call`.
+- Some permission arguments are only notes: the route in `http.in`, the names in `queue.consume`
+  and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
+  compares them with the program.
+- The `errors { ... }` block of a tool and the `@unique` annotation have no effect.
+- `req.json[T]` and `llm.json[T]` check JSON against a type. The body of an HTTP response cannot be
+  checked that way.
+- There is no remainder operator, no module constant, no way to copy a record with one field
+  changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
+- A program cannot call Erlang or Elixir code. There is no package manager.
 
-The release train so far: **v0.2.0** and **v0.3.0** shipped 2026-06-11, **v1.0.0-rc.1** was tagged 2026-06-12, and both **v0.4.0 — Truth & Soundness** and **v0.5.0 — Runtime Contract & Dogfood** shipped 2026-07-02. **A 2026-06-15 roadmap reset re-sequenced the path to 1.0.** A source-verified dogfooding audit of the skein-testing and FablePool ports reclassified GA from a docs-accuracy cleanup into a soundness + honesty + observability + conformance gate. **The active gate is v1.0.0-rc.5 — True release candidate** (the Wave F freeze: executable gates for every frozen surface, the agent-writability benchmark, and live-backend verification — [#332](https://github.com/kormie/Skein/issues/332)/[#320](https://github.com/kormie/Skein/issues/320)/[#334](https://github.com/kormie/Skein/issues/334)); GA follows only after the RC soaks and is **not imminent**. (Tags rc.2–rc.4 exist from the pre-reset June train, so the next RC tag is rc.5.)
+### Running a program
 
----
+- Store tables, `memory.kv`, queues, timers and agents live in memory, on one node. A restart
+  loses them. Only the event log is saved. It holds prompts and responses as plain text, and
+  `--no-persist` turns it off.
+- `idempotent(key)` lets one run for each key succeed, on one node, for one hour. A failed run frees
+  its key, so a retry can repeat a step that another service already did. That is not "exactly once".
+- Nothing is tried again by itself. A message whose handler failed is gone, and an agent that a
+  program started is not started again after a crash.
+- There is no login. Whoever can reach an HTTP handler can call it, also one that approves.
+- Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
+  topics or timers, and no test controls the order of messages.
+- `http.out` names a host, not a path, a method or a port.
+- A string body goes out with the content type `application/json`. An IPv6 address in a URL does
+  not work. A response body has no size limit.
+- Only the module that declares an agent can start or resume it. A program cannot ask which agents
+  are suspended, so it has to keep their ids.
+- A supervisor starts only agents of its own module. It gives up on an agent that keeps failing fast,
+  but one that fails slowly is started again without end, and each try can be a paid model call.
+- Nothing limits how many agents run at once.
+- Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
 
-## What's Next
+### Tooling
 
-The path to 1.0 runs through the contract-first waves: **v0.4.0 — Truth & Soundness** (shipped 2026-07-02), then **v0.5.0 — Runtime Contract & Dogfood** (shipped 2026-07-02), and now the true RC — **v1.0.0-rc.5**, the Wave F freeze — then GA after the candidate soaks, which is **not imminent**. The canonical detail (waves, acceptance criteria, citations) lives in [`docs/ROADMAP.md`](https://github.com/kormie/Skein/blob/main/docs/ROADMAP.md).
+- There are binaries for Linux and macOS only.
+- `skein build` can write `.beam` files, but not an OTP release or a container image.
+- CI tests the model backends against stand-ins, not against the real services.
+- The [benchmark](/Skein/reference/writability-benchmark/), which asks a
+  model to write Skein, is one model and twelve small programs. No other language is next to it.
 
-### v0.4.0 — Truth & Soundness (complete)
+## Open questions
 
-Wave A (truth reset: honest docs/spec/stability framing, surface cuts like tool `policy` blocks) and Wave B (analyzer/codegen soundness, B1–B6) landed — Wave B completed 2026-07-01 and was source-verified by the 2026-07-02 sanity check, with its residual holes (#309–#311, #313, #318, #319) closed. `?` truly early-returns, unknown/widened types cannot cross declared boundaries (E0037), call arguments are type-checked everywhere, the analyzer-accept ⇒ BEAM-load bridge holds, records are nominal, and tool/provider bodies are checked against their contracts (E0038).
+- Should a permission belong to a phase, so that only `Refund` can refund? A model often decides
+  when to enter a phase, and a timer started in one can outlive it. What would the rule be worth?
+- Should Skein run the loop in which a model picks tools? What could the compiler still promise?
+- A run fails after another service did its part. What may a retry repeat? Can a language help
+  with that, or must every program say?
+- What should survive a restart, and where should it be kept?
+- How could a program call Erlang code and keep a list of permissions that is true?
 
-### v0.5.0 — Runtime Contract & Dogfood (shipped 2026-07-02)
+## Cut, and why
 
-Wave C made the runtime expose exactly the contract the analyzer and spec claim, plus Wave D's continuous dogfood gate — all landed 2026-07-02:
+- **`if`.** `match` is the only way to choose. One way is easier to read, check and generate.
+- **Anonymous functions.** A named function can be tested and traced. `&name` passes it on.
+- **Rules inside a tool** (a `policy` block for approval and rate limits). It was parsed and then
+  ignored. A rule that nobody enforces is worse than no rule.
+- **Test doubles by name** (`via`). A `scenario` lists the permissions of the tool under test, and
+  can replace the clock, ids, HTTP and models.
+  A [design note](https://github.com/kormie/Skein/blob/main/docs/design/scenario-capability-environments.md) compares the two.
+- **Database tables made from types.** The code was built, but no program could reach it.
+- **Hot code upgrades, hosting, a tool marketplace.** They do not show if the language is any good.
 
-- **C1** — authoritative effect-ABI registry (`Skein.EffectABI`, [#296](https://github.com/kormie/Skein/issues/296)): one source of truth for effect signatures, store methods, provider contracts, and error enums; analyzer/spec/runtime drift is a CI failure
-- **C2** — one structured-error ABI ([#297](https://github.com/kormie/Skein/issues/297)): LLM/tool/provider/store/HTTP errors are matchable nominal enum variants (`Err(LlmError.RateLimit(ms))`), not raw Elixir structs; the variant registry is frozen
-- **C3** — one recursive schema engine ([#298](https://github.com/kormie/Skein/issues/298)): `req.json[T]`, `llm.json[T]`, and tool input *and* output all validate through the same recursive validator (`Skein.Runtime.JsonSchema`)
-- **C5** — typed store tables ([#255](https://github.com/kormie/Skein/issues/255)): `capability store.table("games", Game)` names a record type; store methods type as `Result[T, StoreError]` and writes are schema-checked at runtime, held in memory
-- **C6** — EventStore persistence ([#299](https://github.com/kormie/Skein/issues/299)): the SQLite backend is wired onto the ordinary append path — opt-in via `Persistence.enable/1`, enabled by default by `skein run` (`.skein/events.db`, `--no-persist` opts out), with persisted history reloaded on restart; the persisted shapes freeze at Wave F
-- **#325** — `supervisor` declarations boot real OTP supervisors under `skein run` ([#325](https://github.com/kormie/Skein/issues/325))
-- **Wave D / [#262](https://github.com/kormie/Skein/issues/262)** — the continuous dogfood conformance gate: compile + load + **run** reduced, pinned programs from the checked-in dungeon and fablepool ports on every change
-
-### v1.0.0-rc.5 and GA
-
-The Wave F freeze **landed 2026-07-02**: grammar/keywords, the diagnostics registry, the full effect ABI + error shapes, schema derivation, the CLI/JSON/config surface, compiled-metadata classes, and the EventStore persisted shapes are all declared frozen with executable drift gates against the vectors under `conformance/freeze/` ([#332](https://github.com/kormie/Skein/issues/332)), agent-writability is measured rather than asserted ([#320](https://github.com/kormie/Skein/issues/320) — see the [writability benchmark](/Skein/reference/writability-benchmark/)), and `llm.stream` was live-verified against the production backend ([#334](https://github.com/kormie/Skein/issues/334)). What remains is release mechanics: cut the rc.5 tag, soak the candidate, then promote to GA. The canonical-substrate question was resolved out of 1.0 ([#300](https://github.com/kormie/Skein/issues/300) closed as Alternative B): the substrate items live in v1.1, and there is no v0.6.0 milestone.
-
-### Post-1.0 Backlog
-
-Tracked in [`docs/ROADMAP.md`](https://github.com/kormie/Skein/blob/main/docs/ROADMAP.md) with linked issues:
-
-- **v1.1: Hardening & Language** — closures (#248), effectful crypto (#257), content-addressed store tables (#333), language ergonomics (#251/#249/#247), `via` if still useful, `llm.rerank` (#145), docs/spec drift guards (#202), LSP rename/references (#240)
-- **v1.2: Interop & Agent Workflows** — Erlang/Elixir FFI (`extern`, #141), human-in-the-loop approval workflows (#144), web trace viewer (#143), Raxol CLI TUI (#171, separately gated), structural codemod (#241)
-- **Future: Platform** — hot code upgrades (#142), managed deployment platform (#148), tool/connector marketplace (#149)
-
----
-
-## Completed Work
-
-Everything below is implemented and tested.
-
-### Core Pipeline (Phases 1–7)
-
-| Phase | Name | Summary |
-|-------|------|---------|
-| 1 | Hello BEAM | End-to-end compilation: lexer → parser → analyzer → Core Erlang → BEAM |
-| 2 | Type System | Type checking, schemas, constraint annotations, `Option[T]`, `Result[T, E]`, `!`/`?` operators |
-| 3 | Capabilities & Effects | Capability declarations, compile-time checking (modules + agents), HTTP client, tracing |
-| 4 | Handlers & HTTP | HTTP handlers with routing, request dispatch, Bandit + Plug server |
-| 5 | Storage | ETS-backed `store.table` with get, put, delete, query |
-| 6 | Agents | Agent state machines, phases, transitions, memory, LLM, tools, events |
-| 7 | Testing & CLI | Test constructs, full CLI (new, build, test, run, trace) |
-
-### Infrastructure (Phase 8)
-
-| Sub-phase | Name | Summary |
-|-----------|------|---------|
-| 8a | Test Infrastructure | Scenario tests (`given`/`expect`), golden trace tests, replay engine (trace loading) |
-| 8b | Storage Backend | Typed, in-memory store tables. A generated database layer was built, never connected, and later removed; the event log is saved to SQLite |
-| 8c | HTTP Server | Bandit + Plug integration, `req.json[T]` body validation |
-| 8d | Canonical Examples | 14 working programs with integration tests |
-| 8e | Queue & Schedule | `handler queue` and `handler schedule` constructs |
-| 8f | LLM Streaming | `llm.stream` with chunked responses and trace spans |
-
-### Type System & Schemas
-
-- Field access resolves through user-defined type declarations; `user.email + 42` is a type error (E0020)
-- Pattern bindings carry the inner types of `Result`, `Option`, and enum variants
-- Nested user types generate fully resolved JSON Schema; enum variants produce `oneOf`; `Map[K, V]` generates `additionalProperties`; circular references are safe
-
-### LLM Integration
-
-- Production **Anthropic backend** (Messages API): `chat`, `json` (schema-in-system-prompt), `stream` (SSE), structured errors, API-key redaction
-- Model-scoped runtime capability checks: `llm.chat("model-x", ...)` without a matching `capability model(...)` is blocked
-- Current model IDs throughout examples and docs
-
-### Hardening
-
-| Item | Summary |
-|------|---------|
-| Float division codegen | `/` uses Erlang `/` for floats, `div` for integers |
-| String-literal match patterns | `match s { "approve" -> ... }` compiles to proper binary patterns |
-| `state.field` everywhere | Agent state access works in nested expression positions |
-| Postfix `!`/`?` unwrap | `store.users.get(id)!` parses as unwrap-of-call and the chain continues (likewise `?`); the pre-paren `get!(id)` spelling was removed (#268) |
-| Contextual keywords | `input`, `output`, `state`, etc. no longer globally reserved |
-| Multiple `emit` per handler | All events accumulated, not just the last |
-| Agent instance-scoped memory | Keys scoped as `{agent}:{instance}:{key}`; concurrent instances don't collide |
-| Tool input validation | Inputs validated against the tool's JSON Schema; `validation_error` on mismatch |
-| Capability naming | `queue.consume` / `schedule.trigger` (old names get a targeted rename hint) |
-| Cross-module `tool.call` | `implement` blocks compile to callable entry points; tools registered at module load (v0.1.5) |
-| Variant construction | `Ok(x)`, `Err(e)`, `Event.Charge(n)`, `ErrName.from(cause)`, and zero-field forms (`Status.Active`, bare `Active`) all compile in expression position; unknown variants and wrong arity are structured errors |
-| Spec section 8 sweep | Every section-8 example compiles with zero diagnostics (pinned by `spec_examples_test.exs`) |
-| zsh tab-completion | `skein completions zsh` (drift-tested against the help text) |
-| MCP compile_check fidelity | Warnings included (`Compiler.check_file/1`); project mode checks `src/` + `test/` like `skein test` |
-| Structured assertion failures | Failing asserts report operands, rendered expression, and `file:line` (Skein.Runtime.AssertionError) |
-| `skein new` git init | Repo + baseline `.gitignore` scaffolded by default (`--no-git` to skip; never nests inside an existing work tree) |
-| Agent events to EventStore | `emit` flushes durably as `:user_event` (agent/instance/phase tags); crash-safe |
-| Schedule auto-firing | Cron tick with per-minute dedup; Server registers schedule handlers; `tick_at/1` for deterministic tests |
-| Capability checks in test blocks | Effects inside `test`/`scenario`/`golden` require capabilities (E0012) and count as usage (no scaffold W0002) |
-| Named arguments in calls | `f(name: value)` for local fns and documented effect signatures; analyzer rewrites to positional order at compile time (E0026 on misuse) |
-| Agent nesting inside modules | `module Foo { agent Bar }` → `Skein.Agent.Foo.Bar`; module types and capabilities apply to the nested agent |
-| Types usable from agents | Module types visible to nested agents; derived JSON Schema flows into `llm.json[T]` from agent handlers |
-| EventStore | In-memory, size-bounded ETS event log with opt-in SQLite persistence on the ordinary append path (#299): `skein run` enables it by default and reloads persisted history on restart; shapes freeze at Wave F |
-| Error system | Structured error/warning codes (spec §7); `context` and `fix_code` populated on all analyzer/parser/lexer errors |
-| Replay backend injection | Recorded traces intercept `llm`/`http`/`tool` effects on replay; exhausted or mismatched traces are structured errors, never silent live calls (#73) |
-| Scoped capability labels | `memory.kv`/`event.log`/`process.spawn`/`timer` capability params are scope labels the compiler threads into runtime calls and the runtime enforces exactly (#69, #57) |
-| Task bodies | `process.spawn("name", &fn)` and `timer.after`/`timer.interval` work arguments run in supervised tasks (#74, #155) |
-| Local LLM backends | OpenAI-compatible backend + `[env.<name>.llm]` profiles in `skein.toml` with `model_map` for Ollama/LM Studio/vLLM dev loops (#107) |
-| AWS Bedrock backend | Converse API with SigV4 signing, `region` + `model_map` config (#173) |
-| Match guards | `pattern if expr ->` with a guard-safe operator subset (#147) |
-| Value-level exhaustiveness | W0004 warns when a variant is covered only by literal field patterns (#76) |
-| LSP code actions | Editor quickfixes built from each diagnostic's `fix_hint`/`fix_code` (#108) |
-| `llm.embed` backend | Embeddings served by the OpenAI-compatible backend's `/embeddings` endpoint (#146) |
-
-### Standard Library
-
-11 modules:
-
-| Module | Purpose |
-|--------|---------|
-| `String` | Manipulation, search, splitting, formatting |
-| `Int` / `Float` | Arithmetic, parsing, conversion |
-| `List` | Functional operations (map, filter, reduce, etc.) |
-| `Map` | Key-value operations |
-| `Set` | Mathematical set operations |
-| `Option` | `Some(T)` / `None` handling |
-| `Result` | `Ok(T)` / `Err(E)` handling |
-| `Uuid` | UUID parsing/formatting (generation is the capability-gated `uuid.new()` effect, not ambient stdlib) |
-| `Instant` | ISO 8601 timestamps |
-| `Duration` | Time intervals |
-
-### Additional Capabilities
-
-| Feature | Description |
-|---------|-------------|
-| Topic pub/sub | `handler topic` + `topic.publish` effect (name-scoped runtime checks) |
-| Idempotency | `idempotent(key)` with TTL-based deduplication |
-| Process spawning | `process.spawn` with DynamicSupervisor |
-| Timers | `timer.after`, `timer.interval`, `timer.cancel` |
-| Event sourcing | Unified `EventStore` with query, memory rebuild from events |
-| `suspend`/`resume` | Agent lifecycle management |
-| `respond.text`/`respond.html` | Content-type response variants |
-| `trace.annotate` | Custom annotations in the event stream |
-| `llm.embed` | Embedding vectors (requires an embeddings-capable backend) |
-
-### Editor Tooling
-
-- **VS Code extension** with TextMate grammar, 30+ snippets, LSP client
-- **Language Server** (GenLSP): diagnostics, document symbols, hover, go-to-definition, completions, semantic tokens — with request/response integration tests
-
-### Distribution
-
-- **Burrito binaries** for Linux x86_64/ARM64 and macOS x86_64/ARM64
-- **GitHub Release automation** — binaries published automatically on `v*` tags
-- **Auto-tagged releases** — a green version-bump merge to `main` tags, builds, and publishes the release with no manual steps; each release carries a docs snapshot (incl. `llms*.txt`)
-- `skein build --output` writes `.beam` files to disk
-- See [Distribution](/Skein/roadmap/distribution/) for remaining packaging work
+The [old roadmap](https://github.com/kormie/Skein/blob/main/docs/history/roadmap-2026-07.md) has the details up to July 2026. To suggest a
+change, [open an issue](https://github.com/kormie/Skein/issues).

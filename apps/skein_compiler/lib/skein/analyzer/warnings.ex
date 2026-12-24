@@ -81,17 +81,48 @@ defmodule Skein.Analyzer.Warnings do
   # W0001: Unused binding detection
   # ------------------------------------------------------------------
 
+  @unused_hint "Remove this binding or prefix with _ to indicate it is intentionally unused"
+
   @doc """
   W0001: warn on `let` bindings that are never referenced (unless prefixed
-  with `_`).
+  with `_`), in functions and tests, and on values in `given` that are not used
+  either and have no effect of their own.
   """
   @spec check_unused_bindings_in_declarations([struct()], map()) :: [Error.t()]
-  def check_unused_bindings_in_declarations(declarations, _env) do
-    fns = Enum.filter(declarations, &match?(%AST.Fn{}, &1))
-    Enum.flat_map(fns, &check_unused_bindings_in_fn/1)
+  def check_unused_bindings_in_declarations(declarations, env) do
+    functions = for %AST.Fn{name: name, body: body} <- declarations, into: %{}, do: {name, body}
+
+    Enum.flat_map(declarations, fn
+      %AST.Scenario{} = scenario ->
+        unused_given(scenario, functions, env) ++ unused_bindings(scenario.expect_body, scenario)
+
+      %struct{body: body} = declaration when struct in [AST.Fn, AST.Test, AST.Golden] ->
+        unused_bindings(body, declaration)
+
+      _ ->
+        []
+    end)
   end
 
-  defp check_unused_bindings_in_fn(%AST.Fn{body: body, meta: fn_meta}) do
+  # `given` can also fill a store before the test, and that value has no use.
+  defp unused_given(%AST.Scenario{given_vars: given} = scenario, functions, env) do
+    used = for %AST.Identifier{name: name} <- AST.walk(%{scenario | capabilities: []}), do: name
+
+    for {name, value} <- given,
+        name not in used and not String.starts_with?(name, "_"),
+        Effects.reached_through(value, functions) == [],
+        do: %Error{
+          code: "W0001",
+          severity: :warning,
+          message: "Unused binding '#{name}'",
+          location: Analyzer.location_from_meta(value.meta, env.file),
+          fix_hint: @unused_hint,
+          fix_code: "_#{name}",
+          fix_changes: :code
+        }
+  end
+
+  defp unused_bindings(body, %{meta: fn_meta}) do
     # Collect all let-binding names from the body
     let_bindings = collect_let_bindings(body)
     # Collect all referenced identifiers in the body
@@ -110,8 +141,7 @@ defmodule Skein.Analyzer.Warnings do
             severity: :warning,
             message: "Unused binding '#{name}'",
             location: Analyzer.location_from_meta(meta, Map.get(fn_meta, :file, "unknown")),
-            fix_hint:
-              "Remove this binding or prefix with _ to indicate it is intentionally unused",
+            fix_hint: @unused_hint,
             fix_code: "_#{name}",
             span: span,
             edit_kind: if(span, do: :replace),
@@ -220,13 +250,11 @@ defmodule Skein.Analyzer.Warnings do
     used_capabilities = collect_used_capabilities(declarations)
 
     env.capabilities
-    |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta} ->
+    |> Enum.flat_map(fn %AST.Capability{kind: kind, meta: meta, span: span} ->
       # A kind Skein does not have is an error (E0044), not an unused capability
       if kind in used_capabilities or not Capabilities.known_kind?(kind) do
         []
       else
-        span = Analyzer.span_from_meta(meta, "capability")
-
         [
           %Error{
             code: "W0002",
@@ -236,12 +264,22 @@ defmodule Skein.Analyzer.Warnings do
             fix_hint: "Remove this capability declaration if it is no longer needed",
             fix_code: "",
             span: span,
-            edit_kind: if(span, do: :delete_line),
+            edit_kind: if(span, do: removal(span, env)),
             fix_changes: :rules
           }
         ]
       end
     end)
+  end
+
+  # A declaration that has its lines to itself goes with them. Of one that shares
+  # its line only its own text goes, which an edit can do on a single line.
+  defp removal(span, env) do
+    cond do
+      Analyzer.alone_on_its_lines?(span, env) -> :delete_line
+      span.start.line == span.end.line -> :replace
+      true -> nil
+    end
   end
 
   # The capability kinds the declarations need: one per effect call anywhere in

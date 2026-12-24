@@ -1,0 +1,6 @@
+-- expect: E0054
+-- Names that start with `__` are for the functions that the compiler adds to a
+-- module.
+module FunctionNameReserved {
+  fn __handlers__() -> Int { 1 }
+}

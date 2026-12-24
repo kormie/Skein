@@ -24,6 +24,13 @@ defmodule Skein.Runtime.Capability do
   end
 
   @doc """
+  Whether two host names are the same: the letters A to Z may be in upper or lower
+  case. The compiler compares the same way (`Skein.Analyzer.Effects.same_target?/3`).
+  """
+  @spec same_host?(String.t(), String.t()) :: boolean()
+  def same_host?(one, other), do: String.downcase(one, :ascii) == String.downcase(other, :ascii)
+
+  @doc """
   Checks a call against a scoped capability label (spec §3.2).
 
   For `process.spawn`, `timer`, and `event.log` the capability parameter
@@ -104,7 +111,7 @@ defmodule Skein.Runtime.Capability do
                 caps
                 |> Enum.flat_map(fn cap -> cap.params end)
 
-              if host in allowed_hosts do
+              if Enum.any?(allowed_hosts, &same_host?(host, &1)) do
                 :ok
               else
                 {:error,

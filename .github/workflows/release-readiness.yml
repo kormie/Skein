@@ -1,17 +1,16 @@
 name: Release Readiness
 
-# On-demand full pass of the project before cutting a release tag (built for
-# the v1.0.0-rc gate, reusable for any release). Dispatch it from the branch
-# you intend to release (normally main); optionally pass the version you
-# intend to ship and it will also assert the version-bump state.
+# On-demand full pass of the project before cutting a release tag. Dispatch it
+# from the branch you intend to release (normally main); optionally pass the
+# version you intend to ship and it will also assert the version-bump state.
 #
 # What it runs, in parallel:
 #
 #   test           — format check, compile with warnings-as-errors, full test
 #                    suite (exactly what ci.yml enforces on PRs)
-#   release-gates  — the same gates release.yml enforces post-merge (version
-#                    agreement, dated CHANGELOG, doc banner drift) via the
-#                    shared preflight script, plus the expected_version assert
+#   release-gates  — the check release.yml runs after a merge (version
+#                    agreement, dated CHANGELOG), plus the expected_version
+#                    assert
 #   build          — the real release build via build.yml (all four Burrito
 #                    targets + the VS Code extension), uploaded as artifacts
 #   cli-smoke      — downloads the built Linux binary and exercises it like a
@@ -30,7 +29,7 @@ on:
     inputs:
       expected_version:
         description: >-
-          Version you intend to ship (e.g. 1.0.0-rc.1, no leading v). When
+          Version you intend to ship (e.g. 1.2.3, no leading v). When
           set, the gates also assert mix.exs already carries it and that tag
           v<version> is still unclaimed. Leave empty for a general health
           pass.
@@ -116,10 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # The shared preflight mirrors release.yml's post-merge gates: version
-      # agreement between the two mix.exs files, a dated CHANGELOG section,
-      # and no version-banner drift in README.md / docs.
-      - name: Run release preflight
+      - name: Check the version and the changelog
         run: bash scripts/check-release.sh
 
       - name: Assert the intended version is staged
