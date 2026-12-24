@@ -35,6 +35,8 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
   and `topic.consume`, the time in `schedule.trigger` and the provider in `model`. Nothing
   compares them with the program.
 - The `errors { ... }` block of a tool and the `@unique` annotation have no effect.
+- `req.json[T]` and `llm.json[T]` check JSON against a type. The body of an HTTP response cannot be
+  checked that way.
 - There is no remainder operator, no module constant, no way to copy a record with one field
   changed, and no hashing or encoding. You can match on `Some(x)`, but not write it as a value.
 - A program cannot call Erlang or Elixir code. There is no package manager.
@@ -51,9 +53,10 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
 - `http.out` names a host, not a path, a method or a port.
 - A string body goes out with the content type `application/json`. An IPv6 address in a URL does
   not work. A response body has no size limit.
+- A Skein program cannot start an agent or resume a suspended one. Elixir code can. A supervisor
+  starts the agents that it names, and skips every other child, such as `HttpServer`.
+- An HTTP handler that passes an error up with `?` answers with status 200.
 - Skein is not a sandbox. Code from other BEAM languages in the same node can do anything.
-
-<!-- integrator: agents, JSON, supervisors -->
 
 ### Tooling
 
