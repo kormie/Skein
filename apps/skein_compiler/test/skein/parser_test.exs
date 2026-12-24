@@ -3166,19 +3166,41 @@ defmodule Skein.ParserTest do
       assert error.fix_code == ":"
     end
 
-    test "invalid supervisor strategy value names the valid strategies" do
-      source = """
-      module M {
-        supervisor Pool {
-          child Worker
-          strategy: round_robin
+    test "a word that is no supervisor strategy is an E0040 at that word" do
+      for word <- ["round_robin", "simple_one_for_one", "OneForOne"] do
+        source = """
+        module M {
+          supervisor Pool {
+            child Worker
+            strategy: #{word}
+          }
         }
-      }
-      """
+        """
 
-      assert {:error, [error]} = parse(source)
-      assert error.message =~ "one_for_one, one_for_all, rest_for_one"
-      assert error.fix_code == "one_for_one"
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0040"
+
+        assert error.message ==
+                 "Invalid supervisor strategy '#{word}', expected one_for_one, one_for_all, " <>
+                   "or rest_for_one"
+
+        assert error.fix_hint == "Use one of: one_for_one, one_for_all, rest_for_one"
+        assert error.fix_code == "strategy: one_for_one"
+        assert error.fix_changes == :code
+        assert %{line: 4, col: 15} = error.location
+        assert error.span == Skein.Error.span(4, 15, String.length(word))
+      end
+    end
+
+    test "a supervisor strategy that is missing or not a word is a syntax error" do
+      for rest <- ["}", ~s("one_for_one"\n  }), "5\n  }"] do
+        source = "module M {\n  supervisor Pool {\n    child Worker\n    strategy: #{rest}\n}"
+
+        assert {:error, [error]} = parse(source)
+        assert error.code == "E0001"
+        assert error.message =~ "one_for_one, one_for_all, rest_for_one"
+        assert error.fix_code == "one_for_one"
+      end
     end
 
     test "supervisor max_restarts missing its colon gets a targeted error" do

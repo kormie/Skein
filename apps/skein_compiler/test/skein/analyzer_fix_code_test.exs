@@ -271,22 +271,6 @@ defmodule Skein.AnalyzerFixCodeTest do
      """}
   ]
 
-  # The parser whitelists strategy names, so an invalid strategy can only
-  # reach the analyzer through a constructed AST.
-  test "E0040 invalid supervisor strategy: error carries fix_hint and fix_code" do
-    source =
-      "module M { supervisor Pool { child Worker } agent Worker { on start() -> { stop() } } }"
-
-    {:ok, tokens} = Skein.Lexer.tokenize(source)
-    {:ok, %{declarations: [supervisor | rest]} = module} = Skein.Parser.parse(tokens)
-    module = %{module | declarations: [%{supervisor | strategy: :round_robin} | rest]}
-
-    assert {:error, errors} = Analyzer.analyze(module)
-    assert [%{code: "E0040"} = error] = errors
-    assert error.fix_hint != nil
-    assert error.fix_code == "strategy: one_for_one"
-  end
-
   for {description, source} <- @bad_programs ++ @agent_programs do
     test "#{description}: every error carries fix_hint and a non-placeholder fix_code" do
       errors = analyze_errors(unquote(source))

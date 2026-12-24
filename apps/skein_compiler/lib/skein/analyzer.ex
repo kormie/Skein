@@ -2017,33 +2017,7 @@ defmodule Skein.Analyzer do
     input_errors ++ output_errors
   end
 
-  defp validate_declaration(
-         %AST.Supervisor{strategy: strategy, max_restarts: max_restarts} = sup,
-         env
-       ) do
-    strategy_errors =
-      case strategy do
-        nil ->
-          []
-
-        s when s in [:one_for_one, :one_for_all, :rest_for_one] ->
-          []
-
-        _ ->
-          [
-            %Error{
-              code: "E0040",
-              severity: :error,
-              message:
-                "Invalid supervisor strategy '#{inspect(strategy)}', expected one_for_one, one_for_all, or rest_for_one",
-              location: location_from_meta(sup.meta, env.file),
-              fix_hint: "Use one of: one_for_one, one_for_all, rest_for_one",
-              fix_code: "strategy: one_for_one",
-              fix_changes: :code
-            }
-          ]
-      end
-
+  defp validate_declaration(%AST.Supervisor{max_restarts: max_restarts} = sup, env) do
     max_restart_errors =
       case max_restarts do
         nil ->
@@ -2089,7 +2063,7 @@ defmodule Skein.Analyzer do
           SupervisorChecks.check_children(sup, env)
       end
 
-    strategy_errors ++ max_restart_errors ++ children_errors
+    max_restart_errors ++ children_errors
   end
 
   defp validate_declaration(%AST.Scenario{}, _env), do: []

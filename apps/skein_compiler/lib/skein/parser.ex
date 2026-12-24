@@ -1565,6 +1565,30 @@ defmodule Skein.Parser do
     parse_supervisor_body(rest, file, children, strategy, {max_count, period})
   end
 
+  defp parse_supervisor_body(
+         [{:ident, _, "strategy"}, {:colon, _}, {kind, {line, col}, word} | _],
+         file,
+         _children,
+         _strategy,
+         _max_restarts
+       )
+       when kind in [:ident, :upper_ident] do
+    {:error,
+     [
+       %Error{
+         code: "E0040",
+         severity: :error,
+         message:
+           "Invalid supervisor strategy '#{word}', expected one_for_one, one_for_all, or rest_for_one",
+         location: %{file: file, line: line, col: col},
+         fix_hint: "Use one of: one_for_one, one_for_all, rest_for_one",
+         fix_code: "strategy: one_for_one",
+         span: Error.span(line, col, String.length(word)),
+         fix_changes: :code
+       }
+     ]}
+  end
+
   # A known entry name with a wrong following token gets a targeted error
   # naming the actual problem instead of re-listing the alternatives.
   defp parse_supervisor_body(
