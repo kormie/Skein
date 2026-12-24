@@ -157,7 +157,7 @@ defmodule Skein.Analyzer do
         return_type: {:list, :dynamic}
       },
       "reverse" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
-      "flatten" => %{params: [{:list, :dynamic}], return_type: {:list, :dynamic}},
+      "flatten" => %{params: [{:list, {:list, :dynamic}}], return_type: {:list, :dynamic}},
       "concat" => %{
         params: [{:list, :dynamic}, {:list, :dynamic}],
         return_type: {:list, :dynamic}
@@ -317,6 +317,11 @@ defmodule Skein.Analyzer do
 
   @builtin_type_names Map.keys(@builtin_types) ++ @effect_type_names
 
+  @types_of_effects @effect_type_names ++ Map.keys(Skein.EffectABI.error_enums())
+
+  # The annotations of a field (spec section 4.2)
+  @annotations ~w(min max one_of default primary unique description)
+
   @spec analyze(AST.Module.t() | AST.Agent.t(), keyword()) ::
           {:ok, AST.Module.t() | AST.Agent.t()} | {:error, [Error.t()]}
   def analyze(ast, opts \\ [])
@@ -348,12 +353,14 @@ defmodule Skein.Analyzer do
 
     # Pass 0: Check for duplicate definitions
     errors = errors ++ check_duplicate_definitions(ast.declarations, env)
+    errors = errors ++ Enum.flat_map(ast.declarations, &check_type_name(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variants(&1, env))
     errors = errors ++ Enum.flat_map(ast.declarations, &check_duplicate_variant_fields(&1, env))
 
     # An agent inside the module has a run of its own (Pass 9)
     own_declarations = Enum.reject(ast.declarations, &match?(%AST.Agent{}, &1))
     errors = errors ++ Names.check_duplicates(own_declarations, env)
+    errors = errors ++ Names.check_routes(own_declarations, env)
     errors = errors ++ Names.check_reserved(ast.declarations, nested_agents != [], env)
 
     # Pass 1: Validate type and enum declarations
@@ -453,7 +460,7 @@ defmodule Skein.Analyzer do
     errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
     errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
     errors = errors ++ check_duplicate_definitions(ast.fns, env)
-    errors = errors ++ Names.check_duplicates(ast.handlers ++ ast.fns, env)
+    errors = errors ++ Names.check_duplicates([ast], env)
     errors = errors ++ Names.check_reserved(ast.fns, true, env)
     errors = errors ++ AgentChecks.validate_phase_transitions(ast, env)
 
@@ -600,15 +607,25 @@ defmodule Skein.Analyzer do
     {%{named | value: value}, errors}
   end
 
-  # Inside an agent, calls resolve against the agent's own fns —
-  # swap the callable set before walking the agent's body.
+  # An agent can call its own functions and those of its module. Its own go first.
   defp resolve_named_args(%AST.Agent{fns: fns} = agent, env) do
-    functions =
+    own =
       Map.new(fns, fn %AST.Fn{name: name, params: params} ->
         {name, %{params: params, return_type: :unknown}}
       end)
 
-    resolve_named_args_fields(agent, %{env | functions: functions})
+    resolve_named_args_fields(agent, %{env | functions: Map.merge(env.functions, own)})
+  end
+
+  # The piped value is the first argument of the call.
+  defp resolve_named_args(
+         %AST.Pipe{left: left, right: %AST.Call{args: args} = call} = pipe,
+         env
+       ) do
+    {%AST.Call{args: [left | args]} = call, errors} =
+      resolve_named_args(%{call | args: [left | args]}, env)
+
+    {%{pipe | left: left, right: %{call | args: args}}, errors}
   end
 
   defp resolve_named_args(%_{} = node, env) do
@@ -987,7 +1004,8 @@ defmodule Skein.Analyzer do
     |> Enum.reduce(%{}, fn %AST.Capability{params: params}, acc ->
       case params do
         [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type_name} | _] ->
-          Map.put(acc, table, type_name)
+          # As in the code generator, the first one counts. A second is E0043.
+          Map.put_new(acc, table, type_name)
 
         _ ->
           acc
@@ -1167,7 +1185,7 @@ defmodule Skein.Analyzer do
   defp held_type("List", "zip", _args, [{:list, a}, {:list, b}]),
     do: {:list, {:list, either(a, b)}}
 
-  defp held_type("List", "flatten", _args, [{:list, element}]), do: {:list, flat(element)}
+  defp held_type("List", "flatten", _args, [{:list, {:list, _} = inner}]), do: inner
 
   defp held_type("List", "group_by", _args, [{:list, _} = list, {:fn, _params, key}]),
     do: {:map, key, list}
@@ -1265,10 +1283,6 @@ defmodule Skein.Analyzer do
     do: {tag, either(a1, a2), either(b1, b2)}
 
   defp either(_, _), do: :dynamic
-
-  # List.flatten goes all the way down.
-  defp flat({:list, element}), do: flat(element)
-  defp flat(element), do: element
 
   defp map_literal({:map, _key, {:fields, _} = fields}), do: map_literal(fields)
   defp map_literal({:fields, %{} = fields}), do: fields
@@ -1661,7 +1675,8 @@ defmodule Skein.Analyzer do
         _, acc -> acc
       end)
 
-    # An enum of the program wins over an error enum with the same name.
+    # If the program has an enum with the name of an error enum (E0011), it goes first
+    # here, so the enum itself gets no other errors.
     enums =
       declarations
       |> Enum.filter(&match?(%AST.EnumDecl{}, &1))
@@ -1985,11 +2000,31 @@ defmodule Skein.Analyzer do
     ]
   end
 
-  # @primary and @unique are storage annotations — valid on any field type
-  defp validate_annotation(%AST.Annotation{name: "primary"}, _type, _env), do: []
-  defp validate_annotation(%AST.Annotation{name: "unique"}, _type, _env), do: []
+  # The others fit a field of any type
+  defp validate_annotation(%AST.Annotation{name: name}, _type, _env) when name in @annotations,
+    do: []
 
-  defp validate_annotation(_annotation, _type, _env), do: []
+  defp validate_annotation(%AST.Annotation{name: name, meta: meta}, _type, env) do
+    suggestion = similar_name(name, @annotations)
+
+    [
+      %Error{
+        code: "E0025",
+        severity: :error,
+        message: "There is no annotation '@#{name}'",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          if(suggestion,
+            do: "Did you mean '@#{suggestion}'?",
+            else: "The annotations are " <> Enum.map_join(@annotations, ", ", &"@#{&1}")
+          ),
+        fix_code: suggestion,
+        span: if(suggestion, do: span_from_meta(meta, name)),
+        edit_kind: if(suggestion, do: :replace),
+        fix_changes: if(suggestion, do: :code)
+      }
+    ]
+  end
 
   # ------------------------------------------------------------------
   # Pass 2: Type-check function bodies
@@ -4712,8 +4747,26 @@ defmodule Skein.Analyzer do
     params = Map.new(AgentChecks.start_params(agent), &{&1.name, &1})
 
     Enum.flat_map(state_fields, fn %AST.Field{name: name, type: type} = field ->
-      validate_type_ref(type, env) ++ state_type_errors(field, Map.get(params, name), env)
+      validate_type_ref(type, env) ++
+        state_annotation_errors(field, env) ++
+        state_type_errors(field, Map.get(params, name), env)
     end)
+  end
+
+  # An annotation goes into the JSON Schema of a type or a tool, or says how a table stores
+  # a type. The state has neither, so there it would do nothing.
+  defp state_annotation_errors(%AST.Field{annotations: annotations}, env) do
+    for %AST.Annotation{name: name, meta: meta} <- annotations do
+      %Error{
+        code: "E0025",
+        severity: :error,
+        message: "'@#{name}' has no effect on a field of 'state'",
+        location: location_from_meta(meta, env.file),
+        fix_hint:
+          "Delete it. Annotations are for the fields of a type, and of the input and " <>
+            "output of a tool"
+      }
+    end
   end
 
   # `on start` puts its parameter in the state as it is.
@@ -4892,9 +4945,9 @@ defmodule Skein.Analyzer do
   # E0011: Duplicate definition detection
   # ------------------------------------------------------------------
 
-  # A type and an enum cannot share a name. A supervisor can have the name of a type,
-  # because nothing in a program refers to a supervisor. But the event log does, so two
-  # supervisors cannot share one.
+  # A type and an enum cannot share a name. An agent or a tool can have the name of a
+  # type, because a program uses them in other places. So can a supervisor, which nothing
+  # in a program refers to. But the event log does, so two supervisors cannot share one.
   defp check_duplicate_definitions(declarations, env) do
     named =
       Enum.flat_map(declarations, fn
@@ -4902,12 +4955,16 @@ defmodule Skein.Analyzer do
         %AST.TypeDecl{name: name, meta: meta} -> [{:type, name, meta}]
         %AST.EnumDecl{name: name, meta: meta} -> [{:enum, name, meta}]
         %AST.Supervisor{name: name, meta: meta} -> [{:supervisor, name, meta}]
+        %AST.Agent{name: name, meta: meta} -> [{:agent, name, meta}]
+        %AST.ToolDecl{name: name, meta: meta} -> [{:tool, name, meta}]
         _ -> []
       end)
 
     named
-    |> Enum.group_by(fn {kind, name, _meta} -> {kind == :supervisor, name} end)
-    |> Enum.flat_map(fn {{_supervisor?, name}, entries} ->
+    |> Enum.group_by(fn {kind, name, _meta} ->
+      {if(kind in [:supervisor, :agent, :tool], do: kind), name}
+    end)
+    |> Enum.flat_map(fn {{_kind, name}, entries} ->
       if length(entries) > 1 do
         entries
         |> Enum.drop(1)
@@ -4926,6 +4983,31 @@ defmodule Skein.Analyzer do
       end
     end)
   end
+
+  # `Duration` means the type of the language, also if the program declares one: that
+  # declaration would do nothing. `Set` needs a parameter to mean the one of the language.
+  # And if a program had its own `HttpError`, its errors would be taken for those of `http`.
+  defp check_type_name(%struct{name: name, meta: meta}, env)
+       when struct in [AST.TypeDecl, AST.EnumDecl] do
+    kind = if struct == AST.EnumDecl, do: "enum", else: "type"
+
+    case resolve_type(%AST.TypeRef{name: name, params: []}, env.types) do
+      {own, ^name} when own in [:user_type, :enum] and name not in @types_of_effects ->
+        []
+
+      _the_language_has_it ->
+        [
+          duplicate_error(
+            "#{kind} '#{name}' has the name of a type of the language",
+            "Choose another name",
+            meta,
+            env
+          )
+        ]
+    end
+  end
+
+  defp check_type_name(_declaration, _env), do: []
 
   # Variants are atoms in the compiled program. If two of them were the same
   # atom, a match could not tell them apart, and neither could the code that
@@ -5308,7 +5390,8 @@ defmodule Skein.Analyzer do
 
   # The candidate that `name` looks like a slip for. A fix that is applied
   # without asking rests on this, so it has to be close: `App` is not `Map`.
-  defp similar_name(name, candidates) do
+  @doc false
+  def similar_name(name, candidates) do
     likeness = fn candidate ->
       if String.downcase(candidate) == String.downcase(name),
         do: 1.0,

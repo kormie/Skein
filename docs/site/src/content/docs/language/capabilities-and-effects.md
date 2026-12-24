@@ -59,6 +59,8 @@ capability <namespace>.<kind>(<params>)
 
 This is the whole list. Any other kind is a compile error, E0044. If a real kind is close to what you wrote, the error offers it as the fix. A parameter marked "not checked" is a note for the reader: nothing compares it with the program.
 
+A parameter is a fixed text between quotes, without `${...}`, so that the source says what the program may do. Anything else is a compile error, E0048. Only `tool.use` has the name of a tool, without quotes, and `store.table` has the name of a type after the name of the table. A table has one record type in the whole module, also if several agents declare it (E0043).
+
 ### Wildcard Capabilities
 
 A capability without parameters acts as a wildcard:
@@ -571,7 +573,7 @@ Every effect call is automatically traced. The runtime records:
 
 So the log holds prompts, answers and data as plain text. It does not hold the headers that a request sends, because they can hold a password, or the records of `store.*` and the messages of `queue.publish` and `topic.publish`.
 
-All events are kept in the event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. Memory state can be reconstructed from `:state_change` events via `Memory.rebuild_from_events/1`.
+All events are kept in the event store (`Skein.Runtime.EventStore`) and can be queried via `EventStore.query/1`, `EventStore.recent/1`, or `Trace.recent_spans/1`. A `memory.put` or `memory.delete` also leaves a `:state_change` event, which holds the key and what was put there.
 
 ## How Modules Compile (with Capabilities)
 

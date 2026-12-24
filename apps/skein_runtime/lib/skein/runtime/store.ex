@@ -19,7 +19,8 @@ defmodule Skein.Runtime.Store do
   Returns `{:ok, record}` or `{:error, :not_found}`, which is what the pattern
   `Err(NotFound)` matches.
   """
-  @spec get(String.t(), any(), [map()]) :: {:ok, map()} | {:error, :not_found | String.t()}
+  @spec get(String.t(), any(), [map()]) ::
+          {:ok, map()} | {:error, :not_found | {:denied, String.t()}}
   def get(table_name, id, capabilities) when is_binary(table_name) and is_list(capabilities) do
     Trace.with_span(%{kind: :store, method: :get, table: table_name}, fn ->
       case check_store_capability(table_name, capabilities) do
@@ -43,7 +44,8 @@ defmodule Skein.Runtime.Store do
   For callers in Elixir: the record is not checked, and its primary field is `"id"`. A
   compiled program calls `put/5`. Returns `{:ok, record}` or `{:error, reason}`.
   """
-  @spec put(String.t(), map(), [map()]) :: {:ok, map()} | {:error, tuple()}
+  @spec put(String.t(), map(), [map()]) ::
+          {:ok, map()} | {:error, {:denied | :failed, String.t()}}
   def put(table_name, record, capabilities)
       when is_binary(table_name) and is_map(record) and is_list(capabilities) do
     put(table_name, record, nil, "id", capabilities)
@@ -53,7 +55,8 @@ defmodule Skein.Runtime.Store do
   Inserts or updates a record with the primary field `"id"`, after a check against the
   schema. See `put/5`.
   """
-  @spec put(String.t(), map(), map() | nil, [map()]) :: {:ok, map()} | {:error, tuple()}
+  @spec put(String.t(), map(), map() | nil, [map()]) ::
+          {:ok, map()} | {:error, {:denied | :failed, String.t()}}
   def put(table_name, record, schema, capabilities)
       when is_binary(table_name) and is_map(record) and is_list(capabilities) do
     put(table_name, record, schema, "id", capabilities)
@@ -71,7 +74,7 @@ defmodule Skein.Runtime.Store do
   one (E0043).
   """
   @spec put(String.t(), map(), map() | nil, String.t(), [map()]) ::
-          {:ok, map()} | {:error, tuple()}
+          {:ok, map()} | {:error, {:denied | :failed, String.t()}}
   def put(table_name, record, schema, primary_field, capabilities)
       when is_binary(table_name) and is_map(record) and is_binary(primary_field) and
              is_list(capabilities) do
@@ -116,7 +119,7 @@ defmodule Skein.Runtime.Store do
 
   Returns `{:ok, id}` or `{:error, reason}`.
   """
-  @spec delete(String.t(), any(), [map()]) :: {:ok, any()} | {:error, String.t()}
+  @spec delete(String.t(), any(), [map()]) :: {:ok, any()} | {:error, {:denied, String.t()}}
   def delete(table_name, id, capabilities) when is_binary(table_name) and is_list(capabilities) do
     Trace.with_span(%{kind: :store, method: :delete, table: table_name}, fn ->
       case check_store_capability(table_name, capabilities) do
@@ -141,7 +144,8 @@ defmodule Skein.Runtime.Store do
   on a field that the records do not have is an error, so that a typing mistake does not
   look like "no results".
   """
-  @spec query(String.t(), map(), [map()]) :: {:ok, [map()]} | {:error, String.t()}
+  @spec query(String.t(), map(), [map()]) ::
+          {:ok, [map()]} | {:error, {:denied | :failed, String.t()}}
   def query(table_name, filters, capabilities)
       when is_binary(table_name) and is_map(filters) and is_list(capabilities) do
     Trace.with_span(%{kind: :store, method: :query, table: table_name}, fn ->

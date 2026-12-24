@@ -121,13 +121,14 @@ the program runs; use `Duration.to_string`). Match or convert the value first.
 ### 3.1 Program Structure
 
 ```
-program     = module
+file        = module | agent
 module      = "module" UpperIdent "{" declaration* "}"
 declaration = capability | fn_decl | type_decl | enum_decl | handler
             | agent | tool_decl | supervisor | test_decl
 ```
 
-A program may span multiple files; each file declares one module (or agent).
+A program may have several files. Each file holds one module or one agent (§3.7), and
+nothing after it but comments and white space: anything else is an error (`E0001`).
 
 #### Module Boundaries: Tools Are the Only Cross-Module Seam
 
@@ -254,7 +255,8 @@ returns the `Denied(reason)` error of its effect (§6), such as
 
 The parameter of `http.in`, `queue.consume`, `topic.consume`, and
 `schedule.trigger`, and the provider in `model(provider, name)`, are notes for the
-reader. Nothing compares them with the program.
+reader. Nothing compares them with the program. They are still fixed texts, like the
+parameter of every other capability.
 
 **Scoped capability labels.** For `memory.kv`, `event.log`, `process.spawn`,
 and `timer`, the capability parameter names a *scope label* — a memory
@@ -283,9 +285,12 @@ A declaration that no call could ever match is a compile error (`E0048`). For
 `http.out` that is everything but a plain host name or IP address: a URL
 (`"https://api.stripe.com"`), a host with a port or a path, a pattern
 (`"*.stripe.com"`), an empty text. An IPv6 address is written without its brackets,
-and an international name in its `xn--` form. For `http.out`, `model`,
-`topic.publish` and `queue.publish` it is also a parameter that is not a string, or
-one with `${...}` in it.
+and an international name in its `xn--` form.
+
+A parameter that is not a string, or one with `${...}` in it, is an `E0048` in every
+capability: nobody could read from the source what it allows. So is an empty namespace,
+`memory.kv("")`. The two exceptions are `tool.use`, which has the names of tools
+(anything else is an `E0048` as well), and `store.table` (`E0043`).
 
 ### 3.3 Functions
 
@@ -309,6 +314,12 @@ annotation  = "@" lower_ident ["(" expr ")"]
 type_expr   = UpperIdent                              -- simple type: String, Int
             | UpperIdent "[" type_expr ("," type_expr)* "]"  -- parameterized: Option[T], Result[T, E]
 ```
+
+No two fields of a type have the same name, and a field has an annotation at most once
+(`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
+cannot have a name that would still mean a type of the language (`E0011`). These names are
+`Map`, the built-in types without parameters, such as `Duration` (§4.1), and the types
+and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
 
 ### 3.5 Enums
 
@@ -334,8 +345,19 @@ http_method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 handler_route = string
 ```
 
+The route is a fixed text, without `${...}` (`E0001`). For `http` it is a path, where
+`:id` is a parameter that the handler reads as `req.params.id`; for `queue` and `topic`
+it is a name, and for `schedule` a cron expression.
+
+**Which handler runs.** Every handler of a queue, a topic or a time runs. Of the `http`
+handlers only one does: the first in the source with the method and the path of the
+request. A handler that is left with nothing to answer is an error (`E0011`).
+`/users/:name` below `/users/:id` is one, for the name of a parameter makes no
+difference. `/users/me` below `/users/:id` is another: write it above.
+
 An HTTP handler answers with `respond.*`. If its body ends in any other value, the
-answer is that value as JSON, with status 200.
+answer is that value as JSON, with status 200. A request body of more than 8,000,000
+bytes gets status 413, and no handler runs.
 
 **A handler that ends in an `Err` failed.** It makes no difference if the `Err` was
 passed up with `?` or is the last value of the body. A failed handler is treated as
@@ -375,7 +397,12 @@ with the same name, and must have the same type (`E0020`). A field without such 
 parameter can never have a value, so reading it is an error (`E0045`). `state`
 does not change while the agent runs: what one phase works out for a later one
 goes into `memory.kv`. The `fn`s of an agent do not see `state`; pass them what
-they need.
+they need. A field of `state` has no annotations, because they would have no effect
+there (`E0025`).
+
+An agent has `state` and `enum Phase` at most once (`E0001`), one `on start`, and one
+handler for each phase (`E0011`). A handler for a phase that is not in `enum Phase` would
+never run, so it is an error too (`E0030`).
 
 An agent is started and resumed with calls on its name (§6.8).
 
@@ -391,6 +418,9 @@ output_block  = "output" "{" field* "}"
 errors_block  = "errors" "{" UpperIdent* "}"
 implement_block = "implement" block
 ```
+
+The blocks can be in any order, and each is there at most once (`E0001`). The
+description is a fixed text, without `${...}`.
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -723,8 +753,10 @@ come after all positional arguments; together they must cover each remaining
 parameter exactly once, in any order. The compiler resolves named arguments
 against the callee's declared parameter names at compile time — there is no
 runtime cost. Named arguments work for calls to functions in the same
-module/agent and for effect calls with documented signatures (section 6);
-unknown or duplicate names, a positional argument after a named one, and named
+module/agent, for calls from an agent to the functions of its module, and for
+effect calls with documented signatures (section 6). The value before a `|>` is
+the first argument, so `x |> f(b: 2)` leaves only the others to name.
+Unknown or duplicate names, a positional argument after a named one, and named
 arguments on a callee without a known signature are all compile errors
 (`E0026`). Patterns never use named arguments.
 
@@ -1172,6 +1204,10 @@ field, is `E0043`. At runtime every `put` is additionally schema-checked
 against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
 
+**One name is one table**, in the whole program. So it is an `E0043` too if a module and
+its agents declare one table with two record types. The compiler reads one file at a
+time, so it does not find two files that disagree.
+
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
 crashes on miss, `store.users.put(r)?` propagates the error.
@@ -1517,11 +1553,11 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 
 | Code | Category | Severity | Meaning |
 |------|----------|----------|---------|
-| E0001 | Syntax | error | Unexpected token |
+| E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with a name that still means a type of the language (§3.4) |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1533,12 +1569,12 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
-| E0025 | Type | error | Constraint annotation on wrong type |
+| E0025 | Type | error | Constraint annotation on wrong type, an annotation that does not exist (§4.2), or any annotation on a field of `state` (§3.7) |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
 | E0029 | Capability | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure (§4.3 rule 13) |
-| E0030 | Agent | error | Invalid phase transition |
+| E0030 | Agent | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
 | E0031 | Agent | warning | Unreachable phase |
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
@@ -1551,15 +1587,16 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
-| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
-| E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
+| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type |
+| E0044 | Capability | error | Unknown capability kind (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
 | E0047 | Supervisor | error | A child of a supervisor is not an agent of this module (§3.9) |
-| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text (§3.2) |
+| E0048 | Capability | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` (§3.2) |
 | E0052 | Capability | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` (§3.10) |
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
+| E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
 | W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |

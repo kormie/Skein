@@ -82,7 +82,7 @@ defmodule Skein.Lexer do
   defp do_tokenize(<<"\"", rest::binary>>, line, col, acc) do
     case lex_string(rest, line, col + 1, []) do
       {:ok, segments, rest, end_line, end_col} ->
-        token = {:string, {line, col}, normalize_string_segments(segments)}
+        token = {:string, {line, col}, segments}
         do_tokenize(rest, end_line, end_col, [token | acc])
 
       {:error, error} ->
@@ -525,9 +525,6 @@ defmodule Skein.Lexer do
   defp lex_interpolation_dot(rest, line, col, token) do
     {:ok, token, rest, line, col}
   end
-
-  defp normalize_string_segments([{:literal, text}]), do: [{:literal, text}]
-  defp normalize_string_segments(segments), do: segments
 
   # --- Number lexing ---
 

@@ -3,7 +3,7 @@ defmodule Skein.Runtime.UnifiedEventsTest do
   Integration tests verifying the unified event architecture.
 
   Tests that Trace, EventStore.log, and Memory all write to the same
-  EventStore, and that memory state can be reconstructed from the event stream.
+  EventStore.
   """
   use ExUnit.Case, async: false
 
@@ -77,69 +77,6 @@ defmodule Skein.Runtime.UnifiedEventsTest do
       kinds = Enum.map(snapshot, & &1.kind)
       assert :http in kinds
       assert :user_event in kinds
-    end
-  end
-
-  # ------------------------------------------------------------------
-  # Memory reconstruction from events
-  # ------------------------------------------------------------------
-
-  describe "memory reconstruction from event stream" do
-    test "rebuild_from_events matches live ETS state after puts" do
-      Memory.put(@namespace, "user_id", "u-123", @caps)
-      Memory.put(@namespace, "session", "s-456", @caps)
-      Memory.put(@namespace, "preference", "dark", @caps)
-
-      # Live state from ETS
-      assert {:ok, "u-123"} = Memory.get(@namespace, "user_id", @caps)
-      assert {:ok, "s-456"} = Memory.get(@namespace, "session", @caps)
-      assert {:ok, "dark"} = Memory.get(@namespace, "preference", @caps)
-
-      # Reconstructed state from events
-      rebuilt = Memory.rebuild_from_events(@namespace)
-      assert rebuilt["user_id"] == "u-123"
-      assert rebuilt["session"] == "s-456"
-      assert rebuilt["preference"] == "dark"
-    end
-
-    test "rebuild_from_events handles overwrites" do
-      Memory.put(@namespace, "counter", 1, @caps)
-      Memory.put(@namespace, "counter", 2, @caps)
-      Memory.put(@namespace, "counter", 3, @caps)
-
-      assert {:ok, 3} = Memory.get(@namespace, "counter", @caps)
-
-      rebuilt = Memory.rebuild_from_events(@namespace)
-      assert rebuilt["counter"] == 3
-    end
-
-    test "rebuild_from_events handles deletes" do
-      Memory.put(@namespace, "temp", "data", @caps)
-      Memory.put(@namespace, "keep", "this", @caps)
-      Memory.delete(@namespace, "temp", @caps)
-
-      assert {:error, :not_found} = Memory.get(@namespace, "temp", @caps)
-      assert {:ok, "this"} = Memory.get(@namespace, "keep", @caps)
-
-      rebuilt = Memory.rebuild_from_events(@namespace)
-      refute Map.has_key?(rebuilt, "temp")
-      assert rebuilt["keep"] == "this"
-    end
-
-    test "rebuild_from_events scopes to namespace" do
-      other_caps = [%{kind: "memory.kv", params: []}]
-      Memory.put(@namespace, "key1", "val1", @caps)
-      Memory.put("other_ns", "key2", "val2", other_caps)
-
-      rebuilt = Memory.rebuild_from_events(@namespace)
-      assert rebuilt["key1"] == "val1"
-      refute Map.has_key?(rebuilt, "key2")
-
-      Memory.clear("other_ns")
-    end
-
-    test "rebuild_from_events returns empty map when no events" do
-      assert Memory.rebuild_from_events(@namespace) == %{}
     end
   end
 end

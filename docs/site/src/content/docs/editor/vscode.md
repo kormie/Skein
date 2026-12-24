@@ -114,6 +114,7 @@ Context-aware completions triggered automatically or with `Ctrl+Space`:
 | General | Keywords, types, user-defined symbols, effect namespaces |
 | After `.` | Methods for the namespace (`llm.` → `chat`, `json`, `stream`), with their signatures |
 | After `store.` | The tables that the file declares. After `store.users.`, the methods of a table |
+| After the name of an agent | `start` and `resume` |
 | After `@` | Annotation names (`@description`, `@min`, `@max`, etc.) |
 | Type position | Built-in and user-defined types |
 

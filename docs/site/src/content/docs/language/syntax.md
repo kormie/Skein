@@ -15,7 +15,7 @@ This regularity is a deliberate design choice for agent-writability -- an LLM th
 
 ## Modules
 
-Modules are the top-level organizational unit. A Skein file contains one module (or one [agent](/Skein/language/agents/)):
+Modules are the top-level organizational unit. A Skein file holds one module, or one [agent](/Skein/language/agents/), and nothing after it but comments:
 
 ```skein
 module Hello {

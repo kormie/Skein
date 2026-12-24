@@ -644,7 +644,7 @@ defmodule Skein.CodegenSoundnessPropertyTest do
 
         {:error, errors} ->
           bridge_failure? =
-            Enum.any?(errors, &(&1.message =~ "Core Erlang compilation failed"))
+            Enum.any?(errors, &(&1.code == "E0055"))
 
           flunk("""
           #{if bridge_failure?, do: "the analyzer accepted this program, but it cannot be compiled or loaded", else: "the generator is wrong: the analyzer refused this program"}:

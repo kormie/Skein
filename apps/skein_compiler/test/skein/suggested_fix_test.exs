@@ -15,6 +15,8 @@ defmodule Skein.SuggestedFixTest do
     errors ++ warnings
   end
 
+  defp errors(source), do: Enum.filter(diagnostics(source), &(&1.severity == :error))
+
   defp find(source, code) do
     assert %Error{} = error = Enum.find(diagnostics(source), &(&1.code == code)), source
     error
@@ -77,12 +79,33 @@ defmodule Skein.SuggestedFixTest do
       assert error.fix_code == "Review -> [Paid]"
     end
 
-    test "does not call a phase final when it is the handler that has the typo" do
+    test "names the phase that a handler with a typo is for, and that is all it says" do
       source =
         String.replace(review_agent("Paid"), "on phase(Phase.Review)", "on phase(Phase.Reviw)")
 
-      assert illegal_change(source).fix_hint ==
-               "There is no phase Reviw: correct the name in 'on phase(Phase.Reviw)'"
+      assert [%Error{code: "E0030", severity: :error} = error] = errors(source)
+
+      assert error.message == "There is no phase 'Reviw', so this handler never runs"
+      assert error.fix_hint == "Did you mean 'Review'? That phase has no handler"
+      assert error.fix_code == "on phase(Phase.Review)"
+      assert error.fix_changes == :code
+      assert error.location.line == 9
+    end
+
+    test "does not guess when no phase is waiting for a handler" do
+      extra = "on phase(Phase.Paidd) -> { transition(Phase.Paid) }\n}"
+      source = String.replace(review_agent("Paid"), ~r/}\n\z/, extra)
+
+      assert [%Error{code: "E0030", fix_code: nil} = error] = errors(source)
+      assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
+    end
+
+    test "is found in an agent without phases" do
+      assert [%Error{code: "E0030", fix_code: nil} = error] =
+               errors("agent A { on start() -> { stop() } on phase(Phase.Work) -> { stop() } }")
+
+      assert error.message == "There is no phase 'Work', so this handler never runs"
+      assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
     end
   end
 

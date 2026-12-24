@@ -139,8 +139,8 @@ Errors are returned as lists throughout the pipeline:
 # Parser error
 {:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'ident'"}]}
 
-# Code generator error
-{:error, [%Skein.Error{message: "Core Erlang compilation failed: ..."}]}
+# Code generator error: a bug in the compiler
+{:error, [%Skein.Error{code: "E0055", message: "This is a bug in the Skein compiler, not in your program. ..."}]}
 ```
 
 The compiler's `with` chain short-circuits on the first error list.
@@ -153,7 +153,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0001 | error | Unexpected token |
+| E0001 | error | Unexpected token. Also text after the end of the module or agent, a part that a declaration has once and that is there twice, and `${...}` in a text that has to be fixed, such as a route |
 | E0002 | error | Invalid string: unterminated literal, expression inside `${...}` interpolation, empty interpolation (`${}`), or unterminated interpolation |
 | E0003 | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 
@@ -162,7 +162,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
-| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs, because one above it answers its requests, and a type or an enum with a name that still means a type of the language |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
@@ -177,8 +177,8 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | E0017 | error | Duplicate scoped capability declaration (`memory.kv`, `event.log`, `process.spawn`, `timer` allow one per module or agent) |
 | E0028 | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one |
 | E0029 | error | Effect in a pure context: a `test` body or a scenario `implement` provider block reaches a capability-gated effect, directly or transitively through local fn calls/`&fn` references — effects belong in `scenario`, and providers must be pure |
-| E0044 | error | Unknown capability kind. For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |
-| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern, or a target that is not a fixed text |
+| E0044 | error | Unknown capability kind |
+| E0048 | error | Capability limited to a target that no call can name: a host written as a URL, with a port or a path, or as a pattern. Also a parameter that is not a fixed text, or not the name of a tool in `tool.use` |
 | E0052 | error | Part of a scenario that has no effect: a stand-in, a capability, or a tool envelope that no call in its place uses, a second one for the same calls, an envelope without the name of its tool, or a capability inside one that is not `tool.use` |
 
 Example:
@@ -208,7 +208,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0022 | error | Invalid `!` on non-Result |
 | E0023 | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | error | Unknown type name; or non-exhaustive match on an enum/Result/Option missing variant patterns |
-| E0025 | error | Constraint annotation on wrong type |
+| E0025 | error | Constraint annotation on wrong type, an annotation that does not exist, or any annotation on a field of `state` |
 | E0026 | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice |
 | E0027 | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0037 | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
@@ -218,7 +218,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 
 | Code | Severity | Description |
 |------|----------|-------------|
-| E0030 | error | Invalid phase transition |
+| E0030 | error | Invalid phase transition, or a phase that the agent does not have, in `on phase(...)` or in a call to `resume` |
 | E0031 | warning | Unreachable phase |
 | E0032 | error | Phase handler missing |
 | E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
@@ -236,7 +236,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0040 | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` |
 | E0041 | error | The count or the period of `max_restarts` is not a positive number |
 | E0042 | warning | Supervisor has no children |
-| E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
+| E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field, and a table has one record type) |
 | E0047 | error | A child of a supervisor is not an agent of this module |
 
 ### Test Errors
@@ -244,6 +244,12 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0053 | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` |
+
+### Compiler Errors
+
+| Code | Severity | Description |
+|------|----------|-------------|
+| E0055 | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. Please [report it](https://github.com/kormie/Skein/issues/new/choose), with the message and the source |
 
 ### Warnings
 

@@ -133,6 +133,8 @@ type User {
 
 There is no short form for a copy with one field changed. Write the record out again, with the new value.
 
+No two fields of a type have the same name (E0011). A type or an enum cannot have a name that would still mean a type of the language either: `Map`, a built-in type without parameters such as `Duration`, or a type or an error of the effects such as `HttpResponse` or `HttpError`.
+
 Enum types define variants with optional associated data:
 
 ```skein
@@ -147,7 +149,7 @@ The variants of one enum need different names. They must also stay different in 
 
 ## Constraint Annotations
 
-Type fields support constraint annotations that flow through to generated JSON schemas:
+The fields of a type, and of the input and output of a tool, support constraint annotations that flow through to generated JSON schemas:
 
 ```skein
 type Money {
