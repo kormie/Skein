@@ -463,7 +463,7 @@ A run fails [in the ways described above](#when-a-handler-fails). An HTTP handle
 
 **Constraints:**
 
-- `idempotent()` can only be used inside handler bodies (not in regular functions or agent handlers). Using it elsewhere produces error `E0035`.
+- `idempotent()` can only be used in the body of a handler. In a function, a tool, an agent or a test it is an error (`E0035`). To start one agent for each key, put it in the handler that starts the agent.
 - The key argument must be a `String` expression.
 - All handlers share one set of keys. Two handlers of one queue or topic that both call `idempotent(msg.id)` would skip each other, so give each its own prefix: `idempotent("billing:${msg.id}")`.
 

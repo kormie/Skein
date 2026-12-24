@@ -224,7 +224,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | E0032 | error | Phase handler missing |
 | E0033 | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | error | `suspend()` outside agent handlers |
-| E0035 | error | `idempotent()` outside handler bodies |
+| E0035 | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler |
 | E0036 | error | `stop()` outside agent handlers |
 | E0039 | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0045 | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name |

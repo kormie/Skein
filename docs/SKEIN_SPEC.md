@@ -1485,6 +1485,10 @@ id, under the same rule, with `Skein.Runtime.Agent.resume(pid, :refund)`.
 idempotent(key: String) -> ()   -- skip handler if key already processed
 ```
 
+It belongs in the body of a handler of a module (§3.6). Anywhere else it is an error
+(`E0035`): in a function, a tool, an agent or a test. To start one agent for each key,
+put it in the handler that starts the agent.
+
 At most one run per key succeeds, on one node, until the key expires (after an
 hour, unless configured) or the VM restarts:
 
@@ -1678,7 +1682,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0032 | Agent | error | Phase handler missing |
 | E0033 | Agent | error | `transition()` outside an agent, or in an agent that declares no `Phase` enum |
 | E0034 | Agent | error | `suspend()` outside agent handlers |
-| E0035 | Agent | error | `idempotent()` outside handler bodies |
+| E0035 | Agent | error | `idempotent()` outside an `http`, `queue`, `topic` or `schedule` handler (§6.9) |
 | E0036 | Agent | error | `stop()` outside agent handlers |
 | E0037 | Type | error | Unverified type at a declared boundary: a value whose type is unknown, or whose branches produced incompatible types, cannot cross a declared fn return |
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |

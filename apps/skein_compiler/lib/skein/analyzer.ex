@@ -459,7 +459,8 @@ defmodule Skein.Analyzer do
     # Pass 0b: Mark the Option fields of each record literal
     ast = annotate_record_literals(ast, env)
 
-    errors = settle_doubtful(declaration_errors ++ errors ++ run_agent_passes(ast, env))
+    errors = errors ++ run_agent_passes(ast, env) ++ check_idempotent_outside_handler([ast], env)
+    errors = settle_doubtful(declaration_errors ++ errors)
 
     filter_result(errors, annotate_types(ast, take_type_notes()), env)
   end
@@ -513,10 +514,7 @@ defmodule Skein.Analyzer do
     errors = errors ++ Warnings.check_unused_capabilities(all_decls, own_caps_env)
 
     # Pass 9: Unused binding warnings
-    errors = errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
-
-    # Only a handler can call idempotent(), and not a fn
-    errors ++ check_idempotent_in_agent_fns(ast.fns, env)
+    errors ++ Warnings.check_unused_bindings_in_declarations(all_decls, env)
   end
 
   # Fn-shaped views of test/scenario/golden bodies, for reuse with the
@@ -4809,57 +4807,32 @@ defmodule Skein.Analyzer do
   # E0035: idempotent() outside handler
   # ------------------------------------------------------------------
 
+  # Only a handler of a module can be skipped, or free its key when it fails. An agent in
+  # the module is one of the declarations.
   defp check_idempotent_outside_handler(declarations, env) do
-    fn_idempotents =
-      declarations
-      |> Enum.filter(&match?(%AST.Fn{}, &1))
-      |> Enum.flat_map(fn %AST.Fn{body: body} ->
-        collect_idempotents(body)
-      end)
-
-    fn_idempotents
-    |> Enum.map(fn meta ->
+    for declaration <- declarations,
+        not is_struct(declaration, AST.Handler),
+        %AST.Idempotent{meta: meta} <- AST.walk(declaration) do
       %Error{
         code: "E0035",
         severity: :error,
-        message: "idempotent() can only be used in handler bodies, not in regular functions",
+        message: "idempotent() can only be used in a handler: http, queue, topic or schedule",
         location: location_from_meta(meta, env.file),
-        fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
+        fix_hint: idempotent_hint(declaration),
         fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
         fix_changes: :code
       }
-    end)
+    end
   end
 
-  defp check_idempotent_in_agent_fns(fns, env) do
-    fns
-    |> Enum.flat_map(fn %AST.Fn{body: body} ->
-      collect_idempotents(body)
-    end)
-    |> Enum.map(fn meta ->
-      %Error{
-        code: "E0035",
-        severity: :error,
-        message: "idempotent() can only be used in handler bodies, not in agent functions",
-        location: location_from_meta(meta, env.file),
-        fix_hint: "Move this to a handler body (handler queue/schedule/http/topic)",
-        fix_code: "handler queue \"queue-name\" (msg) -> { idempotent(msg.id) }",
-        fix_changes: :code
-      }
-    end)
-  end
+  defp idempotent_hint(%AST.Fn{}), do: "Put it in the handler that calls this function"
+  defp idempotent_hint(%AST.ToolDecl{}), do: "Put it in the handler that calls this tool"
 
-  defp collect_idempotents(%AST.Idempotent{meta: meta}), do: [meta]
+  defp idempotent_hint(%AST.Agent{}),
+    do: "Put it in the handler that starts the agent. An agent cannot be skipped"
 
-  defp collect_idempotents(%AST.Block{expressions: exprs}),
-    do: Enum.flat_map(exprs, &collect_idempotents/1)
-
-  defp collect_idempotents(%AST.Match{arms: arms}) do
-    Enum.flat_map(arms, fn %AST.MatchArm{body: body} -> collect_idempotents(body) end)
-  end
-
-  defp collect_idempotents(%AST.Let{value: value}), do: collect_idempotents(value)
-  defp collect_idempotents(_), do: []
+  defp idempotent_hint(_test_or_supervisor),
+    do: "Delete it. Only a handler can be skipped because it has run before"
 
   # ------------------------------------------------------------------
   # Suggestions
