@@ -5,7 +5,7 @@ description: How Skein's typed, schema-checked store.table operations run agains
 
 ## Overview
 
-Skein provides storage through the `store.table` capability. Store tables are typed: every declaration names both the table and the record type it stores — `capability store.table("users", User)` — where the record type is a declared `type` in the same module with exactly one `@primary` field (the get/delete key). The analyzer type-checks every `store.<table>` operation against that record type, and writes are schema-checked at runtime. At runtime, every compiled `store.*` call runs against `Skein.Runtime.Store`, a key-value store with capability enforcement and tracing.
+Skein provides storage through the `store.table` capability. Store tables are typed: every declaration names both the table and the record type it stores — `capability store.table("users", User)` — where the record type is a declared `type` in the same module with exactly one `@primary` field (the get/delete key). The analyzer type-checks every `store.<table>` operation against that record type, and writes are schema-checked at runtime. All modules share the tables. If two files of a project declare one table, both record types need the same fields, with the same types and limits and the same key (E0043). At runtime, every compiled `store.*` call runs against `Skein.Runtime.Store`, a key-value store with capability enforcement and tracing.
 
 The store is **in memory only**. Its contents are lost when the program stops, and there is no database behind `store.*`. If records have to outlive the process, keep them in an outside service and reach it with `http.out` or a tool.
 

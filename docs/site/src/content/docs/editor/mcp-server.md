@@ -84,7 +84,8 @@ title with the matching lines:
 Compiles a `.skein` file — or every file under a project's `src/` when given
 a directory (checking `src/` and `test/`, matching `skein test`'s
 discovery) — and returns the compiler's structured JSON diagnostics
-directly. Warnings are included; `ok` reflects errors only:
+directly. For a directory these include what the files disagree about, such as two
+modules of one name. Warnings are included; `ok` reflects errors only:
 
 ```json
 { "path": "src/main.skein" }

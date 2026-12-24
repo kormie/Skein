@@ -55,6 +55,8 @@ module Users {
 
 Write the route with the fixed text above the one with the parameter. Two routes that differ only in the name of a parameter, such as `/users/:id` and `/users/:name`, are the same route.
 
+`skein run` serves all files of `src/` together, in the order of their paths. So a handler is also refused if one in an earlier file answers all its requests.
+
 A path parameter arrives percent-decoded: a request for `/hello/Ada%20Lovelace` on the route `/hello/:name` gives `req.params.name` the value `"Ada Lovelace"`.
 
 ### Request Map
