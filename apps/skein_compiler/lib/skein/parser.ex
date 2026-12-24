@@ -2571,8 +2571,12 @@ defmodule Skein.Parser do
 
   # `method!(args)` and `method?(args)`, as in Elixir. In Skein the sign comes after the
   # call, `method(args)!`, and the error says so. On a new line, `!` and `?` belong to
-  # the next expression (spec §3.12).
-  defp parse_postfix_chain(expr, [{:bang, {bline, bcol}}, {:lparen, _} | _] = tokens, file) do
+  # the next expression, and so does a `(` on the line after them (spec §3.12).
+  defp parse_postfix_chain(
+         expr,
+         [{:bang, {bline, bcol}}, {:lparen, {bline, _}} | _] = tokens,
+         file
+       ) do
     if line_initial?({bline, bcol}) do
       {:ok, expr, tokens}
     else
@@ -2580,7 +2584,11 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_postfix_chain(expr, [{:question, {qline, qcol}}, {:lparen, _} | _] = tokens, file) do
+  defp parse_postfix_chain(
+         expr,
+         [{:question, {qline, qcol}}, {:lparen, {qline, _}} | _] = tokens,
+         file
+       ) do
     if line_initial?({qline, qcol}) do
       {:ok, expr, tokens}
     else
