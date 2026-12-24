@@ -47,9 +47,11 @@ defmodule Skein.Analyzer.Patterns do
       when first not in ?A..?Z,
       do: {:_, [{name, type}], []}
 
-  # In its arm, the name of a variant without data stands for this value, with this type.
+  # In its arm, the name of a variant without data stands for this value, with this type. A
+  # `None` holds nothing, so it is an Option of whatever is needed.
   def read(%AST.Identifier{name: name} = pattern, type, env) do
     {shape, [], errors} = read_variant(pattern, name, nil, type, env)
+    type = if match?({:option, _}, type), do: {:option, :unknown}, else: type
     {shape, [{name, type}], errors}
   end
 
