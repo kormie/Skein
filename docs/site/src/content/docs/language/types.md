@@ -203,7 +203,7 @@ A value that the annotation cannot use is an error (E0025), so the value of an a
 module Weather {
   type Reading {
     degrees: Int @min(0.5)             -- error E0025: an Int is a whole number
-    hours: Int @max(24) @default(48)   -- error E0025: '@max(24)' does not allow '@default(48)'
+    hours: Int @max(24) @default(48)   -- error E0025: '@default' is above '@max'
     unit: String @one_of("C")          -- error E0025: '@one_of' needs a list
   }
 }

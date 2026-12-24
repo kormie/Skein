@@ -2,9 +2,9 @@ defmodule Skein.Analyzer.Annotations do
   @moduledoc """
   Checks the annotations on the fields of a type and of a tool (E0025, spec section 4.2).
 
-  An annotation works through the JSON Schema of the type, or says how a table stores it.
-  One that would do neither, or not what it says, is an error here. So the code generator
-  can take every value as it is (`Skein.CodeGen.SchemaGen.annotation_value/1`).
+  A value that an annotation cannot use is an error, and so are two annotations of one
+  field that do not agree. So the code generator can take every value as it is
+  (`Skein.CodeGen.SchemaGen.annotation_value/1`).
   """
 
   alias Skein.Analyzer
@@ -18,19 +18,19 @@ defmodule Skein.Analyzer.Annotations do
   # These are for a store table, and have no value.
   @store_names ~w(primary unique)
 
-  # A value of each type as JSON has it, for a hint
-  @examples %{
-    int: "1",
-    float: "0.5",
-    string: ~s("text"),
-    texts: ~s(["a", "b"]),
-    bool: "true",
-    json: "1",
-    uuid: ~s("6ba7b810-9dad-41d1-80b4-00c04fd430c8"),
-    instant: ~s("2026-01-31T09:00:00Z"),
-    duration: ~s("PT30S"),
-    email: ~s("ada@example.com"),
-    url: ~s("https://example.com")
+  # What a value of each type is, and one as JSON has it, for a hint
+  @forms %{
+    int: {"a whole number", "1"},
+    float: {"a number", "0.5"},
+    string: {"a text", ~s("text")},
+    texts: {"a list of at least one text, and of no text twice", ~s(["a", "b"])},
+    bool: {"true or false", "true"},
+    json: {"any JSON", "1"},
+    uuid: {"a uuid", ~s("6ba7b810-9dad-41d1-80b4-00c04fd430c8")},
+    instant: {"a date and a time with a time zone", ~s("2026-01-31T09:00:00Z")},
+    duration: {"a length of time in whole seconds, without months or years", ~s("PT30S")},
+    email: {"an email address", ~s("ada@example.com")},
+    url: {"a full URL", ~s("https://example.com")}
   }
 
   @doc "Checks the annotations of the fields of a type or of a tool."
@@ -71,10 +71,14 @@ defmodule Skein.Analyzer.Annotations do
     end
   end
 
-  # A type that has an error of its own needs no other
-  defp known?(:dynamic, _env), do: false
+  # A type that has an error of its own, or has such a type in it, needs no other
   defp known?({:user_type, name}, env), do: is_map_key(env.types, name)
-  defp known?(_type, _env), do: true
+  defp known?({:enum, _name}, _env), do: true
+
+  defp known?(type, env) when is_tuple(type),
+    do: type |> Tuple.to_list() |> tl() |> Enum.all?(&known?(&1, env))
+
+  defp known?(type, _env), do: type != :dynamic
 
   defp unknown_error(%AST.Annotation{name: name, meta: meta} = annotation, env) do
     message = "There is no annotation '@#{name}'"
@@ -113,17 +117,17 @@ defmodule Skein.Analyzer.Annotations do
     with {:ok, json} <- SchemaGen.annotation_value(value), true <- fits?(json, type, env) do
       []
     else
-      _not_one -> [value_error(annotation, type, example(type, value, env), env)]
+      _not_one -> [value_error(annotation, type, form(type, value, env), env)]
     end
   end
 
   # What the value of an annotation has to be, for a field of this type
   defp value_type("one_of", _type), do: :texts
   defp value_type("description", _type), do: :string
-  defp value_type(_name, {:option, type}), do: type
+  defp value_type(name, {:option, type}), do: value_type(name, type)
   defp value_type(_name, type), do: type
 
-  defp value_error(%AST.Annotation{name: name} = annotation, type, nil, env) do
+  defp value_error(%AST.Annotation{name: name} = annotation, type, {_what, nil}, env) do
     error(
       annotation,
       "A field of type #{Analyzer.format_type(type)} cannot have a '@#{name}'",
@@ -132,26 +136,35 @@ defmodule Skein.Analyzer.Annotations do
     )
   end
 
-  defp value_error(%AST.Annotation{name: name, value: value} = annotation, type, example, env) do
+  defp value_error(%AST.Annotation{name: name, value: value} = annotation, type, form, env) do
+    {what, example} = form
+    right = "@#{name}(#{example})"
+
     needs =
       if type == :texts,
         do: "a list of different texts",
         else: "a value of type #{Analyzer.format_type(type)}"
 
+    hint =
+      case SchemaGen.annotation_value(value) do
+        :error when value != nil ->
+          "Write the value out as in JSON, such as '#{right}'. It cannot be a name, a " <>
+            "calculation or a text with '${...}'"
+
+        {:ok, number} when type == :int and is_float(number) ->
+          "Such a value is #{what}, as in '#{right}'. A number with a decimal point needs a Float"
+
+        _ ->
+          "Such a value is #{what}, as in '#{right}'"
+      end
+
     # `Stage.Packed` can only mean "Packed"
     fix =
       if example == inspect(last_name(value)),
-        do: [fix_code: "@#{name}(#{example})", fix_changes: :code],
+        do: [fix_code: right, fix_changes: :code],
         else: []
 
-    error(
-      annotation,
-      "'@#{name}' needs #{needs}",
-      "Write the value out as in JSON, such as '@#{name}(#{example})'. It cannot be a " <>
-        "name, a calculation or a text with '${...}'",
-      env,
-      fix
-    )
+    error(annotation, "'@#{name}' needs #{needs}", hint, env, fix)
   end
 
   # Whether a program would accept this JSON for the type
@@ -160,7 +173,7 @@ defmodule Skein.Analyzer.Annotations do
   defp fits?(value, :float, _env), do: is_number(value)
   defp fits?(value, :string, _env), do: is_binary(value)
   defp fits?(value, :bool, _env), do: is_boolean(value)
-  defp fits?(_value, type, _env) when type in [:json, :dynamic], do: true
+  defp fits?(_value, :json, _env), do: true
   defp fits?(value, :texts, env), do: value != [] and fits?(value, {:set, :string}, env)
   defp fits?(value, {:option, type}, env), do: fits?(value, type, env)
 
@@ -176,7 +189,7 @@ defmodule Skein.Analyzer.Annotations do
   end
 
   defp fits?(value, {:enum, name}, env), do: value in names_without_data(name, env)
-  defp fits?(_value, {:user_type, _} = type, env), do: not known?(type, env)
+  defp fits?(_value, {:user_type, _}, _env), do: false
   defp fits?(_value, {:result, _, _}, _env), do: false
 
   # The other types are a text of their own format
@@ -185,19 +198,36 @@ defmodule Skein.Analyzer.Annotations do
     is_binary(value) and TextFormat.valid?(value, format)
   end
 
-  # nil if no annotation can hold a value of this type
-  defp example({holder, item}, value, env) when holder in [:list, :set],
-    do: "[#{example(item, value, env)}]"
+  # What a value of this type is, and one as JSON has it. That one is nil if no annotation
+  # can hold it.
+  defp form({:option, type}, value, env), do: form(type, value, env)
 
-  defp example({:map, _key, _item}, _value, _env), do: "{}"
-
-  defp example({:enum, enum}, value, env) do
-    names = names_without_data(enum, env)
-    name = Enum.find(names, List.first(names), &(&1 == last_name(value)))
-    name && inspect(name)
+  defp form({holder, item}, value, env) when holder in [:list, :set] do
+    {what, example} = form(item, value, env)
+    list = if holder == :set, do: "a list without repeats", else: "a list"
+    {"#{list} in which each value is #{what}", "[#{example}]"}
   end
 
-  defp example(type, _value, _env), do: @examples[type]
+  defp form({:map, key, item}, value, env) do
+    [{from, _}, {to, _}] = Enum.map([key, item], &form(&1, value, env))
+    {"a map from #{from} to #{to}", "{}"}
+  end
+
+  defp form({:enum, enum} = type, value, env) do
+    case names_without_data(enum, env) do
+      [] ->
+        not_in_an_annotation(type)
+
+      [first | _] = names ->
+        name = Enum.find(names, first, &(&1 == last_name(value)))
+        {"one of #{Enum.map_join(names, ", ", &inspect/1)}", inspect(name)}
+    end
+  end
+
+  defp form(type, _value, _env), do: @forms[type] || not_in_an_annotation(type)
+
+  defp not_in_an_annotation(type),
+    do: {"one of type #{Analyzer.format_type(type)}, which an annotation cannot hold", nil}
 
   # The variants of an enum are texts in JSON if none of them has data.
   defp names_without_data(enum, env) do
@@ -220,20 +250,16 @@ defmodule Skein.Analyzer.Annotations do
           into: %{},
           do: {name, {annotation, json}}
 
-    for {limit_name, name} <- [
-          {"min", "max"},
-          {"min", "default"},
-          {"max", "default"},
-          {"one_of", "default"}
+    for {limit_name, name, where} <- [
+          {"min", "max", "below"},
+          {"min", "default", "below"},
+          {"max", "default", "above"},
+          {"one_of", "default", "not in"}
         ],
         %{^limit_name => {_, limit}, ^name => {annotation, value}} <- [values],
         not allows?(limit_name, limit, value) do
-      error(
-        annotation,
-        "'@#{limit_name}(#{inspect(limit)})' does not allow '@#{name}(#{inspect(value)})'",
-        "Change one of the two",
-        env
-      )
+      message = "'@#{name}' is #{where} '@#{limit_name}'"
+      error(annotation, message, "Change one of the two", env)
     end
   end
 

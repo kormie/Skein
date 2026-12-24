@@ -102,7 +102,8 @@ Core forms:
   `Duration`, `Email`, `Url`, `Option[T]`, `Result[T, E]`, `List[T]`,
   `Map[K, V]`, `Set[T]`. Field constraints: `@min(n)`, `@max(n)`,
   `@one_of([...])`, `@default(v)`, `@description(s)`, `@primary`, `@unique`.
-  Their values are written out as in JSON: `@min(-5)`, `@default("Packed")`.
+  Their values are written out as in JSON: `@min(-5)`, and `@default("Packed")`
+  for the variant `Stage.Packed`.
 - Stdlib modules (`String`, `Int`, `Float`, `List`, `Map`, `Set`, `Option`,
   `Result`, `Uuid`, `Instant`, `Duration`) are ambient — no capability or
   declaration needed: `String.upcase(s)`, `List.map(items, &double)`.

@@ -1,7 +1,7 @@
 defmodule Skein.AnnotationValueTest do
   @moduledoc """
-  The value of an annotation (spec section 4.2) has its effect, in the JSON Schema and
-  when the program runs, or it is an error (E0025). It never gets lost.
+  The value of an annotation (spec section 4.2) is in the JSON Schema as it is written,
+  and a limit holds when the program runs. Any other value is an error (E0025).
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -108,62 +108,105 @@ defmodule Skein.AnnotationValueTest do
       assert %{"minimum" => 0, "maximum" => 1, "default" => 1} = schema(field)
 
       for annotation <- ["@min(0.5)", "@max(5.0)", "@default(1.0)"] do
-        assert [%{code: "E0025", message: message}] = errors("Int " <> annotation)
-        assert message =~ "needs a value of type Int"
+        assert [%{code: "E0025"} = error] = errors("Int " <> annotation)
+        assert error.message =~ "needs a value of type Int"
+        assert error.fix_hint =~ "a whole number"
+        assert error.fix_hint =~ "A number with a decimal point needs a Float"
       end
     end
   end
 
   describe "a value that cannot be used" do
     # {type, annotation, the end of the message, what the hint shows}
-    @refused [
-      {"Int", "@min", "a value of type Int", "@min(1)"},
+    @not_written_out [
       {"Int", "@min(limit)", "a value of type Int", "@min(1)"},
       {"Int", "@min(1 + 2)", "a value of type Int", "@min(1)"},
-      {"Int", ~s|@min("a")|, "a value of type Int", "@min(1)"},
       {"Float", "@max(-limit)", "a value of type Float", "@max(0.5)"},
-      {"String", "@one_of", "a list of different texts", ~s|@one_of(["a", "b"])|},
-      {"String", ~s|@one_of("a")|, "a list of different texts", ~s|@one_of(["a", "b"])|},
-      {"String", "@one_of([1, 2])", "a list of different texts", ~s|@one_of(["a", "b"])|},
-      {"String", "@one_of([])", "a list of different texts", ~s|@one_of(["a", "b"])|},
       {"String", ~S|@one_of(["${x}"])|, "a list of different texts", ~s|@one_of(["a", "b"])|},
-      {"String", ~s|@one_of(["a", "a"])|, "a list of different texts", ~s|@one_of(["a", "b"])|},
       {"String", ~S|@description("${x}")|, "a value of type String", ~s|@description("text")|},
-      {"String", "@description(5)", "a value of type String", ~s|@description("text")|},
-      {"String", "@description", "a value of type String", ~s|@description("text")|},
-      {"Int", "@default", "a value of type Int", "@default(1)"},
-      {"Int", ~s|@default("a")|, "a value of type Int", "@default(1)"},
-      {"Option[Int]", ~s|@default("a")|, "a value of type Int", "@default(1)"},
       {"Option[Int]", "@default(None)", "a value of type Int", "@default(1)"},
-      {"Bool", "@default(1)", "a value of type Bool", "@default(true)"},
-      {"Uuid", ~s|@default("a")|, "a value of type Uuid",
-       ~s|@default("6ba7b810-9dad-41d1-80b4-00c04fd430c8")|},
-      {"Instant", ~s|@default("soon")|, "a value of type Instant",
-       ~s|@default("2026-01-31T09:00:00Z")|},
       {"Duration", "@default(Duration.seconds(5))", "a value of type Duration",
-       ~s|@default("PT30S")|},
-      {"Email", ~s|@default("ada")|, "a value of type Email", ~s|@default("ada@example.com")|},
-      {"Url", ~s|@default("/home")|, "a value of type Url", ~s|@default("https://example.com")|},
-      {"Stage", ~s|@default("Lost")|, "a value of type Stage", ~s|@default("Packed")|},
-      {"List[Int]", ~s|@default(["a"])|, "a value of type List[Int]", "@default([1])"},
-      {"List[Money]", "@default([{ amount: 1 }])", "a value of type List[Money]", "@default([])"},
-      {"Set[Int]", "@default([1, 1])", "a value of type Set[Int]", "@default([1])"},
-      {"Map[String, Int]", ~s|@default({ a: "b" })|, "a value of type Map[String, Int]",
-       "@default({})"}
+       ~s|@default("PT30S")|}
     ]
 
-    for {type, annotation, needs, shown} <- @refused do
-      test "#{type} #{annotation}" do
-        assert [error] = errors("#{unquote(type)} #{unquote(annotation)}")
-        "@" <> name = unquote(annotation) |> String.split("(") |> hd()
+    for {type, annotation, needs, shown} <- @not_written_out do
+      test "#{type} #{annotation} is not written out" do
+        hint =
+          "Write the value out as in JSON, such as '#{unquote(shown)}'. It cannot be a " <>
+            "name, a calculation or a text with '${...}'"
 
-        assert %{code: "E0025", severity: :error, location: %{line: 6}} = error
-        assert error.message == "'@#{name}' needs #{unquote(needs)}"
-        assert error.fix_hint =~ "'#{unquote(shown)}'"
-
-        # What the hint shows is right
+        assert_refused(unquote(type), unquote(annotation), unquote(needs), hint)
         assert errors("#{unquote(type)} #{unquote(shown)}") == []
       end
+    end
+
+    @texts "a list of at least one text, and of no text twice"
+    @seconds "a length of time in whole seconds, without months or years"
+    @uuid ~s|@default("6ba7b810-9dad-41d1-80b4-00c04fd430c8")|
+
+    # {type, annotation, the end of the message, what the hint says and shows}
+    @not_of_the_type [
+      {"Int", "@min", "a value of type Int", "a whole number", "@min(1)"},
+      {"Int", ~s|@min("a")|, "a value of type Int", "a whole number", "@min(1)"},
+      {"Float", ~s|@max("a")|, "a value of type Float", "a number", "@max(0.5)"},
+      {"String", "@one_of", "a list of different texts", @texts, ~s|@one_of(["a", "b"])|},
+      {"String", ~s|@one_of("a")|, "a list of different texts", @texts, ~s|@one_of(["a", "b"])|},
+      {"String", "@one_of([1, 2])", "a list of different texts", @texts, ~s|@one_of(["a", "b"])|},
+      {"String", "@one_of([])", "a list of different texts", @texts, ~s|@one_of(["a", "b"])|},
+      {"String", ~s|@one_of(["a", "a"])|, "a list of different texts", @texts,
+       ~s|@one_of(["a", "b"])|},
+      {"String", "@description(5)", "a value of type String", "a text", ~s|@description("text")|},
+      {"String", "@description", "a value of type String", "a text", ~s|@description("text")|},
+      {"Int", "@default", "a value of type Int", "a whole number", "@default(1)"},
+      {"Int", ~s|@default("a")|, "a value of type Int", "a whole number", "@default(1)"},
+      {"Option[Int]", ~s|@default("a")|, "a value of type Int", "a whole number", "@default(1)"},
+      {"Option[Option[Int]]", ~s|@default("a")|, "a value of type Int", "a whole number",
+       "@default(1)"},
+      {"Bool", "@default(1)", "a value of type Bool", "true or false", "@default(true)"},
+      {"Uuid", ~s|@default("a")|, "a value of type Uuid", "a uuid", @uuid},
+      {"Instant", ~s|@default("soon")|, "a value of type Instant",
+       "a date and a time with a time zone", ~s|@default("2026-01-31T09:00:00Z")|},
+      {"Duration", ~s|@default("P1M")|, "a value of type Duration", @seconds,
+       ~s|@default("PT30S")|},
+      {"Duration", ~s|@default("PT0.5S")|, "a value of type Duration", @seconds,
+       ~s|@default("PT30S")|},
+      {"Email", ~s|@default("ada")|, "a value of type Email", "an email address",
+       ~s|@default("ada@example.com")|},
+      {"Url", ~s|@default("/home")|, "a value of type Url", "a full URL",
+       ~s|@default("https://example.com")|},
+      {"Stage", ~s|@default("Lost")|, "a value of type Stage", ~s|one of "Packed", "InTransit"|,
+       ~s|@default("Packed")|},
+      {"List[Int]", ~s|@default(["a"])|, "a value of type List[Int]",
+       "a list in which each value is a whole number", "@default([1])"},
+      {"List[Option[Int]]", ~s|@default(["a"])|, "a value of type List[Option[Int]]",
+       "a list in which each value is a whole number", "@default([1])"},
+      {"List[Money]", "@default([{ amount: 1 }])", "a value of type List[Money]",
+       "a list in which each value is one of type Money, which an annotation cannot hold",
+       "@default([])"},
+      {"Set[Int]", "@default([1, 1])", "a value of type Set[Int]",
+       "a list without repeats in which each value is a whole number", "@default([1])"},
+      {"Map[String, Int]", ~s|@default({ a: "b" })|, "a value of type Map[String, Int]",
+       "a map from a text to a whole number", "@default({})"},
+      # The names in a map are texts, so no Int is one
+      {"Map[Int, Int]", "@default({ a: 1 })", "a value of type Map[Int, Int]",
+       "a map from a whole number to a whole number", "@default({})"}
+    ]
+
+    for {type, annotation, needs, what, shown} <- @not_of_the_type do
+      test "#{type} #{annotation} is not of the type" do
+        hint = "Such a value is #{unquote(what)}, as in '#{unquote(shown)}'"
+        assert_refused(unquote(type), unquote(annotation), unquote(needs), hint)
+        assert errors("#{unquote(type)} #{unquote(shown)}") == []
+      end
+    end
+
+    defp assert_refused(type, annotation, needs, hint) do
+      assert [error] = errors("#{type} #{annotation}")
+      "@" <> name = annotation |> String.split("(") |> hd()
+
+      assert %{code: "E0025", severity: :error, location: %{line: 6}} = error
+      assert error.message == "'@#{name}' needs #{needs}"
+      assert error.fix_hint == hint
     end
 
     # As in JSON, and there is one way to write it
@@ -209,6 +252,7 @@ defmodule Skein.AnnotationValueTest do
       assert [%{code: "E0024"}] = errors("Nope @min(1) @default(1)")
       assert [%{code: "E0024"}] = errors("List[Nope] @default([1])")
       assert [%{code: "E0056"}] = errors("Int[String] @min(1) @default(1)")
+      assert [%{code: "E0056"}] = errors("List[List] @default(1)")
     end
   end
 
@@ -216,7 +260,7 @@ defmodule Skein.AnnotationValueTest do
     test "limits between which there is no value" do
       assert [error] = errors("Int @min(9) @max(5)")
       assert %{code: "E0025", location: %{line: 6, col: 17}} = error
-      assert error.message == "'@min(9)' does not allow '@max(5)'"
+      assert error.message == "'@max' is below '@min'"
       assert error.fix_hint == "Change one of the two"
 
       assert errors("Int @min(5) @max(5)") == []
@@ -224,10 +268,9 @@ defmodule Skein.AnnotationValueTest do
 
     test "a default that is not allowed" do
       for {field, message} <- [
-            {"Int @default(7) @max(5)", "'@max(5)' does not allow '@default(7)'"},
-            {"Int @min(-1) @default(-2)", "'@min(-1)' does not allow '@default(-2)'"},
-            {~s|String @default("c") @one_of(["a", "b"])|,
-             ~s|'@one_of(["a", "b"])' does not allow '@default("c")'|}
+            {"Int @default(7) @max(5)", "'@default' is above '@max'"},
+            {"Int @min(-1) @default(-2)", "'@default' is below '@min'"},
+            {~s|String @default("c") @one_of(["a", "b"])|, "'@default' is not in '@one_of'"}
           ] do
         assert [error] = errors(field)
         assert %{code: "E0025", message: ^message} = error
