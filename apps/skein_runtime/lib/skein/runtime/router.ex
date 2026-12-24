@@ -130,9 +130,12 @@ defmodule Skein.Runtime.Router do
   # Trace endpoint
   # ------------------------------------------------------------------
 
+  # Anyone who can reach the server can read this. So it says that something
+  # failed, but not why. The reason is in the log.
   defp serve_traces(conn) do
     traces =
       Trace.recent_spans(50)
+      |> Enum.map(&Map.delete(&1, :error))
       |> Enum.map(fn span -> Map.update(span, :timestamp, nil, &to_string/1) end)
       |> Enum.map_join(",", &SqliteBackend.encode_event/1)
 
