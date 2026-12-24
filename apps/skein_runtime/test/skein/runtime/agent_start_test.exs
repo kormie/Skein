@@ -23,14 +23,16 @@ defmodule Skein.Runtime.AgentStartTest do
     capability model("anthropic", "claude-opus-4-8")
     capability memory.kv
 
-    enum Verdict { Yes  No }
+    enum Problem { NoTicket(id: String)  Closed }
+    fn missing() -> Result[Int, Problem] { Err(Problem.NoTicket("t-2")) }
 
     agent RefundAgent {
       state { ticket_id: String }
 
       enum Phase {
         Analyze -> [Review, Denied]
-        Review -> [Refund, Denied, Review]
+        Review -> [Refund, Denied, NeedsReview]
+        NeedsReview -> [Review]
         Refund -> []
         Denied -> []
       }
@@ -49,6 +51,7 @@ defmodule Skein.Runtime.AgentStartTest do
       }
 
       on phase(Phase.Review) -> { suspend("Approve ${state.ticket_id}?") }
+      on phase(Phase.NeedsReview) -> { transition(Phase.Review) }
 
       on phase(Phase.Refund) -> {
         emit Refunded { ticket_id: state.ticket_id }
@@ -66,6 +69,8 @@ defmodule Skein.Runtime.AgentStartTest do
       on start(how: String) -> {
         match how {
           "fails" -> Err("no such ticket")
+          "fails with a variant" -> Err(Problem.NoTicket("t-1"))
+          "unwraps an Err" -> { let _x = missing()!  stop() }
           "crashes" -> { let _x = Int.parse("x")!  stop() }
           "asks" -> { let _a = llm.chat("claude-opus-4-8", "", "from on start")!  stop() }
           "waits" -> suspend("in on start")
@@ -76,6 +81,21 @@ defmodule Skein.Runtime.AgentStartTest do
       on phase(Phase.Later) -> { let _x = Int.parse("x")!  stop() }
     }
 
+    agent Letter {
+      enum Phase {
+        Ask -> [Write]
+        Write -> [Ask]
+      }
+      on start() -> { transition(Phase.Ask) }
+      on phase(Phase.Ask) -> { suspend("write a letter?") }
+      on phase(Phase.Write) -> {
+        let _text = llm.chat("claude-opus-4-8", "Write", "a letter")!
+        transition(Phase.Ask)
+      }
+    }
+
+    fn letter() -> Result[String, String] { Letter.start() }
+    fn write(id: String) -> Result[String, String] { Letter.resume(id, Phase.Write) }
     fn refund(id: String) -> Result[String, String] { RefundAgent.start(ticket_id: id) }
     fn approve(id: String) -> Result[String, String] { RefundAgent.resume(id, Phase.Refund) }
     fn deny(id: String) -> Result[String, String] { RefundAgent.resume(id, Phase.Denied) }
@@ -120,6 +140,16 @@ defmodule Skein.Runtime.AgentStartTest do
     AskingBackend.answer(pid, "yes")
     eventually(fn -> Agent.is_suspended?(pid) end)
     {id, pid}
+  end
+
+  # The process of a Letter, once it waits for a person.
+  defp letter_waits(id) do
+    eventually(fn ->
+      case AgentSupervisor.find(:"Elixir.Skein.Agent.Refunds.Letter", id) do
+        {:ok, pid, suspension} when suspension != nil -> pid
+        _working -> nil
+      end
+    end)
   end
 
   # The process of the registry of running agents that notices when one ends.
@@ -184,6 +214,12 @@ defmodule Skein.Runtime.AgentStartTest do
     test "gives an Err that says why, when on start fails", %{mod: mod} do
       assert {:error, reason} = mod.begin("fails")
       assert reason == "Starter did not start: no such ticket"
+
+      # A variant has the name that the program gave it.
+      assert {:error, reason} = mod.begin("fails with a variant")
+      assert reason == ~s|Starter did not start: {"id":"t-1","type":"NoTicket"}|
+      assert {:error, reason} = mod.begin("unwraps an Err")
+      assert reason == ~s|Starter did not start: {"id":"t-2","type":"NoTicket"}|
 
       assert {:error, reason} = mod.begin("crashes")
       assert reason =~ "Starter did not start: "
@@ -263,11 +299,11 @@ defmodule Skein.Runtime.AgentStartTest do
       {id, pid} = in_review(mod)
 
       assert {:error, reason} = mod.analyze(id)
-      assert reason =~ "from phase 'review' to 'analyze'"
-      assert reason =~ "refund, denied, review"
+      assert reason =~ "from phase 'Review' to 'Analyze'"
+      assert reason =~ "only to: Refund, Denied, NeedsReview"
       assert Agent.is_suspended?(pid)
 
-      assert {:error, {:invalid_transition, :review, :analyze, [:refund, :denied, :review]}} =
+      assert {:error, {:invalid_transition, :review, :analyze, [:refund, :denied, :needsreview]}} =
                Agent.resume(pid, :analyze)
 
       assert {:error, {:invalid_transition, :review, :paid, _}} = Agent.resume(pid, :paid)
@@ -290,12 +326,58 @@ defmodule Skein.Runtime.AgentStartTest do
       assert events("Refunded") == []
     end
 
+    test "is refused while the agent works on the last resume, without asking it",
+         %{mod: mod} do
+      {:ok, id} = mod.letter()
+      pid = letter_waits(id)
+      assert {:ok, ^id} = mod.write(id)
+      assert_receive {:model_asked, ^pid, "a letter"}
+
+      assert {:error, reason} = mod.write(id)
+      assert reason =~ "is not suspended"
+      assert Process.info(pid, :message_queue_len) == {:message_queue_len, 0}
+    end
+
+    test "sends the agent on once when two people approve at the same moment", %{mod: mod} do
+      {:ok, id} = mod.letter()
+      pid = letter_waits(id)
+
+      # Both see the same suspension before the agent hears from either.
+      :ok = :sys.suspend(pid)
+      approvals = for _ <- 1..2, do: Task.async(fn -> mod.write(id) end)
+      eventually(fn -> Process.info(pid, :message_queue_len) == {:message_queue_len, 2} end)
+      :ok = :sys.resume(pid)
+
+      # Both have an answer although the model is still thinking.
+      assert_receive {:model_asked, ^pid, "a letter"}
+      assert [{:error, reason}, {:ok, ^id}] = approvals |> Task.await_many(2_000) |> Enum.sort()
+      assert reason =~ "is not suspended"
+
+      # The agent is suspended again, with the second approval still in its mailbox.
+      # That one was for the suspension before.
+      AskingBackend.answer(pid, "Dear customer")
+      ^pid = letter_waits(id)
+      refute_receive {:model_asked, ^pid, _}, 100
+      assert Agent.is_suspended?(pid)
+    end
+
+    test "waits for an agent that has not looked at the request yet", %{mod: mod} do
+      {:ok, id} = mod.letter()
+      pid = letter_waits(id)
+      :ok = :sys.suspend(pid)
+      approval = Task.async(fn -> mod.write(id) end)
+      assert Task.yield(approval, 250) == nil
+      :ok = :sys.resume(pid)
+      assert {:ok, ^id} = Task.await(approval)
+    end
+
     test "only knows the agents of the one that is named", %{mod: mod} do
       {:ok, id} = mod.begin("waits")
       assert {:error, reason} = mod.approve(id)
       assert reason =~ "No RefundAgent with id '#{id}'"
       assert {:error, reason} = mod.approve("no-such-id")
       assert reason =~ "No RefundAgent with id 'no-such-id'"
+      assert reason =~ "or the id is wrong"
     end
 
     @tag :capture_log

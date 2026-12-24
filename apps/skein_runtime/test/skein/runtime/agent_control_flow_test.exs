@@ -241,7 +241,7 @@ defmodule Skein.Runtime.AgentControlFlowTest do
 
       assert [_, _] = String.split(log, "ended without transition, stop or suspend")
       assert log =~ "Worker"
-      assert log =~ "'work'"
+      assert log =~ "'Work'"
       refute log =~ "[error]"
     end
   end

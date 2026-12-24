@@ -337,7 +337,7 @@ A handler returns `{outcome, events}`. The outcome tells the state machine what 
 
 **Starting:** `RefundAgent.start(...)` in Skein source starts the process under `Skein.Runtime.AgentSupervisor`, not linked to the caller and `:temporary`. The process runs `on start` as its first event and not in `init`, so that one slow start does not hold up the supervisor. The caller waits for that event, and not for the phases after it.
 
-**Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so an agent that is busy is refused at once. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
+**Resuming:** every agent registers its instance id, its module and its current suspension. `RefundAgent.resume(id, Phase.X)` looks them up, so a resume of a busy agent is refused without asking the agent. The agent itself then checks that the phase which suspended has an arrow to `X`, and that it is still in the suspension that the caller saw. When two people resume it at the same moment, the second is refused within a fraction of a second, and does not wait for the phase that the first one started. `Skein.Runtime.Agent.resume/2` is the same for Elixir code that has the process id.
 
 **Durability:** agent state lives only in the gen_statem process. Durable data goes through `memory.kv` writes and emitted events (appended to the EventStore); a restarted agent process starts fresh from its `on start` handler — there is no automatic state checkpoint/resume.
 

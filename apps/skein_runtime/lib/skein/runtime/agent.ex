@@ -37,6 +37,7 @@ defmodule Skein.Runtime.Agent do
   alias Skein.Runtime.AgentSupervisor
   alias Skein.Runtime.Capability
   alias Skein.Runtime.EventStore
+  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.SpawnContext
   alias Skein.Runtime.Trace
@@ -182,35 +183,53 @@ defmodule Skein.Runtime.Agent do
       Trace.with_span(span, fn ->
         with {:ok, pid, suspension} when suspension != nil <-
                AgentSupervisor.find(module, instance_id),
-             :ok <- request_resume(pid, phase, suspension) do
+             :ok <- request_resume(pid, phase, suspension, {module, instance_id}) do
           {:ok, instance_id}
         else
-          refused -> {:error, describe_refusal(refused, agent_name(module), instance_id)}
+          refused -> {:error, describe_refusal(refused, module, instance_id)}
         end
       end)
     end
   end
 
-  defp request_resume(pid, phase, suspension) do
-    :gen_statem.call(pid, {:resume, phase, suspension})
-  catch
-    :exit, _gone -> :error
+  # Two people can approve at the same moment. The agent answers the second one only
+  # after the phase that the first one sent it to, so this does not wait for that.
+  defp request_resume(pid, phase, suspension, {module, instance_id}) do
+    unchanged? = fn -> AgentSupervisor.find(module, instance_id) == {:ok, pid, suspension} end
+
+    case await_answer(:gen_statem.send_request(pid, {:resume, phase, suspension}), unchanged?) do
+      {:reply, answer} -> answer
+      {:error, _gone} -> :error
+      :timeout -> {:error, :not_suspended}
+    end
   end
 
-  defp describe_refusal(:error, name, id) do
-    "No #{name} with id '#{id}' is running. It has finished, or the service was " <>
-      "restarted after it was started"
+  # An agent that is still in the same suspension will answer. One that is not has
+  # taken this request or another, and an answer to this one is already on its way.
+  defp await_answer(request, unchanged?) do
+    if unchanged?.() do
+      with :timeout <- :gen_statem.wait_response(request, 100),
+           do: await_answer(request, unchanged?)
+    else
+      :gen_statem.receive_response(request, 100)
+    end
   end
 
-  defp describe_refusal({:error, {:invalid_transition, from, to, allowed}}, name, id) do
+  defp describe_refusal(:error, module, id) do
+    "No #{agent_name(module)} with id '#{id}' is running. It has finished, the service " <>
+      "was restarted, or the id is wrong"
+  end
+
+  defp describe_refusal({:error, {:invalid_transition, from, to, allowed}}, module, id) do
+    [from, to | allowed] = Enum.map([from, to | allowed], &phase_name(module, &1))
     allowed = if allowed == [], do: "nowhere", else: "only to: #{Enum.join(allowed, ", ")}"
 
-    "#{name} '#{id}' cannot go from phase '#{from}' to '#{to}'. The phase graph lets it " <>
-      "go #{allowed}"
+    "#{agent_name(module)} '#{id}' cannot go from phase '#{from}' to '#{to}'. The phase " <>
+      "graph lets it go #{allowed}"
   end
 
-  defp describe_refusal(_not_suspended, name, id),
-    do: "#{name} '#{id}' is not suspended, so there is nothing to resume"
+  defp describe_refusal(_not_suspended, module, id),
+    do: "#{agent_name(module)} '#{id}' is not suspended, so there is nothing to resume"
 
   defp span(method, module, instance_id, pool) do
     %{
@@ -222,13 +241,29 @@ defmodule Skein.Runtime.Agent do
     }
   end
 
-  defp describe_reason({:handler_failed, _handler, error}), do: describe_reason(error)
-  defp describe_reason(text) when is_binary(text), do: text
+  defp describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
 
-  defp describe_reason({reason, [_ | _] = stacktrace}),
-    do: :error |> Exception.normalize(reason, stacktrace) |> Exception.message()
+  defp describe_reason({reason, [_ | _] = stacktrace}) do
+    case Exception.normalize(:error, reason, stacktrace) do
+      # The error of a failed `!`.
+      %ErlangError{original: error} -> describe_error(error)
+      exception -> Exception.message(exception)
+    end
+  end
 
   defp describe_reason(reason), do: inspect(reason)
+
+  # An error of the program, with the names that the program uses.
+  defp describe_error(error), do: error |> JsonSchema.encode_for_log() |> describe_value()
+
+  defp describe_value(text) when is_binary(text), do: text
+
+  defp describe_value(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> json
+      {:error, _not_text} -> inspect(value)
+    end
+  end
 
   # ------------------------------------------------------------------
   # Called from Elixir
@@ -462,7 +497,7 @@ defmodule Skein.Runtime.Agent do
       {:value, _value} ->
         Logger.warning(
           "Agent #{data.agent_name} (#{data.instance_id}) does nothing more: " <>
-            "#{describe_handler(handler)} ended without transition, stop or suspend"
+            "#{describe_handler(handler, data.module)} ended without transition, stop or suspend"
         )
 
         stay = if handler == :on_start, do: :__idle__, else: handler
@@ -489,8 +524,17 @@ defmodule Skein.Runtime.Agent do
       else: {:error, {:invalid_transition, handler, next_phase, allowed}}
   end
 
-  defp describe_handler(:on_start), do: "'on start'"
-  defp describe_handler(phase), do: "the handler of phase '#{phase}'"
+  defp describe_handler(:on_start, _module), do: "'on start'"
+
+  defp describe_handler(phase, module),
+    do: "the handler of phase '#{phase_name(module, phase)}'"
+
+  # A phase as the program writes it. The state machine has it in lower case.
+  defp phase_name(module, phase) do
+    phase = Atom.to_string(phase)
+    names = get_in(module.__enums__(), ["Phase", "x-skein-variants"]) || %{}
+    names |> Map.keys() |> Enum.find(phase, &(String.downcase(&1) == phase))
+  end
 
   defp agent_name(module), do: module |> Atom.to_string() |> String.split(".") |> List.last()
 
