@@ -34,6 +34,19 @@ defmodule Skein.TestWithoutCheckTest do
     end
   end
 
+  test "a value in the name of a test is an error: it was left out" do
+    for {test, rest} <- [
+          {"test", "{ assert 1 == 1 }"},
+          {"scenario", "{ given { n: 1 } expect { assert n == 1 } }"},
+          {"golden", ~s|from trace "t.json" { assert 1 == 1 }|}
+        ] do
+      assert [%{code: "E0001"} = error] = errors(~s|module M { #{test} "case ${n}" #{rest} }|)
+      assert error.message =~ "The name of a test is a fixed text"
+      assert error.fix_hint =~ "\\$"
+      assert errors(~s|module M { #{test} "case \\${n}" #{rest} }|) == []
+    end
+  end
+
   describe "a Bool that nothing checks" do
     @module """
     module M {

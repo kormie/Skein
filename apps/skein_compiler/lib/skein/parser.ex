@@ -853,34 +853,39 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_test_decl([{:test, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <- parse_description(rest, file, "a test description string"),
+         {:ok, body, rest} <- parse_block(rest, file) do
+      test_node = %AST.Test{
+        description: description,
+        body: body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        case parse_block(rest2, file) do
-          {:ok, body, rest3} ->
-            test_node = %AST.Test{
-              description: description,
-              body: body,
-              meta: %{line: line, col: col, file: file}
-            }
-
-            {:ok, test_node, rest3}
-
-          {:error, _} = error ->
-            error
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a test description string")
+      {:ok, test_node, rest}
     end
   end
+
+  # The name of a test is there before the test runs, so no value can be in it.
+  defp parse_description([{:string, {line, col}, segments} | rest], file, _expected) do
+    if List.keymember?(segments, :interpolation, 0) do
+      {:error,
+       [
+         %Error{
+           code: "E0001",
+           severity: :error,
+           message: "The name of a test is a fixed text and cannot hold a value with '${...}'",
+           location: %{file: file, line: line, col: col},
+           fix_hint: "Write the text itself, or '\\${' for these two signs",
+           fix_code: nil
+         }
+       ]}
+    else
+      {:ok, Enum.map_join(segments, fn {:literal, text} -> text end), rest}
+    end
+  end
+
+  defp parse_description(tokens, file, expected),
+    do: unexpected_token_error(tokens, file, expected)
 
   # ------------------------------------------------------------------
   # Scenario declaration
@@ -888,37 +893,20 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_scenario_decl([{:scenario, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <- parse_description(rest, file, "a scenario description string"),
+         {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
+         {:ok, items, rest} <-
+           parse_scenario_items(rest, file, %{capabilities: [], given_vars: [], expect_body: nil}),
+         :ok <- require_expect_block(items.expect_body, {line, col}, file) do
+      scenario = %AST.Scenario{
+        description: description,
+        capabilities: Enum.reverse(items.capabilities),
+        given_vars: items.given_vars,
+        expect_body: items.expect_body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        with {:ok, _lbrace, rest3} <- expect(:lbrace, rest2, file),
-             {:ok, items, rest3} <-
-               parse_scenario_items(rest3, file, %{
-                 capabilities: [],
-                 given_vars: [],
-                 expect_body: nil
-               }),
-             :ok <- require_expect_block(items.expect_body, {line, col}, file) do
-          scenario = %AST.Scenario{
-            description: description,
-            capabilities: Enum.reverse(items.capabilities),
-            given_vars: items.given_vars,
-            expect_body: items.expect_body,
-            meta: %{line: line, col: col, file: file}
-          }
-
-          {:ok, scenario, rest3}
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a scenario description string")
+      {:ok, scenario, rest}
     end
   end
 
@@ -1149,32 +1137,20 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_golden_decl([{:golden, {line, col}} | rest], file) do
-    case rest do
-      [{:string, _, segments} | rest2] ->
-        description =
-          segments
-          |> Enum.map(fn
-            {:literal, text} -> text
-            {:interpolation, _} -> ""
-          end)
-          |> Enum.join()
+    with {:ok, description, rest} <-
+           parse_description(rest, file, "a golden test description string"),
+         {:ok, _from, rest} <- expect_ident_value(rest, file, "from"),
+         {:ok, _trace, rest} <- expect_ident_value(rest, file, "trace"),
+         {:ok, trace_file, rest} <- expect_string_literal(rest, file),
+         {:ok, body, rest} <- parse_block(rest, file) do
+      golden = %AST.Golden{
+        description: description,
+        trace_file: trace_file,
+        body: body,
+        meta: %{line: line, col: col, file: file}
+      }
 
-        with {:ok, _from, rest3} <- expect_ident_value(rest2, file, "from"),
-             {:ok, _trace, rest3} <- expect_ident_value(rest3, file, "trace"),
-             {:ok, trace_file, rest3} <- expect_string_literal(rest3, file),
-             {:ok, body, rest3} <- parse_block(rest3, file) do
-          golden = %AST.Golden{
-            description: description,
-            trace_file: trace_file,
-            body: body,
-            meta: %{line: line, col: col, file: file}
-          }
-
-          {:ok, golden, rest3}
-        end
-
-      _ ->
-        unexpected_token_error(rest, file, "a golden test description string")
+      {:ok, golden, rest}
     end
   end
 
