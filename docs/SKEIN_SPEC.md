@@ -506,7 +506,9 @@ its model calls. So a failure to expect, such as an outage of another service, i
 handled with a `match` in the agent than with a crash.
 
 A count or a period that is not a positive number is an `E0041`, and a supervisor
-without children a warning (`E0042`). The event log has each start and each end of an agent,
+without children a warning (`E0042`). `strategy` and `max_restarts` are written at most
+once: a second one is a syntax error (`E0001`). No two supervisors of a module have the
+same name (`E0011`). The event log has each start and each end of an agent,
 with the name of its supervisor, and an event when a supervisor gives up.
 
 ### 3.10 Tests
@@ -1517,7 +1519,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | Name | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1545,7 +1547,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0038 | Type | error | Provider contract violation: a scenario `implement` block whose signature does not match its capability's provider contract, or an `implement` under a capability with no provider contract (§4.3 rule 13) |
 | E0039 | Agent | error | `emit` outside agent handlers (module code records events with `event.log`) |
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
-| E0041 | Supervisor | error | Invalid `max_restarts` value |
+| E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind (§3.2). For `queue.in` and `schedule.in` the fix is the right name, `queue.consume` and `schedule.trigger` |

@@ -1859,31 +1859,7 @@ defmodule Skein.Analyzer do
     input_errors ++ output_errors
   end
 
-  defp validate_declaration(%AST.Supervisor{max_restarts: max_restarts} = sup, env) do
-    max_restart_errors =
-      case max_restarts do
-        nil ->
-          []
-
-        {count, period}
-        when is_integer(count) and is_integer(period) and count > 0 and period > 0 ->
-          []
-
-        _ ->
-          [
-            %Error{
-              code: "E0041",
-              severity: :error,
-              message:
-                "Invalid max_restarts value, expected positive integers for count and period",
-              location: location_from_meta(sup.meta, env.file),
-              fix_hint: "Use format: max_restarts: N per Xs",
-              fix_code: "max_restarts: 3 per 5s",
-              fix_changes: :code
-            }
-          ]
-      end
-
+  defp validate_declaration(%AST.Supervisor{} = sup, env) do
     children_errors =
       case sup.children do
         [] ->
@@ -1905,7 +1881,7 @@ defmodule Skein.Analyzer do
           SupervisorChecks.check_children(sup, env)
       end
 
-    max_restart_errors ++ children_errors
+    SupervisorChecks.check_max_restarts(sup, env) ++ children_errors
   end
 
   defp validate_declaration(%AST.Scenario{}, _env), do: []
@@ -4916,18 +4892,22 @@ defmodule Skein.Analyzer do
   # E0011: Duplicate definition detection
   # ------------------------------------------------------------------
 
+  # A type and an enum cannot share a name. A supervisor can have the name of a type,
+  # because nothing in a program refers to a supervisor. But the event log does, so two
+  # supervisors cannot share one.
   defp check_duplicate_definitions(declarations, env) do
     named =
       Enum.flat_map(declarations, fn
         %AST.Fn{name: name, meta: meta} -> [{:fn, name, meta}]
         %AST.TypeDecl{name: name, meta: meta} -> [{:type, name, meta}]
         %AST.EnumDecl{name: name, meta: meta} -> [{:enum, name, meta}]
+        %AST.Supervisor{name: name, meta: meta} -> [{:supervisor, name, meta}]
         _ -> []
       end)
 
     named
-    |> Enum.group_by(fn {_kind, name, _meta} -> name end)
-    |> Enum.flat_map(fn {name, entries} ->
+    |> Enum.group_by(fn {kind, name, _meta} -> {kind == :supervisor, name} end)
+    |> Enum.flat_map(fn {{_supervisor?, name}, entries} ->
       if length(entries) > 1 do
         entries
         |> Enum.drop(1)

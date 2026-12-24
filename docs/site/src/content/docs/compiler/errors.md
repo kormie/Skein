@@ -162,7 +162,7 @@ The language specification has the same codes. A [snapshot test](/Skein/referenc
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0010 | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` |
-| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
+| E0011 | error | Duplicate definition: two functions, types, or enums in one scope, two supervisors in one module, two variants of an enum, or two values with one name in the parameters of a function, in a pattern, or in `given` |
 | E0016 | error | Cross-module function call (functions are module-private; expose a tool instead), or `start` or `resume` of an agent that this module does not declare |
 | E0054 | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one |
 
@@ -234,7 +234,7 @@ The call names the host, so `fix_code` has it. Here `fix_changes` is `"rules"`: 
 | Code | Severity | Description |
 |------|----------|-------------|
 | E0040 | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` |
-| E0041 | error | Invalid `max_restarts` value |
+| E0041 | error | The count or the period of `max_restarts` is not a positive number |
 | E0042 | warning | Supervisor has no children |
 | E0043 | error | Invalid `store.table` declaration (typed tables: the capability names a declared record type with exactly one `@primary` field) |
 | E0047 | error | A child of a supervisor is not an agent of this module |

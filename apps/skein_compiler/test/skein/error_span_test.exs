@@ -398,6 +398,17 @@ defmodule Skein.ErrorSpanTest do
        agent Worker { on start() -> { stop() } }
      }
      """, "E0040"},
+    {"E0041 a restart limit that is not positive",
+     """
+     module M {
+       supervisor Pool {
+         child Worker
+         max_restarts: -3 per 0s
+       }
+
+       agent Worker { on start() -> { stop() } }
+     }
+     """, "E0041"},
     {"W0001 unused binding",
      """
      module M {

@@ -1,7 +1,8 @@
 defmodule Skein.Analyzer.SupervisorChecks do
   @moduledoc """
-  Checks the children of a `supervisor`.
+  Checks the restart limit and the children of a `supervisor`.
 
+  - `max_restarts` has two positive numbers (E0041).
   - A child is an agent of the same module (E0047), and one that can be started
     (E0046).
   - Its options are the arguments of a start: every parameter of `on start`, once,
@@ -17,6 +18,43 @@ defmodule Skein.Analyzer.SupervisorChecks do
   alias Skein.Error
 
   @starts_alone "The HTTP server and the handlers of a module start without a supervisor"
+
+  # The limit of OTP, and of a supervisor without `max_restarts`: 3 restarts in 5 seconds.
+  @default_count 3
+  @default_period 5
+
+  @doc "Checks the two numbers of `max_restarts`."
+  @spec check_max_restarts(AST.Supervisor.t(), map()) :: [Error.t()]
+  def check_max_restarts(%AST.Supervisor{max_restarts: nil}, _env), do: []
+
+  def check_max_restarts(%AST.Supervisor{max_restarts: {count, period}}, _env)
+      when count > 0 and period > 0,
+      do: []
+
+  def check_max_restarts(%AST.Supervisor{max_restarts: {count, period}} = supervisor, env) do
+    span = supervisor.max_restarts_span
+
+    [
+      %Error{
+        code: "E0041",
+        severity: :error,
+        message:
+          "'max_restarts: #{count} per #{period}s' of supervisor '#{supervisor.name}' is no " <>
+            "limit: both numbers must be greater than 0",
+        location: Analyzer.location_from_meta(span.start, env.file),
+        fix_hint:
+          "'max_restarts: N per Ms' allows at most N restarts in M seconds. For an agent " <>
+            "that must not be started again, use 'restart: temporary'",
+        fix_code: "#{positive(count, @default_count)} per #{positive(period, @default_period)}s",
+        span: span,
+        edit_kind: :replace,
+        fix_changes: :code
+      }
+    ]
+  end
+
+  defp positive(0, default), do: default
+  defp positive(number, _default), do: abs(number)
 
   @doc "Checks each child, and what the program gives it to start with."
   @spec check_children(AST.Supervisor.t(), map()) :: [Error.t()]

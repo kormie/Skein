@@ -1490,11 +1490,14 @@ defmodule Skein.Parser do
          {:ok, children, strategy, max_restarts, rest} <-
            parse_supervisor_body(rest, file, [], nil, nil),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
+      {max_restarts, max_restarts_span} = max_restarts || {nil, nil}
+
       supervisor = %AST.Supervisor{
         name: name,
         children: children,
         strategy: strategy,
         max_restarts: max_restarts,
+        max_restarts_span: max_restarts_span,
         meta: %{line: line, col: col, file: file}
       }
 
@@ -1502,7 +1505,9 @@ defmodule Skein.Parser do
     end
   end
 
-  # Parse the body of a supervisor: children, strategy, max_restarts (in any order)
+  # Parse the body of a supervisor: children, strategy, max_restarts (in any order).
+  # The last two are nil until they are read. `max_restarts` is then
+  # `{{count, period}, span}`.
   defp parse_supervisor_body([{:rbrace, _} | _] = tokens, _file, children, strategy, max_restarts) do
     {:ok, Enum.reverse(children), strategy, max_restarts, tokens}
   end
@@ -1524,6 +1529,26 @@ defmodule Skein.Parser do
   end
 
   defp parse_supervisor_body(
+         [{:ident, at, "strategy"}, {:colon, _} | _],
+         file,
+         _children,
+         strategy,
+         _max_restarts
+       )
+       when strategy != nil,
+       do: given_twice_error("strategy", "supervisor", at, file)
+
+  defp parse_supervisor_body(
+         [{:ident, at, "max_restarts"}, {:colon, _} | _],
+         file,
+         _children,
+         _strategy,
+         max_restarts
+       )
+       when max_restarts != nil,
+       do: given_twice_error("max_restarts", "supervisor", at, file)
+
+  defp parse_supervisor_body(
          [{:ident, _, "strategy"}, {:colon, _}, {:ident, _, strategy_name} | rest],
          file,
          children,
@@ -1535,22 +1560,22 @@ defmodule Skein.Parser do
     parse_supervisor_body(rest, file, children, strategy, max_restarts)
   end
 
-  # max_restarts: N per Ns
+  # max_restarts: N per Ns. The analyzer says that a negative number is wrong (E0041).
   defp parse_supervisor_body(
-         [
-           {:ident, _, "max_restarts"},
-           {:colon, _},
-           {:int, _, max_count},
-           {:ident, _, "per"},
-           {:int, _, period},
-           {:ident, _, "s"} | rest
-         ],
+         [{:ident, _, "max_restarts"}, {:colon, _} | rest],
          file,
          children,
          strategy,
          _max_restarts
        ) do
-    parse_supervisor_body(rest, file, children, strategy, {max_count, period})
+    with {:ok, count, [{:ident, _, "per"} | after_per]} <- signed_int(rest),
+         {:ok, period, [{:ident, {end_line, s_col}, "s"} | after_s]} <- signed_int(after_per) do
+      {line, col} = token_location(rest)
+      span = %{start: %{line: line, col: col}, end: %{line: end_line, col: s_col + 1}}
+      parse_supervisor_body(after_s, file, children, strategy, {{count, period}, span})
+    else
+      _ -> unexpected_token_error(rest, file, "'N per Ns' (e.g., 3 per 60s)", "3 per 60s")
+    end
   end
 
   # An entry with a wrong or missing token after its name. The error says which token.
@@ -1575,16 +1600,6 @@ defmodule Skein.Parser do
   end
 
   defp parse_supervisor_body(
-         [{:ident, _, "max_restarts"}, {:colon, _} | rest],
-         file,
-         _children,
-         _strategy,
-         _max_restarts
-       ) do
-    unexpected_token_error(rest, file, "'N per Ns' (e.g., 3 per 60s)", "3 per 60s")
-  end
-
-  defp parse_supervisor_body(
          [{:ident, {line, col}, "max_restarts"} | _],
          file,
          _children,
@@ -1601,6 +1616,10 @@ defmodule Skein.Parser do
       "a supervisor body element (child, strategy:, max_restarts:)"
     )
   end
+
+  defp signed_int([{:minus, _}, {:int, _, number} | rest]), do: {:ok, -number, rest}
+  defp signed_int([{:int, _, number} | rest]), do: {:ok, number, rest}
+  defp signed_int(_tokens), do: :error
 
   # A word that begins the next entry is no wrong strategy: the strategy is missing.
   defp strategy_error([{:ident, _, name} | _] = tokens, file)
@@ -1664,7 +1683,7 @@ defmodule Skein.Parser do
          [{:upper_ident, at, module}, {:dot, _}, {:upper_ident, _, agent} | _],
          file
        ) do
-    child_error(at, file, %Error{
+    supervisor_error(at, file, %Error{
       code: "E0047",
       message: "'#{module}.#{agent}' cannot be a child: a child is an agent of the same module",
       fix_hint:
@@ -1684,7 +1703,7 @@ defmodule Skein.Parser do
        when next in [:rparen, :comma] do
     more = if next == :comma, do: ", ...", else: ""
 
-    child_error(at, file, %Error{
+    supervisor_error(at, file, %Error{
       code: "E0047",
       message:
         "'#{target}(#{agent}#{more})' cannot be a child: a supervisor starts one agent per child",
@@ -1697,7 +1716,7 @@ defmodule Skein.Parser do
   defp expect_no_parentheses(target, [{:lparen, at} | rest], file) do
     example = if match?([{:rparen, _} | _], rest), do: "", else: " { name: value }"
 
-    child_error(at, file, %Error{
+    supervisor_error(at, file, %Error{
       code: "E0001",
       message: "The options of a child are written in braces, not in parentheses",
       fix_hint: "Write: child #{target}#{example}"
@@ -1706,7 +1725,16 @@ defmodule Skein.Parser do
 
   defp expect_no_parentheses(_target, _tokens, _file), do: :ok
 
-  defp child_error({line, col}, file, error) do
+  # There is no fix: only the author knows which of the two is right.
+  defp given_twice_error(name, owner, at, file) do
+    supervisor_error(at, file, %Error{
+      code: "E0001",
+      message: "'#{name}' is given twice for this #{owner}",
+      fix_hint: "Keep one of the two"
+    })
+  end
+
+  defp supervisor_error({line, col}, file, error) do
     {:error,
      [
        %{
@@ -1730,13 +1758,8 @@ defmodule Skein.Parser do
     do: parse_child_options(rest, file, options, restart)
 
   defp parse_child_options([{:ident, at, "restart"}, {:colon, _} | _], file, _options, restart)
-       when restart != nil do
-    child_error(at, file, %Error{
-      code: "E0001",
-      message: "'restart' is given twice for this child",
-      fix_hint: "Keep one of the two"
-    })
-  end
+       when restart != nil,
+       do: given_twice_error("restart", "child", at, file)
 
   defp parse_child_options(
          [{:ident, _, "restart"}, {:colon, _}, {:ident, _, policy} | rest],
