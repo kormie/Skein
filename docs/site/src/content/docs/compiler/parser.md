@@ -227,7 +227,7 @@ The parser stops at the first mistake and returns one `%Skein.Error{}`:
 
 ```elixir
 Skein.Parser.parse([{:ident, {1, 1}, "x"}, {:eof, {1, 2}}])
-#=> {:error, [%Skein.Error{message: "Expected 'module', got 'ident'", ...}]}
+#=> {:error, [%Skein.Error{message: "Expected 'module', got 'x'", ...}]}
 ```
 
 ## Property-Tested Invariants

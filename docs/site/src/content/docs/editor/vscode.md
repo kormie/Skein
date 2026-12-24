@@ -127,7 +127,9 @@ Diagnostics with a mechanical fix offer a one-click quickfix (the lightbulb, or 
 
 | Code | Diagnostic | Quickfix |
 |------|-----------|----------|
-| `E0001` | Missing token | Inserts the missing token after the keyword named in the message |
+| `E0001` | Missing token | Inserts the missing token, if the code goes on behind it |
+| `E0001` | `:` or `=>` where `->` belongs, `=` where `:` belongs, or a type that starts with a small letter | Writes the right one |
+| `E0010` | `and`, `or` or `not` | Writes `&&`, `\|\|` or `!` |
 | `E0001` | Comma between statements or between the arms of a `match` | Removes the comma |
 | `E0001` | `req.json[T]` or `msg.json[T]` without `()` | Adds the `()` |
 | `E0001` | Step of a pipe without its parentheses | Adds `()` |

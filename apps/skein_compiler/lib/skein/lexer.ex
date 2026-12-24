@@ -206,6 +206,21 @@ defmodule Skein.Lexer do
     do_tokenize(rest, line, col + 1, [{:star, {line, col}} | acc])
   end
 
+  # A comment of another language. It gets no `fix_code`, for the reason given at the other
+  # characters below.
+  defp do_tokenize(<<"/", next, _rest::binary>>, line, col, _acc) when next in [?/, ?*] do
+    error = %Skein.Error{
+      code: "E0001",
+      severity: :error,
+      message: "Unexpected characters: /#{<<next>>}",
+      location: %{file: "unknown", line: line, col: col},
+      fix_hint: "A comment starts with '--' and goes to the end of the line",
+      span: Skein.Error.span(line, col, 2)
+    }
+
+    {:error, [error]}
+  end
+
   defp do_tokenize(<<"/", rest::binary>>, line, col, acc) do
     do_tokenize(rest, line, col + 1, [{:slash, {line, col}} | acc])
   end

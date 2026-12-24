@@ -232,11 +232,9 @@ defmodule Skein.Analyzer.AgentChecks do
                 severity: :error,
                 message: "Transition to unknown phase '#{target_phase}'",
                 location: Analyzer.location_from_meta(tmeta, env.file),
-                fix_hint: "Use a valid Phase variant name",
-                fix_code:
-                  "transition(Phase.#{Analyzer.closest_name(target_phase, MapSet.to_list(variant_names))})",
-                fix_changes: :code
+                fix_hint: "The phases are: #{Enum.join(variant_names, ", ")}"
               }
+              |> Analyzer.with_similar(target_phase, variant_names, &"transition(Phase.#{&1})")
             ]
 
           # `on start` can go to any phase, and a handler for a phase that does not
@@ -392,10 +390,9 @@ defmodule Skein.Analyzer.AgentChecks do
               severity: :error,
               message: "Agent '#{agent.name}' has no phase '#{name}' to resume in",
               location: location,
-              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}",
-              fix_code: "Phase.#{Analyzer.closest_name(name, phases)}",
-              fix_changes: :code
+              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}"
             }
+            |> Analyzer.with_similar(name, phases, &"Phase.#{&1}")
           ]
         end
 

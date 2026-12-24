@@ -68,7 +68,7 @@ only a `fix_hint` says so when the hint tells you to change a rule:
 
 | `fix_changes` | The fix edits | A tool |
 |---------------|---------------|--------|
-| `:code` | The code | applies it freely |
+| `:code` | The code | applies it freely, if it has an `edit_kind` |
 | `:rules` | A declaration that limits what the program may do: a capability of a module, an agent or a scenario, or the phase graph of an agent | never applies it without a person's approval |
 
 The compiler sees that the code and a rule disagree. It cannot know which of the
@@ -138,7 +138,7 @@ Errors are returned as lists throughout the pipeline:
 {:error, [%Skein.Error{code: "E0001", message: "Unexpected character: #"}]}
 
 # Parser error
-{:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'ident'"}]}
+{:error, [%Skein.Error{code: "E0001", message: "Expected 'module', got 'x'"}]}
 
 # Code generator error: a bug in the compiler
 {:error, [%Skein.Error{code: "E0055", message: "This is a bug in the Skein compiler, not in your program. ..."}]}

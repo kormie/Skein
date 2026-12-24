@@ -963,6 +963,9 @@ line-initial meaning:
 So `memory.get(k)!` unwraps, but `memory.get(k)`↵`!flag` is two
 expressions: the call with its `Result`, then `not flag`.
 
+Skein has no index: `names[0]`, with the `[` right behind the name, is an error
+(`E0001`). `List.first(names)` gives the first element as an `Option`.
+
 ---
 
 ## 4. Type System
@@ -1733,10 +1736,11 @@ reader to change a rule, and `null` when the hint is about the code:
   agent.
 - `"code"`: the fix edits anything else.
 
-A tool applies `code` fixes freely. It never applies a `rules` fix without a
-person's approval, and it says which kind it offers. The compiler sees that the
-code and the rule disagree. It cannot know which of the two is wrong, and a tool
-that always changes the rule makes every error go away and the rule with it.
+A tool applies a `code` fix freely, if it is an exact edit. It never applies a
+`rules` fix without a person's approval, and it says which kind it offers. The
+compiler sees that the code and the rule disagree. It cannot know which of the
+two is wrong, and a tool that always changes the rule makes every error go away
+and the rule with it.
 
 The compiler never proposes a wider permission than the code needs. A missing
 capability (E0012) is proposed for the exact target when the source gives it, for

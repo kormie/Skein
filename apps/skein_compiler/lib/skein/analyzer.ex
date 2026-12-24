@@ -92,20 +92,51 @@ defmodule Skein.Analyzer do
   # see `store_call_type/5`. The type of its records is not known.
   @store_return_types Skein.EffectABI.store_return_types()
 
-  # Keywords of other languages that Skein does not have. Where an expression is
-  # expected they would be reported as unknown variables, so each has a hint with the
-  # construct that Skein uses instead.
-  @match_hint "Skein has no '%{kw}'; conditionals are 'match' on Bool, e.g. match cond { true -> ... false -> ... }"
-  @absent_keyword_hints %{
-    "if" => String.replace(@match_hint, "%{kw}", "if"),
-    "else" => String.replace(@match_hint, "%{kw}", "else"),
-    "elif" => String.replace(@match_hint, "%{kw}", "elif"),
-    "then" => String.replace(@match_hint, "%{kw}", "then"),
-    "switch" => String.replace(@match_hint, "%{kw}", "switch"),
-    "case" => String.replace(@match_hint, "%{kw}", "case"),
-    "cond" => String.replace(@match_hint, "%{kw}", "cond"),
-    "unless" => String.replace(@match_hint, "%{kw}", "unless")
-  }
+  # Words of other languages. Where an expression is expected they would be reported as
+  # unknown variables, so each has a hint with what Skein uses instead: a form to fill in,
+  # or `{:replace, text}` if that text can stand in the place of the word.
+  @match_form "match condition {\n  true -> ...\n  false -> ...\n}"
+  @other_words (for {words, hint, instead} <- [
+                      {~w(if else elif then switch case cond unless),
+                       "Skein has no '%{word}'; conditionals are 'match' on Bool, e.g. " <>
+                         "match cond { true -> ... false -> ... }", @match_form},
+                      {~w(return),
+                       "Remove the word: Skein has no 'return' statement; a function returns " <>
+                         "the value of its last expression", nil},
+                      {~w(null nil undefined),
+                       "Skein has no '%{word}'. What can be missing is an Option[T]: a record " <>
+                         "leaves the field out, and a match on Some and None reads it", nil},
+                      {~w(for foreach while loop),
+                       "Skein has no loops. List.map, List.filter and List.reduce call a fn for " <>
+                         "each element, and a fn can call itself", "List.map(list, &name)"},
+                      {~w(throw raise panic),
+                       "Skein has no exceptions. A fn that can fail gives a Result: Ok(value) " <>
+                         "or Err(reason)", "Err(reason)"},
+                      {~w(try catch except rescue),
+                       "Skein has no exceptions. What can fail gives a Result: match it on Ok " <>
+                         "and Err, or write '?' after the call to hand on the Err",
+                       "match call(...) {\n  Ok(value) -> ...\n  Err(reason) -> ...\n}"},
+                      {~w(async await),
+                       "Remove the word: every call waits for its result. process.spawn runs a " <>
+                         "fn in the background", nil},
+                      {~w(new),
+                       "Remove the word, and write the fields in braces: Type { field: value }",
+                       "Type { field: value }"},
+                      {~w(function lambda fun),
+                       "Skein has no functions without a name: declare a fn in the module and " <>
+                         "pass &name", "&name"},
+                      {~w(print println printf puts console),
+                       "A program has no output of its own. trace.annotate(\"key\", value) puts " <>
+                         "a value into the trace, which 'skein trace' shows",
+                       "trace.annotate(\"key\", value)"},
+                      {~w(and), "Write '&&'", {:replace, "&&"}},
+                      {~w(or), "Write '||'", {:replace, "||"}},
+                      {~w(not), "Write '!' in front of the value", {:replace, "!"}}
+                    ],
+                    word <- words,
+                    into: %{} do
+                  {word, {String.replace(hint, "%{word}", word), instead}}
+                end)
 
   # Standard library function registry: {Module, function} -> {param_types, return_type}
   @stdlib_registry %{
@@ -883,7 +914,12 @@ defmodule Skein.Analyzer do
               fix_hint: "Use positional arguments"
             }
 
-            {strip_named_args(call), [error]}
+            # `User(name: "Ada")` has an error about the '(' anyway
+            {strip_named_args(call),
+             if(match?(%AST.Identifier{}, call.target) and no_value_error(call.target, env),
+               do: [],
+               else: [error]
+             )}
         end
 
       stray ->
@@ -929,10 +965,9 @@ defmodule Skein.Analyzer do
                   severity: :error,
                   message: "Unknown argument '#{name}' in call to #{callee}",
                   location: location_from_meta(meta, env.file),
-                  fix_hint: "Valid argument names: #{Enum.join(param_names, ", ")}",
-                  fix_code: "#{closest_name(name, param_names)}:",
-                  fix_changes: :code
+                  fix_hint: "Valid argument names: #{Enum.join(param_names, ", ")}"
                 }
+                |> with_similar(name, param_names, &"#{&1}:")
               ]
           end
         end)
@@ -1396,10 +1431,9 @@ defmodule Skein.Analyzer do
       message: "Unknown effect method '#{namespace}.#{method}'",
       location: location_from_meta(meta, env.file),
       context: "'#{namespace}' has no '#{method}' method",
-      fix_hint: "Available methods: #{Enum.join(known, ", ")}",
-      fix_code: "#{namespace}.#{closest_name(method, known)}",
-      fix_changes: :code
+      fix_hint: "Available methods: #{Enum.join(known, ", ")}"
     }
+    |> with_similar(method, known, &"#{namespace}.#{&1}")
   end
 
   # The number of arguments of an effect, or of `respond`
@@ -2427,36 +2461,8 @@ defmodule Skein.Analyzer do
       is_map_key(env, :agent) and Enum.any?(env.agent.state, &(&1.name == name)) ->
         {:unknown, [bare_state_field_error(name, meta, env)]}
 
-      name == "return" ->
-        {:unknown,
-         [
-           %Error{
-             code: "E0010",
-             severity: :error,
-             message: "Unknown identifier 'return'",
-             location: location_from_meta(meta, env.file),
-             fix_hint:
-               "Skein has no 'return' statement; a function returns the value of its last expression",
-             fix_code: "",
-             fix_changes: :code
-           }
-         ]}
-
-      # A keyword of another language. A guess at a variable with a similar name would
-      # send the reader the wrong way.
-      Map.has_key?(@absent_keyword_hints, name) ->
-        {:unknown,
-         [
-           %Error{
-             code: "E0010",
-             severity: :error,
-             message: "'#{name}' is not a Skein construct",
-             location: location_from_meta(meta, env.file),
-             fix_hint: Map.fetch!(@absent_keyword_hints, name),
-             fix_code: "match condition {\n  true -> ...\n  false -> ...\n}",
-             fix_changes: :code
-           }
-         ]}
+      error = other_word_error(name, meta, env) ->
+        {:unknown, [error]}
 
       error = no_value_error(node, env) ->
         {:unknown, [error]}
@@ -2931,10 +2937,9 @@ defmodule Skein.Analyzer do
                     severity: :error,
                     message: "Unknown function '#{mod_name}.#{fn_name}'",
                     location: location_from_meta(meta, env.file),
-                    fix_hint: "Available functions: #{Enum.join(Map.keys(mod_registry), ", ")}",
-                    fix_code: "#{mod_name}.#{closest_name(fn_name, Map.keys(mod_registry))}",
-                    fix_changes: :code
+                    fix_hint: "Available functions: #{Enum.join(Map.keys(mod_registry), ", ")}"
                   }
+                  |> with_similar(fn_name, Map.keys(mod_registry), &"#{mod_name}.#{&1}")
                 ]
             }
 
@@ -3119,7 +3124,11 @@ defmodule Skein.Analyzer do
 
               :error ->
                 {:unknown,
-                 args_errors ++ [unknown_constructor_error(name, meta, target_meta, env)]}
+                 args_errors ++
+                   [
+                     no_value_error(target, env) ||
+                       unknown_constructor_error(name, meta, target_meta, env)
+                   ]}
             end
         end
 
@@ -3133,15 +3142,8 @@ defmodule Skein.Analyzer do
             {:unknown,
              args_errors ++
                [
-                 %Error{
-                   code: "E0010",
-                   severity: :error,
-                   message: "Unknown function '#{name}'",
-                   location: location_from_meta(meta, env.file),
-                   fix_hint: fn_suggestion_hint(env),
-                   fix_code: "#{closest_name(name, Map.keys(env.functions))}(...)",
-                   fix_changes: :code
-                 }
+                 other_word_error(name, target.meta, env) ||
+                   unknown_function_error(name, meta, env)
                ]}
         end
 
@@ -3158,10 +3160,9 @@ defmodule Skein.Analyzer do
                severity: :error,
                message: "Unknown store method 'store.#{table}.#{method}'",
                location: location_from_meta(meta, env.file),
-               fix_hint: "Store tables support: #{Enum.join(@store_methods, ", ")}",
-               fix_code: "store.#{table}.#{closest_name(method, @store_methods)}(...)",
-               fix_changes: :code
+               fix_hint: "Store tables support: #{Enum.join(@store_methods, ", ")}"
              }
+             |> with_similar(method, @store_methods, &"store.#{table}.#{&1}(...)")
            ]}
 
       _ ->
@@ -3310,10 +3311,9 @@ defmodule Skein.Analyzer do
                message:
                  "Unknown function '&#{name}' — no fn '#{name}' is declared in this module",
                location: location_from_meta(meta, env.file),
-               fix_hint: fn_suggestion_hint(env),
-               fix_code: "&#{closest_name(name, Map.keys(env.functions))}",
-               fix_changes: :code
+               fix_hint: fn_suggestion_hint(env)
              }
+             |> with_similar(name, Map.keys(env.functions), &"&#{&1}")
          ]}
     end
   end
@@ -3601,6 +3601,35 @@ defmodule Skein.Analyzer do
     end
   end
 
+  defp unknown_function_error(name, meta, env) do
+    owners = name |> call_heads(env) |> Enum.sort()
+
+    error = %Error{
+      code: "E0010",
+      severity: :error,
+      message: "Unknown function '#{name}'",
+      location: location_from_meta(meta, env.file),
+      fix_hint: fn_suggestion_hint(env)
+    }
+
+    if owners == [] do
+      with_similar(error, name, Map.keys(env.functions), &"#{&1}(...)")
+    else
+      hint = "'#{name}' is a function of #{Enum.join(owners, ", ")}: write that before a dot"
+      %{error | fix_hint: hint, fix_code: "#{hd(owners)}.#{name}(...)", fix_changes: :code}
+    end
+  end
+
+  # Adds the name that was probably meant. The hint lists all of them, and a guess at one
+  # that is not similar would only lead the reader away.
+  @doc false
+  def with_similar(%Error{} = error, name, candidates, form \\ & &1) do
+    case similar_name(name, candidates) do
+      nil -> error
+      similar -> %{error | fix_code: form.(similar), fix_changes: :code}
+    end
+  end
+
   # Suggestion hint for an unresolved fn reference/call.
   defp fn_suggestion_hint(env) do
     case Map.keys(env.functions) do
@@ -3677,6 +3706,13 @@ defmodule Skein.Analyzer do
       fits_inside?(actual, expected) ->
         "#{usual}. #{value_inside_hint(actual)}"
 
+      match?({{:map, _, {:fields, _}}, {:user_type, _}}, {actual, expected}) ->
+        "#{usual}. A record has the name of its type before the '{': " <>
+          "#{format_type(expected)} { ... }"
+
+      match?({:string, {:enum, _}}, {actual, expected}) ->
+        "#{usual}. A variant is written without quotes: #{format_type(expected)}.Name"
+
       true ->
         usual
     end
@@ -3728,7 +3764,8 @@ defmodule Skein.Analyzer do
     other = if left == :string, do: right, else: left
 
     if :string in [left, right] do
-      mismatch_hint(usual, other, :string, env)
+      with ^usual <- mismatch_hint(usual, other, :string, env),
+           do: mismatch_hint(usual, :string, other, env)
     else
       # Either side can be the one that is an Option or a Result
       with ^usual <- mismatch_hint(usual, left, right, env),
@@ -3788,10 +3825,9 @@ defmodule Skein.Analyzer do
                         severity: :error,
                         message: "Type '#{type_name}' has no field '#{field}'",
                         location: location_from_meta(meta, env.file),
-                        fix_hint: "Available fields: #{Enum.map_join(fields, ", ", & &1.name)}",
-                        fix_code: closest_name(field, Enum.map(fields, & &1.name)),
-                        fix_changes: :code
+                        fix_hint: "Available fields: #{Enum.map_join(fields, ", ", & &1.name)}"
                       }
+                      |> with_similar(field, Enum.map(fields, & &1.name))
                     ]
                 }
             end
@@ -3829,8 +3865,13 @@ defmodule Skein.Analyzer do
   defp no_field_hint({:option, _} = type, _field, _env), do: value_inside_hint(type)
   defp no_field_hint({:result, _, _} = type, _field, _env), do: value_inside_hint(type)
 
-  defp no_field_hint(_type, _field, _env),
-    do: "Field access is only supported on user-defined types"
+  defp no_field_hint(type, field, _env) do
+    module = type |> format_type() |> String.split("[") |> hd()
+
+    if @stdlib_registry[module][field],
+      do: "#{module}.#{field}(value) gives it",
+      else: "Field access is only supported on user-defined types"
+  end
 
   # A field of `state` that cannot be read: nothing fills it, or it does not exist.
   defp state_field_error(field, meta, %{agent: agent} = env) do
@@ -3870,10 +3911,9 @@ defmodule Skein.Analyzer do
           severity: :error,
           message: "The state of agent '#{agent.name}' has no field '#{field}'",
           location: location_from_meta(meta, env.file),
-          fix_hint: "Available fields: #{Enum.join(declared, ", ")}",
-          fix_code: closest_name(field, declared),
-          fix_changes: :code
+          fix_hint: "Available fields: #{Enum.join(declared, ", ")}"
         }
+        |> with_similar(field, declared)
     end
   end
 
@@ -4025,10 +4065,35 @@ defmodule Skein.Analyzer do
       severity: :error,
       message: "Enum '#{enum_name}' has no variant '#{variant_name}'",
       location: location_from_meta(meta, env.file),
-      fix_hint: "Declared variants: #{Enum.join(variant_names, ", ")}",
-      fix_code: "#{enum_name}.#{closest_name(variant_name, variant_names)}",
-      fix_changes: :code
+      fix_hint: "Declared variants: #{Enum.join(variant_names, ", ")}"
     }
+    |> with_similar(variant_name, variant_names, &"#{enum_name}.#{&1}")
+  end
+
+  # The error for a word of another language, or nil. A guess at a name that looks like it
+  # would send the reader the wrong way.
+  defp other_word_error(word, meta, env) do
+    with {hint, instead} <- @other_words[word] do
+      error = %Error{
+        code: "E0010",
+        severity: :error,
+        message: "'#{word}' is not a Skein construct",
+        location: location_from_meta(meta, env.file),
+        fix_hint: hint
+      }
+
+      case instead do
+        nil ->
+          error
+
+        {:replace, text} ->
+          edit = %{error | fix_code: text, fix_changes: :code, edit_kind: :replace}
+          %{edit | span: span_from_meta(meta, word)}
+
+        form ->
+          %{error | fix_code: form, fix_changes: :code}
+      end
+    end
   end
 
   # The error for a name that stands for no value, or nil: a tool, and an effect or a
@@ -4040,6 +4105,21 @@ defmodule Skein.Analyzer do
     cond do
       is_map_key(env.variables, head) or is_map_key(env.functions, head) ->
         nil
+
+      # `User(name: "Ada")`, or `User` alone
+      match?(%AST.TypeDecl{}, env.types[name]) ->
+        %AST.TypeDecl{fields: fields} = env.types[name]
+        record = "#{name} { #{Enum.map_join(fields, ", ", &"#{&1.name}: value")} }"
+
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "'#{name}' is a type, and not a value or a function",
+          location: location_from_meta(node.meta, env.file),
+          fix_hint: "Write a record of this type with braces: #{record}",
+          fix_code: record,
+          fix_changes: :code
+        }
 
       tool_name?(name, env) ->
         %Error{
@@ -4159,7 +4239,7 @@ defmodule Skein.Analyzer do
 
     # Only a name that is close can replace this one as it is. A guess would turn an
     # unknown name into the wrong variant.
-    suggestion = close_name_suggestion(name, candidates ++ ["Ok", "Err"])
+    suggestion = similar_name(name, candidates ++ ["Ok", "Err"])
     span = if suggestion, do: span_from_meta(name_meta, name)
 
     %Error{
@@ -4177,18 +4257,6 @@ defmodule Skein.Analyzer do
       edit_kind: if(span, do: :replace),
       fix_changes: if(suggestion, do: :code)
     }
-  end
-
-  # The closest candidate, or nil if none could be what was meant.
-  defp close_name_suggestion(name, candidates) do
-    candidates
-    |> Enum.map(fn candidate -> {candidate, levenshtein(name, candidate)} end)
-    |> Enum.filter(fn {_, dist} -> dist <= max(2, div(String.length(name), 2)) end)
-    |> Enum.sort_by(fn {_, dist} -> dist end)
-    |> case do
-      [{best, _} | _] -> best
-      [] -> nil
-    end
   end
 
   defp variant_construction_hint(enum_name, variant_name, []) do
@@ -5150,6 +5218,17 @@ defmodule Skein.Analyzer do
         fix_changes: :code
       }
     else
+      # What looks like a module may be an error of a tool, or the library of another
+      # language, as in `Math.max`
+      ours = for {module, %{^fn_name => _}} <- @stdlib_registry, do: "#{module}.#{fn_name}"
+
+      other =
+        cond do
+          fn_name == "from" -> ". An error of a tool has its name in the 'errors' of that tool"
+          ours != [] -> ". In the standard library there is #{Enum.join(ours, ", ")}"
+          true -> ""
+        end
+
       %Error{
         code: "E0016",
         severity: :error,
@@ -5157,7 +5236,8 @@ defmodule Skein.Analyzer do
           "Cross-module function call '#{mod_name}.#{fn_name}': functions are module-private",
         location: location_from_meta(meta, env.file),
         fix_hint:
-          "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call",
+          "Functions are module-private; expose a tool in '#{mod_name}' and call it with " <>
+            "tool.call#{other}",
         fix_code: tool_call_instead(mod_name, fn_name),
         fix_changes: :rules
       }
@@ -5215,7 +5295,8 @@ defmodule Skein.Analyzer do
   defp unknown_head_error(%AST.FieldAccess{subject: subject, field: fn_name}, env) do
     with %AST.Identifier{name: name, meta: meta} <- first_name(subject),
          heads = Map.keys(env.variables) ++ Map.keys(call_heads(env)),
-         false <- name in heads or is_map_key(env.functions, name) or is_map_key(env.types, name) do
+         false <- name in heads or is_map_key(env.functions, name) or is_map_key(env.types, name),
+         nil <- other_word_error(name, meta, env) do
       owners = call_heads(fn_name, env)
 
       suggestion =
@@ -5250,6 +5331,7 @@ defmodule Skein.Analyzer do
         fix_changes: if(suggestion, do: :code)
       }
     else
+      %Error{} = error -> error
       _known -> nil
     end
   end
@@ -5285,9 +5367,14 @@ defmodule Skein.Analyzer do
            "Pass the value that explains the error", "#{head}.#{name}(cause)"}
 
         functions != [] ->
+          # A call of the store lacks its table, whatever the method is
+          meant =
+            Enum.find(functions, &String.ends_with?(&1, "." <> name)) ||
+              if(head == "store" or match?([_only], functions), do: hd(functions)) ||
+              similar_name(name, functions)
+
           {"E0010", "Unknown function '#{head}.#{name}'",
-           "Available functions: #{Enum.join(functions, ", ")}",
-           "#{head}.#{closest_name(name, functions)}"}
+           "Available functions: #{Enum.join(functions, ", ")}", meant && "#{head}.#{meant}"}
 
         # `text.length()`: a library function takes the value as an argument
         @stdlib_registry[module][name] ->
@@ -5325,10 +5412,15 @@ defmodule Skein.Analyzer do
   # without asking rests on this, so it has to be close: `App` is not `Map`.
   @doc false
   def similar_name(name, candidates) do
+    letters = &(&1 |> String.downcase() |> String.to_charlist() |> Enum.sort())
+
     likeness = fn candidate ->
-      if String.downcase(candidate) == String.downcase(name),
-        do: 1.0,
-        else: String.jaro_distance(candidate, name)
+      cond do
+        String.downcase(candidate) == String.downcase(name) -> 1.0
+        # `Vpi` for `Vip`, which are far apart for a comparison by place
+        letters.(candidate) == letters.(name) -> 0.95
+        true -> String.jaro_distance(candidate, name)
+      end
     end
 
     candidates |> Enum.filter(&(likeness.(&1) > 0.83)) |> Enum.max_by(likeness, fn -> nil end)
@@ -5341,14 +5433,6 @@ defmodule Skein.Analyzer do
     |> Enum.map_join(&String.capitalize/1)
   end
 
-  # The candidate that is closest to the name, however far that is.
-  @doc false
-  def closest_name(_name, []), do: "name"
-
-  def closest_name(name, candidates) do
-    Enum.max_by(candidates, &String.jaro_distance(&1, name))
-  end
-
   defp first_type_suggestion(name, env) do
     case suggest_types(name, env) do
       "" -> "TypeName"
@@ -5357,7 +5441,7 @@ defmodule Skein.Analyzer do
   end
 
   defp suggest_identifier(name, env),
-    do: suggest_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
+    do: similar_name(name, Map.keys(env.variables) ++ Map.keys(env.functions))
 
   # The candidate that `name` is probably a misspelling of, or nil.
   @doc false

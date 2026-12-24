@@ -132,7 +132,7 @@ defmodule Skein.CLI.RenderTest do
              ) ==
                """
                app.skein:3: Expected an expression, got 'fn'
-                 hint: Expected an expression\
+                 hint: Write an expression here\
                """
 
       for source <- [

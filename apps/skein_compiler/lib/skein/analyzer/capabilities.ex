@@ -122,7 +122,7 @@ defmodule Skein.Analyzer.Capabilities do
   end
 
   defp similar_kind(kind) do
-    closest = Analyzer.closest_name(kind, @kinds)
+    closest = Enum.max_by(@kinds, &String.jaro_distance(&1, kind))
     if String.jaro_distance(kind, closest) > 0.75, do: closest
   end
 
