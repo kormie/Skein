@@ -85,8 +85,8 @@ module UserService {
 Core forms:
 
 - `let x = expr` — single-assignment binding; type is inferred.
-- `match expr { Pattern -> expr ... }` — arms must cover all enum variants and
-  all return the same type.
+- `match expr { Pattern -> expr ... }` — arms must take every value and all return
+  the same type.
 - `expr |> fn_name(args)` — pipe. The right side is always a call, and a `!` or
   `?` after it applies to the result: `body |> parse()! |> save()!`.
 - `expr!` — unwrap a `Result`, crashing on `Err`. `expr?` — propagate the

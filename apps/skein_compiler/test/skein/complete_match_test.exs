@@ -408,6 +408,24 @@ defmodule Skein.CompleteMatchTest do
     end
   end
 
+  # The compiler does not know what a memory holds, see rule 4 in section 4.3 of the
+  # specification.
+  test "a value that is not of the type it is passed on as has no arm, and the program crashes" do
+    {:module, module} =
+      Skein.Compiler.compile_string("""
+      module PassedOn {
+        capability memory.kv("passed_on")
+        fn label(done: Bool) -> String { match done { true -> "done" false -> "open" } }
+        fn f() -> String {
+          memory.put("task", { done: "yes" })!
+          label(memory.get("task")!.done)
+        }
+      }
+      """)
+
+    assert_raise CaseClauseError, ~r/"yes"/, fn -> module.f() end
+  end
+
   # ------------------------------------------------------------------
   # Against the running program
   # ------------------------------------------------------------------

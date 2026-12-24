@@ -109,7 +109,7 @@ When a type mismatch is detected, the analyzer produces a structured error:
 
 ### Match Exhaustiveness
 
-A `match` takes every value of its type, so at run time one arm always fits. A match that leaves out a value does not compile, and the error names what is missing:
+A `match` takes every value of its type. A match that leaves out a value does not compile, and the error names what is missing:
 
 ```skein
 fn check(x: Bool) -> String {
@@ -122,9 +122,11 @@ fn check(x: Bool) -> String {
 
 Add a `false -> ...` arm or a wildcard `_` pattern to make it compile.
 
-- **Every depth counts.** `Ok(Some(_))` and `Err(_)` leave out `Ok(None)`. `Err(NotFound)` leaves out the other errors, so add an `Err(_)` arm.
+- **Every depth counts.** `Ok(Some(_))` and `Err(_)` leave out `Ok(None)`. `Err(NotFound)` leaves out the other errors of a store, so add an `Err(_)` arm.
 - **Some types have too many values to list.** `Int`, `Float`, `String`, `Uuid`, `Json`, records, lists and maps need an arm with `_` or a name. So does a value whose type the compiler does not know, such as what `memory.get` returns. A field with `@one_of` is still a `String`. Give it an enum type if you want a match without `_`.
 - **An arm with a guard does not count,** because the guard can be false.
+
+So at run time one arm fits every value that is of its type. The compiler does not know the type of a message, of a response body or of what `memory.get` returns. If such a value is passed on as a `Bool`, an `Option` or an enum and is not one, no arm fits, and the program crashes.
 
 ## Type Declarations
 
