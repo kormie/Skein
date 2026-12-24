@@ -1,0 +1,165 @@
+-- service.skein
+-- Market research as a service: each request starts an agent, which works on
+-- after the answer and stores its report. The tools it calls are in tools.skein.
+--
+--   POST /research { "topic": "AI chips", "industry": "semiconductors" }
+--     starts an agent and answers with its id at once
+--   GET /research/reports/:topic
+--     the report, when the agent has finished it
+--   POST /research/:id/continue
+--     a person sends an agent that waits on: the topic is narrow enough after all,
+--     or the research API works again
+
+module MarketResearch {
+  capability http.in
+  capability process.spawn
+  capability store.table("reports", Report)
+
+  type Brief {
+    topic: String
+    industry: String
+  }
+
+  type Report {
+    topic: String @primary
+    strengths: String
+    weaknesses: String
+    opportunities: String
+    threats: String
+    summary: String
+  }
+
+  handler http POST "/research" (req) -> {
+    let brief = req.json[Brief]()?
+    let id = MarketResearchAgent.start(topic: brief.topic, industry: brief.industry)!
+    respond.json(202, { id: id })
+  }
+
+  handler http GET "/research/reports/:topic" (req) -> {
+    match store.reports.get(req.params.topic) {
+      Ok(report) -> respond.json(200, report)
+      Err(_) -> respond.json(404, { error: "There is no report on '${req.params.topic}'" })
+    }
+  }
+
+  handler http POST "/research/:id/continue" (req) -> {
+    match MarketResearchAgent.resume(req.params.id, Phase.Gathering) {
+      Ok(id) -> respond.json(202, { id: id })
+      Err(why) -> respond.json(409, { error: why })
+    }
+  }
+
+  agent MarketResearchAgent {
+    capability model("anthropic", "claude-opus-4-8")
+    capability memory.kv
+    capability tool.use(Research.SearchMarket)
+    capability tool.use(Research.AnalyzeCompetitor)
+    capability tool.use(Research.GenerateSwot)
+
+    state {
+      topic: String
+      industry: String
+    }
+
+    enum Phase {
+      Briefing -> [Gathering]
+      Gathering -> [Analyzing, Failed]
+      Analyzing -> [Reporting, Failed]
+      Reporting -> [Complete, Failed]
+      Failed -> [Gathering]
+      Complete -> []
+    }
+
+    on start(topic: String, industry: String) -> {
+      transition(Phase.Briefing)
+    }
+
+    on phase(Phase.Briefing) -> {
+      let answer = llm.chat(
+        "claude-opus-4-8",
+        "Is this topic too broad for a competitive analysis? Answer with one word: yes or no.",
+        state.topic
+      )!
+      match String.trim(answer) {
+        "yes" -> suspend("'${state.topic}' is a broad topic. Go on with it?")
+        _ -> transition(Phase.Gathering)
+      }
+    }
+
+    on phase(Phase.Gathering) -> {
+      let result = tool.call(Research.SearchMarket, {
+        topic: state.topic,
+        industry: state.industry
+      })
+      match result {
+        Ok(market) -> {
+          memory.put("market", market)
+          emit MarketDataGathered { topic: state.topic }
+          transition(Phase.Analyzing)
+        }
+        Err(_) -> {
+          memory.put("failed", "The market search")
+          transition(Phase.Failed)
+        }
+      }
+    }
+
+    on phase(Phase.Analyzing) -> {
+      let market = memory.get("market")!
+      let result = tool.call(Research.AnalyzeCompetitor, {
+        competitor_name: market.competitors,
+        market_context: state.topic
+      })
+      match result {
+        Ok(found) -> {
+          memory.put(
+            "analysis",
+            "Strengths: ${found.strengths}. Weaknesses: ${found.weaknesses}. Positioning: ${found.positioning}. Strategy: ${found.strategy}."
+          )
+          emit AnalysisComplete { topic: state.topic }
+          transition(Phase.Reporting)
+        }
+        Err(_) -> {
+          memory.put("failed", "The competitor analysis")
+          transition(Phase.Failed)
+        }
+      }
+    }
+
+    on phase(Phase.Reporting) -> {
+      let market = memory.get("market")!
+      let result = tool.call(Research.GenerateSwot, {
+        analysis_data: memory.get("analysis")!,
+        market_trends: market.trends
+      })
+      match result {
+        Ok(swot) -> {
+          store.reports.put(Report {
+            topic: state.topic,
+            strengths: swot.strengths,
+            weaknesses: swot.weaknesses,
+            opportunities: swot.opportunities,
+            threats: swot.threats,
+            summary: swot.summary
+          })!
+          emit ReportGenerated { topic: state.topic }
+          transition(Phase.Complete)
+        }
+        Err(_) -> {
+          memory.put("failed", "The SWOT analysis")
+          transition(Phase.Failed)
+        }
+      }
+    }
+
+    -- The tools only read, so to begin again with the first of them does no harm.
+    on phase(Phase.Failed) -> {
+      let failed = memory.get("failed")!
+      suspend("${failed} did not work. Try again?")
+    }
+
+    on phase(Phase.Complete) -> {
+      stop()
+    }
+  }
+}

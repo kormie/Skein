@@ -4,9 +4,8 @@ Every example in this directory compiles and runs against the current compiler â
 all of them are covered by the integration suite
 (`apps/skein_compiler/test/skein/examples_test.exs`), so they can't silently rot.
 Coverage goes beyond compiling: handlers are invoked, agent phase handlers are
-driven, and the `market_research` agent runs from start to finished report,
-calling the service's tools with stand-ins for the HTTP API and the LLM behind
-them. Paths that need live backends (LLM chat phases, real outbound HTTP,
+driven, every declared supervisor is started, and `market_research` runs from the
+first request to the stored report, with stand-ins for the HTTP API and the LLM. Paths that need live backends (LLM chat phases, real outbound HTTP,
 embeddings) are otherwise exercised up to that boundary and documented in each
 example's notes.
 
@@ -45,7 +44,7 @@ ANTHROPIC_API_KEY=sk-ant-... mise exec -- mix run examples/demo.exs
 | [`pubsub_notifications.skein`](pubsub_notifications.skein) | Topic pub/sub with fan-out: one publisher, two independent consumers. |
 | [`background_tasks.skein`](background_tasks.skein) | `process.spawn` for supervised background tasks and `timer.after` / `timer.interval` / `timer.cancel`. |
 | [`audit_log.skein`](audit_log.skein) | Structured event logging with the `event.log` capability. |
-| [`supervisor_pool.skein`](supervisor_pool.skein) | `supervisor` declarations: restart strategies and a worker pool next to an HTTP server. |
+| [`supervisor.skein`](supervisor.skein) | Agents that start with the service, and a `supervisor` that starts them again when they crash. |
 | [`stdlib_demo.skein`](stdlib_demo.skein) | A tour of the standard library (String, Int, Float, List, Map, Option, Result). |
 
 ## Agents
@@ -59,11 +58,9 @@ ANTHROPIC_API_KEY=sk-ant-... mise exec -- mix run examples/demo.exs
 
 ## Multi-file project
 
-[`market_research/`](market_research/) is the architectural reference: a module
-that declares tools and HTTP endpoints, plus an agent that is pure workflow
-logic calling those tools. It ships in two equivalent shapes â€” two files
-(`service.skein` + `agent.skein`) and one file (`single_file.skein`, with the
-agent nested inside the module). It has
+[`market_research/`](market_research/) is the architectural reference: a service
+that starts an agent for each request, and a second module with the tools that the
+agent calls. `skein run examples/market_research` serves it. It has
 [its own README](market_research/README.md) with the full design walkthrough.
 If you read only one example deeply, read this one.
 
