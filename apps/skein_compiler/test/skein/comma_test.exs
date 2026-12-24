@@ -26,9 +26,13 @@ defmodule Skein.CommaTest do
   end
 
   defp without_places(%struct{} = node),
-    do: {struct, node |> Map.from_struct() |> Map.drop([:meta, :span, :kind_span]) |> without_places()}
+    do:
+      {struct,
+       node |> Map.from_struct() |> Map.drop([:meta, :span, :kind_span]) |> without_places()}
 
-  defp without_places(%{} = map), do: Map.new(map, fn {key, value} -> {key, without_places(value)} end)
+  defp without_places(%{} = map),
+    do: Map.new(map, fn {key, value} -> {key, without_places(value)} end)
+
   defp without_places(list) when is_list(list), do: Enum.map(list, &without_places/1)
 
   defp without_places(tuple) when is_tuple(tuple),
@@ -47,7 +51,8 @@ defmodule Skein.CommaTest do
           {"the values of a list", "fn f() -> List[Int] { [1, 2, 3] }"},
           {"the arguments of a call", "fn f(x: Int) -> Int { f(1, 2) }"},
           {"the entries of a map", "fn f() -> Int { let m = { a: 1, b: 2 } 1 }"},
-          {"the values of a scenario", ~s|scenario "s" { given { a: 1, b: 2 } expect { assert a < b } }|}
+          {"the values of a scenario",
+           ~s|scenario "s" { given { a: 1, b: 2 } expect { assert a < b } }|}
         ] do
       test "can be left out: #{list}" do
         source = module(unquote(source))
@@ -82,12 +87,14 @@ defmodule Skein.CommaTest do
 
       check all(
               variants <- uniq_list_of(variant, uniq_fun: &elem(&1, 0), min_length: 1),
-              separators <- list_of(member_of([" ", "\n", ",", ", ", " , ", ",\n"]), length: length(variants))
+              separators <-
+                list_of(member_of([" ", "\n", ",", ", ", " , ", ",\n"]), length: length(variants))
             ) do
         texts = Enum.map(variants, fn {name, data} -> name <> data end)
         mixed = texts |> Enum.zip_with(separators, &(&1 <> &2)) |> Enum.join()
 
-        assert tree(module("enum E { #{mixed} }")) == tree(module("enum E { #{Enum.join(texts, "\n")} }"))
+        assert tree(module("enum E { #{mixed} }")) ==
+                 tree(module("enum E { #{Enum.join(texts, "\n")} }"))
       end
     end
 
@@ -100,8 +107,11 @@ defmodule Skein.CommaTest do
 
   describe "a comma between pieces of code" do
     for {code, source, what} <- [
-          {"the arms of a match", "fn f(x: Int) -> Int { match x { 1 -> 10, 2 -> 20, _ -> 30, } }", "the arms of a 'match'"},
-          {"arms with braces", "fn f(x: Int) -> Int { match x { 1 -> { 10 }, _ -> { 30 } } }", "the arms of a 'match'"},
+          {"the arms of a match",
+           "fn f(x: Int) -> Int { match x { 1 -> 10, 2 -> 20, _ -> 30, } }",
+           "the arms of a 'match'"},
+          {"arms with braces", "fn f(x: Int) -> Int { match x { 1 -> { 10 }, _ -> { 30 } } }",
+           "the arms of a 'match'"},
           {"assertions", ~s|test "t" { assert 1 < 2, assert 2 < 3 }|, "statements"},
           {"statements", "fn f(x: Int) -> Int { let y = x, y }", "statements"}
         ] do

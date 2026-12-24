@@ -31,17 +31,18 @@ defmodule Skein.NamesTest do
     @answer "enum Answer { Yes(at: Int, by: Int), No(why: Answer) }"
 
     for {place, source, line, message} <- [
-          {"the parameters of a function", "module M {\n fn f(a: Int,\n a: Int) -> Int { a }\n}", 3,
-           "parameter 'a' is already defined"},
+          {"the parameters of a function", "module M {\n fn f(a: Int,\n a: Int) -> Int { a }\n}",
+           3, "parameter 'a' is already defined"},
           {"three parameters", "module M {\n fn f(a: Int, b: Int,\n a: Int) -> Int { a }\n}", 3,
            "parameter 'a' is already defined"},
-          {"parameters that are not used", "module M {\n fn f(_: Int,\n _: Int) -> Int { 1 }\n}", 3,
-           "parameter '_' is already defined"},
-          {"a pattern", "module M { #{@answer}\n fn f(a: Answer) -> Int { match a {\n Yes(x, x) -> x _ -> 0 } }\n}",
+          {"parameters that are not used", "module M {\n fn f(_: Int,\n _: Int) -> Int { 1 }\n}",
+           3, "parameter '_' is already defined"},
+          {"a pattern",
+           "module M { #{@answer}\n fn f(a: Answer) -> Int { match a {\n Yes(x, x) -> x _ -> 0 } }\n}",
            3, "'x' is already the name of a value in this pattern"},
           {"a pattern inside a pattern",
-           "module M { #{@answer}\n fn f(a: Answer) -> Int { match a {\n No(Yes(x, x)) -> x _ -> 0 } }\n}", 3,
-           "'x' is already the name of a value in this pattern"},
+           "module M { #{@answer}\n fn f(a: Answer) -> Int { match a {\n No(Yes(x, x)) -> x _ -> 0 } }\n}",
+           3, "'x' is already the name of a value in this pattern"},
           {"a pattern in a test",
            "module M { #{@answer}\n test \"t\" { match Answer.Yes(1, 2) {\n Yes(x, x) -> assert x == 1 _ -> assert false } }\n}",
            3, "'x' is already the name of a value in this pattern"},
@@ -103,8 +104,11 @@ defmodule Skein.NamesTest do
         assert exports != []
 
         for {name, arity} <- exports do
-          function = "fn #{name}(#{Enum.map_join(1..arity//1, ", ", &"a#{&1}: Int")}) -> Int { 1 }"
-          source = if module == Skein.User.M, do: "module M { #{function} }", else: agent(function)
+          function =
+            "fn #{name}(#{Enum.map_join(1..arity//1, ", ", &"a#{&1}: Int")}) -> Int { 1 }"
+
+          source =
+            if module == Skein.User.M, do: "module M { #{function} }", else: agent(function)
 
           assert [%{code: "E0054"} = error] = errors(source), source
           assert error.message =~ "'#{name}'"

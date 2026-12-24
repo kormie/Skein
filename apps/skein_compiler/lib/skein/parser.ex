@@ -893,7 +893,8 @@ defmodule Skein.Parser do
   # ------------------------------------------------------------------
 
   defp parse_scenario_decl([{:scenario, {line, col}} | rest], file) do
-    with {:ok, description, rest} <- parse_description(rest, file, "a scenario description string"),
+    with {:ok, description, rest} <-
+           parse_description(rest, file, "a scenario description string"),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
          {:ok, items, rest} <-
            parse_scenario_items(rest, file, %{capabilities: [], given_vars: [], expect_body: nil}),

@@ -279,7 +279,9 @@ defmodule Skein.ScenarioNoEffectTest do
       }
       """
 
-      idle = Enum.map(errors(source), &{&1.code, List.last(Regex.run(~r/host '(.*?)'/, &1.message))})
+      idle =
+        Enum.map(errors(source), &{&1.code, List.last(Regex.run(~r/host '(.*?)'/, &1.message))})
+
       assert Enum.sort(idle) == (declared -- called) |> Enum.map(&{"E0052", &1}) |> Enum.sort()
     end
   end

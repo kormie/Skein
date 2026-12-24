@@ -454,8 +454,7 @@ defmodule Skein.Analyzer.Scenarios do
   defp subject(%{target: nil} = part), do: "'capability #{part.kind}'"
 
   defp subject(%{kind: "model", capability: %{params: params}}),
-    do:
-      "'#{Capabilities.declaration("model", Enum.map(params, &text/1))}'"
+    do: "'#{Capabilities.declaration("model", Enum.map(params, &text/1))}'"
 
   defp subject(part), do: "'#{Capabilities.declaration(part.kind, part.target)}'"
 

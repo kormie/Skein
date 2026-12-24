@@ -18,7 +18,10 @@ defmodule Skein.CLI.TestingPageTest do
 
   test "every module on the page passes its own tests" do
     modules =
-      for [code] <- Regex.scan(~r/^```skein\n(module .*?)^```/ms, File.read!(@page), capture: :all_but_first),
+      for [code] <-
+            Regex.scan(~r/^```skein\n(module .*?)^```/ms, File.read!(@page),
+              capture: :all_but_first
+            ),
           # The page has no trace file to go with it
           not (code =~ "from trace"),
           do: code
