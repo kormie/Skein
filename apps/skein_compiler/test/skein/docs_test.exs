@@ -5,8 +5,10 @@ defmodule Skein.DocsTest do
   - A link into this repository or to the docs site leads to a file, a page or a
     heading that exists. Nothing here uses the network, so links to other sites are
     not checked.
+  - A page that `mix docs` copies into the API reference works there too.
   - A page that is in `docs/` and on the site says the same in both places.
-  - No page in `docs/` shows the current version, so a release does not touch the docs.
+  - No page in `docs/` shows what `skein version` prints, so a release does not touch
+    the docs.
   """
 
   use ExUnit.Case, async: true
@@ -36,6 +38,21 @@ defmodule Skein.DocsTest do
       end
 
     assert broken == [], "broken links:\n" <> Enum.join(broken, "\n")
+  end
+
+  # The copy is alone in its folder, so a link to a file next to the original breaks.
+  test "a page that is copied into the API reference links by full address" do
+    mix = File.read!(Path.join(@root, "mix.exs"))
+    copied = ~r{"(docs/\w+\.md)":} |> Regex.scan(mix, capture: :all_but_first) |> List.flatten()
+    assert "docs/ARCHITECTURE.md" in copied
+
+    relative =
+      for page <- copied,
+          {link, line} <- links(File.read!(Path.join(@root, page))),
+          not (link =~ ~r/\A(?:#|[a-z]+:)/),
+          do: "#{page}:#{line}: #{link}"
+
+    assert relative == [], "write the full address:\n" <> Enum.join(relative, "\n")
   end
 
   for {page, copy} <- [

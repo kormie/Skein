@@ -750,7 +750,7 @@ Variables from the `given` block are in scope during the `expect` block. Kind: `
 > **dynamic capability stack** resolving each effect `implement → replay → test-default → live →
 > structured failure` (the former `Skein.Runtime.Dependencies`/`with_overrides` mechanism was
 > retired). Full design:
-> [`docs/design/scenario-capability-environments.md`](design/scenario-capability-environments.md).
+> [`docs/design/scenario-capability-environments.md`](https://github.com/kormie/Skein/blob/main/docs/design/scenario-capability-environments.md).
 
 ### 5.3 Golden Trace Tests (`golden`)
 
