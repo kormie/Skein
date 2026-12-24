@@ -127,7 +127,7 @@ HTTP handlers run in the processes that Bandit makes for the connections, so req
 
 Queue, topic and schedule handlers run inside `Queue`, `Topic` and `Schedule`, one after the other. This keeps messages in order, and it has a price: **one slow handler holds up all queues**, and the same is true for all topics and for all schedules. The messages that wait are in the mailbox of the process, so they are lost when the node stops. If a handler has long work to do, it should hand it to an agent or to `process.spawn`.
 
-A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 500 that does not say why, with two exceptions. A body that does not fit the `T` of `req.json[T]` is a 400 with a list of what is wrong, and an `idempotent` key that another run holds is a 409. If the handler of a message fails, this is logged, and the message is not delivered again.
+A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 500 that does not say why, with two exceptions. A `JsonError`, for a body that does not fit the `T` of `req.json[T]`, is a 400 with a list of what is wrong, and an `idempotent` key that another run holds is a 409. If the handler of a message fails, this is logged, and the message is not delivered again.
 
 ### Agents
 

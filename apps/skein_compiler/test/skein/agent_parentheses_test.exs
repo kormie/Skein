@@ -80,7 +80,7 @@ defmodule Skein.AgentParenthesesTest do
         source = String.replace(@right, "{ stop() }", body)
         assert [%{code: "E0001", message: message, fix_hint: hint}] = errors(source)
         assert message == "Missing '()' after 'stop'"
-        assert hint == "Add '()' after 'stop'"
+        assert hint =~ ~r/\AWrite stop\(\)\. /
         right = String.replace(source, ~r/stop(?!\()/, "stop()")
         assert repaired(source) == right
       end
@@ -118,10 +118,8 @@ defmodule Skein.AgentParenthesesTest do
       assert error.fix_code == "stop()"
     end
 
-    test "but a name that is a reserved word is not taken for the call" do
-      source = "module M { fn f() -> Int { let _x = { stop: 1 } 1 } }"
-      assert [%{message: message}] = errors(source)
-      refute message =~ "()"
+    test "but a field with this name is not taken for the call" do
+      assert errors("module M { fn f() -> Int { let _x = { stop: 1 } 1 } }") == []
     end
   end
 

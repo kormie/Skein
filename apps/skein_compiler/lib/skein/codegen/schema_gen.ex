@@ -46,6 +46,8 @@ defmodule Skein.CodeGen.SchemaGen do
   - `x-skein-variants` is on every enum. It maps the written name to the atom
     used inside a program, followed by the data field names in order:
     `{"Active": ["active"], "Shipped": ["shipped", "code"]}`.
+  - `x-skein-json-error: true` marks the `JsonError` of `req.json[T]()`, which the runtime
+    has as a struct of its own.
   - `x-skein-tool-output: [tool, field, ...]` stands for a schema that is not
     known here: that of a field (or, with no field, the whole) of the output of
     a tool in another module. Only `inferred_to_schema/2` writes it, and the
@@ -206,6 +208,10 @@ defmodule Skein.CodeGen.SchemaGen do
   # ------------------------------------------------------------------
   # Schemas for declarations and type references
   # ------------------------------------------------------------------
+
+  # No program can declare a type with this name (E0011)
+  defp declared_schema({:type, %AST.TypeDecl{name: "JsonError", fields: fields}}, scope),
+    do: fields |> object_schema(scope) |> Map.put("x-skein-json-error", true)
 
   defp declared_schema({:type, %AST.TypeDecl{fields: fields}}, scope),
     do: object_schema(fields, scope)

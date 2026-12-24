@@ -17,6 +17,7 @@
     { "include": "#on-handler" },
     { "include": "#string" },
     { "include": "#number" },
+    { "include": "#field-name" },
     { "include": "#constant" },
     { "include": "#annotation" },
     { "include": "#keyword" },
@@ -68,6 +69,11 @@
           "match": "\\b[0-9][0-9_]*\\b"
         }
       ]
+    },
+    "field-name": {
+      "comment": "A name before a ':', also a reserved word (type: String). The words left out head a line of a tool or a supervisor.",
+      "name": "variable.other.skein",
+      "match": "\\b(?!(?:description|strategy|max_restarts|restart)\\b)[a-z_][a-zA-Z0-9_]*(?=\\s*:)"
     },
     "constant": {
       "patterns": [

@@ -234,7 +234,7 @@ module UserService {
 }
 ```
 
-The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]()` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It returns `{:ok, parsed}` or `{:error, reason}`, making it compatible with the `!` (crash) and `?` (propagate) unwrap operators.
+The compiler generates a JSON Schema from `CreateUser` at compile time. At runtime, `req.json[T]()` parses the request body, validates it, and turns it into a value of type `T`, with enum variants that `match` recognizes. [Values as JSON](/Skein/language/types/#values-as-json) shows what each type looks like in the body. It gives a `Result[T, JsonError]`. With `?` or `!`, a body that does not fit is answered with status 400. [Request Body Validation](/Skein/language/handlers/#request-body-validation) shows what is in the error.
 
 ### Tool Effects
 

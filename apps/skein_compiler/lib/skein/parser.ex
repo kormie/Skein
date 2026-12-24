@@ -23,6 +23,15 @@ defmodule Skein.Parser do
 
   @reserved Enum.map(Skein.Lexer.keywords(), &String.to_atom/1)
 
+  # The reserved words that no value has as its name, and those of them that are called
+  @no_value Skein.Lexer.keywords() -- ["true", "false"]
+  @called %{
+    stop: "stop()",
+    suspend: "suspend(reason)",
+    transition: "transition(Phase.Name)",
+    idempotent: "idempotent(key)"
+  }
+
   @type tokens :: [tuple()]
   @type parse_result :: {:ok, AST.Module.t()} | {:error, [Error.t()]}
 
@@ -188,9 +197,10 @@ defmodule Skein.Parser do
   end
 
   defp parse_agent_body([{:ident, at, "state"} | rest], file, acc) do
+    # A field of the state has the name of a parameter, which cannot be a reserved word
     with :ok <- once(acc.state, "state", "agent", at, file),
          {:ok, _lbrace, rest} <- expect(:lbrace, rest, file),
-         {:ok, fields, rest} <- parse_fields(rest, file, []),
+         {:ok, fields, rest} <- parse_fields(rest, file, [], &expect_lower_ident/2),
          {:ok, _rbrace, rest} <- expect(:rbrace, rest, file) do
       state_fields =
         Enum.map(fields, fn field ->
@@ -1342,12 +1352,14 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_fields([{:rbrace, _} | _] = tokens, _file, acc) do
+  defp parse_fields(tokens, file, acc, expect_name \\ &expect_field_name/2)
+
+  defp parse_fields([{:rbrace, _} | _] = tokens, _file, acc, _expect_name) do
     {:ok, Enum.reverse(acc), tokens}
   end
 
-  defp parse_fields(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+  defp parse_fields(tokens, file, acc, expect_name) do
+    with {:ok, name, rest} <- expect_name.(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, type, rest} <- parse_type_expr(rest, file),
          {:ok, annotations, rest} <- parse_annotations(rest, file) do
@@ -1358,7 +1370,7 @@ defmodule Skein.Parser do
         meta: meta_from_tokens(tokens, file)
       }
 
-      rest |> skip_comma() |> parse_fields(file, [field | acc])
+      rest |> skip_comma() |> parse_fields(file, [field | acc], expect_name)
     end
   end
 
@@ -1519,11 +1531,12 @@ defmodule Skein.Parser do
   defp parse_variant_fields(tokens, file, acc) do
     with {:ok, name, rest} <- expect_lower_ident(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
-         {:ok, type, rest} <- parse_type_expr(rest, file) do
+         {:ok, type, rest} <- parse_type_expr(rest, file),
+         {:ok, annotations, rest} <- parse_annotations(rest, file) do
       field = %AST.Field{
         name: name,
         type: type,
-        annotations: [],
+        annotations: annotations,
         meta: meta_from_tokens(tokens, file)
       }
 
@@ -2613,8 +2626,12 @@ defmodule Skein.Parser do
 
   # `method!(args)` and `method?(args)`, as in Elixir. In Skein the sign comes after the
   # call, `method(args)!`, and the error says so. On a new line, `!` and `?` belong to
-  # the next expression (spec §3.12).
-  defp parse_postfix_chain(expr, [{:bang, {bline, bcol}}, {:lparen, _} | _] = tokens, file) do
+  # the next expression, and so does a `(` on the line after them (spec §3.12).
+  defp parse_postfix_chain(
+         expr,
+         [{:bang, {bline, bcol}}, {:lparen, {bline, _}} | _] = tokens,
+         file
+       ) do
     if line_initial?({bline, bcol}) do
       {:ok, expr, tokens}
     else
@@ -2622,7 +2639,11 @@ defmodule Skein.Parser do
     end
   end
 
-  defp parse_postfix_chain(expr, [{:question, {qline, qcol}}, {:lparen, _} | _] = tokens, file) do
+  defp parse_postfix_chain(
+         expr,
+         [{:question, {qline, qcol}}, {:lparen, {qline, _}} | _] = tokens,
+         file
+       ) do
     if line_initial?({qline, qcol}) do
       {:ok, expr, tokens}
     else
@@ -2887,11 +2908,18 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary([{:string, {line, col}, segments} | rest], file) do
-    {:ok,
-     %AST.StringLit{
-       segments: normalize_string_segments(segments, file),
-       meta: %{line: line, col: col, file: file}
-     }, rest}
+    case Enum.find_value(segments, &reserved_name/1) do
+      nil ->
+        text = %AST.StringLit{
+          segments: normalize_string_segments(segments, file),
+          meta: %{line: line, col: col, file: file}
+        }
+
+        {:ok, text, rest}
+
+      {word, at} ->
+        reserved_word_error(word, at, file)
+    end
   end
 
   defp parse_primary([{:ident, {line, col}, name} | rest], file) do
@@ -2915,7 +2943,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_primary(
-         [{:upper_ident, {line, col}, name}, {:lbrace, _}, {:ident, _, _}, {:colon, _} | _] =
+         [{:upper_ident, {line, col}, name}, {:lbrace, _}, _, {:colon, _} | _] =
            [_upper, _lbrace | after_brace],
          file
        ) do
@@ -2973,13 +3001,14 @@ defmodule Skein.Parser do
   end
 
   # tool as primary expression (for tool.call, tool.list, tool.schema)
-  defp parse_primary([{:tool, {line, col}} | rest], file) do
+  defp parse_primary([{:tool, {line, col}} | [{:dot, _} | _] = rest], file) do
     {:ok, %AST.Identifier{name: "tool", meta: %{line: line, col: col, file: file}}, rest}
   end
 
   # Map literal or block as primary expression
-  # Disambiguate: { ident: ... } is a map literal, { expr ... } is a block
-  defp parse_primary([{:lbrace, _}, {:ident, _, _}, {:colon, _} | _] = tokens, file) do
+  # Disambiguate: { name: ... } is a map literal, { expr ... } is a block. No expression
+  # has a ':' after its first token, so what stands before it is meant as a name.
+  defp parse_primary([{:lbrace, _}, _, {:colon, _} | _] = tokens, file) do
     parse_map_literal(tokens, file)
   end
 
@@ -3022,10 +3051,6 @@ defmodule Skein.Parser do
     })
   end
 
-  # Before a colon it is a name, which this word cannot be.
-  defp parse_primary([{:stop, at}, next | _], file) when elem(next, 0) != :colon,
-    do: missing_token_after_error("stop", "()", at, file)
-
   # suspend(reason_expr)
   defp parse_primary([{:suspend, {line, col}}, {:lparen, _} | rest], file) do
     with {:ok, rest} <- skip_argument_name("reason", "suspend", rest, file),
@@ -3054,8 +3079,59 @@ defmodule Skein.Parser do
     end
   end
 
+  # A reserved word where a value has to be. If nothing after it belongs to its construct,
+  # it is meant as the name of a field, or as a call.
+  defp parse_primary([{word, at} | rest] = tokens, file) when word in @reserved do
+    if stands_alone?(at, rest) or (word == :stop and not match?([{:colon, _} | _], rest)),
+      do: reserved_word_error(Atom.to_string(word), at, file, @called[word]),
+      else: unexpected_token_error(tokens, file, "an expression")
+  end
+
   defp parse_primary(tokens, file) do
     unexpected_token_error(tokens, file, "an expression")
+  end
+
+  # The next line is the next expression, whatever it starts with
+  defp stands_alone?(_at, []), do: true
+
+  defp stands_alone?({line, _}, [next | _]) do
+    {next_line, _} = elem(next, 1)
+    next_line > line or (tuple_size(next) == 2 and elem(next, 0) not in [:lparen, :colon])
+  end
+
+  # The reserved word that a `${...}` starts with. In `${input.type}` it is after a dot.
+  defp reserved_name({:interpolation, token}), do: reserved_name(token)
+  defp reserved_name({:field_access, subject, _, _}), do: reserved_name(subject)
+  defp reserved_name({:ident, at, word}) when word in @no_value, do: {word, at}
+  defp reserved_name(_other), do: nil
+
+  defp reserved_word_error(word, {line, col} = at, file, call \\ nil) do
+    first =
+      if call,
+        do: "Write #{call}",
+        else: "'#{word}' is a reserved word, so no value has this name alone"
+
+    error = %Error{
+      code: "E0001",
+      message: "Expected an expression, got '#{word}'",
+      fix_hint:
+        "#{first}. A field with this name is read after a dot: event.#{word}, or " <>
+          "input.#{word} in a tool",
+      span: Error.span(line, col, String.length(word))
+    }
+
+    error =
+      if call == "stop()",
+        do: %{
+          error
+          | message: "Missing '()' after 'stop'",
+            fix_code: call,
+            fix_changes: :code,
+            edit_kind: :replace
+        },
+        else: error
+
+    single_error(at, file, error)
   end
 
   # The one argument of `transition`, `suspend` and `idempotent` may have its name, like the
@@ -3122,7 +3198,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_map_entries(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+    with {:ok, name, rest} <- expect_field_name(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, value, rest} <- parse_expression(rest, file) do
       parse_map_entries(rest, file, [{name, value} | acc])
@@ -3142,7 +3218,7 @@ defmodule Skein.Parser do
   end
 
   defp parse_emit_fields(tokens, file, acc) do
-    with {:ok, name, rest} <- expect_lower_ident(tokens, file),
+    with {:ok, name, rest} <- expect_field_name(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
          {:ok, value, rest} <- parse_expression(rest, file) do
       parse_emit_fields(rest, file, [{name, value} | acc])
@@ -3239,6 +3315,39 @@ defmodule Skein.Parser do
          fix_changes: :code
        }
      ]}
+  end
+
+  # The name of a field, with a ':' after it. A reserved word means nothing there, so it
+  # is a name like any other: `type` and `match` are common keys of JSON.
+  defp expect_field_name([{word, _}, {:colon, _} = colon | rest], _file) when word in @reserved,
+    do: {:ok, Atom.to_string(word), [colon | rest]}
+
+  defp expect_field_name([{:string, at, segments}, {:colon, _} | _], file),
+    do: single_error(at, file, quoted_name_error(at, segments))
+
+  defp expect_field_name(tokens, file), do: expect_lower_ident(tokens, file)
+
+  defp quoted_name_error({line, col}, segments) do
+    error = %Error{code: "E0001", message: "The name of a field is written without quotes"}
+
+    with [literal: text] <- segments, true <- text =~ ~r/\A[a-z_][a-zA-Z0-9_]*\z/ do
+      %{
+        error
+        | fix_hint: "Write #{text}: instead of \"#{text}\":",
+          fix_code: text,
+          fix_changes: :code,
+          edit_kind: :replace,
+          span: Error.span(line, col, String.length(text) + 2)
+      }
+    else
+      _ ->
+        %{
+          error
+          | fix_hint:
+              "A name has only letters, digits and '_', and it starts with a small letter or " <>
+                "'_'. Map.put(map, key, value) puts any other text into a map as a key"
+        }
+    end
   end
 
   defp expect_upper_ident([{:upper_ident, _, name} | rest], _file) do

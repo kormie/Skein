@@ -129,7 +129,25 @@ To answer in another way, `match` on the result:
 handler http POST "/orders" (req) -> {
   match req.json[CreateOrder]() {
     Ok(order) -> respond.json(201, { ordered: order.product_id })
-    Err(_)    -> respond.json(422, { error: "That is not an order" })
+    Err(why)  -> respond.json(422, { error: why })
+  }
+}
+```
+
+The error is a `JsonError`, a type of the language with two fields:
+
+| Field | Type | Example |
+|-------|------|---------|
+| `violations` | `List[String]` | `["product_id: expected string", "quantity: must be >= 1"]` |
+| `message` | `String` | `"product_id: expected string; quantity: must be >= 1"` |
+
+As JSON it is `{"message": "...", "violations": [...]}`. A function can take one and make one. If a handler passes on one that the program made, with `?` or `!`, the answer is status 400 too:
+
+```skein
+fn in_stock(order: CreateOrder) -> Result[CreateOrder, JsonError] {
+  match order.quantity <= 10 {
+    true  -> Ok(order)
+    false -> Err(JsonError { message: "quantity: too many", violations: ["quantity: too many"] })
   }
 }
 ```
@@ -402,7 +420,7 @@ This is what a failure does:
 
 | Kind | What happens |
 |------|--------------|
-| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong |
+| HTTP | The answer is 500 with the body `{"error": "Internal Server Error"}`. It does not say why. The one exception is a `JsonError`, the error of `req.json[T]()`: a request body that does not fit `T` answers 400 with the list of what is wrong |
 | Queue, topic | The other handlers of the queue or topic still get the message, and later messages are handled as usual |
 | Schedule | The handler runs again at its next time |
 | A function given to `timer.*` or `process.spawn` | The task ends. `timer.interval` still starts the next one |

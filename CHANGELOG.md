@@ -424,6 +424,26 @@
   declare says what is possible.
 - **Added: `transition(phase: ...)`, `suspend(reason: ...)` and `idempotent(key: ...)`** take the name of
   their argument, as other calls do.
+- **Fixed: a `Float` that JSON writes as `5` is the Float 5.0 in the program,** in requests, messages,
+  model answers, embeddings, tools, store tables, stand-ins and golden tests. `Float.to_string` and its
+  like crashed on it. An integer that no `Float` can hold is a validation error. In a `Json` and in
+  the body of an HTTP response a `5` stays an `Int`, for no type says otherwise there.
+- **Changed: a field that the type does not have is left out when JSON is read,** so a client cannot slip
+  `"is_admin": true` into a typed table. A `Map`, a `Json` and an HTTP body keep everything.
+- **Added: the error of `req.json[T]()` and `msg.json[T]()` has a type, `JsonError`,** with `message` and
+  `violations`. `Err(why) -> respond.json(400, { error: why })` sends it to the client. That answered
+  500 before.
+- **Added: a reserved word can be the name of a field,** in a type, a record, a map, an event, and the
+  input and output of a tool: `{ type: "mrkdwn", text: text }`. In the code of a tool, such an input is
+  read as `input.type`. A key in quotes has an error that says what to write.
+- **Added: `Email.parse`, `Email.to_string`, `Url.parse` and `Url.to_string`,** and both types can stand
+  in `${...}`. Before, no program could make or print one. Where a `String` is needed, the hint names
+  the function that gives it.
+- **Added: annotations on the data of a variant:** `Refund(cents: Int @min(1) @max(5000))`. They are in
+  the JSON Schema and are checked when JSON is read.
+- **Fixed: a line that starts with `(` after a line that ends with `!` or `?`** starts a new expression,
+  as the spec says.
+- **Fixed: `llm.embed` gives an `Err`** if the answer is not a list of numbers.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

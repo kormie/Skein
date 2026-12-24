@@ -311,6 +311,55 @@ defmodule Skein.AnnotationValueTest do
     end
   end
 
+  describe "the data of a variant" do
+    @actions """
+    module Refunds {
+      enum Action {
+        Refund(cents: Int @min(1) @max(5000), note: Option[String] @description("Why"))
+        Deny(reason: String @one_of(["fraud", "late"]) @default("late"))
+        Wait
+      }
+      type Holder { action: Action }
+    }
+    """
+
+    test "has annotations, and they are in the JSON Schema" do
+      {:ok, tokens} = Skein.Lexer.tokenize(@actions)
+      {:ok, %{declarations: [action, holder]}} = Skein.Parser.parse(tokens)
+      schema = SchemaGen.to_json_schema(holder, %{"Action" => {:enum, action}})
+      schema = schema["properties"]["action"]
+
+      properties =
+        Map.new(schema["oneOf"], &{&1["properties"]["type"]["const"], &1["properties"]})
+
+      assert %{"minimum" => 1, "maximum" => 5000} = properties["Refund"]["cents"]
+      assert %{"description" => "Why"} = properties["Refund"]["note"]
+      assert %{"enum" => ["fraud", "late"], "default" => "late"} = properties["Deny"]["reason"]
+    end
+
+    test "has the same rules as the fields of a type" do
+      for {field, message} <- [
+            {"n: Int @min(5) @max(1)", "'@max' is below '@min'"},
+            {"n: Int @min(1.5)", "'@min' needs a value of type Int"},
+            {"n: String @max(1)",
+             "Annotation @max can only be applied to Int or Float, got String"},
+            {"n: Int @mn(1)", "There is no annotation '@mn'"},
+            {"n: Int @primary", "'@primary' has no effect on the data of a variant"},
+            {"n: Int @unique", "'@unique' has no effect on the data of a variant"}
+          ] do
+        source = "module M {\nenum E { A(m: Int) B(#{field}) }\n}"
+        {:ok, %{errors: errors}} = Compiler.check_string(source)
+        assert [%{code: "E0025", location: %{line: 2}, message: ^message}] = errors
+      end
+
+      {:ok, %{errors: errors}} =
+        Compiler.check_string("module M { enum E { A(n: Int @min(1) @min(2)) } }")
+
+      assert [%{code: "E0011", message: "Duplicate definition: '@min' is already given" <> _}] =
+               errors
+    end
+  end
+
   describe "syntax" do
     # `f: Int @min(5` used to lose the limit
     test "an annotation is closed" do

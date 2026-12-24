@@ -31,6 +31,8 @@ defmodule Skein.Analyzer do
   # The records that the parameter of an HTTP handler is made of
   @request_types Requests.types()
 
+  @reserved Skein.Lexer.keywords()
+
   @type skein_type ::
           :int
           | :float
@@ -263,6 +265,14 @@ defmodule Skein.Analyzer do
       "parse" => %{params: [:string], return_type: {:result, :uuid, :string}},
       "to_string" => %{params: [:uuid], return_type: :string}
     },
+    "Email" => %{
+      "parse" => %{params: [:string], return_type: {:result, :email, :string}},
+      "to_string" => %{params: [:email], return_type: :string}
+    },
+    "Url" => %{
+      "parse" => %{params: [:string], return_type: {:result, :url, :string}},
+      "to_string" => %{params: [:url], return_type: :string}
+    },
     "Instant" => %{
       # `instant.now()` is an effect, so it is not here.
       "parse" => %{params: [:string], return_type: {:result, :instant, :string}},
@@ -314,12 +324,13 @@ defmodule Skein.Analyzer do
   }
 
   # Types of the effects API (spec section 6) that a program can name, in the signature
-  # of a fn for example. `builtin_type_decls/0` has the fields of the four types for
-  # stand-ins. The error enums, such as HttpError, are not here: `builtin_enum_decls/0`
-  # makes real enums of them.
+  # of a fn for example, and the error of `req.json[T]()`. `builtin_type_decls/0` has the
+  # fields of that one and of the four types for stand-ins. The error enums, such as
+  # HttpError, are not here: `builtin_enum_decls/0` makes real enums of them.
   @effect_type_names ~w(
     ToolInfo ToolName
     HttpRequest HttpResponse LlmRequest LlmResponse
+    JsonError
   )
 
   # The types that take others as parameters, and what the spec calls these
@@ -1590,8 +1601,9 @@ defmodule Skein.Analyzer do
 
   @builtin_meta %{line: 0, col: 0, file: "<builtin>"}
 
-  # The types that the stand-ins for http.out and model use, as ordinary types, so that
-  # they can be built, read and turned into a JSON Schema like others.
+  # The types that the stand-ins for http.out and model use, and the error of
+  # `req.json[T]()`, as ordinary types, so that they can be built, read and turned into a
+  # JSON Schema like others.
   # `HttpRequest.body` is `Json`. `HttpResponse.body` is whatever the server sent, and a
   # program may read its fields, so it is `:dynamic`. That type has no name in Skein, so
   # it gets one here that no source can spell.
@@ -1620,6 +1632,11 @@ defmodule Skein.Analyzer do
       "LlmResponse" =>
         type_decl("LlmResponse", [
           field("text", "String")
+        ]),
+      "JsonError" =>
+        type_decl("JsonError", [
+          field("message", "String"),
+          field("violations", list_type("String"))
         ])
     }
   end
@@ -1649,13 +1666,7 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  defp error_enum_field({name, {"List", inner}}) do
-    field(name, %AST.TypeRef{
-      name: "List",
-      params: [%AST.TypeRef{name: inner, params: [], meta: @builtin_meta}],
-      meta: @builtin_meta
-    })
-  end
+  defp error_enum_field({name, {"List", inner}}), do: field(name, list_type(inner))
 
   defp error_enum_field({name, type_name}) when is_binary(type_name) do
     field(name, type_name)
@@ -1671,6 +1682,14 @@ defmodule Skein.Analyzer do
 
   defp field(name, type_name) when is_binary(type_name) do
     field(name, %AST.TypeRef{name: type_name, params: [], meta: @builtin_meta})
+  end
+
+  defp list_type(item) do
+    %AST.TypeRef{
+      name: "List",
+      params: [%AST.TypeRef{name: item, params: [], meta: @builtin_meta}],
+      meta: @builtin_meta
+    }
   end
 
   defp map_type(key, value) do
@@ -1817,6 +1836,9 @@ defmodule Skein.Analyzer do
 
   defp validate_declaration(%AST.TypeDecl{fields: fields}, env),
     do: Annotations.check(fields, :type, env)
+
+  defp validate_declaration(%AST.EnumDecl{variants: variants}, env),
+    do: variants |> Enum.flat_map(& &1.fields) |> Annotations.check(:variant, env)
 
   defp validate_declaration(%AST.Handler{source: source, meta: meta}, env) do
     required_capability = handler_required_capability(source)
@@ -2533,7 +2555,7 @@ defmodule Skein.Analyzer do
                message:
                  "Operator '#{op}' cannot compare #{format_type(left_type)} and #{format_type(right_type)}",
                location: location_from_meta(meta, env.file),
-               fix_hint: "Ensure operands have compatible types",
+               fix_hint: comparison_hint(op, left_type, right_type, env),
                fix_code: nil
              }
            ]}
@@ -3005,7 +3027,7 @@ defmodule Skein.Analyzer do
 
           # req.json[T]() and msg.json[T](), on what the handler got.
           fn_name == "json" and Requests.json?(mod_name, env) ->
-            {{:result, json_type(type_param, env), :unknown},
+            {{:result, json_type(type_param, env), {:user_type, "JsonError"}},
              args_errors ++
                missing_type_errors("#{mod_name}.json", "", type_param, meta, env) ++
                json_argument_errors(mod_name, args, meta, env)}
@@ -3201,6 +3223,17 @@ defmodule Skein.Analyzer do
       )
       when not is_map_key(variables, "state") do
     {:unknown, [no_state_in_fn_error("state", field, meta, env)]}
+  end
+
+  # The code of a tool has each field of the input as a variable. A reserved word cannot be
+  # the name of a variable, so that field, and no other, is read as `input.type`.
+  def infer_type(
+        %AST.FieldAccess{subject: %AST.Identifier{name: "input"}, field: field, meta: meta},
+        %{tool_input_fields: _fields, variables: variables} = env
+      )
+      when field in @reserved and is_map_key(variables, field) and
+             not is_map_key(variables, "input") do
+    infer_type(%AST.Identifier{name: field, meta: meta}, env)
   end
 
   def infer_type(%AST.FieldAccess{subject: subject, field: field, meta: meta} = node, env) do
@@ -3571,9 +3604,14 @@ defmodule Skein.Analyzer do
                into: %{},
                do: {type, "#{module}.parse"}
 
+  # The library function that gives a value as a text, such as `Url.to_string`
+  @writers for {module, %{"to_string" => %{params: [type]}}} <- @stdlib_registry,
+               into: %{},
+               do: {type, "#{module}.to_string"}
+
   # The hint for a value of another type than the one that is needed. `usual` is enough for
   # most. But a parameter of a route is a String, and a program often needs the Uuid or the
-  # Int in it.
+  # Int in it. The other way round, `http.get` takes a String, and not a Url.
   defp mismatch_hint(usual, actual, expected, env) do
     whole = Requests.whole_value_hint(actual, env)
 
@@ -3584,9 +3622,22 @@ defmodule Skein.Analyzer do
       actual == :string and is_map_key(@parsers, expected) ->
         "#{usual}. #{@parsers[expected]}(text) reads one from a String, and gives a Result"
 
+      expected == :string and is_map_key(@writers, actual) ->
+        "#{usual}. #{@writers[actual]}(value) gives its text"
+
       true ->
         usual
     end
+  end
+
+  # A text and a value of another type are equal if the value has that text.
+  defp comparison_hint(op, left, right, env) do
+    usual = "Ensure operands have compatible types"
+    other = if left == :string, do: right, else: left
+
+    if op in [:==, :!=] and :string in [left, right],
+      do: mismatch_hint(usual, other, :string, env),
+      else: usual
   end
 
   defp optional_field?(%AST.Field{type: type}, env) do
@@ -4187,7 +4238,7 @@ defmodule Skein.Analyzer do
   #
   # A name in upper case is not checked here: `check_interpolation_shapes/2` has
   # reported it.
-  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant]
+  @interpolable_types [:string, :int, :float, :bool, :uuid, :instant, :email, :url]
 
   defp interpolation_segment_errors(%AST.Identifier{name: <<c, _::binary>>}, _env)
        when c in ?A..?Z,
@@ -4217,7 +4268,7 @@ defmodule Skein.Analyzer do
               code: "E0020",
               severity: :error,
               message:
-                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, and Instant",
+                "Cannot interpolate a #{format_type(segment_type)} value — ${...} renders String, Int, Float, Bool, Uuid, Instant, Email, and Url",
               location: location_from_meta(Map.get(expr, :meta), env.file),
               fix_hint: interpolation_fix_hint(segment_type),
               fix_code: nil
@@ -4438,8 +4489,8 @@ defmodule Skein.Analyzer do
     end)
   end
 
-  # An annotation goes into the JSON Schema of a type or a tool, or says how a table stores
-  # a type. The state has neither, so there it would do nothing.
+  # An annotation goes into the JSON Schema of a type, an enum or a tool, or says how a
+  # table stores a type. The state has neither, so there it would do nothing.
   defp state_annotation_errors(%AST.Field{annotations: annotations}, env) do
     for %AST.Annotation{name: name, meta: meta} <- annotations do
       %Error{
@@ -4448,8 +4499,8 @@ defmodule Skein.Analyzer do
         message: "'@#{name}' has no effect on a field of 'state'",
         location: location_from_meta(meta, env.file),
         fix_hint:
-          "Delete it. Annotations are for the fields of a type, and of the input and " <>
-            "output of a tool"
+          "Delete it. Annotations are for the fields of a type, the input and output of a " <>
+            "tool, and the data of a variant"
       }
     end
   end
@@ -4984,9 +5035,16 @@ defmodule Skein.Analyzer do
   defp unknown_head_error(_target, _env), do: nil
 
   defp tool_input_hint(env) do
-    "Tool implement bodies receive the input fields directly in scope " <>
-      "(#{Enum.join(env.tool_input_fields, ", ")}) — use the field name itself, not input.<field>"
+    names = Enum.map_join(env.tool_input_fields, ", ", &readable_input/1)
+
+    "Tool implement bodies receive the input fields directly in scope (#{names}) — " <>
+      if Enum.any?(env.tool_input_fields, &(&1 in @reserved)),
+        do: "use these names",
+        else: "use the field name itself, not input.<field>"
   end
+
+  defp readable_input(name) when name in @reserved, do: "input.#{name}"
+  defp readable_input(name), do: name
 
   defp first_name(%AST.FieldAccess{subject: subject}), do: first_name(subject)
   defp first_name(subject), do: subject
