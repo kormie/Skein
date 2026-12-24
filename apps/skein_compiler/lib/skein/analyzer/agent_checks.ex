@@ -278,6 +278,92 @@ defmodule Skein.Analyzer.AgentChecks do
     do: for(%AST.Transition{} = transition <- AST.walk(handler), do: transition)
 
   # ------------------------------------------------------------------
+  # Starting and resuming
+  # ------------------------------------------------------------------
+
+  @doc """
+  Check what is special about the call of an agent: `start` needs an `on start`
+  handler (E0046), and `resume` names one of the phases of the agent (E0030). The
+  arguments are checked like those of any call.
+  """
+  @spec check_agent_call(AST.Call.t(), AST.Agent.t(), map()) :: [Error.t()]
+  def check_agent_call(%AST.Call{agent: %{action: :start}, meta: meta}, agent, env) do
+    if Enum.any?(agent.handlers, &(&1.kind == :start)) do
+      []
+    else
+      [
+        %Error{
+          code: "E0046",
+          severity: :error,
+          message: "Agent '#{agent.name}' cannot be started: it has no 'on start' handler",
+          location: Analyzer.location_from_meta(meta, env.file),
+          fix_hint:
+            "Add 'on start() -> { ... }' to the agent, with a transition to its first phase",
+          fix_code:
+            "on start() -> { transition(Phase.#{List.first(phase_names(agent), "Name")}) }",
+          fix_changes: :code
+        }
+      ]
+    end
+  end
+
+  def check_agent_call(%AST.Call{agent: %{action: :resume}, args: [_id, phase]}, agent, env) do
+    phases = phase_names(agent)
+    location = Analyzer.location_from_meta(phase.meta, env.file)
+
+    case phase do
+      _any when phases == [] ->
+        [
+          %Error{
+            code: "E0030",
+            severity: :error,
+            message: "Agent '#{agent.name}' cannot be resumed: it has no phases",
+            location: location,
+            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'"
+          }
+        ]
+
+      %AST.FieldAccess{subject: %AST.Identifier{name: "Phase"}, field: name} ->
+        if name in phases do
+          []
+        else
+          [
+            %Error{
+              code: "E0030",
+              severity: :error,
+              message: "Agent '#{agent.name}' has no phase '#{name}' to resume in",
+              location: location,
+              fix_hint: "Its phases are: #{Enum.join(phases, ", ")}",
+              fix_code: "Phase.#{Analyzer.closest_name(name, phases)}",
+              fix_changes: :code
+            }
+          ]
+        end
+
+      _other ->
+        [
+          %Error{
+            code: "E0020",
+            severity: :error,
+            message: "The phase to resume in must be written out, like Phase.Name",
+            location: location,
+            fix_hint: "Name one of the phases of '#{agent.name}': #{Enum.join(phases, ", ")}",
+            fix_code: "Phase.#{List.first(phases)}",
+            fix_changes: :code
+          }
+        ]
+    end
+  end
+
+  # The wrong number of arguments is reported for every kind of call.
+  def check_agent_call(_call, _agent, _env), do: []
+
+  defp phase_names(%AST.Agent{phases: nil}), do: []
+
+  defp phase_names(%AST.Agent{phases: %AST.EnumDecl{variants: variants}}),
+    do: Enum.map(variants, & &1.name)
+
+  # ------------------------------------------------------------------
   # Agent-only lifecycle calls outside agent handlers:
   # E0033 transition(), E0034 suspend(), E0036 stop()
   # ------------------------------------------------------------------

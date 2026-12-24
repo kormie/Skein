@@ -279,6 +279,34 @@ defmodule Skein.CLI.TestRunnerTest do
       assert test_result.kind == :scenario
     end
 
+    test "no agent outlives the test that started it", %{tmp_dir: tmp, test_dir: test_dir} do
+      File.write!(Path.join(test_dir, "agents_test.skein"), """
+      module AgentsOfTests {
+        capability process.spawn
+
+        agent Waiting {
+          enum Phase { Idle -> [] }
+          on start(name: String) -> { transition(Phase.Idle) }
+          on phase(Phase.Idle) -> { suspend("waits for ever") }
+        }
+
+        scenario "passes" {
+          expect { assert Result.is_ok(Waiting.start("one")) }
+        }
+
+        scenario "fails" {
+          expect {
+            assert Result.is_ok(Waiting.start("two"))
+            assert false
+          }
+        }
+      }
+      """)
+
+      assert {:ok, %{passed: 1, failed: 1}} = CLI.test_all([tmp])
+      assert Skein.Runtime.AgentSupervisor.running() == []
+    end
+
     test "discovers and runs golden tests", %{tmp_dir: tmp, test_dir: test_dir} do
       trace_path = Path.join(test_dir, "trace.json")
       File.write!(trace_path, "[]")

@@ -347,12 +347,26 @@ defmodule Skein.AST do
             args: [Skein.AST.expr()],
             type_param: Skein.AST.TypeRef.t() | nil,
             arg_types: [term()] | nil,
+            agent: agent_action() | nil,
             meta: Skein.AST.meta()
           }
 
+    @typedoc """
+    What `RefundAgent.start(...)` or `RefundAgent.resume(...)` does, and to which
+    agent. `namespace` is the module that declares the agent, or nil for an agent
+    outside a module.
+    """
+    @type agent_action :: %{
+            action: :start | :resume,
+            name: String.t(),
+            namespace: String.t() | nil,
+            params: [String.t()]
+          }
+
     # `arg_types` is the inferred type of each argument, in order. The analyzer
-    # fills it in. Codegen needs it where an argument is written as JSON.
-    defstruct [:target, :args, :type_param, :arg_types, :meta]
+    # fills it in. Codegen needs it where an argument is written as JSON. The
+    # analyzer also fills in `agent`, when the target is an agent it knows.
+    defstruct [:target, :args, :type_param, :arg_types, :agent, :meta]
   end
 
   defmodule NamedArg do

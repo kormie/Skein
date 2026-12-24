@@ -1276,6 +1276,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`) |
 | E0044 | Capability | error | Unknown capability kind, or one that was renamed: `queue.in` is now `queue.consume`, `schedule.in` is now `schedule.trigger` (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
+| E0046 | Agent | error | Starting an agent that has no `on start` handler (§3.7) |
 | W0001 | Warning | warning | Unused binding |
 | W0002 | Warning | warning | Unused capability |
 | W0003 | Warning | warning | Unreachable code after `stop()`, `transition()` or `suspend()` |

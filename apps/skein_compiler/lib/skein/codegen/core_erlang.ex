@@ -345,11 +345,7 @@ defmodule Skein.CodeGen.CoreErlang do
   # ------------------------------------------------------------------
 
   defp generate_agent(%AST.Agent{} = ast, opts \\ []) do
-    module_atom =
-      case Keyword.get(opts, :namespace) do
-        nil -> String.to_atom("Elixir.Skein.Agent.#{ast.name}")
-        namespace -> String.to_atom("Elixir.Skein.Agent.#{namespace}.#{ast.name}")
-      end
+    module_atom = agent_module(Keyword.get(opts, :namespace), ast.name)
 
     # Nested agents see the enclosing module's capabilities and type
     # declarations in addition to their own.
@@ -472,6 +468,11 @@ defmodule Skein.CodeGen.CoreErlang do
       {:error, _} = error -> error
     end
   end
+
+  defp agent_module(nil, name), do: String.to_atom("Elixir.Skein.Agent.#{name}")
+
+  defp agent_module(namespace, name),
+    do: String.to_atom("Elixir.Skein.Agent.#{namespace}.#{name}")
 
   defp generate_agent_info_fn(module_atom, fns) do
     arg = :cerl.c_var(:Info)
@@ -614,6 +615,19 @@ defmodule Skein.CodeGen.CoreErlang do
   end
 
   defp leave_handler(outcome), do: generate_agent_call(:leave_handler, [outcome])
+
+  # `RefundAgent.start(...)` and `RefundAgent.resume(...)`. The pool is the one that
+  # `capability process.spawn` names.
+  defp generate_agent_request(function, agent, args, scope) do
+    capabilities = Map.get(scope, :__capabilities__, [])
+    pool = declared_scope_label(capabilities, "process.spawn")
+
+    generate_agent_call(
+      function,
+      [:cerl.c_atom(agent_module(agent.namespace, agent.name)) | args] ++
+        [:cerl.abstract(pool), generate_capabilities_literal(capabilities)]
+    )
+  end
 
   defp generate_agent_call(function, args) do
     :cerl.c_call(:cerl.c_atom(:"Elixir.Skein.Runtime.Agent"), :cerl.c_atom(function), args)
@@ -1521,6 +1535,20 @@ defmodule Skein.CodeGen.CoreErlang do
 
   defp generate_expr(%AST.Suspend{reason: reason}, scope) do
     leave_handler(:cerl.c_tuple([:cerl.c_atom(:suspend), generate_expr(reason, scope)]))
+  end
+
+  defp generate_expr(%AST.Call{agent: %{action: :start} = agent, args: args}, scope) do
+    pairs =
+      Enum.zip_with(agent.params, args, fn name, arg ->
+        :cerl.c_map_pair(:cerl.c_atom(String.to_atom(name)), generate_expr(arg, scope))
+      end)
+
+    generate_agent_request(:start_instance, agent, [:cerl.c_map(pairs)], scope)
+  end
+
+  defp generate_expr(%AST.Call{agent: %{action: :resume} = agent, args: [id, phase]}, scope) do
+    phase = :cerl.c_atom(Variant.phase_atom(phase.field))
+    generate_agent_request(:resume_instance, agent, [generate_expr(id, scope), phase], scope)
   end
 
   # The payload is written to the event log, so it is built in JSON form.

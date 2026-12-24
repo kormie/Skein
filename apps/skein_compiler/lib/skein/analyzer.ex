@@ -60,8 +60,9 @@ defmodule Skein.Analyzer do
   ### Capability (E004x)
   - E0044: Unknown capability kind
 
-  ### Agent state (E004x)
+  ### Agent (E004x)
   - E0045: Reads a state field that never has a value (no `on start` parameter of that name)
+  - E0046: Starts an agent that has no `on start` handler
 
   ### Warnings (W000x)
   - W0001: Unused binding
@@ -674,7 +675,8 @@ defmodule Skein.Analyzer do
   defp resolve_named_args(%AST.Call{} = call, env) do
     {target, target_errors} = resolve_named_args(call.target, env)
     {args, arg_errors} = resolve_named_args(call.args, env)
-    {call, call_errors} = resolve_call_named_args(%{call | target: target, args: args}, env)
+    call = %{call | target: target, args: args, agent: agent_action(target, env)}
+    {call, call_errors} = resolve_call_named_args(call, env)
     {call, target_errors ++ arg_errors ++ call_errors}
   end
 
@@ -725,6 +727,27 @@ defmodule Skein.Analyzer do
         {value, errors} = resolve_named_args(value, env)
         {Map.put(node_acc, key, value), errors_acc ++ errors}
     end)
+  end
+
+  # `RefundAgent.start` and `RefundAgent.resume`, for an agent of this module.
+  defp agent_action(
+         %AST.FieldAccess{subject: %AST.Identifier{name: name}, field: action},
+         %{agents: agents}
+       )
+       when is_map_key(agents, name) and action in ["start", "resume"] do
+    {namespace, agent} = Map.fetch!(agents, name)
+    action = String.to_existing_atom(action)
+    params = agent |> agent_action_params(action) |> Enum.map(& &1.name)
+    %{action: action, name: name, namespace: namespace, params: params}
+  end
+
+  defp agent_action(_target, _env), do: nil
+
+  defp agent_action_params(agent, :start), do: AgentChecks.start_params(agent)
+
+  defp agent_action_params(_agent, :resume) do
+    for {name, type} <- [{"id", "String"}, {"phase", "Phase"}],
+        do: %AST.Field{name: name, type: %AST.TypeRef{name: type, params: []}}
   end
 
   defp resolve_call_named_args(%AST.Call{args: args} = call, env) do
@@ -991,6 +1014,9 @@ defmodule Skein.Analyzer do
       }
     end)
   end
+
+  defp callee_param_names(%AST.Call{agent: %{} = agent}, _env),
+    do: {:ok, "'#{agent.name}.#{agent.action}'", agent.params, []}
 
   defp callee_param_names(%AST.Call{target: %AST.Identifier{name: name}}, env) do
     case Map.fetch(env.functions, name) do
@@ -1785,6 +1811,8 @@ defmodule Skein.Analyzer do
 
     %{
       module_name: module_name,
+      agents:
+        for(%AST.Agent{name: n} = agent <- declarations, into: %{}, do: {n, {module_name, agent}}),
       types: types,
       enums: enums,
       functions: functions,
@@ -3001,6 +3029,33 @@ defmodule Skein.Analyzer do
     {:unknown, expr_errors}
   end
 
+  # RefundAgent.start(...) and RefundAgent.resume(id, Phase.X)
+  def infer_type(%AST.Call{agent: %{name: name, action: action}} = call, env) do
+    %AST.Call{args: args, meta: meta} = call
+    {_namespace, agent} = Map.fetch!(env.agents, name)
+
+    # The phase of a resume is a phase of that agent, and not an expression.
+    {values, phase} = if action == :resume, do: Enum.split(args, 1), else: {args, []}
+
+    results =
+      Enum.map(values, &infer_type(&1, env)) ++ Enum.map(phase, fn _ -> {:unknown, []} end)
+
+    callee = "#{name}.#{action}"
+
+    errors =
+      Enum.flat_map(results, &elem(&1, 1)) ++
+        AgentChecks.check_agent_call(call, agent, env) ++
+        argument_errors(
+          {"'#{callee}'", callee},
+          agent_action_params(agent, action),
+          results,
+          meta,
+          env
+        )
+
+    {{:result, :string, :string}, errors}
+  end
+
   # Function call
   def infer_type(%AST.Call{target: target, args: args, meta: meta} = call, env) do
     args_results = Enum.map(args, &infer_type(&1, env))
@@ -3025,60 +3080,11 @@ defmodule Skein.Analyzer do
 
       %AST.Identifier{name: name} when is_map_key(env.functions, name) ->
         fn_info = Map.get(env.functions, name)
-        expected_arity = length(fn_info.params)
-        actual_arity = length(args)
 
-        arity_errors =
-          if expected_arity != actual_arity do
-            [
-              %Error{
-                code: "E0020",
-                severity: :error,
-                message:
-                  "Function '#{name}' expects #{expected_arity} argument(s), got #{actual_arity}",
-                location: location_from_meta(meta, env.file),
-                fix_hint: "Pass #{expected_arity} argument(s) to '#{name}'",
-                fix_code: call_skeleton(name, expected_arity),
-                fix_changes: :code
-              }
-            ]
-          else
-            []
-          end
+        call_errors =
+          argument_errors({"Function '#{name}'", name}, fn_info.params, args_results, meta, env)
 
-        # Type-check every argument against the declared parameter (#292/B3).
-        # Before this, only arity was checked and a wrong-typed argument
-        # compiled straight through to a runtime crash.
-        arg_types = Enum.map(args_results, &elem(&1, 0))
-
-        type_errors =
-          if expected_arity == actual_arity do
-            Enum.zip(fn_info.params, arg_types)
-            |> Enum.flat_map(fn {%AST.Field{name: param_name, type: param_type}, actual} ->
-              expected = resolve_type(param_type, env.types)
-
-              if types_compatible?(actual, expected) do
-                []
-              else
-                [
-                  %Error{
-                    code: "E0020",
-                    severity: :error,
-                    message:
-                      "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
-                    location: location_from_meta(meta, env.file),
-                    fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
-                    fix_code: "#{name}(#{param_name}: value)",
-                    fix_changes: :code
-                  }
-                ]
-              end
-            end)
-          else
-            []
-          end
-
-        {fn_info.return_type, args_errors ++ arity_errors ++ type_errors}
+        {fn_info.return_type, args_errors ++ call_errors}
 
       # Stdlib call: Module.function(args)
       %AST.FieldAccess{subject: %AST.Identifier{name: mod_name}, field: fn_name}
@@ -3171,6 +3177,21 @@ defmodule Skein.Analyzer do
               check_variant_construction(mod_name, fn_name, args, args_results, meta, env)
 
             {type, args_errors ++ ctor_errors}
+
+          is_map_key(env.agents, mod_name) ->
+            error = %Error{
+              code: "E0010",
+              severity: :error,
+              message:
+                "Unknown call '#{mod_name}.#{fn_name}': an agent has only start and resume",
+              location: location_from_meta(meta, env.file),
+              fix_hint:
+                "Use #{mod_name}.start(...), or #{mod_name}.resume(id, Phase.Name) for an " <>
+                  "agent that is suspended",
+              fix_code: nil
+            }
+
+            {:unknown, args_errors ++ [error]}
 
           cross_module_call_head?(mod_name, env) ->
             {:unknown,
@@ -3714,6 +3735,43 @@ defmodule Skein.Analyzer do
     case Map.keys(env.functions) do
       [] -> "No fns are declared in this module"
       names -> "Declared fns: #{names |> Enum.sort() |> Enum.join(", ")}"
+    end
+  end
+
+  # Checks the number of the arguments of a call and the type of each. `label` is
+  # the callee as the start of a sentence, and `name` as it is written in a call.
+  defp argument_errors({label, name}, params, args_results, meta, env) do
+    expected_arity = length(params)
+    actual_arity = length(args_results)
+
+    if expected_arity != actual_arity do
+      [
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message: "#{label} expects #{expected_arity} argument(s), got #{actual_arity}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass #{expected_arity} argument(s) to '#{name}'",
+          fix_code: call_skeleton(name, expected_arity),
+          fix_changes: :code
+        }
+      ]
+    else
+      for {%AST.Field{name: param_name, type: param_type}, {actual, _}} <-
+            Enum.zip(params, args_results),
+          expected = resolve_type(param_type, env.types),
+          not types_compatible?(actual, expected) do
+        %Error{
+          code: "E0020",
+          severity: :error,
+          message:
+            "Type mismatch in call to '#{name}': parameter '#{param_name}' expects #{format_type(expected)}, got #{format_type(actual)}",
+          location: location_from_meta(meta, env.file),
+          fix_hint: "Pass a #{format_type(expected)} value for '#{param_name}'",
+          fix_code: "#{name}(#{param_name}: value)",
+          fix_changes: :code
+        }
+      end
     end
   end
 
@@ -5034,6 +5092,7 @@ defmodule Skein.Analyzer do
     %{
       module_name: agent_name,
       agent: agent,
+      agents: %{agent_name => {nil, agent}},
       types: types,
       enums: enums,
       functions: functions,
@@ -5071,6 +5130,7 @@ defmodule Skein.Analyzer do
         # merge them in (agent's own fns win) or the unresolved-call check
         # (#293 / B4) would wrongly reject the inherited calls.
         functions: Map.merge(module_env.functions, agent_env.functions),
+        agents: module_env.agents,
         capabilities: merged_capabilities,
         tool_error_names: module_env.tool_error_names,
         tool_outputs: module_env.tool_outputs,
@@ -5509,14 +5569,22 @@ defmodule Skein.Analyzer do
     else
       tool_name = "#{mod_name}.#{camelize_fn_name(fn_name)}"
 
+      {message, fix_hint} =
+        if fn_name in ["start", "resume"] do
+          {"No agent '#{mod_name}' is declared in this module, so there is no '#{mod_name}.#{fn_name}'",
+           "An agent is started and resumed in the module that declares it; expose a tool " <>
+             "there and call it with tool.call"}
+        else
+          {"Cross-module function call '#{mod_name}.#{fn_name}': functions are module-private",
+           "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call"}
+        end
+
       %Error{
         code: "E0016",
         severity: :error,
-        message:
-          "Cross-module function call '#{mod_name}.#{fn_name}': functions are module-private",
+        message: message,
         location: location_from_meta(meta, env.file),
-        fix_hint:
-          "Functions are module-private; expose a tool in '#{mod_name}' and call it with tool.call",
+        fix_hint: fix_hint,
         fix_code:
           "capability tool.use(#{tool_name})\n\nlet result = tool.call(#{tool_name}, { ... })",
         fix_changes: :rules

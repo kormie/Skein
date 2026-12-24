@@ -427,6 +427,77 @@ defmodule Skein.CLI.RunTest do
     end
   end
 
+  describe "an agent that a handler starts" do
+    test "runs on after the request, and a later request finds it", %{tmp_dir: tmp, src_dir: src} do
+      File.write!(Path.join(src, "reviews.skein"), """
+      module Reviews {
+        capability http.in
+        capability process.spawn
+
+        agent Review {
+          enum Phase { Waiting -> [Closed]  Closed -> [] }
+          on start() -> { transition(Phase.Waiting) }
+          on phase(Phase.Waiting) -> { suspend("Close it?") }
+          on phase(Phase.Closed) -> { emit Closed {}  stop() }
+        }
+
+        handler http POST "/reviews" (_req) -> {
+          respond.json(202, { id: Review.start()! })
+        }
+
+        handler http POST "/reviews/:id/close" (req) -> {
+          match Review.resume(req.params.id, Phase.Closed) {
+            Ok(id) -> respond.json(202, { id: id })
+            Err(why) -> respond.json(409, { error: why })
+          }
+        }
+      }
+      """)
+
+      Skein.Runtime.EventStore.clear()
+      on_exit(&Skein.Runtime.AgentSupervisor.stop_all/0)
+
+      port = get_free_port()
+      assert {:ok, pid} = CLI.run([tmp, "--port", "#{port}"])
+
+      post = fn path ->
+        {:ok, {{_, status, _}, _headers, body}} =
+          :httpc.request(
+            :post,
+            {~c"http://127.0.0.1:#{port}#{path}", [], ~c"application/json", "{}"},
+            [],
+            body_format: :binary
+          )
+
+        {status, Jason.decode!(body)}
+      end
+
+      assert {202, %{"id" => id}} = post.("/reviews")
+      assert [agent] = Skein.Runtime.AgentSupervisor.running()
+      ref = Process.monitor(agent)
+
+      # It answers when it has nothing left to do by itself.
+      assert Skein.Runtime.Agent.is_suspended?(agent)
+
+      assert {202, %{"id" => ^id}} = post.("/reviews/#{id}/close")
+      assert_receive {:DOWN, ^ref, _, _, :normal}
+
+      assert [%{instance_id: ^id}] =
+               Skein.Runtime.EventStore.query(kind: :user_event, event: "Closed")
+
+      assert {409, %{"error" => why}} = post.("/reviews/#{id}/close")
+      assert why =~ "No Review with id '#{id}' is running"
+
+      GenServer.stop(pid)
+
+      # `skein trace` names the agent.
+      assert {:ok, %{spans: spans}} = CLI.trace([tmp, "--kind", "agent"])
+
+      assert [{"resume", "Review"}, {"resume", "Review"}, {"start", "Review"}] =
+               Enum.map(spans, &{to_string(&1.method), &1.target})
+    end
+  end
+
   describe "event persistence (#299)" do
     test "run enables persistence at <project>/.skein/events.db by default",
          %{tmp_dir: tmp, src_dir: src} do
