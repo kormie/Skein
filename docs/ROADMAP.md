@@ -63,7 +63,7 @@ does not, what is undecided, and what was cut. [Stability and versions](STABILIT
   a text while the model writes it.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
   topics or timers, and no test controls the order of messages. No test waits for the work of a
-  timer or fails with it. A function that calls itself for ever in a test hangs `skein test`.
+  timer or fails with it. A function that calls itself forever in a test hangs `skein test`.
 - A program cannot set a header on a request, and cannot read a secret from the environment. A user
   and a password in the URL are sent as basic authentication, and that is all there is.
 - `http.out` names a host, not a path, a method or a port.
