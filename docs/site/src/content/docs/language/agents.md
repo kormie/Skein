@@ -332,7 +332,8 @@ on phase(Phase.Decide) -> {
 on phase(Phase.Generate) -> {
   let data = memory.get("data")!
   let result = llm.stream("claude-opus-4-8", "Generate a report", data)
-  -- the whole text. With `&some_fn` as a last argument, that function gets each piece
+  -- the whole text. With `&some_fn` as a last argument, that function gets each piece,
+  -- but only when the answer is complete
 }
 ```
 

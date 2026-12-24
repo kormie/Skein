@@ -57,6 +57,8 @@ does not, what is undecided, and what was cut. [Stability and versions](/Skein/r
 - Nothing is tried again by itself. A message whose handler failed is gone, and an agent that a
   program started is not started again after a crash.
 - There is no login. Whoever can reach an HTTP handler can call it, also one that approves.
+- `llm.stream` waits for the whole answer before it hands on the pieces, so a program cannot show
+  a text while the model writes it.
 - Tests control the clock, ids, HTTP and model calls. A `scenario` cannot replace memory, queues,
   topics or timers, and no test controls the order of messages.
 - `http.out` names a host, not a path, a method or a port.

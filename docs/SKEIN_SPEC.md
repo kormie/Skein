@@ -1224,9 +1224,9 @@ controlling `model(...)` (§3.10). `LlmResponse.text` carries the raw completion
 decodes that text against the target schema, exactly as the live backend does.
 
 The optional `on_chunk` argument to `llm.stream` is a `&fn` reference to a
-one-parameter local function; it is invoked with each text chunk (a `String`)
-as it arrives. With or without `on_chunk`, the call returns the full
-assembled response text once the stream completes.
+one-parameter local function. It is called with each piece of the text (a `String`),
+in order, when the answer is complete and not while the model writes. With or
+without `on_chunk`, the call returns the whole text.
 
 Under a scenario `model` envelope (§3.10), `llm.chat`/`llm.json`/`llm.stream`
 resolve to the envelope's `implement` provider. `llm.embed` has **no provider

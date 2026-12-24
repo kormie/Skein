@@ -28,13 +28,13 @@ source ─▶ Lexer ─▶ Parser ─▶ Analyzer ─▶ CodeGen ─▶ :compile
                              types noted
 ```
 
-`Skein.Compiler` runs the stages. `compile_file/1` and `compile_string/1` load the result, `compile_to_binary/1` returns it for `skein build --output`, and `check_file/1` and `check_string/2` stop after the analyzer. All of them return errors as data (`Skein.Error`), with a code, a span, a hint and often the text of a fix. Nothing is raised for a mistake in a program.
+`Skein.Compiler` runs the stages. `compile_file/1` and `compile_string/1` load the result, `compile_to_binary/1` returns it for `skein build --output`, and `check_file/1` and `check_string/2` throw it away and return only the errors and warnings. All of them return errors as data (`Skein.Error`), with a code, a span, a hint and often the text of a fix. Nothing is raised for a mistake in a program.
 
 Files are compiled one at a time, and no file sees another. One file is one module, or one agent. Modules reach each other at run time only, by the names of their tools, so there is no build order.
 
 ### Lexer and parser
 
-Both are written by hand. The lexer matches on the binary. A string with `${...}` is one token that holds the tokens of the expressions inside it, so an error in there has a position in the file.
+Both are written by hand. The lexer matches on the binary. A string with `${...}` is one token, and the names in it are already parsed there, with their positions in the file. Only a name can stand in a `${...}`, such as `${order.id}`, so the lexer can do that.
 
 The parser is a recursive descent parser. It stops at the first error. What it builds looks like the source: named arguments, pipes and `?` are still there. The nodes are the structs in `Skein.AST`, each with its position in `meta`.
 
@@ -46,7 +46,7 @@ The parser is a recursive descent parser. It stops at the first error. What it b
 2. **Named arguments are put in order.** From here on, every call has positional arguments only.
 3. **Declarations, then bodies.** Types and enums come before the functions, handlers, tests and tools that use them. A type is inferred from the inside out, within one function. Parameters and results always have a written type.
 4. **What a body may do.** Capabilities (`Analyzer.Capabilities`), purity of tests and stand-ins (`Analyzer.Purity`), agents (`Analyzer.AgentChecks`: the phase graph, and where `transition` and `emit` may stand), supervisors (`Analyzer.SupervisorChecks`) and warnings (`Analyzer.Warnings`).
-5. **Scenarios come last** (`Analyzer.Scenarios`). They follow each call through functions and tools. The complaint that a declared capability is not used is made only if everything else is right.
+5. **Scenarios come last** (`Analyzer.Scenarios`). They follow each call through functions and tools. That a scenario declares something that its code does not use (E0052) is reported only if there is no other error.
 
 An agent inside a module goes through the same checks as one in a file of its own, and it sees the types, functions and capabilities of the module too.
 
@@ -65,7 +65,7 @@ The analyzer also leaves notes for the code generator on the AST: the type of an
 | a record | a map with atoms as keys |
 | `Active`, `Shipped("1Z")` | `:active`, `{:shipped, "1Z"}` (`Skein.CodeGen.Variant`) |
 | `Ok(v)`, `Err(e)` | `{:ok, v}`, `{:error, e}` |
-| `x!` | `v`, or `erlang:error` with the `Err` |
+| `x!` | `v`, or `erlang:error(e)` |
 | `x?` | `v`, or a throw that the enclosing function, handler or test catches. The `Err` is then the value of the function or handler, and a test fails |
 | an effect, `http.get(url)` | `'Elixir.Skein.Runtime.Http':get(Url, Capabilities)`, with the capabilities that the module declares |
 
@@ -125,7 +125,7 @@ HTTP handlers run in the processes that Bandit makes for the connections, so req
 
 Queue, topic and schedule handlers run inside `Queue`, `Topic` and `Schedule`, one after the other. This keeps messages in order, and it has a price: **one slow handler holds up all queues**, and the same is true for all topics and for all schedules. The messages that wait are in the mailbox of the process, so they are lost when the node stops. If a handler has long work to do, it should hand it to an agent or to `process.spawn`.
 
-A handler fails if it crashes or ends in an `Err`. An HTTP client gets a 500 that does not say why. If the handler of a message fails, this is logged, and the message is not delivered again.
+A handler fails if it crashes or ends in an `Err`. An HTTP client then gets a 500 that does not say why, with two exceptions. A body that does not fit the `T` of `req.json[T]` is a 400 with a list of what is wrong, and an `idempotent` key that another run holds is a 409. If the handler of a message fails, this is logged, and the message is not delivered again.
 
 ### Agents
 
@@ -140,7 +140,7 @@ An agent is a `:gen_statem` (`Skein.Runtime.Agent`). The state is the phase, and
 
 Each call of an effect goes through the same steps, in the process of the caller:
 
-1. **The capability is checked.** The compiler has already refused what the source names and the module does not declare. What a variable holds is known only here. A refusal is a value of the program, such as `Err(HttpError.Denied(reason))`, and not an exception.
+1. **The capability is checked.** The compiler has already refused what the source names and the module does not declare. What a variable holds is known only here. A refusal is a value of the program, such as `Err(HttpError.Denied(reason))`, and not an exception. Only `uuid.new()` and `instant.now()` raise, because they return no `Result`.
 2. **An answer is looked for**, and the first that exists is taken:
    1. the stand-in of the scenario (`CapabilityStack`)
    2. the recording of the golden test (`Replay`)
@@ -148,18 +148,18 @@ Each call of an effect goes through the same steps, in the process of the caller
    4. the real thing
 
    `store`, `memory` and messages never leave the node, so for them it is always the real thing. The store and the memory are empty when a test starts.
-3. **The call is written to the event log** when it ends, with what was asked, how long it took and how it went (`Skein.Runtime.Trace`).
+3. **The call is written to the event log** when it ends, with what was called, how long it took and how it went (`Skein.Runtime.Trace`). A refused call is written too, but not one of `process`, `timer`, `event`, `uuid` or `instant`.
 
-`skein run` has no scenario, recording or policy, so there every answer is the real one. A call that a test refuses raises `LiveEffectError`, and one that is not in the recording raises `ReplayError`. These are exceptions on purpose: if they were an `Err`, a program that handles errors would pass its test.
+`skein run` has no scenario, recording or policy, so there it is always the last one. A call that a test refuses raises `LiveEffectError`, and one that is not in the recording raises `ReplayError`. These are exceptions on purpose: if they were an `Err`, a program that handles errors would pass its test.
 
-Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries them over when a program starts an agent, a task or a timer. Code that starts a process in some new way must use it too, or the new process will reach for the real network in a test.
+Stand-ins, policy and recording are in the process dictionary. `SpawnContext` carries the stand-ins and the policy over to each agent, task or timer that a program starts. The recording goes to agents and tasks only, because a timer starts a run of its own. Code that starts a process in some new way must use `SpawnContext` too, or the new process will reach for the real network in a test.
 
 Some effects have rules of their own:
 
 - **`http`** sends each request once, over a new connection, and follows redirects itself. Each hop goes through all the steps above.
-- **`llm`** has a backend for each provider (the behaviour `Skein.Runtime.Llm.Backend`). `skein.toml` says which one is used, so the source stays the same between environments.
+- **`llm`** has a backend for each provider (the behaviour `Skein.Runtime.Llm.Backend`). `skein.toml` says which one is used, so the source stays the same between environments. If it names none, `TestBackend` gives a fixed answer, also under `skein run`, which prints a note about it.
 - **`tool.call`** checks the input against the schema of the tool, runs its `implement` block, and checks the output in the same way.
-- **`process`, `timer` and `event`** get the pool, group or stream of the capability as their first argument. The program does not write it in the call.
+- **`process`, `timer`, `event` and `memory`** get the pool, group, stream or namespace of the capability as their first argument. The program does not write it in the call.
 
 ### The event log
 
