@@ -360,16 +360,24 @@ defmodule Skein.Analyzer.Capabilities do
     end
   end
 
+  @doc """
+  The store tables that a module and its agents declare, each as `{name, type, meta}`.
+  """
+  @spec store_tables(AST.Module.t() | AST.Agent.t()) :: [{String.t(), String.t(), map()}]
+  def store_tables(program) do
+    for %AST.Capability{
+          kind: "store.table",
+          params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
+          meta: meta
+        } <- declarations_in(program),
+        do: {table, type, meta}
+  end
+
   # A table holds records of one type. All agents of a program share its tables, so the
   # declarations of a module and of all its agents are compared.
+  # `Skein.Analyzer.Project` compares those of the files of a project.
   defp second_record_type_errors(program) do
-    tables =
-      for %AST.Capability{
-            kind: "store.table",
-            params: [%AST.StringLit{segments: [literal: table]}, %AST.Identifier{name: type}],
-            meta: meta
-          } <- declarations_in(program),
-          do: {table, type, meta}
+    tables = store_tables(program)
 
     for {table, type, meta} <- tables,
         {^table, first_type, first_meta} = List.keyfind(tables, table, 0),
@@ -755,7 +763,7 @@ defmodule Skein.Analyzer.Capabilities do
               ]
             end
 
-          _ ->
+          nil ->
             error =
               store_table_error(
                 "Record type '#{type_name}' for store table \"#{table}\" is not a declared type",
@@ -766,6 +774,17 @@ defmodule Skein.Analyzer.Capabilities do
 
             fix_code = "type #{type_name} { id: Uuid @primary }"
             [%{error | fix_code: fix_code, fix_changes: :code}]
+
+          # The name is taken by an enum or by the language, so do not propose to declare it
+          _ ->
+            [
+              store_table_error(
+                "'#{type_name}' is not a record type, so store table \"#{table}\" cannot keep it",
+                "Name a type that the program declares, with one '@primary' field",
+                meta,
+                env
+              )
+            ]
         end
 
       [%AST.StringLit{segments: [literal: table]} | _] ->

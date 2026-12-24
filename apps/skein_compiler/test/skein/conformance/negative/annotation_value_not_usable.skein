@@ -1,0 +1,10 @@
+-- expect: E0025
+-- The value of an annotation goes into the JSON Schema of the type. One that cannot
+-- be there would limit nothing, or the wrong thing.
+module AnnotationValueNotUsable {
+  type Reading {
+    latitude: Float @min(lowest) @max(90.0)
+    hour: Int @min(23) @max(0)
+    unit: String @one_of("C") @default("C")
+  }
+}

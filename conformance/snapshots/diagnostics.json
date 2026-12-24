@@ -112,6 +112,10 @@
       "category": "Compiler",
       "severity": "error"
     },
+    "E0056": {
+      "category": "Type",
+      "severity": "error"
+    },
     "E0017": {
       "category": "Capability",
       "severity": "error"

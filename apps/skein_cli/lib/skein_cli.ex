@@ -579,7 +579,9 @@ defmodule Skein.CLI do
 
   Walks `<project_dir>/src/` recursively, compiles each `.skein` file,
   and returns an aggregate result. Compilation errors in one file do not
-  prevent other files from being compiled.
+  prevent other files from being compiled. A file that disagrees with an earlier
+  one, for example because both have a module of one name, counts as a file with
+  errors (see `Skein.Compiler.check_project/2`).
 
   Returns `{:ok, %{compiled: n, errors: n, modules: [...], failed: [...]}}`.
   """
@@ -603,7 +605,7 @@ defmodule Skein.CLI do
   end
 
   defp build_in_memory(skein_files) do
-    {compiled, failed} = compile_files(skein_files)
+    {compiled, failed} = compile_files(skein_files, skein_files)
 
     {:ok,
      %{
@@ -616,10 +618,10 @@ defmodule Skein.CLI do
 
   # Compiles and loads every file and registers its tools. A file that does not
   # compile does not stop the others.
-  defp compile_files(files) do
+  defp compile_files(files, served) do
     {compiled, failed} =
       files
-      |> Enum.map(fn file -> {file, Compiler.compile_file(file)} end)
+      |> compile_each(served, &Compiler.compile_file/1)
       |> Enum.split_with(&match?({_file, {:module, _mod}}, &1))
 
     compiled = Enum.map(compiled, fn {file, {:module, mod}} -> {file, mod} end)
@@ -628,14 +630,32 @@ defmodule Skein.CLI do
     {compiled, Enum.map(failed, fn {file, {:error, errors}} -> %{file: file, errors: errors} end)}
   end
 
+  # Runs `compile` on every file, except for one that disagrees with a file before it. If
+  # that one were loaded or written, it would take the place of the other.
+  defp compile_each(files, served, compile) do
+    disagreements = files |> Compiler.check_project(served) |> Enum.group_by(& &1.location.file)
+
+    for file <- files do
+      case disagreements do
+        %{^file => errors} ->
+          {:ok, %{errors: own_errors}} = Compiler.check_file(file)
+          {file, {:error, errors ++ own_errors}}
+
+        _ ->
+          {file, compile.(file)}
+      end
+    end
+  end
+
   defp build_to_disk(skein_files, output_dir) do
     output_dir = Path.expand(output_dir)
     File.mkdir_p!(output_dir)
 
     {modules, beam_files, failed} =
       skein_files
-      |> Enum.reduce({[], [], []}, fn file, {mods, beams, fails} ->
-        case Compiler.compile_to_binary(file) do
+      |> compile_each(skein_files, &Compiler.compile_to_binary/1)
+      |> Enum.reduce({[], [], []}, fn {file, result}, {mods, beams, fails} ->
+        case result do
           {:ok, compiled_modules} ->
             # Write one .beam per generated module — a source file with
             # nested agents produces several
@@ -707,8 +727,8 @@ defmodule Skein.CLI do
   Discovers and runs all tests across a Skein project.
 
   All files are compiled and loaded before the first test runs, `src/` before `test/`, so a
-  test can call the tools of every module. A file that does not compile does not stop the
-  tests of the others.
+  test can call the tools of every module. A file that does not compile, or that disagrees
+  with an earlier one, does not stop the tests of the others.
 
   Given a single `.skein` file instead of a project directory, only the tests of
   that file run. If the file is part of the project in the current directory, all
@@ -725,7 +745,7 @@ defmodule Skein.CLI do
          {:ok, _llm} <- apply_env_profile(sources.project_dir, opts) do
       allow_live = Keyword.get_values(opts, :allow_live)
 
-      {compiled, compile_failed} = compile_files(sources.load)
+      {compiled, compile_failed} = compile_files(sources.load, sources.served)
 
       # The recording of a golden test is in the project, wherever the command was started.
       all_results =
@@ -765,7 +785,7 @@ defmodule Skein.CLI do
   events go to its `.skein/`. If the file is part of that project, the rest of
   `src/` is loaded too, so the tools the file calls exist.
 
-  The service starts only if every file compiles.
+  The service starts only if every file compiles and no two of them disagree.
 
   The agents that a `supervisor` declares start before the HTTP server does (see
   `Skein.Runtime.SupervisorHost`). If one of them cannot start, neither does the
@@ -877,7 +897,7 @@ defmodule Skein.CLI do
   # into one router, background (schedule/queue/topic) handlers register, and
   # declared supervision trees boot under the server.
   defp service_modules(sources, path) do
-    case compile_files(sources.load) do
+    case compile_files(sources.load, sources.served) do
       {compiled, []} ->
         modules = for {file, mod} <- compiled, file in sources.targets, serves?(mod), do: mod
         if modules == [], do: nothing_to_serve_error(path), else: {:ok, modules}
@@ -1241,7 +1261,8 @@ defmodule Skein.CLI do
   # directory it is part of the project there, and the rest of src/ is loaded with
   # it, because the file may call tools that src/ declares.
   #
-  # `load` lists every file to compile, `targets` those to test or to serve.
+  # `load` lists every file to compile, `targets` those to test or to serve. `served` are
+  # the files that `skein run` serves together, given the same path. Nothing in test/ is.
   defp find_sources(path, subdirs) do
     cond do
       File.regular?(path) ->
@@ -1250,7 +1271,8 @@ defmodule Skein.CLI do
         project_files = Enum.flat_map(["src", "test"], &discover_skein_files(project_dir, &1))
         others = if file in project_files, do: discover_skein_files(project_dir, "src"), else: []
 
-        {:ok, %{project_dir: project_dir, load: Enum.uniq(others ++ [file]), targets: [file]}}
+        load = Enum.uniq(others ++ [file])
+        {:ok, %{project_dir: project_dir, load: load, targets: [file], served: [file]}}
 
       Path.extname(path) == ".skein" and not File.dir?(path) ->
         {:error, "File not found: #{path}"}
@@ -1259,8 +1281,12 @@ defmodule Skein.CLI do
         project_dir = Path.expand(path)
 
         case Enum.flat_map(subdirs, &discover_skein_files(project_dir, &1)) do
-          [] -> no_files_error(project_dir, subdirs)
-          files -> {:ok, %{project_dir: project_dir, load: files, targets: files}}
+          [] ->
+            no_files_error(project_dir, subdirs)
+
+          files ->
+            served = discover_skein_files(project_dir, "src")
+            {:ok, %{project_dir: project_dir, load: files, targets: files, served: served}}
         end
     end
   end

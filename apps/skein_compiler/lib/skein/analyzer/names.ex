@@ -56,11 +56,14 @@ defmodule Skein.Analyzer.Names do
     end
   end
 
-  defp request(%AST.Handler{method: method, route: route}),
+  @doc "The requests of an HTTP handler, as an error shows them."
+  @spec request(AST.Handler.t()) :: String.t()
+  def request(%AST.Handler{method: method, route: route}),
     do: "#{String.upcase(method)} #{route}"
 
-  # Does `one` answer every request that `other` can answer?
-  defp answers_all?(%AST.Handler{} = one, %AST.Handler{} = other) do
+  @doc "Does `one` answer every request that `other` can answer?"
+  @spec answers_all?(AST.Handler.t(), AST.Handler.t()) :: boolean()
+  def answers_all?(%AST.Handler{} = one, %AST.Handler{} = other) do
     one_path = route_segments(one.route)
     other_path = route_segments(other.route)
 

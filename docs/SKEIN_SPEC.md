@@ -130,6 +130,22 @@ declaration = capability | fn_decl | type_decl | enum_decl | handler
 A program may have several files. Each file holds one module or one agent (§3.7), and
 nothing after it but comments and white space: anything else is an error (`E0001`).
 
+**The files of a project** run as one program, so `skein build`, `skein test` and
+`skein run` also compare them with each other. The files of `src/` come first, in the
+order of their paths, and then those of `test/`. These are errors in the later of two
+files:
+
+- a module with the name of the module in the earlier file. The same goes for two agents
+  that each have a file of their own (`E0011`).
+- a tool with the name of a tool in the earlier file (`E0011`)
+- an HTTP handler that never runs, because one in an earlier file of `src/` answers all
+  its requests (`E0011`, §3.6). The handlers in `test/` are not compared, because nothing
+  serves them.
+- a store table that holds other records in the earlier file (`E0043`, §6.2)
+
+The editor and `skein compile` look at one file at a time, so they do not find two files
+that disagree.
+
 #### Module Boundaries: Tools Are the Only Cross-Module Seam
 
 A module's functions, types, enums, and handlers are **private to that module**.
@@ -312,7 +328,7 @@ module with an agent, which gets the functions of the module.
 ```
 type_decl   = "type" UpperIdent "{" field* "}"
 field       = lower_ident ":" type_expr annotation* [","]
-annotation  = "@" lower_ident ["(" expr ")"]
+annotation  = "@" lower_ident ["(" expr ")"]     -- the value is written out, see §4.2
 
 type_expr   = UpperIdent                              -- simple type: String, Int
             | UpperIdent "[" type_expr ("," type_expr)* "]"  -- parameterized: Option[T], Result[T, E]
@@ -320,9 +336,12 @@ type_expr   = UpperIdent                              -- simple type: String, In
 
 No two fields of a type have the same name, and a field has an annotation at most once
 (`E0011`). There are no annotations but those of §4.2 (`E0025`). A type or an enum
-cannot have a name that would still mean a type of the language (`E0011`). These names are
-`Map`, the built-in types without parameters, such as `Duration` (§4.1), and the types
-and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
+cannot have the name of a type of the language (`E0011`). Those are the built-in types
+(§4.1) and the types and errors of the effects, such as `HttpResponse` and `HttpError` (§6).
+
+`Option`, `List` and `Set` take one type parameter, `Map` and `Result` take two, and no other
+type takes any. Another number is an error (`E0056`). So is a type parameter on a call: only
+`req.json[T]`, `msg.json[T]` and `llm.json[T]` have one.
 
 ### 3.5 Enums
 
@@ -369,7 +388,8 @@ request whatever its query is.
 handlers only one does: the first in the source with the method and the path of the
 request. A handler that is left with nothing to answer is an error (`E0011`).
 `/users/:name` below `/users/:id` is one, for the name of a parameter makes no
-difference. `/users/me` below `/users/:id` is another: write it above.
+difference. `/users/me` below `/users/:id` is another: write it above. `skein run`
+serves the files of `src/` together, and there a handler in an earlier file is one above.
 
 An HTTP handler answers with `respond.*`. If its body ends in any other value, the
 answer is that value as JSON, with status 200. A request body of more than 8,000,000
@@ -439,7 +459,8 @@ implement_block = "implement" block
 ```
 
 The blocks can be in any order, and each is there at most once (`E0001`). The
-description is a fixed text, without `${...}`.
+description is a fixed text, without `${...}`. The whole program knows a tool by its name
+alone, so two modules cannot both have a tool `Refund` (`E0011`).
 
 A tool has no `policy` block for approval or rate limits. Writing one is an
 error (`E0001`), because nothing would enforce it.
@@ -889,10 +910,23 @@ expressions: the call with its `Result`, then `not flag`.
 | `@min(n)` | Int, Float | `"minimum": n` |
 | `@max(n)` | Int, Float | `"maximum": n` |
 | `@one_of([...])` | String | `"enum": [...]` |
-| `@default(v)` | Any | `"default": v` |
-| `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (a note to readers: the store does not reject duplicates) |
-| `@description(s)` | Field, Type | `"description": s` |
+| `@default(v)` | Any but a record, a `Result`, or an enum with data | `"default": v` (a note to readers: Skein does not fill in a missing field) |
+| `@primary` | Field of a type | — (storage: primary key) |
+| `@unique` | Field of a type | — (a note to readers: the store does not reject duplicates) |
+| `@description(s)` | Any | `"description": s` |
+
+The value of an annotation is always in the JSON Schema. A value that an annotation cannot use
+is an error (`E0025`), and so are two annotations of a field that do not agree:
+
+- A value is written out, in its JSON form (§4.4): a number such as `-90.0`, a text without
+  `${...}`, `true` or `false`, or a list or map of these. It is not a name or a calculation.
+  A variant is the text of its name, `@default("Packed")`, and a `Duration` is `"PT30S"`.
+- `n` and `v` have the type of the field. A `Float` takes a whole number too, because JSON does
+  not tell `1` from `1.0`. An `Int` takes no other number. An `Option[T]` has a `T` as its default.
+- `@one_of` has at least one text, and none twice.
+- `@min` is not above `@max`, and the other annotations of a field allow its default.
+- `@primary` and `@unique` have no value, and are an error on a field of a tool, because no
+  table keeps it. On a type that no table keeps, they do nothing.
 
 ### 4.3 Type Checking Rules
 
@@ -1137,7 +1171,8 @@ Duration.to_string(d: Duration) -> String
 
 ## 6. Effects API
 
-All effect functions require a matching capability declaration.
+All effect functions require a matching capability declaration. `Map` in a signature below is
+a map with any keys and values. A program always writes both, as in `Map[String, Json]` (§3.4).
 
 ### 6.1 HTTP Client
 
@@ -1234,8 +1269,11 @@ against the record type's derived JSON Schema — a violating write is
 `Err(StoreError.Failed(reason))`.
 
 **One name is one table**, in the whole program. So it is an `E0043` too if a module and
-its agents declare one table with two record types. The compiler reads one file at a
-time, so it does not find two files that disagree.
+its agents declare one table with two record types. Two files of a project that declare
+one table each have a type of their own for it, as types are private to a module. The
+names of the two do not matter, but both must hold the same records: the same fields with
+the same types, `@primary` on the same one, and the same `@min`, `@max` and `@one_of`
+(`E0043`).
 
 There are no separate `get!`/`put!` methods: the postfix `!`/`?`
 operators (§3.11) unwrap any `Result`-returning effect — `store.users.get(id)!`
@@ -1586,7 +1624,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
 | E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), or unknown function of an effect, a store table, a standard library module or `respond` (§4.3 rule 14) |
-| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with a name that still means a type of the language (§3.4) |
+| E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with the name of a type of the language (§3.4). In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own (§3.1) |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers (§3.2) |
 | E0014 | Tool | error | Tool name not declared in `capability tool.use` params |
@@ -1598,7 +1636,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
-| E0025 | Type | error | Constraint annotation on wrong type, an annotation that does not exist (§4.2), or any annotation on a field of `state` (§3.7) |
+| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one in the wrong place: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
@@ -1616,7 +1654,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0040 | Supervisor | error | Invalid supervisor strategy: a word other than `one_for_one`, `one_for_all` or `rest_for_one` (§3.9) |
 | E0041 | Supervisor | error | The count or the period of `max_restarts` is not a positive number (§3.9) |
 | E0042 | Supervisor | warning | Supervisor has no children |
-| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type |
+| E0043 | Store | error | Invalid `store.table` declaration — tables are typed: the capability must name a declared record type with exactly one `@primary` field (`capability store.table("games", Game)`), and a table has one record type, with the same fields in every file of a project (§6.2) |
 | E0044 | Capability | error | Unknown capability kind (§3.2) |
 | E0045 | Agent | error | Reading a field of `state` that never has a value: `on start` has no parameter of that name (§3.7) |
 | E0046 | Agent | error | Starting an agent that has no `on start` handler (§6.8), also as the child of a supervisor |
@@ -1626,6 +1664,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0053 | Test | error | A Bool in a `test`, `scenario`, or `golden` that nothing checks: a comparison or another condition without `assert` (§3.10) |
 | E0054 | Name | error | Reserved name: a function called `module_info`, or with a name that starts with `__`, or `start_link` in an agent or in a module that has one (§3.3) |
 | E0055 | Compiler | error | A bug in the Skein compiler: the Erlang compiler refused the code that it made. Nothing in the program explains this error. The hint says where to report it |
+| E0056 | Type | error | Wrong number of type parameters: a type that has more or fewer than it takes, or a call that takes none and has one (§3.4) |
 | E0057 | Handler | error | Handler that can never run: the cron expression of a `schedule` is wrong or names a day that never comes, or the route of an `http` handler has white space, a control character, `?` or `#` (§3.6) |
 | W0001 | Warning | warning | Unused binding, in a function or a test, or a value in `given` that is not used and has no effect of its own |
 | W0002 | Warning | warning | Unused capability |

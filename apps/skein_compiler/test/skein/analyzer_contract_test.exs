@@ -214,7 +214,7 @@ defmodule Skein.AnalyzerContractTest do
                analyze_errors("""
                module M {
                  capability tool.use(Ping)
-                 fn build(q: String) -> Result[Map, String] {
+                 fn build(q: String) -> Result[Map[String, String], String] {
                    Ok({ r: q })
                  }
                  tool Ping {
