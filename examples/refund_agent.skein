@@ -80,4 +80,21 @@ module Refunds {
       Err(why) -> respond.json(409, { error: why })
     }
   }
+
+  -- The model says yes, and the agent still waits for a person: only an agent that waits
+  -- can be resumed.
+  scenario "a person approves the refund" {
+    capability model("anthropic", "claude-opus-4-8") {
+      implement(req: LlmRequest) -> Result[LlmResponse, LlmError] {
+        Ok(LlmResponse { text: "approve" })
+      }
+    }
+    given {
+      ticket: store.tickets.put(Ticket { id: "t-1", details: "It arrived broken" })!
+    }
+    expect {
+      let id = RefundAgent.start(ticket_id: ticket.id)!
+      assert RefundAgent.resume(id, Phase.Refund) == Ok(id)
+    }
+  }
 }

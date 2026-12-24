@@ -360,7 +360,8 @@ defmodule Skein.CLI.FirstTenMinutesTest do
     module = fn golden -> String.replace(example, ~r/}\n\z/, golden <> "}\n") end
     File.write!(Path.join(tmp, "refund_agent.skein"), module.(golden))
 
-    assert {"Tests: 1 passed, 0 failed (1 total)\n", 0} =
+    # The other one is the scenario of the example.
+    assert {"Tests: 2 passed, 0 failed (2 total)\n", 0} =
              skein(tmp, tmp, ~w(test refund_agent.skein))
 
     # Before the approval, the story was another one.
