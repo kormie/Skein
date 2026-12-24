@@ -13,6 +13,7 @@ defmodule Skein.Analyzer do
   alias Skein.Error
 
   alias Skein.Analyzer.AgentChecks
+  alias Skein.Analyzer.Annotations
   alias Skein.Analyzer.Assertions
   alias Skein.Analyzer.Capabilities
   alias Skein.Analyzer.Names
@@ -318,9 +319,6 @@ defmodule Skein.Analyzer do
   @builtin_type_names Map.keys(@builtin_types) ++ @effect_type_names
 
   @types_of_effects @effect_type_names ++ Map.keys(Skein.EffectABI.error_enums())
-
-  # The annotations of a field (spec section 4.2)
-  @annotations ~w(min max one_of default primary unique description)
 
   @spec analyze(AST.Module.t() | AST.Agent.t(), keyword()) ::
           {:ok, AST.Module.t() | AST.Agent.t()} | {:error, [Error.t()]}
@@ -1808,13 +1806,8 @@ defmodule Skein.Analyzer do
     errors
   end
 
-  defp validate_declaration(%AST.TypeDecl{fields: fields}, env) do
-    Enum.flat_map(fields, fn %AST.Field{type: type, annotations: annotations} ->
-      type_errors = validate_type_ref(type, env)
-      annotation_errors = validate_annotations(annotations, type, env)
-      type_errors ++ annotation_errors
-    end)
-  end
+  defp validate_declaration(%AST.TypeDecl{fields: fields}, env),
+    do: validate_field_types(fields, env) ++ Annotations.check(fields, :type, env)
 
   defp validate_declaration(%AST.EnumDecl{variants: variants}, env) do
     Enum.flat_map(variants, fn %AST.Variant{fields: fields} ->
@@ -1857,21 +1850,8 @@ defmodule Skein.Analyzer do
   end
 
   defp validate_declaration(%AST.ToolDecl{input: input, output: output}, env) do
-    input_errors =
-      Enum.flat_map(input || [], fn %AST.Field{type: type, annotations: annotations} ->
-        type_errors = validate_type_ref(type, env)
-        annotation_errors = validate_annotations(annotations, type, env)
-        type_errors ++ annotation_errors
-      end)
-
-    output_errors =
-      Enum.flat_map(output || [], fn %AST.Field{type: type, annotations: annotations} ->
-        type_errors = validate_type_ref(type, env)
-        annotation_errors = validate_annotations(annotations, type, env)
-        type_errors ++ annotation_errors
-      end)
-
-    input_errors ++ output_errors
+    fields = (input || []) ++ (output || [])
+    validate_field_types(fields, env) ++ Annotations.check(fields, :tool, env)
   end
 
   defp validate_declaration(%AST.Supervisor{} = sup, env) do
@@ -1943,88 +1923,8 @@ defmodule Skein.Analyzer do
 
   defp validate_type_ref(nil, _env), do: []
 
-  # ------------------------------------------------------------------
-  # Constraint annotation validation
-  # ------------------------------------------------------------------
-
-  defp validate_annotations(annotations, type, env) do
-    resolved = resolve_type(type, env.types)
-
-    Enum.flat_map(annotations, fn annotation ->
-      validate_annotation(annotation, resolved, env)
-    end)
-  end
-
-  defp validate_annotation(%AST.Annotation{name: "min", meta: meta}, type, env)
-       when type not in [:int, :float] do
-    [
-      %Error{
-        code: "E0025",
-        severity: :error,
-        message: "Annotation @min can only be applied to Int or Float, got #{format_type(type)}",
-        location: location_from_meta(meta, env.file),
-        fix_hint: "Change the field type to Int or Float, or remove @min",
-        fix_code: "Int",
-        fix_changes: :code
-      }
-    ]
-  end
-
-  defp validate_annotation(%AST.Annotation{name: "max", meta: meta}, type, env)
-       when type not in [:int, :float] do
-    [
-      %Error{
-        code: "E0025",
-        severity: :error,
-        message: "Annotation @max can only be applied to Int or Float, got #{format_type(type)}",
-        location: location_from_meta(meta, env.file),
-        fix_hint: "Change the field type to Int or Float, or remove @max",
-        fix_code: "Int",
-        fix_changes: :code
-      }
-    ]
-  end
-
-  defp validate_annotation(%AST.Annotation{name: "one_of", meta: meta}, type, env)
-       when type != :string do
-    [
-      %Error{
-        code: "E0025",
-        severity: :error,
-        message: "Annotation @one_of can only be applied to String, got #{format_type(type)}",
-        location: location_from_meta(meta, env.file),
-        fix_hint: "Change the field type to String, or remove @one_of",
-        fix_code: "String",
-        fix_changes: :code
-      }
-    ]
-  end
-
-  # The others fit a field of any type
-  defp validate_annotation(%AST.Annotation{name: name}, _type, _env) when name in @annotations,
-    do: []
-
-  defp validate_annotation(%AST.Annotation{name: name, meta: meta}, _type, env) do
-    suggestion = similar_name(name, @annotations)
-
-    [
-      %Error{
-        code: "E0025",
-        severity: :error,
-        message: "There is no annotation '@#{name}'",
-        location: location_from_meta(meta, env.file),
-        fix_hint:
-          if(suggestion,
-            do: "Did you mean '@#{suggestion}'?",
-            else: "The annotations are " <> Enum.map_join(@annotations, ", ", &"@#{&1}")
-          ),
-        fix_code: suggestion,
-        span: if(suggestion, do: span_from_meta(meta, name)),
-        edit_kind: if(suggestion, do: :replace),
-        fix_changes: if(suggestion, do: :code)
-      }
-    ]
-  end
+  defp validate_field_types(fields, env),
+    do: Enum.flat_map(fields, &validate_type_ref(&1.type, env))
 
   # ------------------------------------------------------------------
   # Pass 2: Type-check function bodies

@@ -169,10 +169,44 @@ type Config {
 | `@min(n)` | Int, Float | `"minimum": n` |
 | `@max(n)` | Int, Float | `"maximum": n` |
 | `@one_of([...])` | String | `"enum": [...]` |
-| `@default(v)` | Any | `"default": v` |
-| `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (a note for readers: the store does not reject duplicates) |
-| `@description(s)` | Field, Type | `"description": s` |
+| `@default(v)` | Any but a record, a `Result`, or an enum with data | `"default": v` (a note for readers: Skein does not fill in a missing field) |
+| `@primary` | Field of a type | — (storage: primary key) |
+| `@unique` | Field of a type | — (a note for readers: the store does not reject duplicates) |
+| `@description(s)` | Any | `"description": s` |
+
+### Values of Annotations
+
+A value is written out, in its [JSON form](#values-as-json). It is not a name, a calculation or a text with `${...}`:
+
+```skein
+module Weather {
+  enum Unit {
+    Celsius
+    Fahrenheit
+  }
+
+  type Reading {
+    latitude: Float @min(-90) @max(90.0)
+    unit: Unit @default("Celsius")
+    max_age: Duration @default("PT30S")
+    tags: List[String] @default([])
+  }
+}
+```
+
+A value that the annotation cannot use is an error (E0025), so the value of an annotation is always in the JSON Schema. This does not compile:
+
+```skein
+module Weather {
+  type Reading {
+    degrees: Int @min(0.5)             -- error E0025: an Int is a whole number
+    hours: Int @max(24) @default(48)   -- error E0025: '@max(24)' does not allow '@default(48)'
+    unit: String @one_of("C")          -- error E0025: '@one_of' needs a list
+  }
+}
+```
+
+A `Float` takes a whole number too, because JSON does not tell `1` from `1.0`.
 
 ## JSON Schema Derivation
 

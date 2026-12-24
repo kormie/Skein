@@ -1287,9 +1287,8 @@ defmodule Skein.Parser do
   defp parse_fields(tokens, file, acc) do
     with {:ok, name, rest} <- expect_lower_ident(tokens, file),
          {:ok, _colon, rest} <- expect(:colon, rest, file),
-         {:ok, type, rest} <- parse_type_expr(rest, file) do
-      {annotations, rest} = parse_annotations(rest, file)
-
+         {:ok, type, rest} <- parse_type_expr(rest, file),
+         {:ok, annotations, rest} <- parse_annotations(rest, file) do
       field = %AST.Field{
         name: name,
         type: type,
@@ -1301,80 +1300,37 @@ defmodule Skein.Parser do
     end
   end
 
-  # Handle keywords used as annotation names (e.g., @description where description is a keyword)
-  defp parse_annotations([{:at, _}, {keyword, {line, col}} | rest], file)
-       when keyword in [:description, :input, :output, :errors, :implement] do
-    name = Atom.to_string(keyword)
+  defp parse_annotations([{:at, _}, {:ident, position, name} | rest], file),
+    do: parse_annotation(name, position, rest, file)
 
-    case rest do
-      [{:lparen, _} | rest2] ->
-        case parse_expression(rest2, file) do
-          {:ok, value, [{:rparen, _} | rest3]} ->
-            annotation = %AST.Annotation{
-              name: name,
-              value: value,
-              meta: %{line: line, col: col, file: file}
-            }
+  # A keyword can be the name of an annotation, as in `@description`
+  defp parse_annotations([{:at, _}, {keyword, position} | rest], file)
+       when keyword in [:description, :input, :output, :errors, :implement],
+       do: parse_annotation(Atom.to_string(keyword), position, rest, file)
 
-            {more, rest4} = parse_annotations(rest3, file)
-            {[annotation | more], rest4}
+  defp parse_annotations(tokens, _file), do: {:ok, [], tokens}
 
-          {:ok, _, rest3} ->
-            {[], rest3}
+  defp parse_annotation(name, {line, col}, rest, file) do
+    with {:ok, value, rest} <- parse_annotation_value(rest, file),
+         {:ok, more, rest} <- parse_annotations(rest, file) do
+      annotation = %AST.Annotation{
+        name: name,
+        value: value,
+        meta: %{line: line, col: col, file: file}
+      }
 
-          {:error, _} ->
-            {[], rest}
-        end
-
-      _ ->
-        annotation = %AST.Annotation{
-          name: name,
-          value: nil,
-          meta: %{line: line, col: col, file: file}
-        }
-
-        {more, rest2} = parse_annotations(rest, file)
-        {[annotation | more], rest2}
+      {:ok, [annotation | more], rest}
     end
   end
 
-  defp parse_annotations([{:at, _}, {:ident, {line, col}, name} | rest], file) do
-    case rest do
-      [{:lparen, _} | rest2] ->
-        case parse_expression(rest2, file) do
-          {:ok, value, [{:rparen, _} | rest3]} ->
-            annotation = %AST.Annotation{
-              name: name,
-              value: value,
-              meta: %{line: line, col: col, file: file}
-            }
-
-            {more, rest4} = parse_annotations(rest3, file)
-            {[annotation | more], rest4}
-
-          {:ok, _, rest3} ->
-            # Missing closing paren, just return what we have
-            {[], rest3}
-
-          {:error, _} ->
-            {[], rest}
-        end
-
-      _ ->
-        annotation = %AST.Annotation{
-          name: name,
-          value: nil,
-          meta: %{line: line, col: col, file: file}
-        }
-
-        {more, rest2} = parse_annotations(rest, file)
-        {[annotation | more], rest2}
+  defp parse_annotation_value([{:lparen, _} | rest], file) do
+    with {:ok, value, rest} <- parse_expression(rest, file),
+         {:ok, _rparen, rest} <- expect(:rparen, rest, file) do
+      {:ok, value, rest}
     end
   end
 
-  defp parse_annotations(tokens, _file) do
-    {[], tokens}
-  end
+  defp parse_annotation_value(tokens, _file), do: {:ok, nil, tokens}
 
   # ------------------------------------------------------------------
   # Enum declaration

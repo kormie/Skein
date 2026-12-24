@@ -309,7 +309,7 @@ module with an agent, which gets the functions of the module.
 ```
 type_decl   = "type" UpperIdent "{" field* "}"
 field       = lower_ident ":" type_expr annotation* [","]
-annotation  = "@" lower_ident ["(" expr ")"]
+annotation  = "@" lower_ident ["(" expr ")"]     -- the value is written out, see §4.2
 
 type_expr   = UpperIdent                              -- simple type: String, Int
             | UpperIdent "[" type_expr ("," type_expr)* "]"  -- parameterized: Option[T], Result[T, E]
@@ -860,10 +860,23 @@ expressions: the call with its `Result`, then `not flag`.
 | `@min(n)` | Int, Float | `"minimum": n` |
 | `@max(n)` | Int, Float | `"maximum": n` |
 | `@one_of([...])` | String | `"enum": [...]` |
-| `@default(v)` | Any | `"default": v` |
-| `@primary` | Field | — (storage: primary key) |
-| `@unique` | Field | — (a note to readers: the store does not reject duplicates) |
-| `@description(s)` | Field, Type | `"description": s` |
+| `@default(v)` | Any but a record, a `Result`, or an enum with data | `"default": v` (a note to readers: Skein does not fill in a missing field) |
+| `@primary` | Field of a type | — (storage: primary key) |
+| `@unique` | Field of a type | — (a note to readers: the store does not reject duplicates) |
+| `@description(s)` | Any | `"description": s` |
+
+The value of an annotation is always in the JSON Schema. An annotation that would have no
+effect, or a wrong one, is an error (`E0025`):
+
+- A value is written out, in its JSON form (§4.4): a number such as `-90.0`, a text without
+  `${...}`, `true` or `false`, or a list or map of these. It is not a name or a calculation.
+  A variant is the text of its name, `@default("Packed")`, and a `Duration` is `"PT30S"`.
+- `n` and `v` have the type of the field. A `Float` takes a whole number too, because JSON does
+  not tell `1` from `1.0`. An `Int` takes no other number. An `Option[T]` has a `T` as its default.
+- `@one_of` has at least one text, and none twice.
+- `@min` is not above `@max`, and the other annotations of a field allow its default.
+- `@primary` and `@unique` have no value. They are for the types that a store table keeps, so
+  they are an error on a field of a tool.
 
 ### 4.3 Type Checking Rules
 
@@ -1569,7 +1582,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0022 | Type | error | Invalid `!` on non-Result |
 | E0023 | Type | error | Invalid `?` on non-Result, enclosing fn doesn't return Result, or the propagated error type is incompatible with the enclosing Result's error type |
 | E0024 | Type | error | Unknown type name; or non-exhaustive match on an enum/`Result`/`Option` missing variant patterns (§3.11) |
-| E0025 | Type | error | Constraint annotation on wrong type, an annotation that does not exist (§4.2), or any annotation on a field of `state` (§3.7) |
+| E0025 | Type | error | Constraint annotation on wrong type, one with a value that it cannot use, two that do not agree, an annotation that does not exist (§4.2), or one that has no effect: any on a field of `state` (§3.7), `@primary` and `@unique` on a field of a tool |
 | E0026 | Type | error | Invalid named argument (unknown/duplicate name, positional after named, callee without named-argument support), or an option of a supervisor's child that is unknown, missing or given twice (§3.9) |
 | E0027 | Type | error | Invalid guard expression (guards allow literals, bindings, field access, comparisons, boolean operators, and `+`/`-`/`*` arithmetic) |
 | E0028 | Capability | error | A tool or an effect in a scenario is not declared: a tool that the scenario calls, itself or through a function, has no `capability tool.use(T)` envelope, the envelope lacks a host, model, tool, `uuid`, or `instant` that the tool uses, or the scenario has a stand-in for one host or model and calls another one (§3.10) |
