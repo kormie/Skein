@@ -147,7 +147,7 @@ defmodule Skein.Analyzer.Capabilities do
       fix_code: suggestion,
       span: span,
       edit_kind: if(span, do: :replace),
-      fix_changes: if(suggestion, do: :rules)
+      fix_changes: :rules
     }
   end
 
@@ -193,7 +193,7 @@ defmodule Skein.Analyzer.Capabilities do
         fix_code: fix_code,
         span: if(fix_code, do: declaration.span),
         edit_kind: if(fix_code, do: :replace),
-        fix_changes: if(fix_code, do: :rules)
+        fix_changes: :rules
       }
     else
       _ -> nil
@@ -236,7 +236,8 @@ defmodule Skein.Analyzer.Capabilities do
         severity: :error,
         message: "The parameter of capability 'tool.use' has to be the name of a tool",
         location: Analyzer.location_from_meta(parameter.meta, "unknown"),
-        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)"
+        fix_hint: "Write the name as it is, without quotes: capability tool.use(Shop.Price)",
+        fix_changes: :rules
       }
     end
   end
@@ -253,7 +254,8 @@ defmodule Skein.Analyzer.Capabilities do
           "A parameter of capability '#{kind}' has to be a fixed text" <>
             if(text, do: " that is not empty", else: ""),
         location: Analyzer.location_from_meta(parameter.meta, "unknown"),
-        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out"
+        fix_hint: "Write the text between quotes, without '${...}', or leave the parameter out",
+        fix_changes: :rules
       }
     end
   end
@@ -303,7 +305,7 @@ defmodule Skein.Analyzer.Capabilities do
         fix_code: if(host, do: ~s|"#{host}"|),
         span: span,
         edit_kind: if(span, do: :replace),
-        fix_changes: if(host, do: :rules)
+        fix_changes: :rules
       }
     end
   end
@@ -390,7 +392,8 @@ defmodule Skein.Analyzer.Capabilities do
             "line #{first_meta.line} and '#{type}' here",
         location: Analyzer.location_from_meta(meta, "unknown"),
         fix_hint:
-          "Write the same type in both declarations, or give one of the tables another name"
+          "Write the same type in both declarations, or give one of the tables another name",
+        fix_changes: :rules
       }
     end
   end
@@ -716,7 +719,7 @@ defmodule Skein.Analyzer.Capabilities do
                 "Tool names must be unique within a module.",
             location: Analyzer.location_from_meta(cap_meta, env.file),
             fix_hint: "Rename one of the tools to avoid the naming conflict",
-            fix_code: nil
+            fix_changes: :rules
           }
         ]
       else
@@ -777,14 +780,15 @@ defmodule Skein.Analyzer.Capabilities do
 
           # The name is taken by an enum or by the language, so do not propose to declare it
           _ ->
-            [
+            error =
               store_table_error(
                 "'#{type_name}' is not a record type, so store table \"#{table}\" cannot keep it",
                 "Name a type that the program declares, with one '@primary' field",
                 meta,
                 env
               )
-            ]
+
+            [%{error | fix_changes: :rules}]
         end
 
       [%AST.StringLit{segments: [literal: table]} | _] ->
@@ -852,7 +856,7 @@ defmodule Skein.Analyzer.Capabilities do
             fix_hint:
               "Remove this declaration or merge its uses into " <>
                 "#{kind}(#{inspect(first_label)})",
-            fix_code: nil
+            fix_changes: :rules
           }
         end)
     end)

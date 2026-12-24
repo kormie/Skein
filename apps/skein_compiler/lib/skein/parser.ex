@@ -241,11 +241,16 @@ defmodule Skein.Parser do
   end
 
   defp parse_agent_body(tokens, file, _acc) do
-    unexpected_token_error(
-      tokens,
-      file,
-      "an agent body element (capability, state, enum Phase, on, fn)"
-    )
+    single_error(token_location(tokens), file, %Error{
+      code: "E0001",
+      message:
+        "Expected a part of an agent (capability, state, enum Phase, on, fn), got " <>
+          describe_token(tokens),
+      fix_hint:
+        "An agent holds capabilities, one 'state', one 'enum Phase', 'on' handlers and " <>
+          "functions. Any other declaration goes into a module, next to the agent",
+      span: token_span(tokens)
+    })
   end
 
   # Parse agent event handler: on start(...) -> { ... } or on phase(Phase.X) -> { ... }
@@ -1454,6 +1459,7 @@ defmodule Skein.Parser do
       fix_hint:
         "Remove the arrow and its list. If these are the phases of an agent, move them " <>
           "into the agent, as its 'enum Phase'",
+      fix_changes: :rules,
       span: token_span(tokens)
     })
   end
@@ -3375,7 +3381,7 @@ defmodule Skein.Parser do
   # Syntax errors are labelled as fixes to the code. Inside a capability or the
   # phase graph even a missing bracket is a fix to the rules (see `Skein.Error`).
   defp fix_changes_rules({:error, errors}) do
-    {:error, Enum.map(errors, &if(&1.fix_code, do: %{&1 | fix_changes: :rules}, else: &1))}
+    {:error, Enum.map(errors, &%{&1 | fix_changes: :rules})}
   end
 
   defp token_location([{_, {line, col}} | _]), do: {line, col}
@@ -3466,9 +3472,6 @@ defmodule Skein.Parser do
   defp example_fix_code("a phase reference (Phase.VariantName)"), do: "Phase.VariantName"
 
   defp example_fix_code("'start' or 'phase' after 'on'"),
-    do: "on start(param: Type) -> { ... }"
-
-  defp example_fix_code("an agent body element (capability, state, enum Phase, on, fn)"),
     do: "on start(param: Type) -> { ... }"
 
   defp example_fix_code("a tool section (description, input, output, errors, implement)"),

@@ -483,9 +483,10 @@ defmodule Skein.Analyzer do
     errors = validate_agent_state(ast, env) ++ check_written_types([ast], env)
 
     # Pass 2: Validate phase transitions. A phase has two atoms: one as a value,
-    # and one in transitions.
+    # and one in transitions. To rename or remove a phase changes the phase graph.
     phase_atoms = [&Variant.atom/1, &Variant.phase_atom/1]
-    errors = errors ++ check_duplicate_variants(ast.phases, env, phase_atoms)
+    same_phases = check_duplicate_variants(ast.phases, env, phase_atoms)
+    errors = errors ++ Enum.map(same_phases, &%{&1 | fix_changes: :rules})
     errors = errors ++ check_duplicate_variant_fields(ast.phases, env)
     errors = errors ++ check_duplicate_definitions(ast.fns, env)
     errors = errors ++ Names.check_duplicates([ast], env)

@@ -1723,7 +1723,8 @@ a new line at the span's start line, indented to its start column), or
 `delete_line` (remove the spanned lines).
 
 `fix_changes` says what the fix would change. It is set whenever there is a
-`fix_code`:
+`fix_code`. Without a `fix_code` it is `"rules"` when the `fix_hint` tells the
+reader to change a rule, and `null` when the hint is about the code:
 
 - `"rules"`: the fix edits a declaration that limits what the program may do. That
   is a capability (of a module, an agent, or a scenario) or the phase graph of an

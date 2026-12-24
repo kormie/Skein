@@ -24,7 +24,7 @@ A compiler error in Skein is data with fields, not only a text. It can be writte
   fix_code: nil,                   # Optional suggested code fix
   span: nil,                       # Exact extent of the problem (1-based, end-exclusive)
   edit_kind: nil,                  # How to apply fix_code mechanically (nil = template)
-  fix_changes: nil                 # What fix_code changes: :code or :rules (nil = no fix_code)
+  fix_changes: nil                 # What the fix changes: :code or :rules (nil = only a hint, about the code)
 }
 ```
 
@@ -41,7 +41,7 @@ A compiler error in Skein is data with fields, not only a text. It can be writte
 | `fix_code` | String or nil | Code that would fix the issue: an exact edit, or a template to complete |
 | `span` | Map or nil | `%{start: %{line, col}, end: %{line, col}}` — the exact source extent (1-based; `end.col` exclusive) |
 | `edit_kind` | Atom or nil | How to apply `fix_code` as a mechanical edit (see below) |
-| `fix_changes` | Atom or nil | What `fix_code` changes: `:code`, or `:rules` when it changes what the program is allowed to do (see below) |
+| `fix_changes` | Atom or nil | What the fix changes: `:code`, or `:rules` when it changes what the program is allowed to do (see below) |
 
 ## Machine-Applicable Fixes
 
@@ -63,7 +63,8 @@ like `"fn name() -> Type { ... }"` — useful as a hint, not a verbatim edit.
 
 ## Code or Rules
 
-Every error with a `fix_code` also says what the fix would change:
+Every error with a `fix_code` also says what the fix would change. An error that has
+only a `fix_hint` says so when the hint tells you to change a rule:
 
 | `fix_changes` | The fix edits | A tool |
 |---------------|---------------|--------|
@@ -74,7 +75,7 @@ The compiler sees that the code and a rule disagree. It cannot know which of the
 two is wrong. If a tool always changes the rule, every error goes away, and so does
 the protection that the rule gave.
 
-- `skein compile` adds a `note:` line to an error whose fix changes the rules. A
+- `skein compile` adds a `note:` line to an error whose fix or hint changes the rules. A
   syntax error (E0001, E0002) has no note, because a declaration that is not finished
   is not a rule yet.
 - `Skein.Error.Edit.apply_fix(source, error)` applies only `:code` fixes. For the

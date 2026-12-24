@@ -111,6 +111,20 @@ defmodule Skein.CLI.RenderTest do
       assert length(String.split(error, "\n")) == 3
     end
 
+    test "a hint to change a rule has a note too when there is no `fix_code`" do
+      error =
+        rendered(
+          ~s|module M {\n  capability timer("a")\n  capability timer("b")\n  fn f() -> Int { 1 }\n}|,
+          "E0017"
+        )
+
+      assert [_message, "  hint: Remove this declaration" <> _, note] = String.split(error, "\n")
+
+      assert note ==
+               "  note: a change to a capability or a phase changes what the program is allowed " <>
+                 "to do, not the code. Get it approved first."
+    end
+
     test "a declaration that is not finished has no note, there is no rule to change yet" do
       assert rendered(
                ~s|module M {\n  capability http.out("a.example"\n  fn f() -> Int { 1 }\n}|,

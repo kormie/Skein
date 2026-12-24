@@ -166,7 +166,7 @@ defmodule Skein.Analyzer.AgentChecks do
           else: "Delete this handler, or add the phase to 'enum Phase'"
         ),
       fix_code: if(suggestion, do: "on phase(Phase.#{suggestion})"),
-      fix_changes: if(suggestion, do: :code)
+      fix_changes: if(suggestion, do: :code, else: :rules)
     }
   end
 
@@ -377,7 +377,8 @@ defmodule Skein.Analyzer.AgentChecks do
             severity: :error,
             message: "Agent '#{agent.name}' cannot be resumed: it has no phases",
             location: location,
-            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'"
+            fix_hint: "Declare the phases of the agent in an 'enum Phase { ... }'",
+            fix_changes: :rules
           }
         ]
 

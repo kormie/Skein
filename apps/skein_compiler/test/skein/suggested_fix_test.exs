@@ -98,6 +98,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert [%Error{code: "E0030", fix_code: nil} = error] = errors(source)
       assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
+      assert error.fix_changes == :rules
     end
 
     test "is found in an agent without phases" do
@@ -106,6 +107,7 @@ defmodule Skein.SuggestedFixTest do
 
       assert error.message == "There is no phase 'Work', so this handler never runs"
       assert error.fix_hint == "Delete this handler, or add the phase to 'enum Phase'"
+      assert error.fix_changes == :rules
     end
   end
 
