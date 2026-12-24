@@ -3,9 +3,10 @@ defmodule Skein.Analyzer.Effects do
   Finds what a piece of a program does: the effects it calls and the local
   functions it uses.
 
-  The capability check, the unused-capability warning, the purity check and the
-  checks of tests and scenarios all ask here, so they cannot disagree about where
-  an effect may hide. What each of them does with the answer is its own business.
+  The capability check, the warnings about unused capabilities and values, the
+  purity check and the check of scenarios all ask here, so they cannot disagree
+  about where an effect may hide. What each of them does with the answer is its own
+  business.
   Reaching every corner of the program is the job of `Skein.AST.children/1`.
   """
 
@@ -73,13 +74,6 @@ defmodule Skein.Analyzer.Effects do
   def reached_through(node, functions) do
     {effects, _followed} = follow(node, functions, [], MapSet.new())
     effects
-  end
-
-  @doc "The bodies of the local functions that a node uses, however many calls away."
-  @spec functions_reached(struct(), %{String.t() => struct()}) :: [struct()]
-  def functions_reached(node, functions) do
-    {_effects, followed} = follow(node, functions, [], MapSet.new())
-    Enum.map(followed, &Map.fetch!(functions, &1))
   end
 
   defp follow(node, functions, via, followed) do

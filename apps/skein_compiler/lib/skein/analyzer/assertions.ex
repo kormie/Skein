@@ -3,12 +3,12 @@ defmodule Skein.Analyzer.Assertions do
   E0053: a Bool in a test that nothing checks.
 
   Only `assert` can make a test fail. A comparison without it computes `false`,
-  throws it away, and the test passes. So a statement of a test may be a Bool only
-  if it also does something: it calls an effect, or a function with an `assert`.
+  throws it away, and the test passes. So no statement of a test is a Bool, in the
+  arms of a `match` either. A call to a function that can only give `true` is
+  accepted: that is how a function ends that has asserts of its own.
   """
 
   alias Skein.Analyzer
-  alias Skein.Analyzer.Effects
   alias Skein.AST
   alias Skein.Error
 
@@ -19,43 +19,68 @@ defmodule Skein.Analyzer.Assertions do
   function in the module, and `env` the variables that the body starts with.
   """
   @spec check(AST.Block.t(), %{String.t() => struct()}, map()) :: [Error.t()]
-  def check(%AST.Block{expressions: statements} = body, functions, env) do
+  def check(%AST.Block{} = body, functions, env) do
+    body
+    |> unchecked(false, & &1, %{functions: functions, env: env})
+    |> Enum.map(&unchecked_error(&1, env))
+  end
+
+  # The Bools in a piece of the test that nothing checks. `used?` is whether something
+  # uses the value of the piece. `in_test` gives the test up to another piece in the
+  # same place, whose type can then be inferred with the names it uses.
+  defp unchecked(%AST.Block{expressions: statements} = block, used?, in_test, context) do
+    last = length(statements) - 1
+
     for {statement, index} <- Enum.with_index(statements),
-        not acts?(statement, functions),
-        # The statements before it can bind variables that this one uses
-        so_far = %{body | expressions: Enum.take(statements, index + 1)},
-        match?({:bool, _errors}, Analyzer.infer_type(so_far, env)),
-        do: unchecked_error(statement, env)
+        before = Enum.take(statements, index),
+        here = &in_test.(%{block | expressions: before ++ [&1]}),
+        found <- unchecked(statement, used? and index == last, here, context),
+        do: found
   end
 
-  defp acts?(%AST.Assert{}, _functions), do: true
-  # Its name is there for the statements that follow. W0001 reports an unused one.
-  defp acts?(%AST.Let{}, _functions), do: true
-  # Fails the test when there is no value
-  defp acts?(%AST.UnaryOp{op: op}, _functions) when op in [:unwrap, :propagate], do: true
+  defp unchecked(%AST.Match{subject: subject, arms: arms} = match, used?, in_test, context) do
+    in_arms =
+      for arm <- arms,
+          here = &in_test.(%{match | arms: [%{arm | body: &1}]}),
+          found <- unchecked(arm.body, used?, here, context),
+          do: found
 
-  defp acts?(%struct{} = statement, functions)
-       when struct in [AST.Call, AST.Pipe, AST.Match, AST.Block] do
-    Effects.reached_through(statement, functions) != [] or
-      Enum.any?(
-        [statement | Effects.functions_reached(statement, functions)],
-        fn code -> Enum.any?(AST.walk(code), &match?(%AST.Assert{}, &1)) end
-      )
+    unchecked(subject, true, in_test, context) ++ in_arms
   end
 
-  # The value of an operator, a field or a variable, whatever was called to get it
-  defp acts?(_statement, _functions), do: false
+  # W0001 reports a name that nothing uses
+  defp unchecked(%AST.Let{value: value}, _used?, in_test, context),
+    do: unchecked(value, true, in_test, context)
 
-  # `assert` takes an expression, which a `match` and a block are not.
-  defp unchecked_error(%struct{meta: meta}, env) when struct in [AST.Match, AST.Block] do
-    %Error{
-      code: "E0053",
-      severity: :error,
-      message: @message,
-      location: Analyzer.location_from_meta(meta, env.file),
-      fix_hint: "Bind it to a name with 'let', and write 'assert' in front of the name"
-    }
+  defp unchecked(value, used?, in_test, %{functions: functions, env: env} = context) do
+    # Each part is used, but a `match` in it can have statements of its own
+    in_parts = Enum.flat_map(AST.children(value), &unchecked(&1, true, in_test, context))
+
+    if used? or checks_itself?(value, functions) or
+         not match?({:bool, _errors}, Analyzer.infer_type(in_test.(value), env)),
+       do: in_parts,
+       else: [value | in_parts]
   end
+
+  defp checks_itself?(%AST.Assert{}, _functions), do: true
+  defp checks_itself?(%AST.Pipe{right: call}, functions), do: checks_itself?(call, functions)
+
+  # A call back to the function gives what its other calls give
+  defp checks_itself?(%AST.Call{target: %AST.Identifier{name: name}}, functions)
+       when is_map_key(functions, name),
+       do: only_true?(functions[name], %{functions | name => %AST.BoolLit{value: true}})
+
+  defp checks_itself?(_statement, _functions), do: false
+
+  defp only_true?(%AST.BoolLit{value: value}, _functions), do: value
+
+  defp only_true?(%AST.Block{expressions: [_ | _] = statements}, functions),
+    do: statements |> List.last() |> only_true?(functions)
+
+  defp only_true?(%AST.Match{arms: arms}, functions),
+    do: Enum.all?(arms, &only_true?(&1.body, functions))
+
+  defp only_true?(value, functions), do: checks_itself?(value, functions)
 
   defp unchecked_error(statement, env) do
     start = start_of(statement)
@@ -92,7 +117,8 @@ defmodule Skein.Analyzer.Assertions do
         true
 
       lines ->
-        (Enum.take(lines, line - 1) ++ [lines |> Enum.at(line - 1, "") |> String.slice(0, col - 1)])
+        (Enum.take(lines, line - 1) ++
+           [lines |> Enum.at(line - 1, "") |> String.slice(0, col - 1)])
         |> Enum.join("\n")
         |> String.trim_trailing()
         |> String.ends_with?("(")

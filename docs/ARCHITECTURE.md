@@ -188,7 +188,7 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 - Check `match` exhaustiveness (all enum variants covered; guarded arms don't count as coverage)
 - Validate `!` and `?` operators are used on `Result` types
 - Validate constraint annotations against field types (`@min` only on numeric, etc.)
-- Reject a Bool that is a statement of its own in a test, where nothing checks it (E0053, `Skein.Analyzer.Assertions`), unless its call has an effect or reaches an `assert`
+- Reject a Bool that is a statement of its own in a test, where nothing checks it (E0053, `Skein.Analyzer.Assertions`)
 
 **Pass 3: Capability checking**
 - Find every effect call in every declaration (`http.*`, `store.*`, `memory.*`, `llm.*`, `tool.*`, `topic.*`, `queue.*`, and the rest of the registry)
@@ -204,10 +204,11 @@ The analyzer runs multiple passes (the pass groups live in submodules since #315
 
 **Finding effects.** Five checks need to know where a program calls effects: capability
 checking, the unused-capability warning (W0002), the purity of `test` bodies and providers
-(E0029), what a scenario declares (E0028, E0052), and what a statement of a test does (E0053). All five ask `Skein.Analyzer.Effects`, which walks
-the tree with `Skein.AST.children/1`. That function has one clause per AST struct and no
-fallback, so a new struct without a clause raises instead of hiding the effects inside it.
-A test lists every struct in `Skein.AST` and checks each one.
+(E0029), what a scenario declares (E0028, E0052), and the warning about an unused value in
+`given` (W0001). All five ask `Skein.Analyzer.Effects`, which walks the tree with
+`Skein.AST.children/1`. That function has one clause per AST struct and no fallback, so a new
+struct without a clause raises instead of hiding the effects inside it. A test lists every
+struct in `Skein.AST` and checks each one.
 
 **Nested agents.** Agents declared inside a module are analyzed with the
 full agent pass suite using an env enriched with the module's types, enums,

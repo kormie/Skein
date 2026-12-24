@@ -46,7 +46,9 @@ defmodule Skein.TestWithoutCheckTest do
             ~s|scenario "t" { expect { BODY } }|,
             ~s|golden "t" from trace "t.json" { BODY }|
           ] do
-        source = "module M { #{String.replace(test, "BODY", "let a = 1 let b = 2 assert b == 2")} }"
+        source =
+          "module M { #{String.replace(test, "BODY", "let a = 1 let b = 2 assert b == 2")} }"
+
         assert [{"W0001", "Unused binding 'a'"}] = warnings(source)
         assert warnings(String.replace(source, "let a", "let _a")) == []
       end
@@ -103,6 +105,9 @@ defmodule Skein.TestWithoutCheckTest do
       fn both() -> Bool { even(1) && even(2) }
       fn saved(key: String) -> Bool { Result.is_ok(memory.put(key, "v")) }
       fn must(x: Bool) -> Bool { assert x true }
+      fn down(x: Int) -> Bool { match x { 1 -> must(true) 0 -> assert false _ -> { let y = x - 1 down(y) } } }
+      fn asserts_and_compares(x: Int) -> Bool { assert x > 0 x == 1 }
+      fn one(x: Int) -> Result[Int, String] { match x { 1 -> Ok(x) _ -> Err("none") } }
       fn parsed(text: String) -> Result[Bool, String] { Ok(text == "true") }
       BODY
     }
@@ -128,9 +133,17 @@ defmodule Skein.TestWithoutCheckTest do
             "p().ok",
             "Result.is_ok(parsed(\"x\"))",
             "n() |> even()",
-            "true"
+            "true",
+            # fails if there is no value, but not if the value is false
+            "parsed(\"x\")!",
+            # its assert is about something else than its value
+            "asserts_and_compares(2)"
           ],
-          {before, rest} <- [{"", ""}, {"assert 1 == 1 ", ""}, {"let x = 1\n", "\n assert x == 1"}] do
+          {before, rest} <- [
+            {"", ""},
+            {"assert 1 == 1 ", ""},
+            {"let x = 1\n", "\n assert x == 1"}
+          ] do
         {source, errors} = unchecked(before <> text <> rest, test)
         assert [%{code: "E0053"} = error] = errors, source
 
@@ -140,10 +153,54 @@ defmodule Skein.TestWithoutCheckTest do
       end
     end
 
-    test "is an error as a match, which has no exact fix" do
-      {source, errors} = unchecked("match n() { 1 -> true _ -> false }", hd(@tests))
-      assert [%{code: "E0053", fix_hint: "Bind it" <> _} = error] = errors
-      assert Edit.apply_fix(source, error) == :not_applicable
+    test "is an error in the arms of a match, each on its own" do
+      for test <- @tests,
+          {statement, unchecked} <- [
+            {"match one(1) { Ok(x) -> #x == 2 Err(_) -> assert false }", 1},
+            {"match one(1) { Ok(x) -> { let y = x + 1 #y == 1 } Err(_) -> assert false }", 1},
+            {"match one(1) { Ok(x) -> { #x == 2 assert true } Err(_) -> assert false }", 1},
+            {"match one(1) { Ok(x) if x > 0 -> #even(x) _ -> #false }", 2},
+            {"match one(1) { Ok(x) -> match x { 1 -> #x == 2 _ -> assert false } Err(_) -> assert true }",
+             1},
+            # The value of the match is used, and what comes before it is not
+            {"let z = match one(1) { Ok(x) -> { #x == 2 x } Err(_) -> 0 } assert z == 1", 1},
+            {"match one(1) { Ok(x) -> { #x == 2 x } Err(_) -> 0 }", 1},
+            {"assert List.length([match n() { x -> { #x == 2 x } }]) == 1", 1},
+            {"let z = down(match n() { x -> { #x == 2 x } }) assert z", 1}
+          ] do
+        {source, errors} = unchecked(String.replace(statement, "#", ""), test)
+        assert Enum.map(errors, & &1.code) == List.duplicate("E0053", unchecked), source
+
+        fixed =
+          Enum.reduce(Enum.reverse(errors), source, fn error, source ->
+            assert {:ok, fixed} = Edit.apply_fix(source, error)
+            fixed
+          end)
+
+        assert fixed =~ String.replace(statement, "#", "assert ")
+        assert errors(fixed) == []
+      end
+    end
+
+    test "is no error if the value of the match is used" do
+      for text <- [
+            "let yes = match one(1) { Ok(x) -> x == 1 Err(_) -> false } assert yes",
+            "let yes = match one(1) { Ok(x) -> { let y = x y == 1 } Err(_) -> false } assert yes"
+          ] do
+        assert {_, []} = unchecked(text, hd(@tests)), text
+      end
+    end
+
+    test "is an error although an effect gave it" do
+      for text <- [
+            # writes to memory
+            ~s|saved("k")|,
+            ~s|"k" \|> saved()|,
+            ~s|Result.is_ok(memory.get("k"))|,
+            ~s|Result.is_ok(memory.get("k")) == true|
+          ] do
+        assert {_, [%{code: "E0053"}]} = unchecked(text, Enum.at(@tests, 1)), text
+      end
     end
 
     test "can use what is bound before it" do
@@ -153,26 +210,19 @@ defmodule Skein.TestWithoutCheckTest do
       assert [%{code: "E0053"}] = errors
     end
 
-    test "is an error although its operand calls an effect" do
-      {_, errors} = unchecked("Result.is_ok(memory.get(\"k\")) == true", Enum.at(@tests, 1))
-      assert [%{code: "E0053"}] = errors
-    end
-
-    test "is fine if the statement does something else too" do
+    test "is fine from a function that ends in true, after asserts of its own" do
       scenario = Enum.at(@tests, 1)
 
       for text <- [
-            # writes to memory
-            ~s|saved("k")|,
-            ~s|"k" \|> saved()|,
-            ~s|match n() { 1 -> saved("k") _ -> true }|,
-            # an assert that is somewhere else
             "must(true)",
-            "match n() { 1 -> must(true) _ -> true }",
+            "down(3)",
+            "n() |> down()",
+            "match n() { 1 -> must(true) _ -> assert false }",
             "match n() { x -> assert x == 1 }",
-            # fails if there is no value
-            ~s|parsed("true")!|,
+            "let _ = even(1)",
             # not a Bool
+            ~s|memory.put("k", "v")!|,
+            "parsed(\"x\")",
             "n()",
             "p()"
           ] do
@@ -198,11 +248,19 @@ defmodule Skein.TestWithoutCheckTest do
           comparison,
           map(comparison, &"!(#{&1})"),
           map(comparison, &"(#{&1})"),
-          member_of(["p().ok", "!p().ok", "even(1)", "true", ~s|"${name}" == "b"|, "[1] == [n()]"])
+          member_of([
+            "p().ok",
+            "!p().ok",
+            "even(1)",
+            "true",
+            ~s|"${name}" == "b"|,
+            "[1] == [n()]"
+          ])
         ])
 
-      gen all(conditions <- list_of(condition, min_length: 1, max_length: 3),
-              signs <- list_of(member_of([" && ", " \n|| "]), length: 2)
+      gen all(
+            conditions <- list_of(condition, min_length: 1, max_length: 3),
+            signs <- list_of(member_of([" && ", " \n|| "]), length: 2)
           ) do
         conditions |> Enum.zip_with(["" | signs], &(&2 <> &1)) |> Enum.join()
       end

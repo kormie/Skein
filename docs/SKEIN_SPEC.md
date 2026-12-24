@@ -436,9 +436,10 @@ assertion     = "assert" expr
 
 A scenario has one `expect` block, and its items can be in any order.
 
-Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1`, is
-an error (`E0053`), because the test would pass whatever it is. A call that gives a Bool is accepted if
-it also does something, such as a write to a store.
+Only `assert` checks something. A Bool that is written as a statement of its own, such as `n == 1` or
+`is_even(n)`, is an error (`E0053`), because the test would pass whatever it is. The arms of a `match`
+that is a statement follow the same rule. A call to a function of the module that can only give `true`
+is accepted, because that is how a function with asserts of its own ends.
 
 `given` seeds the scenario: its bindings are evaluated **in order, before `expect`**, in the same
 scope (an `expect` body can reference them), inside the same `?`-propagation boundary. Each has a name
