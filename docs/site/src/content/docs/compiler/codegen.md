@@ -167,7 +167,7 @@ This approach was chosen over binary construction (`<<>>`) because:
 
 ### Binary Operations
 
-Binary ops compile to `erlang` BIF calls (division is special-cased; see the footnote below):
+Binary ops compile to `erlang` BIF calls (division, `&&` and `||` are special-cased; see the footnotes below):
 
 ```elixir
 # a + b
@@ -188,10 +188,14 @@ Operator mapping:
 | `>` | `:>` |
 | `<=` | `:"=<"` |
 | `>=` | `:>=` |
-| `&&` | `:and` |
-| `\|\|` | `:or` |
+| `&&` | `case`, then `:and`\*\* |
+| `\|\|` | `case`, then `:or`\*\* |
 
 \* Division does not compile to a single BIF call. The generator binds both operands, then emits a `case` on `erlang:is_float/1` of either operand: if either is a float, it calls `erlang:'/'` (float division); otherwise it calls `erlang:div` (integer division). So `7 / 2` is `3` while `7.0 / 2` is `3.5`.
+
+\*\* `&&` and `||` stop as soon as the answer is known, so the generator emits a `case` on the left operand and puts the right operand in the clause that needs it. The BIF is called only to check that a value whose type is not known is a `Bool`.
+
+The operands of every operator are bound to variables before the BIF is called. The Erlang compiler expects that: it removes the `try` around a comparison whose operands it takes for plain values, and that `try` is what makes `?` leave the function.
 
 ### Let Bindings
 

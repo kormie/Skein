@@ -591,11 +591,14 @@ exhaustiveness: a `match` whose variant or `Bool` coverage relies on a guarded
 arm is still non-exhaustive (`E0021`/`E0024`; `W0004` for value-level gaps), and
 at runtime a `match` where every arm's guard fails raises `case_clause`.
 
-In a guard, `&&` and `||` stop as soon as the answer is known. A guard may read a
-field of a value whose type is not known, such as a response body, and then a
-field that is not there crashes the `match`, as it does anywhere else. So check
-for it first: `k if k == "sale" && r.body.amount > 5 -> ...`. Outside a guard both
-sides of `&&` and `||` are always evaluated.
+`&&` and `||` stop as soon as the answer is known, in a guard and everywhere
+else. The left side is evaluated first. The right side is evaluated only when
+the left side does not decide the answer, so `x != 0 && 10 / x > 1` is `false`
+for `0`, and an effect or a `?` on the right happens only when it is reached.
+
+A guard may read a field of a value whose type is not known, such as a response
+body, and then a field that is not there crashes the `match`, as it does anywhere
+else. So check for it first: `k if k == "sale" && r.body.amount > 5 -> ...`.
 
 ### 3.12 Expression Termination
 

@@ -72,7 +72,7 @@ This approach handles mixed literal and dynamic segments efficiently.
 
 ## Binary Operations
 
-All binary operations compile to Core Erlang calls to the corresponding Erlang BIF:
+Binary operations compile to Core Erlang calls to the corresponding Erlang BIF, except `/`, `&&` and `||`:
 
 | Skein | Core Erlang |
 |-------|-------------|
@@ -86,10 +86,21 @@ All binary operations compile to Core Erlang calls to the corresponding Erlang B
 | `a > b` | `call 'erlang':'>'(A, B)` |
 | `a <= b` | `call 'erlang':'=<'(A, B)` |
 | `a >= b` | `call 'erlang':'>='(A, B)` |
-| `a && b` | `call 'erlang':'and'(A, B)` |
-| `a \|\| b` | `call 'erlang':'or'(A, B)` |
+| `a && b` | a `case` on `a` that evaluates `b` only when `a` is `true` |
+| `a \|\| b` | a `case` on `a` that evaluates `b` only when `a` is `false` |
 
 Note the Erlang-specific mappings: `!=` becomes `'/='` and `<=` becomes `'=<'`. Division compiles to a runtime dispatch — float operands use Erlang `'/'` (float division), integer operands use `'div'` (integer division).
+
+`&&` and `||` stop as soon as the answer is known. The left side is evaluated
+first, and the right side only when the left side does not decide the answer. So
+a check on the left protects what is on the right, and an effect or a `?` on the
+right happens only when it is reached:
+
+```skein
+fn is_large_share(part: Int, total: Int) -> Bool {
+  total != 0 && part * 100 / total > 50
+}
+```
 
 ## Let Bindings
 
@@ -193,10 +204,9 @@ interpolation in a guard are compile errors (`E0027`); compute those values in
 a `let` before the match. A guarded arm does not count toward exhaustiveness,
 and a `match` where every arm's guard fails raises `case_clause` at runtime.
 
-In a guard, `&&` and `||` stop as soon as the answer is known. That matters when
-a guard reads a field of a value whose type is not known, such as a response
-body, because a field that is not there crashes the `match`. Check on the left,
-and read on the right:
+A guard can read a field of a value whose type is not known, such as a response
+body, and a field that is not there crashes the `match`. Check on the left of
+`&&`, and read on the right:
 
 ```skein
 match response.body.kind {
@@ -204,8 +214,6 @@ match response.body.kind {
   _ -> "other"
 }
 ```
-
-Outside a guard both sides of `&&` and `||` are always evaluated.
 
 See [Types > Enum Variant Matching](/Skein/language/types/#enum-variant-matching) for details on exhaustiveness checking.
 

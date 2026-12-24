@@ -276,6 +276,10 @@ defmodule Skein.Analyzer.AgentChecks do
     collect_transitions_from_body(value)
   end
 
+  defp collect_transitions_from_body(%AST.BinaryOp{left: left, right: right}) do
+    collect_transitions_from_body(left) ++ collect_transitions_from_body(right)
+  end
+
   defp collect_transitions_from_body(_), do: []
   # ------------------------------------------------------------------
   # Agent-only lifecycle calls outside agent handlers:
