@@ -55,12 +55,12 @@ defmodule Skein.Runtime.Agent do
   alias Skein.Runtime.AgentSupervisor
   alias Skein.Runtime.Capability
   alias Skein.Runtime.EventStore
-  alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
   alias Skein.Runtime.ReplayError
   alias Skein.Runtime.Run
   alias Skein.Runtime.SpawnContext
+  alias Skein.Runtime.Trace
 
   # Thrown to leave a handler, and caught by `run_handler/1`. A program cannot
   # throw, so it cannot make one of these.
@@ -143,13 +143,16 @@ defmodule Skein.Runtime.Agent do
   def start_instance(module, args, pool, capabilities) do
     with :ok <- Capability.check_scoped("process.spawn", pool, capabilities) do
       started_at = now()
-      instance_id = recorded_id(module) || generate_instance_id()
+      recorded = recorded_start(module)
+      # In a golden test an agent has the id that it had in the recording.
+      instance_id = recorded["instance_id"] || generate_instance_id()
       reply_to = {self(), make_ref()}
 
       init = %{
         instance_id: instance_id,
         context: SpawnContext.bind_part(fn -> :ok end, instance_id),
         reply_to: reply_to,
+        recorded_start: recorded,
         starter: Run.context(),
         pool: pool
       }
@@ -181,10 +184,9 @@ defmodule Skein.Runtime.Agent do
     end
   end
 
-  # In a golden test an agent has the id that it had in the recording.
-  defp recorded_id(module) do
+  defp recorded_start(module) do
     with {:ok, start} <- Replay.next_event(:agent, %{method: :start, agent: agent_name(module)}),
-         do: start["instance_id"],
+         do: start,
          else: (:no_replay -> nil)
   end
 
@@ -344,11 +346,12 @@ defmodule Skein.Runtime.Agent do
 
   @doc """
   An event of an agent as one line of text, for people. It ends with the id, which is
-  what `RefundAgent.resume` needs.
+  what `RefundAgent.resume` needs. What the event does not have is left out.
   """
   @spec describe_event(map()) :: String.t()
   def describe_event(event) do
     event = Map.new(event, fn {key, value} -> {to_string(key), value} end)
+    event = if event["agent"], do: event, else: Map.put(event, "agent", "An agent")
     # Before a golden test has found the start in its recording, there is none.
     id = if event["instance_id"], do: " (id #{event["instance_id"]})", else: ""
 
@@ -359,21 +362,21 @@ defmodule Skein.Runtime.Agent do
   # A reason can hold a whole response body.
   @longest_reason 2_000
 
-  defp sentence("start", %{"agent" => agent, "error" => error}) when error != nil,
-    do: "#{agent} did not start: #{shorten(error)}"
+  defp sentence("start", %{"outcome" => failed} = event) when failed in [:error, "error"],
+    do: "#{event["agent"]} did not start#{because(event["error"])}"
 
   defp sentence("start", event), do: "#{event["agent"]} started"
-  defp sentence("transition", event), do: "#{event["agent"]} went #{from(event)}to #{event["to"]}"
+  defp sentence("transition", event), do: "#{event["agent"]} went#{from(event)}#{to(event)}"
 
   defp sentence("suspend", event),
-    do: "#{event["agent"]} suspended#{in_phase(event)}: #{shorten(event["reason"])}"
+    do: "#{event["agent"]} suspended#{in_phase(event)}#{because(event["reason"])}"
 
   # The reason names the agent.
   defp sentence("resume", %{"error" => error}) when error != nil,
-    do: "Resume refused: #{shorten(error)}"
+    do: "Resume refused#{because(error)}"
 
   defp sentence("resume", event),
-    do: "#{event["agent"]} was resumed and went #{from(event)}to #{event["to"]}"
+    do: "#{event["agent"]} was resumed and went#{from(event)}#{to(event)}"
 
   defp sentence("idle", event) do
     "#{event["agent"]} does nothing more#{in_phase(event)}: " <>
@@ -383,43 +386,34 @@ defmodule Skein.Runtime.Agent do
   defp sentence("stop", event), do: "#{event["agent"]} finished#{in_phase(event)}"
 
   defp sentence("crash", event),
-    do: "#{event["agent"]} crashed#{in_phase(event)}: #{shorten(event["error"])}"
+    do: "#{event["agent"]} crashed#{in_phase(event)}#{because(event["error"])}"
 
-  defp from(%{"phase" => phase}) when phase != nil, do: "from #{phase} "
-  defp from(_on_start), do: ""
-  defp in_phase(%{"phase" => phase}) when phase != nil, do: " in #{phase}"
-  defp in_phase(_on_start), do: " in 'on start'"
+  # In a recording that a person wrote.
+  defp sentence("", event), do: "#{event["agent"]} did something"
+  defp sentence(method, event), do: "#{event["agent"]} did '#{method}'"
 
-  defp shorten(reason) do
-    if String.length(reason) > @longest_reason,
-      do: String.slice(reason, 0, @longest_reason) <> "...",
-      else: reason
+  defp from(%{"phase" => phase}) when phase != nil, do: " from #{phase}"
+  defp from(_on_start_or_not_said), do: ""
+  defp to(%{"to" => phase}) when phase != nil, do: " to #{phase}"
+  defp to(_not_said), do: " to another phase"
+  defp in_phase(%{"phase" => nil}), do: " in 'on start'"
+  defp in_phase(%{"phase" => phase}), do: " in #{phase}"
+  defp in_phase(_not_said), do: ""
+
+  defp because(nil), do: ""
+
+  # A person can write an error as a JSON object.
+  defp because(reason) do
+    text = Trace.error_text(reason)
+
+    if String.length(text) > @longest_reason,
+      do: ": #{String.slice(text, 0, @longest_reason)}...",
+      else: ": #{text}"
   end
 
-  defp describe_reason({:handler_failed, _handler, error}), do: describe_error(error)
-
-  defp describe_reason({reason, [_ | _] = stacktrace}), do: describe_crash(reason, stacktrace)
+  defp describe_reason({:handler_failed, _handler, error}), do: Trace.error_text(error)
+  defp describe_reason({reason, [_ | _] = stacktrace}), do: Trace.crash_text(reason, stacktrace)
   defp describe_reason(reason), do: inspect(reason)
-
-  defp describe_crash(reason, stacktrace) do
-    case Exception.normalize(:error, reason, stacktrace) do
-      # The error of a failed `!`.
-      %ErlangError{original: error} -> describe_error(error)
-      exception -> Exception.message(exception)
-    end
-  end
-
-  # An error of the program, with the names that the program uses.
-  defp describe_error(error), do: error |> JsonSchema.encode_for_log() |> describe_value()
-
-  defp describe_value(text) when is_binary(text), do: text
-
-  defp describe_value(value) do
-    case Jason.encode(value) do
-      {:ok, json} -> json
-      {:error, _not_text} -> inspect(value)
-    end
-  end
 
   # ------------------------------------------------------------------
   # Called from Elixir
@@ -531,6 +525,7 @@ defmodule Skein.Runtime.Agent do
       suspension: nil,
       instance_id: instance_id,
       agent_name: agent_name(module),
+      recorded_start: init[:recorded_start],
       starter: Map.get_lazy(init, :starter, &Run.context/0),
       pool: init[:pool]
     }
@@ -646,7 +641,7 @@ defmodule Skein.Runtime.Agent do
     error =
       case reason do
         {:handler_failed, _handler, _error} -> describe_reason(reason)
-        _raised -> describe_crash(reason, [])
+        _raised -> Trace.crash_text(reason, [])
       end
 
     step = %{phase: current_phase(data), outcome: :error, error: error}
@@ -667,17 +662,22 @@ defmodule Skein.Runtime.Agent do
         data.module.__start_handler__(data.args, data.state)
       catch
         kind, reason ->
-          log_start(data, started_at, describe_crash(reason, __STACKTRACE__))
+          log_start(data, started_at, Trace.crash_text(reason, __STACKTRACE__))
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
-    error = with {:value, {:error, error}} <- outcome, do: describe_error(error), else: (_ -> nil)
+    error =
+      with {:value, {:error, error}} <- outcome, do: Trace.error_text(error), else: (_ -> nil)
+
     log_start(data, started_at, error)
     after_handler(ended, :on_start, data)
   end
 
-  defp log_start(data, started_at, error),
-    do: log_start(data.module, data.instance_id, data.pool, data.starter, started_at, error)
+  defp log_start(data, started_at, error) do
+    log_start(data.module, data.instance_id, data.pool, data.starter, started_at, error)
+    outcome = if error, do: :error, else: :ok
+    Replay.compare(data.recorded_start, %{outcome: outcome, error: error})
+  end
 
   defp run_phase(phase, data) do
     Process.put(@phase, phase)

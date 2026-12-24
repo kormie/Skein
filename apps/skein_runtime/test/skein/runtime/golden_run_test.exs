@@ -95,6 +95,28 @@ defmodule Skein.Runtime.GoldenRunTest do
       ask("in front")!
     }
 
+    agent Clerk {
+      enum Phase { Look -> [] }
+      on start() -> { transition(Phase.Look) }
+      on phase(Phase.Look) -> {
+        let _found = tool.call(Search, { text: "cats" })!
+        stop()
+      }
+    }
+    fn clerk() -> String { Clerk.start()! }
+
+    fn translate(piece: String) -> Result[String, LlmError] { ask("translate ${piece}") }
+    fn pass_on(piece: String) -> Result[Int, HttpError] {
+      Ok(http.post("URL", { text: piece })?.status)
+    }
+    fn story(how: String) -> String {
+      match how {
+        "translated" -> llm.stream("m", "SYSTEM", "a story", &translate)!
+        "passed on" -> llm.stream("m", "SYSTEM", "a story", &pass_on)!
+        _ -> llm.stream("m", "SYSTEM", "a story")!
+      }
+    }
+
     fn search() -> String { tool.call(Search, { text: "cats" })!.found }
     fn fallback() -> String {
       match ask("FALLBACK") { Ok(answer) -> answer  Err(_) -> "sorry" }
@@ -121,6 +143,7 @@ defmodule Skein.Runtime.GoldenRunTest do
     end
 
     def chat(_model, _system, input), do: {:ok, "answer to " <> input}
+    def stream(_model, _system, _input), do: {:ok, ["Once ", "upon ", "a time"]}
   end
 
   setup do
@@ -142,11 +165,13 @@ defmodule Skein.Runtime.GoldenRunTest do
   end
 
   # The program, with other words in it.
-  defp compile!(changes \\ %{}) do
+  defp compile!(changes \\ %{}, program \\ @program) do
     source =
       %{"SYSTEM" => "Be kind.", "AMOUNT" => "5", "Phase.NEXT" => "Phase.Review"}
+      |> Map.merge(%{"URL" => "http://127.0.0.1:1/"})
+      |> Map.merge(%{"START" => "", "WORK" => "", "TASK" => ""})
       |> Map.merge(changes)
-      |> Enum.reduce(@program, fn {word, by}, source -> String.replace(source, word, by) end)
+      |> Enum.reduce(program, fn {word, by}, source -> String.replace(source, word, by) end)
 
     case Skein.Compiler.compile_string(source) do
       {:module, mod} ->
@@ -189,6 +214,17 @@ defmodule Skein.Runtime.GoldenRunTest do
       tries == 0 -> flunk("it did not happen in time")
       true -> Process.sleep(5) && eventually(fun, tries - 1)
     end
+  end
+
+  # A server on this computer that says yes to everything.
+  defp web_service do
+    plug = fn conn, _opts -> Plug.Conn.send_resp(conn, 200, "yes") end
+
+    server =
+      start_supervised!({Bandit, plug: plug, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+    {:ok, {_address, port}} = ThousandIsland.listener_info(server)
+    "http://127.0.0.1:#{port}/"
   end
 
   # A request that starts an agent, and an approval.
@@ -248,7 +284,10 @@ defmodule Skein.Runtime.GoldenRunTest do
       changed = compile!(%{~s|suspend("Pay | => ~s|suspend("Refund |})
 
       message = difference(trace, fn -> changed.refund("t-1") end)
-      assert message =~ "has another reason than in the recording"
+
+      assert message =~
+               ~r/^Refund suspended in Review \(id \w+\), with another reason than in the/
+
       assert message =~ ~s(now:      "Refund )
     end
 
@@ -330,6 +369,110 @@ defmodule Skein.Runtime.GoldenRunTest do
     end
   end
 
+  describe "a stream in a golden test" do
+    test "comes in the recorded pieces, also when each of them causes a call" do
+      mod = compile!(%{"URL" => web_service()})
+
+      for how <- ["translated", "passed on", "alone"] do
+        EventStore.clear()
+        Llm.set_backend(Echo)
+        assert mod.story(how) == "Once upon a time"
+        trace = recorded()
+        assert %{"method" => "stream", "response" => ["Once " | _]} = hd(trace)
+        assert replay(trace, fn -> mod.story(how) end) == "Once upon a time"
+      end
+    end
+
+    test "fails the test when a piece causes another call" do
+      mod = compile!()
+      mod.story("translated")
+      changed = compile!(%{"translate ${piece}" => "please translate ${piece}"})
+      message = difference(recorded(), fn -> changed.story("translated") end)
+      assert message =~ ~s(recorded: "translate Once "\n  now:      "please translate Once ")
+    end
+  end
+
+  describe "a crash in a golden test" do
+    test "of a tool happens again, and takes the agent down for the same reason" do
+      Llm.set_backend(Skein.Runtime.Llm.FailingBackend)
+      mod = compile!()
+      id = mod.clerk()
+      eventually(fn -> EventStore.count(kind: :agent, method: :crash) == 1 end)
+      trace = recorded()
+
+      assert %{"error" => reason} = Enum.find(trace, &(&1["kind"] == "tool"))
+      assert %{"type" => "ProviderError", "code" => "500"} = Jason.decode!(reason)
+      assert %{"error" => ^reason} = Enum.find(trace, &(&1["method"] == "crash"))
+
+      assert replay(trace, fn -> mod.clerk() end) == id
+      # The body of the test crashes there too.
+      assert_raise RuntimeError, reason, fn ->
+        replay(for(%{"kind" => "tool"} = event <- trace, do: Map.delete(event, "by")), fn ->
+          mod.search()
+        end)
+      end
+    end
+
+    # The agent does not start, the agent crashes, and the task crashes.
+    @crashes """
+    module Crashes {
+      capability process.spawn
+      agent Worker {
+        enum Phase { Work -> [] }
+        on start() -> { START transition(Phase.Work) }
+        on phase(Phase.Work) -> { WORK stop() }
+      }
+      fn task() -> Result[String, String] { TASK Ok("done") }
+      fn go() -> String {
+        let _task = process.spawn("the task", &task)!
+        match Worker.start() { Ok(id) -> id  Err(why) -> why }
+      }
+    }
+    """
+
+    test "for another reason is a difference, and so is one that did not happen before" do
+      crash = &~s|let _x = Int.parse("#{&1}")!|
+
+      for {place, what} <- [
+            {"START", "Worker did not start"},
+            {"WORK", "Worker crashed in Work"},
+            {"TASK", ~s(the task "the task" crashed)}
+          ] do
+        program = fn text -> compile!(%{place => text}, @crashes) end
+
+        traces =
+          for text <- [crash.("one"), crash.("two"), ""] do
+            EventStore.clear()
+            program.(text).go()
+
+            eventually(fn ->
+              Replay.unfinished(EventStore.snapshot()) -- ["what started the run"] == []
+            end)
+
+            trace = recorded()
+            replay(trace, fn -> program.(text).go() end)
+            trace
+          end
+
+        [one, two, fine] = traces
+
+        message = crash_difference(one, fn -> program.(crash.("two")).go() end)
+        assert message =~ ~r/^#{what}( \(id \w+\))?, with another error than in the recording/
+        assert message =~ ~s(recorded: "invalid integer: one")
+        assert message =~ ~s(now:      "invalid integer: two")
+
+        assert crash_difference(two, fn -> program.("").go() end) =~ "recorded: #{what}: invalid"
+
+        assert crash_difference(fine, fn -> program.(crash.("one")).go() end) =~
+                 "now:      #{what}: invalid"
+      end
+    end
+
+    # Here OTP does report a crash: that of the program.
+    defp crash_difference(trace, body),
+      do: assert_raise(ReplayError, fn -> replay(trace, body) end).message
+  end
+
   describe "a program that is not the recorded one" do
     test "cannot hide it behind its own error handling" do
       mod = compile!()
@@ -388,6 +531,53 @@ defmodule Skein.Runtime.GoldenRunTest do
       message = difference(trace, fn -> post.(%{amount: 50, to: "Ada"}) end)
       assert message =~ "http.post #{url} has another request body than in the recording"
       assert message =~ ~s(now:      {"amount":50,"to":"Ada"})
+    end
+  end
+
+  describe "a mistake in a recording" do
+    test "fails the test and says what it is, also in a task or an agent" do
+      mod = compile!()
+      {:ok, 200, _, _} = Handler.dispatch(mod, :post, "/both", %{}, "")
+      eventually(fn -> EventStore.count(kind: :process, method: :run) == 1 end)
+      in_task = recorded()
+      EventStore.clear()
+      {_id, _paid, in_agent} = record_refund(mod)
+
+      for {trace, run} <- [
+            {in_task, &mod.both/0},
+            {in_agent, fn -> mod.refund("t-1") end}
+          ],
+          {broken, reason} <- [
+            {%{}, "has no 'response' and no 'error'"},
+            {%{"error" => %{"type" => "Sulks"}}, "does not have the form of LlmError"}
+          ] do
+        break = fn
+          %{"kind" => "llm", "by" => _} = event ->
+            event |> Map.delete("response") |> Map.merge(broken)
+
+          event ->
+            event
+        end
+
+        message = difference(Enum.map(trace, break), run)
+        assert message =~ ~r/^The record.*llm.chat with model 'm' #{reason}/
+      end
+    end
+
+    test "in the answer to a request" do
+      message =
+        difference([%{"kind" => "http", "response_body" => "hi"}], fn ->
+          Http.get("http://127.0.0.1:1/x", [%{kind: "http.out", params: []}])
+        end)
+
+      assert message ==
+               "The recording of http.get http://127.0.0.1:1/x has a 'response_body' and no 'status'."
+    end
+
+    test "in an identifier" do
+      mod = compile!()
+      message = difference([%{"kind" => "uuid"}], fn -> mod.stamps() end)
+      assert message == "The recording of uuid.new has no 'value'."
     end
   end
 

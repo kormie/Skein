@@ -69,7 +69,6 @@ defmodule Skein.Runtime.Http do
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.LiveEffectError
   alias Skein.Runtime.Replay
-  alias Skein.Runtime.ReplayError
   alias Skein.Runtime.TestPolicy
   alias Skein.Runtime.Trace
 
@@ -362,9 +361,10 @@ defmodule Skein.Runtime.Http do
 
   # Written by a person: without this, the body would look like no answer at all.
   defp recorded_result(request, %{"response_body" => body}) when body != nil do
-    raise ReplayError,
-          "The recording of http.#{request.method} #{request.url} has a 'response_body' " <>
-            "and no 'status'."
+    Replay.fail(
+      "The recording of http.#{request.method} #{request.url} has a 'response_body' " <>
+        "and no 'status'."
+    )
   end
 
   defp recorded_result(_request, recorded), do: {:error, recorded_error(recorded)}

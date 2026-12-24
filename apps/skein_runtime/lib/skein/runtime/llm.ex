@@ -102,22 +102,24 @@ defmodule Skein.Runtime.Llm do
     backend = resolve_backend(model)
     span = Map.merge(%{kind: :llm, method: :stream, model: model}, backend_span_meta(backend))
 
-    with_enriched_span(span, asked(system, input), fn ->
-      case check_model_capability(model, capabilities) do
-        :ok ->
-          case call_stream(backend, model, system, input, on_chunk) do
-            {:ok, chunks} when is_list(chunks) ->
-              Enum.each(chunks, on_chunk)
-              {:ok, Enum.join(chunks, "")}
+    answer =
+      with_enriched_span(span, asked(system, input), fn ->
+        case check_model_capability(model, capabilities) do
+          :ok ->
+            with {:ok, chunks} <- call_stream(backend, model, system, input),
+                 do: {:ok, chunks, :chunks}
 
-            {:error, _} = error ->
-              error
-          end
+          {:error, reason} ->
+            {:not_sent, Error.capability_error(reason)}
+        end
+      end)
 
-        {:error, reason} ->
-          {:not_sent, Error.capability_error(reason)}
-      end
-    end)
+    # The event of this call is written by now. `on_chunk` can make calls of its own, and a
+    # golden test needs the events in the order of the calls.
+    with {:ok, chunks} <- answer do
+      Enum.each(chunks, on_chunk)
+      {:ok, Enum.join(chunks)}
+    end
     |> Error.to_abi_result()
   end
 
@@ -275,11 +277,11 @@ defmodule Skein.Runtime.Llm do
   end
 
   # Call stream on the backend, handling both module and {module, config} tuple backends
-  defp call_stream({module, config}, model, system, input, _on_chunk) do
+  defp call_stream({module, config}, model, system, input) do
     module.stream(model, system, input, config)
   end
 
-  defp call_stream(module, model, system, input, _on_chunk) when is_atom(module) do
+  defp call_stream(module, model, system, input) when is_atom(module) do
     module.stream(model, system, input)
   end
 
@@ -459,7 +461,7 @@ defmodule Skein.Runtime.Llm do
           Map.merge(span_meta, %{
             duration_us: duration,
             outcome: :error,
-            error: Exception.message(exception)
+            error: Trace.crash_text(exception, __STACKTRACE__)
           })
 
         Trace.record_span(span)
@@ -497,6 +499,12 @@ defmodule Skein.Runtime.Llm do
   defp extract_result_meta({:ok, decoded, {:json, json}}, _truncate) do
     response = if is_binary(json), do: Jason.encode!(json), else: json
     {:ok, {:ok, decoded}, %{response: response}}
+  end
+
+  # The pieces of a streamed answer, as the program gets them.
+  defp extract_result_meta({:ok, chunks, :chunks}, truncate) do
+    text = Enum.join(chunks)
+    {:ok, {:ok, chunks}, %{output: Response.truncate(text, truncate), response: chunks}}
   end
 
   # json method returns {parsed, response} as a 3-tuple

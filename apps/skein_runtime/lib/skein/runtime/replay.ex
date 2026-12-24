@@ -10,7 +10,7 @@ defmodule Skein.Runtime.Replay do
   | `http`, `llm`, `tool` | compares the call with the recorded one, and gives the recorded answer |
   | `uuid`, `instant` | gives the recorded value |
   | `agent` | an agent starts with the recorded id, and must go the recorded way |
-  | `process` | a task that was spawned with work gets the recorded id |
+  | `process` | a task that was spawned with work gets the recorded id, and must end as it did |
 
   Everything else works as in any other test. The store and the memory are empty when
   the test starts, and events and messages go where they always go.
@@ -37,6 +37,7 @@ defmodule Skein.Runtime.Replay do
   alias Skein.Runtime.Http
   alias Skein.Runtime.JsonSchema
   alias Skein.Runtime.ReplayError
+  alias Skein.Runtime.Trace
 
   # {the table with what is left of the recording, the agent or task that we are}
   @replay :skein_replay
@@ -53,13 +54,16 @@ defmodule Skein.Runtime.Replay do
     "uuid" => ~w(value),
     "instant" => ~w(value),
     "agent" => ~w(method agent instance_id phase to reason error outcome),
-    "process" => ~w(method task instance_id)
+    "process" => ~w(method task instance_id error outcome)
   }
+
+  # Of these, the ones that need not be text.
+  @any_json ~w(request_body status response_body response_headers input response error value)
 
   # A difference is reported in this order: first another call, then the same call
   # with something else in it.
-  @which_call ~w(agent method model name url task phase to)
-  @what_with ~w(system input request_body reason)
+  @which_call ~w(agent method model name url task phase to outcome)
+  @what_with ~w(system input request_body reason error)
 
   # A test need not use up the identifiers and times.
   @must_be_used ~w(http llm tool agent process)
@@ -76,7 +80,8 @@ defmodule Skein.Runtime.Replay do
   def load_trace(path) do
     with {:ok, contents} <- File.read(path),
          {:ok, events} <- Jason.decode(contents),
-         true <- is_list(events) and Enum.all?(events, &is_map/1) do
+         true <- is_list(events) and Enum.all?(events, &is_map/1),
+         nil <- events |> Enum.with_index(1) |> Enum.find_value(&mistake/1) do
       events
     else
       {:error, :enoent} ->
@@ -91,8 +96,20 @@ defmodule Skein.Runtime.Replay do
 
       false ->
         raise "The recording #{path} must be a JSON array with one object for each event"
+
+      mistake ->
+        raise "The recording #{path} has a mistake: #{mistake}"
     end
   end
+
+  # A person can write a recording.
+  defp mistake({%{"kind" => kind} = event, position}) when is_binary(kind) do
+    text = Map.get(@fields, kind, []) -- @any_json
+    field = Enum.find(["by" | text], &(event[&1] != nil and not is_binary(event[&1])))
+    if field, do: "the '#{field}' of event #{position} is not text"
+  end
+
+  defp mistake({_event, position}), do: "event #{position} does not say which 'kind' it is"
 
   @doc """
   What a golden test needs of the events of one run, oldest first.
@@ -238,16 +255,43 @@ defmodule Skein.Runtime.Replay do
 
       case :ets.lookup(table, queue) do
         [{_queue, [{event, _index} | rest]}] ->
-          if field = Enum.find(@which_call ++ @what_with, &differs?(&1, event, call)),
-            do: different(table, where(kind) <> describe_difference(field, event, call))
-
+          compare(event, call)
           :ets.insert(table, {queue, rest})
           {:ok, event}
 
         _used_up ->
-          different(table, where(kind) <> no_more(call))
+          fail(where(call) <> no_more(call))
       end
     end
+  end
+
+  @doc """
+  Raises `Skein.Runtime.ReplayError` if one of these fields differs from the recorded
+  event. `next_event/2` compares what is known when a call begins. This is for what is
+  known only when it ends. Outside a golden test the event is `nil`.
+  """
+  @spec compare(map() | nil, map()) :: :ok
+  def compare(nil, _fields), do: :ok
+
+  def compare(event, fields) do
+    now = with_string_keys(fields)
+
+    if field = Enum.find(@which_call ++ @what_with, &differs?(&1, event, now)),
+      do: fail(where(event) <> describe_difference(field, event, Map.merge(event, now))),
+      else: :ok
+  end
+
+  @doc """
+  Fails the golden test with this message.
+
+  An agent or a task ends with the error that this raises, and nobody would hear of it. So
+  the message is also kept for `with_replay/2`. Only the first one is: the others can
+  follow from it.
+  """
+  @spec fail(String.t()) :: no_return()
+  def fail(message) do
+    with {table, _by} <- context(), do: :ets.insert_new(table, {:difference, message})
+    raise ReplayError, message
   end
 
   @doc """
@@ -275,8 +319,7 @@ defmodule Skein.Runtime.Replay do
   defp replayed?(%{"kind" => "tool", "method" => method}), do: method == "call"
   defp replayed?(%{"kind" => "agent", "method" => "resume", "outcome" => "error"}), do: false
   # A task without work has nothing to replay.
-  defp replayed?(%{"kind" => "process"} = event),
-    do: event["method"] == "spawn" and event["instance_id"] != nil
+  defp replayed?(%{"kind" => "process"} = event), do: event["instance_id"] != nil
 
   defp replayed?(%{"kind" => kind}), do: is_map_key(@fields, kind)
   defp replayed?(_event), do: false
@@ -295,39 +338,39 @@ defmodule Skein.Runtime.Replay do
   defp response(%{"kind" => "llm"} = event), do: {:error, error(event, "LlmError")}
   defp response(%{"kind" => "tool"} = event), do: {:error, error(event, "ToolError")}
   defp response(%{"kind" => kind, "value" => value}) when kind in ~w(uuid instant), do: value
+
+  defp response(%{"kind" => kind} = event) when kind in ~w(uuid instant),
+    do: fail("The recording of #{describe(event)} has no 'value'.")
+
   defp response(event), do: event
 
-  # The error that the program got, as its own value.
+  # Text is not an error that the program got: the call crashed, and crashes again.
+  defp error(%{"error" => crash}, _enum) when is_binary(crash), do: raise(crash)
+
   defp error(%{"error" => json} = event, enum) do
     case JsonSchema.decode(json, JsonSchema.effect_error(enum)) do
       {:ok, error} ->
         error
 
       {:error, violations} ->
-        raise ReplayError,
-              "The recorded error of #{describe(event)} is not an #{enum}: " <>
-                Enum.join(violations, "; ")
+        fail(
+          "The recorded error of #{describe(event)} does not have the form of " <>
+            "#{enum}: #{Enum.join(violations, "; ")}"
+        )
     end
   end
 
-  defp error(event, _enum) do
-    raise ReplayError, "The recording of #{describe(event)} has no 'response' and no 'error'."
-  end
+  defp error(event, _enum),
+    do: fail("The recording of #{describe(event)} has no 'response' and no 'error'.")
 
   # ------------------------------------------------------------------
   # Differences
   # ------------------------------------------------------------------
 
-  # Only the first one is kept: the others can follow from it.
-  defp different(table, message) do
-    :ets.insert_new(table, {:difference, message})
-    raise ReplayError, message
-  end
-
   # An event of an agent has its name already.
-  defp where(kind) do
+  defp where(%{"kind" => kind}) do
     agent = Process.get(:skein_agent_name)
-    if agent && kind != :agent, do: "In #{agent}: ", else: ""
+    if agent && kind != "agent", do: "In #{agent}: ", else: ""
   end
 
   defp no_more(call) do
@@ -373,6 +416,9 @@ defmodule Skein.Runtime.Replay do
   defp same?("url", recorded, now), do: Http.encode_url(recorded) == now
   defp same?(_field, recorded, now), do: text(recorded) == text(now)
 
+  # A GET has no body.
+  defp text(nil), do: ""
+
   # The keys of a JSON object can come in another order each time the program is
   # started. Read and written again, they are in the same order.
   defp text(value) when is_binary(value),
@@ -387,8 +433,11 @@ defmodule Skein.Runtime.Replay do
 
   defp describe_difference(field, event, call) when field in @what_with do
     {recorded, now} = excerpts(text(event[field]), text(call[field]))
-    field = if field == "system", do: "system prompt", else: String.replace(field, "_", " ")
-    differs("#{describe(call)} has another #{field} than in the recording", recorded, now)
+    name = if field == "system", do: "system prompt", else: String.replace(field, "_", " ")
+    # The reason is part of the description of a step, and comes below.
+    has = if field in ~w(reason error), do: ", with", else: " has"
+    what = "#{call |> Map.delete(field) |> describe()}#{has} another #{name}"
+    differs("#{what} than in the recording", recorded, now)
   end
 
   defp describe_difference(_field, event, call),
@@ -435,16 +484,30 @@ defmodule Skein.Runtime.Replay do
 
   defp json?(text), do: match?({:ok, json} when is_map(json) or is_list(json), Jason.decode(text))
 
-  defp describe(%{"kind" => "http"} = event), do: "http.#{method(event)} #{event["url"]}"
+  # What a person left out of a recording is left out here.
+  defp describe(%{"kind" => "http"} = event), do: called(event, event["url"])
 
   defp describe(%{"kind" => "llm"} = event),
-    do: "llm.#{method(event)} with model '#{event["model"]}'"
+    do: called(event, event["model"] && "with model '#{event["model"]}'")
 
-  defp describe(%{"kind" => "tool"} = event), do: "tool.call of '#{event["name"]}'"
-  defp describe(%{"kind" => "process"} = event), do: ~s(process.spawn of "#{event["task"]}")
+  defp describe(%{"kind" => "tool"} = event),
+    do: called(%{event | "method" => "call"}, event["name"] && "of '#{event["name"]}'")
+
+  defp describe(%{"kind" => "process", "method" => "run"} = event) do
+    task = if event["task"], do: ~s(the task "#{event["task"]}"), else: "a task"
+    error = if event["error"], do: ": #{Trace.error_text(event["error"])}"
+    if event["outcome"] == "error", do: "#{task} crashed#{error}", else: "#{task} ended"
+  end
+
+  defp describe(%{"kind" => "process"} = event),
+    do: called(event, event["task"] && ~s(of "#{event["task"]}"))
+
   defp describe(%{"kind" => "uuid"}), do: "uuid.new"
   defp describe(%{"kind" => "instant"}), do: "instant.now"
   defp describe(%{"kind" => "agent"} = event), do: Agent.describe_event(event)
 
-  defp method(event), do: String.downcase(event["method"])
+  defp called(event, with_what) do
+    call = "#{event["kind"]}.#{String.downcase(event["method"] || "*")}"
+    if with_what, do: "#{call} #{with_what}", else: call
+  end
 end

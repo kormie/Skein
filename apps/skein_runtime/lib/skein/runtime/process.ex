@@ -138,6 +138,7 @@ defmodule Skein.Runtime.Process do
     case Capability.check_scoped("process.spawn", pool, capabilities) do
       :ok ->
         ensure_started()
+        # In a golden test a task has the id that it had in the recording.
         id = recorded_id(task_name) || Run.new_id()
         span = %{kind: :process, method: :spawn, task: task_name, pool: pool, instance_id: id}
 
@@ -147,7 +148,7 @@ defmodule Skein.Runtime.Process do
           SpawnContext.bind_part(
             fn ->
               try do
-                run_task(~s(task "#{task_name}"), %{span | method: :run}, fun)
+                run_part(~s(task "#{task_name}"), %{span | method: :run}, fun)
               rescue
                 # The golden test says what differs, and OTP reports no crash next to it.
                 error in ReplayError -> exit({:shutdown, error})
@@ -192,7 +193,18 @@ defmodule Skein.Runtime.Process do
   def run_task(name, span, work),
     do: Trace.with_span(span, fn -> HandlerError.check!(work.(), name) end)
 
-  # In a golden test a task has the id that it had in the recording.
+  # In a golden test, the task must end as it did in the recording.
+  defp run_part(name, span, work) do
+    run_task(name, span, work)
+  rescue
+    error ->
+      reason = Trace.crash_text(error, __STACKTRACE__)
+      Replay.next_event(:process, Map.merge(span, %{outcome: :error, error: reason}))
+      reraise error, __STACKTRACE__
+  else
+    _result -> Replay.next_event(:process, Map.put(span, :outcome, :ok))
+  end
+
   defp recorded_id(task_name) do
     with {:ok, spawned} <- Replay.next_event(:process, %{method: :spawn, task: task_name}),
          do: spawned["instance_id"],

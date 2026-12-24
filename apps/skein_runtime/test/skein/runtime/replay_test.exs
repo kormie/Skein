@@ -3,6 +3,7 @@ defmodule Skein.Runtime.ReplayTest do
   Tests for the Skein replay engine used by golden trace tests.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Skein.Runtime.Replay
   alias Skein.Runtime.ReplayError
@@ -79,6 +80,117 @@ defmodule Skein.Runtime.ReplayTest do
         error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
         assert error.message =~ "must be a JSON array with one object for each event"
       end
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # A recording that a person wrote or shortened
+  # ------------------------------------------------------------------
+
+  describe "load_trace/1 with a recording that a person wrote" do
+    test "names the event that has a mistake", %{tmp_dir: tmp} do
+      path = Path.join(tmp, "by_hand.json")
+
+      for {event, mistake} <- [
+            {%{url: 5}, "event 2 does not say which 'kind' it is"},
+            {%{kind: "http", url: 5}, "the 'url' of event 2 is not text"},
+            {%{kind: "llm", by: 1}, "the 'by' of event 2 is not text"},
+            {%{kind: "agent", method: true}, "the 'method' of event 2 is not text"}
+          ] do
+        File.write!(path, Jason.encode!([%{kind: "uuid", value: "u"}, event]))
+        error = assert_raise RuntimeError, fn -> Replay.load_trace(path) end
+        assert error.message == "The recording #{path} has a mistake: #{mistake}"
+      end
+    end
+
+    test "takes any JSON where the program can have any" do
+      for event <- [
+            %{"kind" => "tool", "input" => %{"a" => 1}, "error" => %{"type" => "NotFound"}},
+            %{"kind" => "http", "request_body" => [1], "status" => 200, "method" => nil},
+            %{"kind" => "agent", "method" => "crash", "error" => %{"type" => "Closed"}},
+            %{"kind" => "handler", "url" => 5}
+          ] do
+        path = Path.join(@tmp_dir, "any.json")
+        File.write!(path, Jason.encode!([event]))
+        assert Replay.load_trace(path) == [event]
+      end
+    end
+  end
+
+  # One of each kind, with every field that a recording can have.
+  @whole [
+    %{
+      "kind" => "http",
+      "method" => "post",
+      "url" => "https://x.test/a",
+      "request_body" => "b",
+      "status" => 200,
+      "response_body" => "c"
+    },
+    %{
+      "kind" => "llm",
+      "method" => "chat",
+      "model" => "m",
+      "system" => "s",
+      "input" => "i",
+      "response" => "r"
+    },
+    %{
+      "kind" => "tool",
+      "method" => "call",
+      "name" => "Find",
+      "input" => %{"a" => 1},
+      "response" => %{"b" => 2}
+    },
+    %{"kind" => "process", "method" => "spawn", "task" => "t", "instance_id" => "t1"},
+    %{
+      "kind" => "process",
+      "method" => "run",
+      "task" => "t",
+      "instance_id" => "t1",
+      "outcome" => "error",
+      "error" => "e"
+    }
+    | for method <- ~w(start transition suspend resume idle stop crash) do
+        %{
+          "kind" => "agent",
+          "method" => method,
+          "agent" => "A",
+          "instance_id" => "a1",
+          "phase" => "P",
+          "to" => "Q",
+          "reason" => "r",
+          "outcome" => if(method in ~w(start crash), do: "error", else: "ok"),
+          "error" => if(method in ~w(start crash), do: %{"type" => "Closed"})
+        }
+      end
+  ]
+
+  # Of these a recording can have only one form.
+  @needed %{"tool" => ~w(method), "process" => ~w(method instance_id)}
+
+  property "a difference is told in words, whatever a person left out of the recording" do
+    check all(
+            event <- member_of(@whole),
+            optional = Map.keys(event) -- ["kind" | Map.get(@needed, event["kind"], [])],
+            left_out <- list_of(member_of(optional), max_length: length(optional)),
+            compared <- member_of([nil | optional])
+          ) do
+      recorded = Map.drop(event, left_out)
+      # The program does nothing, or the same call with one thing changed.
+      now = if compared, do: Map.put(event, compared, "other")
+
+      error =
+        assert_raise ReplayError, fn ->
+          Replay.with_replay([recorded], fn ->
+            if now, do: Replay.next_event(String.to_atom(event["kind"]), now)
+            # Where the changed field is not compared, there is no difference yet.
+            if now, do: Replay.next_event(String.to_atom(event["kind"]), now)
+          end)
+        end
+
+      refute error.message =~ ~r/function clause|nil|null|''|""|  +(of|with)/
+      assert error.message =~ "skein trace --golden"
     end
   end
 
