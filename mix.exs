@@ -91,11 +91,10 @@ defmodule Skein.MixProject do
     ]
   end
 
-  # The aliases route through Skein.CLI.Main.dispatch/1 — the same
-  # printing and exit-code path as the standalone binary — so failures
-  # are reported and exit non-zero instead of being silently discarded
-  # (issue #198). The trailing `--` hands every argument to Skein: without it
-  # `mix run` reads leading flags such as --help or --last as its own.
+  # The aliases use Skein.CLI.Main.dispatch/1, as the standalone binary does, so
+  # they print the same and have the same exit codes. The trailing `--` hands every
+  # argument to Skein: without it `mix run` reads leading flags such as --help or
+  # --last as its own.
   defp aliases do
     [
       "skein.compile": ["run -e 'Skein.CLI.Main.dispatch([\"compile\" | System.argv()])' --"],
@@ -104,8 +103,8 @@ defmodule Skein.MixProject do
       "skein.test": ["run -e 'Skein.CLI.Main.dispatch([\"test\" | System.argv()])' --"],
       "skein.run": ["run -e 'Skein.CLI.Main.dispatch([\"run\" | System.argv()])' --"],
       "skein.trace": ["run -e 'Skein.CLI.Main.dispatch([\"trace\" | System.argv()])' --"],
-      # Dev/release tooling, not part of the frozen `skein` CLI surface:
-      # the agent-writability benchmark (#320), replay mode by default.
+      # For work on Skein itself, so it is not a command of `skein`. It replays
+      # recorded answers unless it gets `-- --live`.
       "skein.bench": ["run -e 'Skein.CLI.Bench.main(System.argv())'"],
       docs: ["docs"]
     ]

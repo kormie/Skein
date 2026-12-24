@@ -17,8 +17,8 @@ name: Release
 # Why workflow_call instead of letting the pushed tag trigger build.yml: a tag
 # pushed with the default GITHUB_TOKEN does NOT trigger other workflows, so
 # build.yml's `tags: ["v*"]` trigger would never fire. Calling it directly keeps
-# everything in-repo with no long-lived PAT. (Manually pushing a `v*` tag still
-# triggers build.yml the old way — that path is unchanged.)
+# everything in-repo with no long-lived PAT. (A `v*` tag that a person pushes does
+# trigger build.yml.)
 
 on:
   workflow_run:
