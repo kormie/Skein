@@ -255,7 +255,7 @@ Result.is_ok(r)            -- true
 
 ## Uuid
 
-UUID parsing and formatting (v4). Generating a UUID is nondeterministic, so it is
+UUID parsing and formatting, of any version. Generating one (v4) is nondeterministic, so it is
 the capability-gated `uuid.new()` **effect** (requires `capability uuid`), not a
 stdlib function — see the Effects reference.
 

@@ -541,6 +541,14 @@
   longer than 1,000,000,000,000 milliseconds (about 31 years). Before, the call crashed. The shortest interval is
   1 millisecond.
 - **Fixed:** `Uuid.parse` gives an `Err` for a text that ends in a line break.
+- **Errors know more habits from other languages.** `{:ok, n}`, `[first | rest]`, `<>`, `++`, `::`,
+  `x => ...`, `fn x -> ... end`, `String?`, `r.json()`, `order.tags.length()`, `Instant.now()` and
+  `IO.puts(...)` get a hint that says what Skein has instead. So do `return` and `raise` in an arm of
+  a `match`, `case` and `switch`, a value without its `Ok(...)`, and a function that is still empty.
+  `"${name || ""}"` is no longer an unterminated text, with an edit that put a `}` into the answer.
+  `Staus.Open` is an unknown enum, and `id` is never changed to `ids` by an exact edit.
+- **New errors:** a `!` or `?` after `trace.annotate(...)` or `idempotent(...)`, which used to compile
+  and crash, is an `E0022` or `E0023`. A message without a field `body` tells `msg.json[T]()` so.
 
 ## v1.0.0-rc.5 (2026-07-02)
 

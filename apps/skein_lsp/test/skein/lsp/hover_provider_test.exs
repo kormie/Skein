@@ -46,7 +46,7 @@ defmodule Skein.Lsp.HoverProviderTest do
 
       assert hover != nil
       assert String.contains?(hover.contents.value, "Int")
-      assert String.contains?(hover.contents.value, "64-bit")
+      assert String.contains?(hover.contents.value, "of any size")
     end
 
     test "says that a Duration is in seconds" do

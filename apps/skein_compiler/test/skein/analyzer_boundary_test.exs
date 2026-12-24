@@ -44,8 +44,9 @@ defmodule Skein.AnalyzerBoundaryTest do
       assert error.severity == :error
       assert error.message =~ "Int"
       assert error.message =~ "cannot be verified"
-      assert error.fix_hint != nil
-      assert error.fix_code != nil
+      assert error.fix_hint =~ "A response has no type"
+      # There is no value to convert
+      assert error.fix_code == nil
     end
 
     test "a value without a type because of another error has only that error" do

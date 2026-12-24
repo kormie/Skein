@@ -982,11 +982,11 @@ element of a list with the functions of §5.4.
 
 | Type | Description | JSON Schema |
 |------|-------------|-------------|
-| `Int` | 64-bit integer | `{"type": "integer"}` |
+| `Int` | Integer of any size | `{"type": "integer"}` |
 | `Float` | 64-bit float | `{"type": "number"}` |
 | `String` | UTF-8 string | `{"type": "string"}` |
 | `Bool` | true/false | `{"type": "boolean"}` |
-| `Uuid` | UUID v4 | `{"type": "string", "format": "uuid"}` |
+| `Uuid` | UUID of any version | `{"type": "string", "format": "uuid"}` |
 | `Instant` | UTC timestamp | `{"type": "string", "format": "date-time"}` |
 | `Duration` | Time span | `{"type": "string", "format": "duration"}` |
 | `Email` | Email address | `{"type": "string", "format": "email"}` |
@@ -1039,7 +1039,7 @@ is an error (`E0025`), and so are two annotations of a field that do not agree:
 11. Records are **total**: every declared field exists at runtime. An absent `Option` field is `None` and a present one is `Some(value)` — identically for nominal construction, `req.json[T]`/`llm.json[T]` decode, store round-trips, and tool outputs, so `Some`/`None` matches behave the same wherever the record came from. As JSON, `Some(v)` is the bare `v` and a `None` field is left out (§4.4).
 12. A tool `implement` body must evaluate to `Result[output, error]` — the runtime invokes it and matches on `Ok`/`Err`, so a bare value is `E0020`. `Ok({ ... })` inside an implement body constructs the tool's declared output and is checked field-by-field against the `output { ... }` shape (unknown fields, missing required fields, and per-field type mismatches are `E0020`; a present `Option` field takes the bare inner value, as in rule 11). If a variable or a function makes the value in the `Ok`, its type is compared with the `output` block by the rules for the input of a call (§6.5): a record may have more fields, for example.
 13. A scenario `implement` provider must match its capability's provider contract exactly — `uuid`: `implement() -> Uuid`, `instant`: `implement() -> Instant`, `http.out`: `implement(req: HttpRequest) -> Result[HttpResponse, HttpError]`, `model`: `implement(req: LlmRequest) -> Result[LlmResponse, LlmError]`; any other signature, or an `implement` under a capability with no provider contract, is `E0038`. The provider body is fully type-checked against the declared return type (`E0020`). Purity of pure contexts (`test` bodies and providers, `E0029`) is transitive through local fn calls and `&fn` references.
-14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before the dot of a call (`repond.json(...)`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum or a tool used as a value (`"Shop.Price"` is the text that a variable can hold for `tool.call`), an effect or a stdlib function without its call (`uuid.new`, `&http.get`: to pass one on, call it in a fn and pass `&name`; `&String.upcase` and `&tool.call` are no names of a fn, so they are `E0001`), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
+14. Every unresolved reference is an error **at the site itself**: an unknown identifier, an unknown `&fn` reference, a call to an undeclared fn, an unknown name before a dot (`repond.json(...)`, `Staus.Open`), and an unknown function of an effect, a store table, a standard library module or `respond` are all `E0010`; a bare fn name used as a value (`&name` is the one reference form), a variant with data used as a value without it (`Ok`, `Order.Paid`: they must be called), the name of an enum or a tool used as a value (`"Shop.Price"` is the text that a variable can hold for `tool.call`), an effect or a stdlib function without its call (`uuid.new`, `&http.get`: to pass one on, call it in a fn and pass `&name`; `&String.upcase` and `&tool.call` are no names of a fn, so they are `E0001`), calling a non-function value, and calling `x.name(...)` when `x` is a value or a type (`text.length()`: a value has no functions of its own, so this is `String.length(text)`) are `E0020`. What a handler gets is the one exception, for `req.json[T]()` and `msg.json[T]()`. Calling a fn-typed binding (`let g = &f` then `g(...)`) is legal and checked like a local call (arity and argument types). The purpose of this rule: **a program that the compiler accepts always becomes a BEAM module that loads**.
 
 ### 4.4 Values as JSON
 
@@ -1626,8 +1626,8 @@ declare is an error (`E0030`). When the call runs, the phase that suspended must
 have an arrow to it: a person has to follow the phase graph like the agent itself.
 An agent that `on start` suspended can go to any of its phases. It is an `Err`,
 with a reason, if the arrow is missing, if the agent is not suspended, or if no
-agent with this id is running, because it has finished or the service was
-restarted.
+agent with this id is running, because it has finished or crashed, or the service
+was restarted.
 
 **In the event log** (§6.10) is the whole life of an agent: the start, each change of
 phase, each `suspend` with its reason, each resume, and the end, or the crash with its
@@ -1825,7 +1825,7 @@ with the phases that are allowed, and the wider arrow is only in `fix_code`.
 | E0001 | Syntax | error | Unexpected token. Also text after the end of the module or agent (§3.1), a part that a declaration has once and that is there twice, `${...}` in a text that has to be fixed, such as a route, `json[T]` without the `()` of a call, a step of a pipe that is not a call, a `[` directly behind a value (§3.12), and an arrow in an enum that is not the `enum Phase` of an agent |
 | E0002 | Syntax | error | Invalid string: unterminated string literal (reported at the first string that is still open at the end of its line), an expression inside `${...}` interpolation (only an identifier with optional dot access is allowed), an empty interpolation (`${}`), or an unterminated interpolation |
 | E0003 | Syntax | error | Invalid number literal (e.g. underscore grouping in a float: `1_000.5`) |
-| E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before the dot of a call (`repond.json(...)`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
+| E0010 | Name | error | Undefined identifier, unknown `&fn` reference, call to an undeclared fn, unknown name before a dot (`repond.json(...)`, `Staus.Open`), unknown function of an effect, a store table, a standard library module or `respond`, or a variant that its enum does not have (§4.3 rule 14) |
 | E0011 | Name | error | Duplicate definition: one name for two things where there is room for one. Such things are the functions, types, agents, tools and supervisors of a module, the variants of an enum, the fields of a type, a record or a map, the parameters of a function or a route, the annotations of a field, the values in a pattern or in `given`, and the handlers of an agent. Also an HTTP handler that never runs (§3.6), and a type or an enum with the name of a type of the language (§3.4). In two files of a project it is one name for two modules, for two tools, or for two agents that each have a file of their own (§3.1) |
 | E0012 | Capability | error | Missing capability declaration |
 | E0013 | Capability | error | Target not declared: an effect call names a host, model, topic, or queue that no declared capability covers, or a URL has no host that can be requested (§3.2) |

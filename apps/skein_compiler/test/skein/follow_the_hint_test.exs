@@ -34,6 +34,10 @@ defmodule Skein.FollowTheHintTest do
     repaired_by(source, hint, String.replace(source, wrong, right))
   end
 
+  # The same for a right program in which `wrong` stands in the place of `right`.
+  defp repaired_by(source, right, wrong, hint, right),
+    do: repaired_by(String.replace(source, right, wrong), hint, source)
+
   # What an agent does that makes every edit that it may make without asking.
   defp repaired_by_edits(source, tries \\ 10) do
     case Enum.find(errors(source), &(&1.edit_kind != nil and &1.fix_changes == :code)) do
@@ -767,8 +771,100 @@ defmodule Skein.FollowTheHintTest do
       {"//", "// one\nfn f() -> Int { 1 }", "starts with '--'", "-- one\nfn f() -> Int { 1 }"},
       {"the library of another language", "fn f(a: Int) -> Int { Math.max(a, 1) }", "Int.max",
        "fn f(a: Int) -> Int { Int.max(a, 1) }"},
+      {"{:ok, a}", "fn f(a: Int) -> Result[Int, String] { {:ok, a} }",
+       "gives Ok(value) or Err(reason)", "fn f(a: Int) -> Result[Int, String] { Ok(a) }"},
+      {"{:ok, n} as a pattern",
+       "fn f(a: Result[Int, String]) -> Int { match a { {:ok, n} -> n _ -> 0 } }",
+       "has the arms Ok(value) and Err(reason)",
+       "fn f(a: Result[Int, String]) -> Int { match a { Ok(n) -> n Err(_) -> 0 } }"},
+      {"[first | rest]", "fn f(a: List[Int]) -> Int { match a { [n | _] -> n _ -> 0 } }",
+       "Match on List.first(list), which is Some(first) or None",
+       "fn f(a: List[Int]) -> Int { match List.first(a) { Some(n) -> n None -> 0 } }"},
+      {"::", "fn f() -> Color { Color::Red }", "a dot after its enum",
+       "fn f() -> Color { Color.Red }"},
+      {"<>", "fn f(a: String) -> String { \"Hello, \" <> a }", "joined with interpolation",
+       "fn f(a: String) -> String { \"Hello, ${a}\" }"},
+      {"++", "fn f(a: List[Int]) -> List[Int] { a ++ [1] }", "List.concat(a, b)",
+       "fn f(a: List[Int]) -> List[Int] { List.concat(a, [1]) }"},
+      {"a value without Ok",
+       "fn f(a: String) -> Result[Int, String] { let n = Int.parse(a)? n + 1 }",
+       "put the value in Ok(...)",
+       "fn f(a: String) -> Result[Int, String] { let n = Int.parse(a)? Ok(n + 1) }"},
+      {"a value without Ok in an arm",
+       "fn f(a: String) -> Result[Int, String] { match Int.parse(a) { Err(b) -> Err(b) Ok(n) -> n } }",
+       "put the value of the other in Ok(...)",
+       "fn f(a: String) -> Result[Int, String] { match Int.parse(a) { Err(b) -> Err(b) Ok(n) -> Ok(n) } }"},
+      {"a quoted text in ${...}", "fn f(a: String) -> String { \"Hello, ${a || \"you\"}\" }",
+       "to a variable with 'let' first",
+       "fn f(a: String) -> String { let b = String.trim(a) \"Hello, ${b}\" }"},
+      {"return in an arm", "fn f(a: Int) -> Int { match a { 0 -> return 1 _ -> 2 } }",
+       "Remove the word", "fn f(a: Int) -> Int { match a { 0 -> 1 _ -> 2 } }"},
+      {"raise in an arm",
+       "fn f(a: Int) -> Result[Int, String] { match a { 0 -> raise \"no\" _ -> Ok(2) } }",
+       "gives a Result: Ok(value) or Err(reason)",
+       "fn f(a: Int) -> Result[Int, String] { match a { 0 -> Err(\"no\") _ -> Ok(2) } }"},
+      {"case", "fn f(a: Int) -> Int { case a { 1 -> 2 _ -> 3 } }", "Write 'match'",
+       "fn f(a: Int) -> Int { match a { 1 -> 2 _ -> 3 } }"},
+      {"case with do", "fn f(a: Int) -> Int {\ncase a do\n1 -> 2\n_ -> 3\nend\n}",
+       "Write 'match'", "fn f(a: Int) -> Int {\nmatch a {\n1 -> 2\n_ -> 3\n}\n}"},
+      {"switch", "fn f(a: Int) -> Int { switch a { 1 -> 2 _ -> 3 } }", "'->' in each arm",
+       "fn f(a: Int) -> Int { match a { 1 -> 2 _ -> 3 } }"},
+      {"n =>", "fn f(a: List[Int]) -> List[Int] { List.map(a, n => n + 1) }",
+       "declare a fn in the module and pass &name",
+       "fn f(a: List[Int]) -> List[Int] { List.map(a, &next) }"},
+      {"fn n ->", "fn f(a: List[Int]) -> List[Int] { List.map(a, fn n -> n + 1 end) }",
+       "declare a fn in the module and pass &name",
+       "fn f(a: List[Int]) -> List[Int] { List.map(a, &next) }"},
+      {"|n|", "fn f(a: List[Int]) -> List[Int] { List.map(a, |n| n + 1) }",
+       "declare a fn in the module and pass &name",
+       "fn f(a: List[Int]) -> List[Int] { List.map(a, &next) }"},
+      {"(n) ->", "fn f(a: List[Int]) -> List[Int] { List.map(a, (n) -> n + 1) }",
+       "declare a fn in the module and pass &name",
+       "fn f(a: List[Int]) -> List[Int] { List.map(a, &next) }"},
+      {"the function before the start value",
+       "fn add(a: Int, b: Int) -> Int { a + b }\nfn f(a: List[Int]) -> Int { List.reduce(a, &add, 0) }",
+       "Write List.reduce(arg1, arg2, &name)",
+       "fn add(a: Int, b: Int) -> Int { a + b }\nfn f(a: List[Int]) -> Int { List.reduce(a, 0, &add) }"},
+      {"json() of a response", "fn f() -> Json { let r = get(\"/\")! r.json() }",
+       "its field 'id' is r.body.id", "fn f() -> Json { let r = get(\"/\")! r.body.id }"},
+      {"a method of a field", "fn f(a: User) -> Int { a.name.length() }",
+       "Write String.length(a.name)", "fn f(a: User) -> Int { String.length(a.name) }"},
+      {"IO.puts", "fn f(a: Int) -> Int { IO.puts(a) a }", "trace.annotate(\"key\", value)",
+       "fn f(a: Int) -> Int { trace.annotate(\"a\", a) a }"},
+      {"JSON.parse",
+       "capability http.in\nhandler http POST \"/x\" (r) -> { respond.json(200, JSON.parse(r.body)) }",
+       "req.json[T]()",
+       "capability http.in\nhandler http POST \"/x\" (r) -> { respond.json(200, r.json[User]()!) }"},
+      {"DateTime.utc_now", "capability instant\nfn f() -> Instant { DateTime.utc_now() }",
+       "instant.now()", "capability instant\nfn f() -> Instant { instant.now() }"},
+      {"Instant.now", "capability instant\nfn f() -> Instant { Instant.now() }",
+       "Did you mean 'instant.now'?", "capability instant\nfn f() -> Instant { instant.now() }"},
+      {"Uuid.new", "capability uuid\nfn f() -> Uuid { Uuid.new() }", "Did you mean 'uuid.new'?",
+       "capability uuid\nfn f() -> Uuid { uuid.new() }"},
+      {"no body yet", "fn f() -> Int { }", "Its last expression has to give an Int",
+       "fn f() -> Int { 1 }"},
+      {"an answer from a fn", "fn f() -> Color { respond.text(200, \"Red\") }",
+       "let the fn give the data", "fn f() -> Color { Color.Red }"},
+      {"String?", "fn f(a: String?) -> Int { 1 }", "has the type Option[String]",
+       "fn f(a: Option[String]) -> Int { 1 }"},
+      {"String | null", "type Point { x: String | null }", "has the type Option[String]",
+       "type Point { x: Option[String] }"},
+      {"x?: String", "type Point { x?: String }", "as in name: Option[String]",
+       "type Point { x: Option[String] }"},
+      {"a '!' after an annotation", "fn f(a: Int) -> Int { trace.annotate(\"a\", a)! a }",
+       "Remove the '!'", "fn f(a: Int) -> Int { trace.annotate(\"a\", a) a }"},
+      {"the name of an error alone",
+       "tool A.B { description: \"x\" input { id: String } output { n: Int } errors { Gone } implement { Err(Gone) } }",
+       "Gone.from(value)",
+       "tool A.B { description: \"x\" input { id: String } output { n: Int } errors { Gone } implement { Err(Gone.from(id)) } }"},
 
       # These get the exact edit
+      {"a slip in the name of an enum", "fn f() -> Color { Colr.Red }", "Did you mean 'Color'?",
+       "fn f() -> Color { Color.Red }"},
+      {"input:",
+       "tool A.B { description: \"x\" input: { id: String } output { n: Int } implement { Ok({ n: 1 }) } }",
+       "Remove the ':'",
+       "tool A.B { description: \"x\" input { id: String } output { n: Int } implement { Ok({ n: 1 }) } }"},
       {": for ->", "fn f(): Int { 1 }", "Write '->' here", "fn f()-> Int { 1 }"},
       {"=> for ->", "fn f(a: Int) -> Int { match a { 1 => 2 _ -> 3 } }", "Write '->' here",
        "fn f(a: Int) -> Int { match a { 1 -> 2 _ -> 3 } }"},
@@ -831,6 +927,21 @@ defmodule Skein.FollowTheHintTest do
       assert errors(right) == []
     end
 
+    test "is none if the word is a name of the program" do
+      for {parameter, value} <- [{"new: Int", "new"}, {"a: Span", "a.end"}, {"a: Int", "loop"}] do
+        source = """
+        module M {
+          type Span { end: Int }
+          fn f(#{parameter}) -> Int { let loop = 1 match #{value} { 0 -> loop _ -> 2 } }
+          fn g() -> Int { 1 + }
+        }
+        """
+
+        assert [%{code: "E0001", location: %{line: 4}}] = errors(source), source
+        assert errors(String.replace(source, "1 +", "1")) == [], source
+      end
+    end
+
     test "an error is a value, and nothing is thrown" do
       wrong = "module M {\n  fn f() -> Result[Int, String] { throw \"no\" }\n}"
       right = "module M {\n  fn f() -> Result[Int, String] { Err(\"no\") }\n}"
@@ -884,10 +995,63 @@ defmodule Skein.FollowTheHintTest do
           else: assert({fix_code, kind} == {"let #{name} = value", nil})
       end
 
+      # `ids` beside `id`, and `total2` beside `total1`, can be another value. So the question
+      # stays, and there is no edit that a tool may make by itself.
+      for {written, near} <- [{"price", "prices"}, {"prices", "price"}, {"price2", "price1"}] do
+        source =
+          source |> String.replace("price:", "#{near}:") |> String.replace("NAME", written)
+
+        assert [%{edit_kind: nil, fix_code: ^near} = error] = errors(source)
+        assert error.fix_hint == "Did you mean '#{near}'?"
+      end
+
       for call <- ["save(price)", "&save", "Int.sum(price)", "http.fetch(\"x\")", "state.x"] do
         assert %{fix_code: code} = hd(errors(String.replace(source, "NAME", call)))
         refute (code || "") =~ ~r/total|patch|min/, call
       end
+    end
+  end
+
+  test "a name before a dot that is no enum gets the enums of the module" do
+    source = "module M {\n  enum Level { Low High }\n  fn f() -> Level { Rank.High }\n}"
+    repaired_by(source, "Rank.High", "The enums of this module: Level", "Level.High")
+
+    assert [%{message: "Unknown enum 'Rank'", fix_hint: "This module declares no enum"}] =
+             errors("module M { fn f() -> Int { let _a = Rank.High 1 } }")
+  end
+
+  test "'!' and '?' after an effect that has no value are refused" do
+    source = """
+    module M {
+      capability http.in
+      handler http POST "/x" (req) -> {
+        idempotent("a")
+        trace.annotate("b", 1)
+        respond.json(200, 1)
+      }
+    }
+    """
+
+    assert errors(source) == []
+
+    for call <- [~s|idempotent("a")|, ~s|trace.annotate("b", 1)|],
+        {sign, code} <- [{"!", "E0022"}, {"?", "E0023"}] do
+      error = repaired_by(source, call, call <> sign, "Remove the '#{sign}'", call)
+      assert error.code == code
+    end
+  end
+
+  property "an expression in ${...} is never closed for the reader" do
+    check all(
+            before <- member_of(["a || ", "a == ", "Map.get(m, ", "m[", "f(a, "]),
+            text <- string(:alphanumeric, max_length: 5),
+            rest <- member_of(["", ")", "]", " + a"])
+          ) do
+      source =
+        "module M {\n  fn f(a: String) -> String { \"x ${#{before}\"#{text}\"#{rest}} y\" }\n}"
+
+      assert [%{code: "E0002", fix_code: nil, edit_kind: nil} = error] = errors(source)
+      assert error.fix_hint =~ "with 'let' first"
     end
   end
 

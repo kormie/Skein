@@ -41,6 +41,21 @@ defmodule Skein.Runtime.RequestTest do
       assert error.message =~ "JSON"
     end
 
+    test "says what a message without a body needs, and not that its JSON is wrong" do
+      order = %{email: "test@example.com", name: "Alice"}
+
+      for message <- [order, %{"email" => "a"}, Jason.encode!(order), nil, 1] do
+        assert {:error, %ValidationError{message: text}} = Request.json(message, @user_schema)
+        assert text =~ "has no field 'body', which msg.json reads", inspect(message)
+        refute text =~ "JSON"
+      end
+
+      # What the message says works, as a value and as a text
+      for body <- [order, Jason.encode!(order)], key <- [:body, "body"] do
+        assert {:ok, ^order} = Request.json(%{key => body}, @user_schema)
+      end
+    end
+
     test "returns a ValidationError naming the missing required field" do
       req = %{body: ~s({"email":"test@example.com"})}
 
